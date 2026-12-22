@@ -16,7 +16,10 @@ struct HotKey: Codable, Equatable {
         let symbols = [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]
         let pressed = symbols.filter { modifiers & UInt32($0.0) != 0 }.map(\.1).joined()
         if keyCode == UInt32(kVK_Space) { return LocalizedMessage("hotkey.space", ["modifiers": pressed]) }
-        if keyName.isEmpty { return LocalizedMessage("hotkey.unknownKey", ["modifiers": pressed, "code": Int(keyCode)]) }
+        // 0.1.0 把认不出的键存成了中文名。
+        if keyName.isEmpty || keyName == "键 \(keyCode)" { // i18n:allow
+            return LocalizedMessage("hotkey.unknownKey", ["modifiers": pressed, "code": Int(keyCode)])
+        }
         return .verbatim(pressed + keyName)
     }
 

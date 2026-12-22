@@ -92,34 +92,54 @@ extension LocalizedMessage: Codable {
         self = (try? JSONDecoder().decode(LocalizedMessage.self, from: Data(encoded.utf8))) ?? LocalizedMessage(legacy: encoded)
     }
 
-    /// 0.1.0 存下的是中文原文：能对上窗口名称或厂商词条的还原成 key，其余照原文显示，下次刷新会换掉。
+    /// 0.1.0 存下的是中文原文：和厂商词条完全一样的还原成 key，其余照原文显示，下次刷新会换掉。
     private init(legacy text: String) {
-        if let key = Self.legacyKeys[text] {
-            self.init(key)
-        } else if let (key, suffix) = Self.legacyNamedWindows.first(where: { text.hasSuffix($0.suffix) && text != $0.suffix }) {
-            self.init(key, ["name": String(text.dropLast(suffix.count))])
-        } else {
-            self = .verbatim(text)
-        }
+        self = Self.legacyProviderKeys[text].map { LocalizedMessage($0) } ?? .verbatim(text)
     }
 
-    /// 没有参数的词条：中文原文 → key。
-    private static let legacyKeys: [String: String] = Dictionary(
-        Catalog.bundled.tables[Catalog.source]!
-            .filter { ($0.key.hasPrefix("window.") && !$0.key.hasSuffix(".short")) || $0.key.hasPrefix("provider.") }
-            .map { ($0.value, $0.key) },
+    /// 0.1.0 存下的窗口名称是拼好的中文，例如“Spark 3 小时”，还原成词条和参数。
+    /// 只用在窗口名称上：报错里碰巧以“5 小时”结尾的原文不能动。
+    func restoringWindowName() -> LocalizedMessage {
+        guard isVerbatim, case let .text(text)? = params["text"] else { return self }
+        for (key, pieces, regex) in Self.legacyWindowNames {
+            guard let match = text.wholeMatch(of: regex) else { continue }
+            let names = pieces.compactMap { if case let .placeholder(name) = $0 { name } else { nil } }
+            return LocalizedMessage(key: key, params: Dictionary(uniqueKeysWithValues: names.enumerated().map { index, name in
+                let value = String(match.output[index + 1].substring!) // 每个占位符都是必选的分组
+                return (name, Self.legacyPoolNames[value].map { .message(LocalizedMessage($0)) } ?? .text(value))
+            }))
+        }
+        return self
+    }
+
+    /// 没有参数的厂商词条：中文原文 → key。
+    private static let legacyProviderKeys: [String: String] = Dictionary(
+        Catalog.bundled.tables[Catalog.source]!.filter { $0.key.hasPrefix("provider.") }.map { ($0.value, $0.key) },
         uniquingKeysWith: min
     )
 
-    /// “{name} 5 小时”这类窗口。后缀长的在前，“Claude 池 5 小时”才不会被当成名叫“Claude 池”的窗口。
-    private static let legacyNamedWindows: [(key: String, suffix: String)] = Catalog.bundled.tables[Catalog.source]!
-        .compactMap { key, template in
+    /// 接口没给名字时 0.1.0 填的池名。
+    private static let legacyPoolNames = ["provider.codex.extraName", "provider.minimax.modelName"]
+        .reduce(into: [String: String]()) { $0[Catalog.bundled.template($1, in: Catalog.source)] = $1 }
+
+    /// 每条窗口词条对应的正则。没有参数的最先对，其次固定文字长的在前，“Claude 池 5 小时”才不会被当成名叫“Claude 池”的窗口。
+    private static let legacyWindowNames: [(key: String, pieces: [Catalog.Piece], regex: Regex<AnyRegexOutput>)] = Catalog.bundled
+        .tables[Catalog.source]!
+        .filter { $0.key.hasPrefix("window.") && !$0.key.hasSuffix(".short") }
+        .map { key, template in
             let pieces = Catalog.pieces(template)
-            guard key.hasPrefix("window."), !key.hasSuffix(".short"), pieces.count == 2, pieces[0] == .placeholder("name"),
-                  case let .text(suffix) = pieces[1] else { return nil }
-            return (key, suffix)
+            let fixed = pieces.reduce(0) { if case let .text(text) = $1 { $0 + text.count } else { $0 } }
+            let pattern = pieces.map { piece in
+                switch piece {
+                case let .text(text): NSRegularExpression.escapedPattern(for: text)
+                case .placeholder("name"): "(.+)"
+                case .placeholder: "([0-9]+)"
+                }
+            }.joined()
+            return (key, pieces, pieces.count == 1 ? Int.max : fixed, try! Regex(pattern)) // 词条是自己写的，转义后一定合法
         }
-        .sorted { ($0.suffix.count, $1.key) > ($1.suffix.count, $0.key) }
+        .sorted { ($0.2, $1.0) > ($1.2, $0.0) }
+        .map { ($0.0, $0.1, $0.3) }
 }
 
 extension LocalizedMessage.Param: Codable {

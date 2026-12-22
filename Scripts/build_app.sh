@@ -40,6 +40,21 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# 缺词条的包一启动就会退出，签名前先拦下
+for LANG_ID in zh-CN en-US; do
+  python3 - "$APP/Contents/Resources/i18n/$LANG_ID.json" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as file:
+        table = json.load(file)
+except (OSError, ValueError) as error:
+    sys.exit(f"error: bad translation table: {error}")
+if not isinstance(table, dict) or not table:
+    sys.exit(f"error: empty translation table: {sys.argv[1]}")
+PY
+done
+echo "==> Translations verified"
+
 SIGN_ID="${SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F\" '/Apple Development:/ { print $2; exit }' || true)}"
 if [ -n "$SIGN_ID" ]; then
   echo "==> Signing with: $SIGN_ID"

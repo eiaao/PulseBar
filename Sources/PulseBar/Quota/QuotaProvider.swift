@@ -43,6 +43,9 @@ enum ProviderRegistry {
 
 /// 按窗口长度给名字：Codex、Antigravity 的“主窗口”不一定是 5 小时。
 enum WindowNaming {
+    /// 接口给的起止时间可能差几分钟，按四舍五入到小时算。
+    static func isFiveHours(_ seconds: TimeInterval) -> Bool { (seconds / 3600).rounded() == 5 }
+
     /// `name`：不是主额度时，这个窗口属于哪个额度池。
     static func label(forDuration seconds: TimeInterval?, name: LocalizedMessage? = nil) -> LocalizedMessage {
         let hours = Int(((seconds ?? 0) / 3600).rounded())
@@ -51,7 +54,7 @@ enum WindowNaming {
         case (24 * 27)...: "monthly"
         case (24 * 6)...: "weekly"
         case 23...: "daily"
-        default: hours == 5 ? "fiveHour" : "hours"
+        case let value: isFiveHours(value * 3600) ? "fiveHour" : "hours"
         }
         guard let name else { return LocalizedMessage("window.\(period)", ["hours": hours]) }
         return LocalizedMessage("window.scoped.\(period)", ["hours": hours, "name": name])

@@ -63,13 +63,13 @@ struct MiniMaxProvider: QuotaProvider {
             let intervalEnd = QuotaDates.epochMillis(model.end_time?.value)
             let intervalLength = span(model.start_time, model.end_time) ?? 5 * 3600
             if let remaining = model.current_interval_remaining_percent?.value {
-                snapshot.windows.append(QuotaWindow(id: "\(name)-5h", label: LocalizedMessage("window.scoped.fiveHour", ["name": title]), usedPercent: 100 - remaining,
+                snapshot.windows.append(QuotaWindow(id: "\(name)-5h", label: WindowNaming.label(forDuration: intervalLength, name: title), usedPercent: 100 - remaining,
                                                     resetsAt: intervalEnd, duration: intervalLength))
             } else if let total = model.current_interval_total_count?.value, total > 0,
                       let left = model.current_interval_usage_count?.value {
                 // 旧版计数：名字叫 usage_count，实际是“剩余”次数。
                 let clamped = min(max(left, 0), total)
-                snapshot.windows.append(QuotaWindow(id: "\(name)-5h", label: LocalizedMessage("window.scoped.fiveHour", ["name": title]), usedPercent: (total - clamped) / total * 100,
+                snapshot.windows.append(QuotaWindow(id: "\(name)-5h", label: WindowNaming.label(forDuration: intervalLength, name: title), usedPercent: (total - clamped) / total * 100,
                                                     resetsAt: intervalEnd, duration: intervalLength))
             }
             if let weekly = model.current_weekly_remaining_percent?.value {

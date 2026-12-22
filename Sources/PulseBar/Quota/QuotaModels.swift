@@ -23,6 +23,20 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+extension QuotaWindow {
+    /// 放在扩展里，保留逐项赋值的初始化方法。
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: c.decode(String.self, forKey: .id),
+            label: c.decode(LocalizedMessage.self, forKey: .label).restoringWindowName(),
+            usedPercent: c.decode(Double.self, forKey: .usedPercent),
+            resetsAt: c.decodeIfPresent(Date.self, forKey: .resetsAt),
+            duration: c.decodeIfPresent(TimeInterval.self, forKey: .duration)
+        )
+    }
+}
+
 /// 重置卡、赠送额度等“一次性可用”的东西。
 struct ResetCredit: Codable, Equatable, Identifiable, Sendable {
     var id: LocalizedMessage { label }
@@ -90,6 +104,14 @@ struct QuotaWindowLayout: Equatable, Sendable {
     let mode: Mode
     /// 供同心环绘制的窗口顺序：成对模式下固定外环 = 5h、次环 = 周，第三环取最紧附加项。
     let ringWindows: [QuotaWindow]
+
+    /// 主要窗口的名称，磁贴和详情页都用它：成对时固定是 5 小时和每周，否则是各窗口自己的名称。
+    var headings: [LocalizedMessage] {
+        switch mode {
+        case .multiPool, .paired: [LocalizedMessage("window.fiveHour"), LocalizedMessage("window.weekly")]
+        case let .list(primary, _): primary.map(\.label)
+        }
+    }
 
     private enum Kind { case fiveHour, weekly, other }
 
@@ -183,10 +205,8 @@ struct QuotaWindowLayout: Equatable, Sendable {
         if w.id.hasPrefix("model:") {
             return (.other, nil)
         }
-        let isFiveHour: Bool = {
-            if let d = w.duration, d >= 3600, d <= 12 * 3600 { return true }
-            return w.id == "5h" || w.id.hasSuffix("-5h")
-        }()
+        // 有时长就只看时长：3 小时的窗口不能放进写着“5 小时”的列，按自己的名称列出来。
+        let isFiveHour = w.duration.map(WindowNaming.isFiveHours) ?? (w.id == "5h" || w.id.hasSuffix("-5h"))
         if isFiveHour {
             return (.fiveHour, poolName(of: w))
         }
@@ -210,9 +230,13 @@ struct QuotaWindowLayout: Equatable, Sendable {
             guard message.isVerbatim else { return message }
             name = message.text(in: Catalog.source)
         }
-        // MiniMax 模型名形如 "MiniMax-M3"，缩成 "M3" 方便磁贴矩阵对齐
+        return .verbatim(shortPoolName(name))
+    }
+
+    /// MiniMax 模型名形如 "MiniMax-M3"，缩成 "M3"，窄的地方才放得下。
+    static func shortPoolName(_ name: String) -> String {
         let prefix = "minimax-"
-        return .verbatim(name.lowercased().hasPrefix(prefix) && name.count > prefix.count ? String(name.dropFirst(prefix.count)) : name)
+        return name.lowercased().hasPrefix(prefix) && name.count > prefix.count ? String(name.dropFirst(prefix.count)) : name
     }
 
     private static func sortByTightest(_ list: [QuotaWindow]) -> [QuotaWindow] {

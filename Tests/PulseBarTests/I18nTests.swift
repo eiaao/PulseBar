@@ -27,7 +27,7 @@ import Testing
     @Test(arguments: others) func placeholdersMatchSource(language: String) throws {
         let table = try #require(Self.tables[language])
         for (key, template) in Self.source {
-            #expect(Set(Self.placeholders(table[key] ?? "")) == Set(Self.placeholders(template)), "\(language) \(key)")
+            #expect(Self.placeholders(table[key] ?? "") == Self.placeholders(template), "\(language) \(key)")
         }
     }
 
@@ -63,7 +63,6 @@ import Testing
     @Test func explicitChoiceIgnoresSystem() {
         #expect(I18n.resolve("zh-CN", preferred: ["en-US"]) == "zh-CN")
         #expect(I18n.resolve("en-US", preferred: ["zh-Hans"]) == "en-US")
-        #expect(I18n.resolve("qps-ploc", preferred: ["zh-Hans"]) == "qps-ploc")
         #expect(I18n.resolve("ja-JP", preferred: ["zh-Hans"]) == "en-US")
     }
 
@@ -101,6 +100,50 @@ import Testing
         #expect(older.current == "en-US")
         #expect(older.language == "ja-JP")
         #expect(defaults.string(forKey: I18n.languageKey) == "ja-JP")
+    }
+
+    /// 运行中改了系统语言：跟随系统时立即换，指定了语种时只更新“当前”是什么。
+    @MainActor @Test(arguments: [NSLocale.currentLocaleDidChangeNotification, NSApplication.didBecomeActiveNotification])
+    func systemLanguageChangeIsFollowed(notification: Notification.Name) throws {
+        let suite = "pb-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let center = NotificationCenter()
+        var system = ["zh-Hans-CN"]
+        let i18n = I18n(defaults: defaults, notifications: center, preferredLanguages: { system })
+        var changes = 0
+        i18n.onChange = { changes += 1 }
+
+        center.post(name: notification, object: nil)
+        #expect(changes == 0)
+        system = ["en-GB"]
+        center.post(name: notification, object: nil)
+        #expect(i18n.current == "en-US")
+        #expect(changes == 1)
+        #expect(defaults.string(forKey: I18n.languageKey) == nil)
+
+        i18n.language = "en-US"
+        system = ["zh-Hans-CN"]
+        center.post(name: notification, object: nil)
+        #expect(i18n.current == "en-US")
+        #expect(i18n.systemLanguage == "zh-CN")
+
+        i18n.language = I18n.automatic
+        i18n.preview("qps-ploc") // 截图时不能被系统通知换掉
+        center.post(name: notification, object: nil)
+        #expect(i18n.current == "qps-ploc")
+        i18n.preview(nil)
+        #expect(i18n.current == "zh-CN")
+    }
+
+    @MainActor @Test(arguments: ["qps-ploc", "QPS-Ploc"]) func savedPseudoIsIgnored(saved: String) throws {
+        let suite = "pb-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(saved, forKey: I18n.languageKey)
+        let i18n = I18n(defaults: defaults, preferredLanguages: { ["zh-Hans-CN"] })
+        #expect(i18n.language == I18n.automatic) // 下拉框按它显示，不会冒出伪语言
+        #expect(i18n.current == "zh-CN")
     }
 
     @MainActor @Test func pseudoIsNotOffered() {
@@ -168,16 +211,40 @@ import Testing
     /// 0.1.0 的缓存和历史库里是中文原文，升级后英文界面也要认得。
     @Test(arguments: [
         ("5 小时", "5-hour", "5h"), ("每周", "Weekly", "Wk"), ("本月总额", "Monthly total", "Month"), ("套餐额度", "Plan quota", "Plan"),
+        ("3 小时", "3-hour", "3h"), ("额度", "Quota", "Quota"), ("额度（unit 8）", "Quota (unit 8)", "Unit 8"),
         ("Gemini 5 小时", "Gemini 5-hour", "Gemini 5h"), ("Claude 池 5 小时", "Claude pool 5-hour", "Claude 5h"),
         ("Claude 池每周", "Claude pool weekly", "Claude wk"), ("general 每周", "general weekly", "general wk"),
+        ("Spark 3 小时", "Spark 3-hour", "Spark 3h"), ("Spark 每日", "Spark daily", "Spark day"), ("Spark 额度", "Spark quota", "Spark"),
+        ("额外 5 小时", "Extra 5-hour", "Extra 5h"), ("额外 12 小时", "Extra 12-hour", "Extra 12h"), ("模型 每周", "Model weekly", "Model wk"),
         ("Opus 周", "Opus weekly", "Opus wk"), ("Grok Bot 每周", "Grok Bot weekly", "Grok wk"), ("MCP", "MCP", "MCP"),
-        ("刷新 5 小时与每周额度", "Refills 5-hour and weekly", "Refills 5-hour and weekly"),
-    ]) func legacyLabelsAreRecognized(old: String, english: String, short: String) throws {
-        let message = LocalizedMessage(encoded: old)
+    ]) func legacyWindowNamesAreRecognized(old: String, english: String, short: String) throws {
+        let message = LocalizedMessage(encoded: old).restoringWindowName()
         #expect(message.text(in: "zh-CN") == old)
         #expect(message.text(in: "en-US") == english)
         #expect(message.short.text(in: "en-US") == short)
-        #expect(try JSONDecoder().decode([LocalizedMessage].self, from: JSONEncoder().encode([old])) == [message])
+        let json = #"{"id":"w","label":"\#(old)","usedPercent":1}"#
+        #expect(try JSONDecoder().decode(QuotaWindow.self, from: Data(json.utf8)).label == message)
+    }
+
+    /// 厂商给的池名照原文保留；不是窗口名称的文字，就算长得像也不动。
+    @Test func legacyOriginalTextIsKept() throws {
+        #expect(LocalizedMessage(encoded: "我的池 3 小时").restoringWindowName().text(in: "en-US") == "我的池 3-hour")
+        for text in ["MiniMax 返回错误：超出 5 小时", "3 小时", "自定义说明"] {
+            #expect(LocalizedMessage(encoded: text) == .verbatim(text))
+        }
+        #expect(LocalizedMessage(encoded: "刷新 5 小时与每周额度").text(in: "en-US") == "Refills 5-hour and weekly")
+        #expect(LocalizedMessage.verbatim("自定义窗口").restoringWindowName() == .verbatim("自定义窗口"))
+    }
+
+    @Test func legacyHotKeyNames() throws {
+        func title(_ code: Int, _ name: String) throws -> String {
+            let json = #"{"keyCode":\#(code),"modifiers":256,"keyName":"\#(name)"}"#
+            return try JSONDecoder().decode(HotKey.self, from: Data(json.utf8)).title.text(in: "en-US")
+        }
+        #expect(try title(110, "键 110") == "⌘Key 110")
+        #expect(try title(110, "") == "⌘Key 110")
+        #expect(try title(49, "空格") == "⌘Space")
+        #expect(try title(35, "P") == "⌘P")
     }
 
     /// 旧缓存还原出来的窗口照样能配成 5 小时加每周。
@@ -206,6 +273,58 @@ import Testing
         #expect(names(168) == ["每周", "Weekly", "Wk"])
         #expect(names(720) == ["每月", "Monthly", "Month"])
         #expect(names(3, .verbatim("Spark")) == ["Spark 3 小时", "Spark 3-hour", "Spark 3h"])
+    }
+
+    /// 不是 5 小时的短窗口，不能放进写着“5 小时”的列。
+    @Test func onlyFiveHourWindowsUseFiveHourColumn() throws {
+        func layout(_ hours: Double) -> QuotaWindowLayout {
+            let windows = [hours, 168].map { hours in
+                QuotaWindow(id: "limit-\(Int(hours))", label: WindowNaming.label(forDuration: hours * 3600), usedPercent: 10, resetsAt: nil, duration: hours * 3600)
+            }
+            return QuotaWindowLayout.build(from: windows)
+        }
+        func headings(_ layout: QuotaWindowLayout, _ language: String) -> [[String]] {
+            [layout.headings.map { $0.short.text(in: language) }, layout.headings.map { $0.text(in: language) }] // 磁贴、详情
+        }
+        for hours in [1.0, 3, 4, 6, 12] {
+            let layout = layout(hours)
+            guard case let .list(primary, extras) = layout.mode else {
+                Issue.record("\(hours) 小时被配成了 \(layout.mode)")
+                continue
+            }
+            #expect(primary.map(\.duration) == [hours * 3600, 168 * 3600])
+            #expect(extras.isEmpty)
+            #expect(headings(layout, "en-US") == [["\(Int(hours))h", "Wk"], ["\(Int(hours))-hour", "Weekly"]])
+            #expect(headings(layout, "zh-CN") == [["\(Int(hours))h", "周"], ["\(Int(hours)) 小时", "每周"]])
+        }
+        for hours in [4.98, 5] { // 接口给的起止时间可能差几分钟
+            let layout = layout(hours)
+            guard case .paired = layout.mode else {
+                Issue.record("\(hours) 小时没有配对")
+                continue
+            }
+            #expect(headings(layout, "en-US") == [["5h", "Wk"], ["5-hour", "Weekly"]])
+        }
+    }
+
+    /// MiniMax 的窗口 id 固定带 5h，名称要按接口给的真实长度。
+    @Test func miniMaxUsesRealIntervalLength() throws {
+        let json = #"{"base_resp":{"status_code":0},"model_remains":[{"model_name":"MiniMax-M3","current_interval_remaining_percent":80,"start_time":1800000000000,"end_time":1800010800000,"current_weekly_remaining_percent":40}]}"#
+        let snapshot = try MiniMaxProvider().parse(Data(json.utf8), now: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(snapshot.windows.map { $0.label.text(in: "en-US") } == ["MiniMax-M3 3-hour", "MiniMax-M3 weekly"])
+        #expect(snapshot.windowLayout.headings.map { $0.short.text(in: "en-US") } == ["M3 3h", "M3 wk"])
+        guard case .list = snapshot.windowLayout.mode else {
+            Issue.record("Expected list, got \(snapshot.windowLayout.mode)")
+            return
+        }
+    }
+
+    @Test func differencesUsePercentagePoints() {
+        for key in ["quota.pace.over", "history.week.aboveAverage", "history.week.belowAverage", "history.month.aboveAverage", "history.month.belowAverage"] {
+            let message = LocalizedMessage(key, ["points": 13])
+            #expect(message.text(in: "zh-CN").contains("13 个百分点"), "\(key)")
+            #expect(message.text(in: "en-US").contains("13 pp"), "\(key)")
+        }
     }
 
     @Test(arguments: ProviderRegistry.all.map(\.descriptor.id)) func descriptorsAreTranslated(id: String) throws {
@@ -261,7 +380,7 @@ import Testing
     }
 
     private func check(_ size: NSSize, _ make: () -> some View) throws {
-        defer { I18n.shared.preview(I18n.resolve(I18n.shared.language, preferred: Locale.preferredLanguages)) }
+        defer { I18n.shared.preview(nil) }
         I18n.shared.preview("zh-CN")
         let (live, capture) = render(make(), size: size)
         let chinese = try capture()
@@ -317,7 +436,7 @@ import Testing
     }
 
     @Test func statusStripFollowsLanguage() throws {
-        defer { I18n.shared.preview(I18n.resolve(I18n.shared.language, preferred: Locale.preferredLanguages)) }
+        defer { I18n.shared.preview(nil) }
         let state = try makeState()
         state.statusBarItems = [StatusBarItem(kind: .tokens)]
         I18n.shared.preview("zh-CN")

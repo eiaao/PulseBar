@@ -311,14 +311,13 @@ private struct QuotaDetailView: View {
     private func heroBody(layout: QuotaWindowLayout, tight: QuotaWindow?) -> some View {
         switch layout.mode {
         case let .paired(fiveHour, weekly, _, _):
-            dualHeroColumns(leftTitle: t("window.fiveHour"), left: fiveHour, rightTitle: t("window.weekly"), right: weekly)
+            dualHeroColumns(leftTitle: layout.headings[0].text, left: fiveHour, rightTitle: layout.headings[1].text, right: weekly)
 
         case let .multiPool(pools, _):
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Spacer(minLength: 0)
-                    Text(t("window.fiveHour")).frame(width: 48, alignment: .trailing)
-                    Text(t("window.weekly")).frame(width: 48, alignment: .trailing)
+                    ForEach(layout.headings, id: \.self) { Text($0.text).frame(width: 48, alignment: .trailing) }
                 }
                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .foregroundStyle(Theme.textMuted)
@@ -347,9 +346,9 @@ private struct QuotaDetailView: View {
         case let .list(primary, _):
             if primary.count == 2 {
                 dualHeroColumns(
-                    leftTitle: primary[0].label.short.text,
+                    leftTitle: layout.headings[0].short.text,
                     left: primary[0],
-                    rightTitle: primary[1].label.short.text,
+                    rightTitle: layout.headings[1].short.text,
                     right: primary[1]
                 )
             } else if let tight {

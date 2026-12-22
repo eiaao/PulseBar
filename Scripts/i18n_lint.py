@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """检查 Sources/ 里的界面文字和词条。规范见 docs/i18n.md。
 
-1. 字符串里不许有中文（注释除外）；确实需要的，在同一行写 `// i18n:allow`。
+1. 字符串里不许有中文（注释除外）；确实需要的，在同一行加注释 `// i18n:allow`。
 2. 代码里用到的词条 key 必须存在，模板要的 {placeholder} 必须都传了。
-3. 每条词条都要有代码在用；JSON 里不许有重复的 key。
+3. 每条词条都要有代码在用。
+4. Catalog.languages 声明的语种都要有 JSON，key 和占位符与 zh-CN 一致，没有重复的 key。
 
-用法：python3 Scripts/i18n_lint.py [源码目录]；有问题时退出码为 1。
+用法：python3 Scripts/i18n_lint.py [项目目录]；有问题时退出码为 1。自测：python3 Scripts/i18n_lint_test.py
 """
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+SOURCE = "zh-CN"
 HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]")
 ALLOW = re.compile(r"//\s*i18n:allow\b")
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
@@ -22,11 +24,11 @@ DERIVED = (".one", ".short")
 
 
 def scan(source):
-    """把源码切成注释和字符串。返回 (去掉注释的源码, [(起点, 终点)])，长度和换行都不变。
+    """把源码切成注释和字符串。返回 (去掉注释的源码, [字符串的 (起点, 终点)], [单行注释的 (起点, 终点)])，长度和换行都不变。
 
     插值 \\(...) 里的代码会继续往里扫，嵌套的字符串单独算一段。
     """
-    code, strings = list(source), []
+    code, strings, comments = list(source), [], []
 
     def blank(start, end):
         for k in range(start, end):
@@ -39,6 +41,7 @@ def scan(source):
             if source.startswith("//", i):
                 end = source.find("\n", i)
                 end = len(source) if end < 0 else end
+                comments.append((i, end))
                 blank(i, end)
                 i = end
             elif source.startswith("/*", i):
@@ -81,17 +84,28 @@ def scan(source):
         raise ValueError("unterminated string")
 
     walk(0, False)
-    return "".join(code), strings
+    return "".join(code), strings, comments
 
 
-def call_body(code, start):
-    """从左括号之后取到配对的右括号。字符串里的括号都是成对的，够用。"""
-    depth = 1
-    for i in range(start, len(code)):
-        depth += {"(": 1, ")": -1}.get(code[i], 0)
-        if depth == 0:
-            return code[start:i]
-    return code[start:]
+def call_arguments(code, masked, start):
+    """从左括号之后取到配对的右括号，返回 (参数源码, 这次调用自己的字典里的参数名)。
+
+    masked 里字符串的内容已抹掉，括号才数得准；嵌套调用的字典在更深的层级，不算进来。
+    """
+    stack, names, i = [], set(), start
+    while i < len(masked):
+        char = masked[i]
+        if char in "([{":
+            stack.append(char)
+        elif char in ")]}":
+            if not stack:
+                break
+            stack.pop()
+        elif char == '"' and stack == ["["] and masked[start:i].rstrip()[-1:] in ("[", ","):
+            if name := re.compile(r'"(\w+)"\s*:').match(code, i):
+                names.add(name.group(1))
+        i += 1
+    return code[start:i], names
 
 
 def key_pattern(literal):
@@ -99,33 +113,61 @@ def key_pattern(literal):
     return re.compile(r"\w+".join(map(re.escape, re.split(r"\\\([^()]*(?:\([^()]*\)[^()]*)*\)", literal))))
 
 
-def load_catalogs(problems):
+def load_catalogs(root, problems):
+    """读入 Catalog.swift 里声明的全部正式语种，并和源语言对齐。"""
+    folder = root / "Resources/i18n"
+    declaration = re.search(r"static let languages = \[(.*?)\]", (root / "Sources/PulseBar/I18n/Catalog.swift").read_text(encoding="utf-8"), re.S)
+    languages = re.findall(r'"([^"]+)"', declaration.group(1))
     catalogs = {}
-    for path in sorted((ROOT / "Resources/i18n").glob("*.json")):
-        def unique(pairs, name=path.name):
-            seen = set()
-            for key, _ in pairs:
-                if key in seen:
-                    problems.append(f"Resources/i18n/{name}: 重复的 key {key}")
-                seen.add(key)
+    for language in languages:
+        name = f"Resources/i18n/{language}.json"
+
+        def unique(pairs, name=name):
+            for key, count in Counter(key for key, _ in pairs).items():
+                if count > 1:
+                    problems.append(f"{name}: 重复的 key {key}")
             return dict(pairs)
 
-        catalogs[path.stem] = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
-    return catalogs
+        try:
+            catalogs[language] = json.loads((folder / f"{language}.json").read_text(encoding="utf-8"), object_pairs_hook=unique)
+        except FileNotFoundError:
+            problems.append(f"{name}: 缺少这个正式语种的词条文件")
+        except ValueError as error:
+            problems.append(f"{name}: 不是合法的 JSON：{error}")
+    for path in sorted(folder.glob("*.json")):
+        if path.stem not in languages:
+            problems.append(f"Resources/i18n/{path.name}: 没有在 Catalog.languages 里声明")
+
+    source = catalogs.get(SOURCE, {})
+    for language, table in catalogs.items():
+        name = f"Resources/i18n/{language}.json"
+        problems += [f"{name}: 缺少词条 {key}" for key in source if key not in table]
+        problems += [f"{name}: 多出词条 {key}" for key in table if key not in source]
+        for key, text in table.items():
+            if not text.strip():
+                problems.append(f"{name}: {key} 是空的")
+            if key in source and Counter(PLACEHOLDER.findall(text)) != Counter(PLACEHOLDER.findall(source[key])):
+                problems.append(f"{name}: {key} 的占位符和 {SOURCE} 不一致")
+    return source
 
 
 def main():
     problems = []
-    source_dir = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "Sources"
-    catalog = load_catalogs(problems)["zh-CN"]
+    root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
+    catalog = load_catalogs(root, problems)
     namespaces = {key.split(".")[0] for key in catalog}
-    used, files = set(), sorted(source_dir.rglob("*.swift"))
+    used, files = set(), sorted((root / "Sources").rglob("*.swift"))
 
     for path in files:
         source = path.read_text(encoding="utf-8")
         lines = source.split("\n")
-        name = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
-        code, strings = scan(source)
+        name = path.relative_to(root)
+        code, strings, comments = scan(source)
+        masked = list(code)
+        for start, end in strings:
+            masked[start:end] = ["\n" if char == "\n" else "_" for char in masked[start:end]]
+        masked = "".join(masked)
+        allowed = {source.count("\n", 0, start) for start, end in comments if ALLOW.match(source, start, end)}
 
         def report(position, message):
             problems.append(f"{name}:{source.count(chr(10), 0, position) + 1}: {message}")
@@ -134,7 +176,7 @@ def main():
         for start, end in strings:
             for hit in HAN.finditer(source, start, end):
                 line = source.count("\n", 0, hit.start())
-                if line not in flagged and not ALLOW.search(lines[line]):
+                if line not in flagged and line not in allowed:
                     flagged.add(line)
                     report(hit.start(), f"硬编码的中文：{lines[line].strip()}")
 
@@ -145,24 +187,23 @@ def main():
                 used.update(key for key in catalog if key_pattern(text).fullmatch(key))
 
         for call in CALL.finditer(code):
-            body = call_body(code, call.end())
+            body, passed = call_arguments(code, masked, call.end())
             first = re.match(r'\s*(?:[^",]*\?\s*)?"((?:[^"\\]|\\\([^()]*(?:\([^()]*\)[^()]*)*\)|\\.)*)"(?:\s*:\s*"([^"]*)")?', body)
             if not first:
                 continue
-            passed = set(re.findall(r'"(\w+)":', body))
             for literal in filter(None, first.groups()):
                 keys = [key for key in catalog if key_pattern(literal).fullmatch(key)]
                 if not keys:
                     report(call.start(), f"词条不存在：{literal}")
-                for key in keys:
-                    missing = set(PLACEHOLDER.findall(catalog[key])) - passed
-                    # 拼出来的 key 会顺带匹配到用不上的词条，只查完全没传参数的情况。
-                    if missing and not ("\\(" in literal and passed):
-                        report(call.start(), f"{key} 缺参数：{', '.join(sorted(missing))}")
+                    continue
+                # 拼出来的 key 对应多条词条，每条都要的参数一定得传。
+                missing = set.intersection(*(set(PLACEHOLDER.findall(catalog[key])) for key in keys)) - passed
+                if missing:
+                    report(call.start(), f"{literal} 缺参数：{', '.join(sorted(missing))}")
 
     for key in catalog:
         base = next((key[: -len(suffix)] for suffix in DERIVED if key.endswith(suffix)), key)
-        if source_dir == ROOT / "Sources" and key not in used and base not in used and key != "language.name":
+        if key not in used and base not in used and key != "language.name":
             problems.append(f"Resources/i18n/zh-CN.json: 没有代码在用 {key}")
 
     for problem in problems:

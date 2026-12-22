@@ -60,7 +60,16 @@ struct StatusChip: View {
 
 extension LocalizedMessage {
     /// 磁贴里用的短名称：每个 `window.*` 词条都配了一条 `.short`。
-    var short: LocalizedMessage { key.hasPrefix("window.") ? LocalizedMessage(key: key + ".short", params: params) : self }
+    var short: LocalizedMessage {
+        guard key.hasPrefix("window.") else { return self }
+        var params = params
+        switch params["name"] {
+        case let .text(name)?: params["name"] = .text(QuotaWindowLayout.shortPoolName(name))
+        case let .message(name)? where name.isVerbatim: params["name"] = .text(QuotaWindowLayout.shortPoolName(name.text(in: Catalog.source)))
+        default: break
+        }
+        return LocalizedMessage(key: key + ".short", params: params)
+    }
 }
 
 @MainActor
@@ -168,7 +177,7 @@ struct WindowBar: View {
                 if let pace, pace.deltaPercent > 8 {
                     HStack(spacing: 2) {
                         Image(systemName: "hare.fill").font(.system(size: 8))
-                        RollingText(t("quota.pace.over", ["percent": Int(pace.deltaPercent.rounded())]), value: pace.deltaPercent).font(.system(size: 9.5, weight: .semibold))
+                        RollingText(t("quota.pace.over", ["points": Int(pace.deltaPercent.rounded())]), value: pace.deltaPercent).font(.system(size: 9.5, weight: .semibold))
                     }
                     .foregroundStyle(Theme.amber)
                     .padding(.horizontal, 5).padding(.vertical, 1)
@@ -372,8 +381,8 @@ struct QuotaTile: View {
                         .foregroundStyle(Theme.textMuted)
                         .lineLimit(1)
                 }
-                pairedMetricRow(tag: t("window.fiveHour.short"), window: fiveHour)
-                pairedMetricRow(tag: t("window.weekly.short"), window: weekly)
+                pairedMetricRow(tag: layout.headings[0].short.text, window: fiveHour)
+                pairedMetricRow(tag: layout.headings[1].short.text, window: weekly)
                 if let extra = extras.first {
                     extraMetricRow(extra, moreCount: extras.count - 1)
                 }
@@ -383,10 +392,7 @@ struct QuotaTile: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 3) {
                     Spacer(minLength: 0)
-                    Text(t("window.fiveHour.short"))
-                        .frame(width: 30, alignment: .trailing)
-                    Text(t("window.weekly.short"))
-                        .frame(width: 30, alignment: .trailing)
+                    ForEach(layout.headings, id: \.self) { Text($0.short.text).frame(width: 30, alignment: .trailing) }
                 }
                 .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                 .foregroundStyle(Theme.textMuted)
@@ -588,7 +594,6 @@ struct QuotaCycleHistoryCard: View {
     private enum Period: String, Identifiable {
         case short, week, month
         var id: String { rawValue }
-        @MainActor var title: String { t("history.period.\(rawValue)") }
     }
 
     /// nil 表示用户没选过：有周、月记录就先看它。
@@ -643,6 +648,15 @@ struct QuotaCycleHistoryCard: View {
     /// 词条按周、月各有一套整句：`history.week.*` 和 `history.month.*`。
     private static func unit(of summary: QuotaWindowHistorySummary) -> String { summary.isMonthly ? "month" : "week" }
 
+    /// 短窗口不一定是 5 小时，按正在看的那个窗口的真实长度写。
+    private func title(of period: Period) -> String {
+        switch period {
+        case .short: WindowNaming.label(forDuration: activeShort?.rounds.last?.duration).text
+        case .week: t("window.weekly")
+        case .month: t("window.monthly")
+        }
+    }
+
     // MARK: 顶栏
 
     private var titleRow: some View {
@@ -658,7 +672,7 @@ struct QuotaCycleHistoryCard: View {
                 GeekSegmentedBar(
                     items: periods,
                     selection: Binding(get: { period }, set: { pickedPeriod = $0; hoveredCycleID = nil }),
-                    title: \.title
+                    title: title(of:)
                 )
                 .frame(width: 136)
             }
@@ -771,8 +785,8 @@ struct QuotaCycleHistoryCard: View {
 
     private static func roundText(_ round: QuotaCycleRecord) -> String {
         let start = round.cycleStartAt ?? round.firstSeenAt, end = round.cycleResetAt ?? round.lastSeenAt
-        let kind = (round.isClosed ? "closedRound" : "openRound") + (round.resetCardUses > 0 ? "WithResets" : "")
-        return t("history.short.\(kind)", [
+        let kind = (round.isClosed ? "closed" : "open") + (round.resetCardUses > 0 ? "WithResets" : "")
+        return t("history.short.round.\(kind)", [
             "range": "\(shortDateLabel(for: round)) \(hourMinute(start))–\(hourMinute(end))",
             "percent": QuotaFormat.percent(round.totalUsedPercent), "resets": round.resetCardUses,
         ])
@@ -840,8 +854,8 @@ struct QuotaCycleHistoryCard: View {
                 if cur.resetCardUses > 0 { return t("history.includesResets", ["count": cur.resetCardUses]) }
                 if let avg = summary.averageUsedPercent {
                     let delta = Int((cur.totalUsedPercent - avg).rounded())
-                    if delta > 5 { return t("history.\(unit).aboveAverage", ["percent": delta]) }
-                    if delta < -5 { return t("history.\(unit).belowAverage", ["percent": -delta]) }
+                    if delta > 5 { return t("history.\(unit).aboveAverage", ["points": delta]) }
+                    if delta < -5 { return t("history.\(unit).belowAverage", ["points": -delta]) }
                     return t("history.\(unit).nearAverage")
                 }
                 return t("history.inProgress")

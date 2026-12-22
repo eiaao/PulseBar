@@ -87,7 +87,7 @@ PulseBar/
 ├── Resources/logos/       # 官方 provider logo
 ├── Resources/i18n/        # 界面文字，规范见 docs/i18n.md
 ├── Scripts/build_app.sh   # 打包脚本，产物在 dist/
-├── Scripts/i18n_lint.py   # 检查硬编码的中文和词条
+├── Scripts/i18n_lint.py   # 检查硬编码的中文和词条（自测：i18n_lint_test.py）
 ├── Tests/                 # 测试
 └── docs/                  # 设计说明
 ```
