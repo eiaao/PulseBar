@@ -1,0 +1,98 @@
+import Foundation
+import SQLite3
+
+/// SQLite 薄封装：任何一步失败都抛错。一个连接同一时间只能由一处使用。
+final class SQLiteConnection {
+    private let db: OpaquePointer
+    private var statements: [String: OpaquePointer] = [:]
+
+    init(uri: String, readOnly: Bool) throws {
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_URI | (readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+        let code = sqlite3_open_v2(uri, &handle, flags, nil)
+        guard code == SQLITE_OK, let handle else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "无法打开"
+            sqlite3_close(handle)
+            throw UsageError.sqlite(message)
+        }
+        db = handle
+        sqlite3_busy_timeout(db, 5000)
+    }
+
+    deinit {
+        for statement in statements.values { sqlite3_finalize(statement) }
+        sqlite3_close(db)
+    }
+
+    enum Value {
+        case text(String?)
+        case int(Int64?)
+    }
+
+    struct Row {
+        fileprivate let statement: OpaquePointer
+
+        func int(_ column: Int32) -> Int { Int(sqlite3_column_int64(statement, column)) }
+        func optionalInt(_ column: Int32) -> Int? { sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : int(column) }
+        func string(_ column: Int32) -> String? { sqlite3_column_text(statement, column).map { String(cString: $0) } }
+        func blob(_ column: Int32) -> Data {
+            guard let bytes = sqlite3_column_blob(statement, column) else { return Data() }
+            return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, column)))
+        }
+    }
+
+    func execute(_ sql: String) throws {
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw failure() }
+    }
+
+    func run(_ sql: String, _ values: [Value]) throws {
+        try query(sql, values) { _ in }
+    }
+
+    func query(_ sql: String, _ values: [Value] = [], _ body: (Row) throws -> Void) throws {
+        let statement = try prepare(sql)
+        defer {
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
+        }
+        for (index, value) in values.enumerated() {
+            let position = Int32(index + 1)
+            let code: Int32
+            switch value {
+            case let .text(text?): code = sqlite3_bind_text(statement, position, text, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            case let .int(number?): code = sqlite3_bind_int64(statement, position, number)
+            case .text(nil), .int(nil): code = sqlite3_bind_null(statement, position)
+            }
+            guard code == SQLITE_OK else { throw failure() }
+        }
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW: try body(Row(statement: statement))
+            case SQLITE_DONE: return
+            default: throw failure()
+            }
+        }
+    }
+
+    func transaction<T>(_ begin: String = "BEGIN", _ body: () throws -> T) throws -> T {
+        try execute(begin)
+        do {
+            let result = try body()
+            try execute("COMMIT")
+            return result
+        } catch {
+            sqlite3_exec(db, "ROLLBACK", nil, nil, nil) // 原始错误更有用；事务随连接关闭也会撤销
+            throw error
+        }
+    }
+
+    private func prepare(_ sql: String) throws -> OpaquePointer {
+        if let cached = statements[sql] { return cached }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw failure() }
+        statements[sql] = statement
+        return statement
+    }
+
+    private func failure() -> UsageError { .sqlite(String(cString: sqlite3_errmsg(db))) }
+}

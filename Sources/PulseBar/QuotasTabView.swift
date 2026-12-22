@@ -1,0 +1,538 @@
+import SwiftUI
+
+/// 额度页：一屏总览（磁贴），点磁贴进详情。数据只来自用户在“配置 → 额度来源”里添加的来源。
+struct QuotasTabView: View {
+    @Bindable var state: AppState
+    @State private var selectedID: UUID?
+
+    init(state: AppState, selectedID: UUID? = nil) {
+        self.state = state
+        _selectedID = State(initialValue: selectedID)
+    }
+
+    private var store: QuotaStore { state.quotaStore }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            ZStack {
+                if store.sources.isEmpty {
+                    emptyState
+                } else if let id = selectedID, let entry = store.entries.first(where: { $0.id == id }) {
+                    QuotaDetailView(entry: entry, store: store, now: context.date,
+                                    siblings: navigationOrder.map(\.id),
+                                    select: { next in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { selectedID = next } })
+                        .transition(.asymmetric(insertion: .scale(scale: 0.92).combined(with: .opacity),
+                                                removal: .opacity))
+                } else {
+                    overview(now: context.date)
+                        .transition(.opacity)
+                }
+            }
+        }
+    }
+
+    /// 详情页左右切换的顺序 = 总览上的顺序。
+    private var navigationOrder: [QuotaStore.Entry] { store.subscriptionEntries + store.balanceEntries }
+
+    // MARK: 总览
+
+    private func overview(now: Date) -> some View {
+        let subs = store.subscriptionEntries
+        let columnCount = 2
+        let rows = stride(from: 0, to: subs.count, by: columnCount).map { Array(subs[$0..<min($0 + columnCount, subs.count)]) }
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 9) {
+                summaryStrip(subs, now: now)
+                // 固定 2 列 Grid（而不是 LazyVGrid）：保证同一行的磁贴等高，且 7+ 个来源时也不折叠隐藏 5h/周双数值。
+                Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                    ForEach(rows, id: \.first!.id) { row in
+                        GridRow {
+                            ForEach(row) { entry in
+                                Button { open(entry.id) } label: { QuotaTile(entry: entry, now: now) }
+                                    .buttonStyle(TilePressStyle())
+                            }
+                            ForEach(row.count..<columnCount, id: \.self) { _ in Color.clear.gridCellUnsizedAxes(.vertical) }
+                        }
+                    }
+                }
+                ForEach(store.balanceEntries) { entry in
+                    Button { open(entry.id) } label: { BalanceRow(entry: entry) }
+                        .buttonStyle(TilePressStyle())
+                }
+                Button { SettingsWindow.show(.quota) } label: {
+                    Label("管理额度来源", systemImage: "slider.horizontal.3")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Theme.textMuted)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private func open(_ id: UUID) {
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) { selectedID = id }
+    }
+
+    /// 顶部一行：最先见底的那个窗口，以及出错的来源数。
+    private func summaryStrip(_ subs: [QuotaStore.Entry], now: Date) -> some View {
+        let first = subs.first { $0.tightestRemaining != nil }
+        let errors = store.entries.filter { $0.state.error != nil }.count
+        return HStack(spacing: 7) {
+            if let first, let window = first.state.snapshot?.tightestWindow {
+                let status = QuotaStatus(remaining: window.remainingPercent)
+                Image(systemName: status.symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(status.color)
+                Text("最先见底").font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
+                Text("\(first.title) · \(window.label)").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent).font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(Theme.textPrimary)
+            } else {
+                Image(systemName: "hourglass").font(.system(size: 10.5)).foregroundStyle(Theme.textMuted)
+                Text(store.isAnyFetching ? "正在获取额度…" : "还没有额度数据").font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
+            }
+            Spacer(minLength: 4)
+            if errors > 0 {
+                Button { SettingsWindow.show(.quota) } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                        Text("\(errors) 项需处理")
+                    }
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.amber)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.ink(0.03))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75)))
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                ForEach(0..<3) { i in
+                    Circle().strokeBorder(Theme.cyan.opacity(0.18 - Double(i) * 0.05), lineWidth: 1)
+                        .frame(width: 56 + CGFloat(i) * 22, height: 56 + CGFloat(i) * 22)
+                }
+                Image(systemName: "gauge.with.dots.needle.33percent").font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.cyan)
+            }
+            .frame(height: 110)
+            Text("还没有添加额度来源").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+            Text("PulseBar 只读取你添加的来源。\n读取本机凭证前会先告诉你要读什么，经你同意再读。")
+                .font(.system(size: 11)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).lineSpacing(3)
+            Button { SettingsWindow.show(.quota) } label: {
+                Label("添加额度来源", systemImage: "plus.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(Capsule().fill(Theme.cyan.opacity(0.18)))
+                    .overlay(Capsule().strokeBorder(Theme.cyan.opacity(0.5), lineWidth: 0.75))
+                    .foregroundStyle(Theme.textPrimary)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(20)
+    }
+}
+
+private struct TilePressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
+            .contentShape(Rectangle())
+    }
+}
+
+/// 余额类来源（DeepSeek）：一行，不画环。
+private struct BalanceRow: View {
+    let entry: QuotaStore.Entry
+
+    var body: some View {
+        HStack(spacing: 9) {
+            ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 24)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                Text(entry.state.error ?? entry.state.snapshot?.balances.first?.detail ?? "按量付费余额")
+                    .font(.system(size: 9.5)).foregroundStyle(entry.state.error == nil ? Theme.textMuted : Theme.amber).lineLimit(1)
+            }
+            Spacer()
+            if entry.state.isFetching { ProgressView().controlSize(.mini) }
+            if let balance = entry.state.snapshot?.balances.first {
+                RollingText(balance: balance.value).font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
+            }
+        }
+        .instrumentCard(padding: 10, cornerRadius: 12)
+    }
+}
+
+// MARK: - 详情
+
+private struct QuotaDetailView: View {
+    let entry: QuotaStore.Entry
+    let store: QuotaStore
+    let now: Date
+    let siblings: [UUID]
+    let select: (UUID?) -> Void
+
+    private var index: Int? { siblings.firstIndex(of: entry.id) }
+
+    var body: some View {
+        let snapshot = entry.state.snapshot
+        let history = store.historyOverview(for: entry, now: now)
+        VStack(spacing: 0) {
+            header
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let error = entry.state.error { errorCard(error) }
+                    if let snapshot {
+                        if !snapshot.windows.isEmpty { hero(snapshot) }
+                        if !snapshot.windows.isEmpty {
+                            VStack(spacing: 12) {
+                                ForEach(snapshot.windows) { WindowBar(window: $0, now: now) }
+                            }
+                            .instrumentCard(padding: 12, cornerRadius: 12)
+                        }
+                        if !history.summaries.isEmpty || !history.short.isEmpty {
+                            QuotaCycleHistoryCard(
+                                summaries: history.summaries,
+                                short: history.short,
+                                brandID: entry.descriptor.brandID,
+                                now: now
+                            )
+                        }
+                        if !snapshot.resetCredits.isEmpty { resetCards(snapshot.resetCredits) }
+                        if !snapshot.balances.isEmpty { balances(snapshot.balances) }
+                        ForEach(snapshot.notes, id: \.self) { note in
+                            Label(note, systemImage: "info.circle").font(.system(size: 10)).foregroundStyle(Theme.textMuted)
+                        }
+                    } else if !history.summaries.isEmpty || !history.short.isEmpty {
+                        QuotaCycleHistoryCard(
+                            summaries: history.summaries,
+                            short: history.short,
+                            brandID: entry.descriptor.brandID,
+                            now: now
+                        )
+                    } else if entry.state.error == nil {
+                        Text("还没有数据，正在等待第一次刷新。").font(.system(size: 11)).foregroundStyle(Theme.textMuted)
+                            .frame(maxWidth: .infinity).padding(.top, 40)
+                    }
+                    footer
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+            }
+        }
+        .background(KeyNavigation(onLeft: { step(-1) }, onRight: { step(1) }, onEscape: { select(nil) }))
+    }
+
+    private func step(_ delta: Int) {
+        guard let index, !siblings.isEmpty else { return }
+        select(siblings[(index + delta + siblings.count) % siblings.count])
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Button { select(nil) } label: {
+                Image(systemName: "chevron.left").font(.system(size: 11, weight: .bold))
+                    .frame(width: 24, height: 24).background(Circle().fill(Theme.ink(0.06)))
+            }
+            .buttonStyle(.plain).foregroundStyle(Theme.textSecondary).help("返回总览（Esc）")
+            ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 20)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 5) {
+                    Text(entry.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                    if let plan = entry.state.snapshot?.plan {
+                        Text(plan).font(.system(size: 8.5, weight: .bold, design: .monospaced)).foregroundStyle(Theme.textSecondary)
+                            .padding(.horizontal, 4).padding(.vertical, 1)
+                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.ink(0.15), lineWidth: 0.75))
+                    }
+                }
+                if let region = entry.regionName {
+                    Text(region).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
+                }
+            }
+            Spacer()
+            if siblings.count > 1, let index {
+                Text("\(index + 1)/\(siblings.count)").font(.system(size: 9.5, design: .monospaced)).foregroundStyle(Theme.textMuted)
+                HStack(spacing: 2) {
+                    navButton("chevron.left.2", -1)
+                    navButton("chevron.right.2", 1)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    private func navButton(_ symbol: String, _ delta: Int) -> some View {
+        Button { step(delta) } label: {
+            Image(systemName: symbol).font(.system(size: 9, weight: .bold)).frame(width: 20, height: 20)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.ink(0.05)))
+        }
+        .buttonStyle(.plain).foregroundStyle(Theme.textSecondary)
+        .help(delta < 0 ? "上一个（←）" : "下一个（→）")
+    }
+
+    private func hero(_ snapshot: ProviderSnapshot) -> some View {
+        let tight = snapshot.tightestWindow
+        let layout = snapshot.windowLayout
+        return HStack(spacing: 14) {
+            ConcentricRings(windows: layout.ringWindows, brandID: entry.descriptor.brandID, size: 112, showPace: true, now: now)
+                .id(entry.id)
+            VStack(alignment: .leading, spacing: 6) {
+                if let tight {
+                    HStack(spacing: 6) {
+                        StatusChip(status: QuotaStatus(remaining: tight.remainingPercent))
+                        if case let .paired(_, _, poolName?, _) = layout.mode {
+                            Text(poolName)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Theme.textMuted)
+                        }
+                    }
+                }
+                heroBody(layout: layout, tight: tight)
+                HStack(spacing: 4) {
+                    Capsule().fill(Theme.ink()).frame(width: 2, height: 9)
+                    Text("刻度线 = 按时间进度应剩多少").font(.system(size: 9)).foregroundStyle(Theme.textMuted)
+                }
+                .padding(.top, 1)
+            }
+            Spacer(minLength: 0)
+        }
+        .instrumentCard(padding: 14, cornerRadius: 14)
+    }
+
+    @ViewBuilder
+    private func heroBody(layout: QuotaWindowLayout, tight: QuotaWindow?) -> some View {
+        switch layout.mode {
+        case let .paired(fiveHour, weekly, _, _):
+            dualHeroColumns(leftTitle: "5 小时", left: fiveHour, rightTitle: "每周", right: weekly)
+
+        case let .multiPool(pools, _):
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Spacer(minLength: 0)
+                    Text("5 小时").frame(width: 48, alignment: .trailing)
+                    Text("每周").frame(width: 48, alignment: .trailing)
+                }
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(Theme.textMuted)
+
+                ForEach(pools.prefix(3)) { pool in
+                    HStack(spacing: 6) {
+                        Text(pool.displayPoolName)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        heroPoolCell(pool.fiveHour)
+                        heroPoolCell(pool.weekly)
+                    }
+                }
+
+                if let tight {
+                    Text("最紧 \(QuotaFormat.compactWindowLabel(tight.label)) · \(QuotaFormat.resetText(tight.resetsAt, now: now))")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Theme.textMuted)
+                        .lineLimit(1)
+                }
+            }
+
+        case let .list(primary, _):
+            if primary.count == 2 {
+                dualHeroColumns(
+                    leftTitle: QuotaFormat.compactWindowLabel(primary[0].label),
+                    left: primary[0],
+                    rightTitle: QuotaFormat.compactWindowLabel(primary[1].label),
+                    right: primary[1]
+                )
+            } else if let tight {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        RollingText("\(Int(tight.remainingPercent.rounded()))", value: tight.remainingPercent)
+                            .font(.system(size: 36, weight: .bold, design: .rounded))
+                        Text("%").font(.system(size: 15, weight: .semibold, design: .rounded)).foregroundStyle(Theme.textSecondary)
+                    }
+                    .foregroundStyle(Theme.textPrimary)
+                    Text("\(tight.label) 剩余").font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                    Text(QuotaFormat.resetText(tight.resetsAt, now: now)).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
+                }
+            }
+        }
+    }
+
+    private func dualHeroColumns(leftTitle: String, left: QuotaWindow, rightTitle: String, right: QuotaWindow) -> some View {
+        HStack(alignment: .top, spacing: 11) {
+            heroMetricColumn(title: leftTitle, window: left)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(width: 1, height: 54)
+                .padding(.top, 2)
+            heroMetricColumn(title: rightTitle, window: right)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func heroMetricColumn(title: String, window: QuotaWindow) -> some View {
+        let st = QuotaStatus(remaining: window.remainingPercent)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Circle().fill(st.color).frame(width: 5.5, height: 5.5)
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 1.5) {
+                RollingText("\(Int(window.remainingPercent.rounded()))", value: window.remainingPercent)
+                    .font(.system(size: 27, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                Text("%")
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            .foregroundStyle(Theme.textPrimary)
+            Text(QuotaFormat.resetText(window.resetsAt, now: now))
+                .font(.system(size: 9.5))
+                .foregroundStyle(Theme.textMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+        }
+    }
+
+    private func heroPoolCell(_ window: QuotaWindow?) -> some View {
+        Group {
+            if let window {
+                let st = QuotaStatus(remaining: window.remainingPercent)
+                HStack(spacing: 3) {
+                    Circle().fill(st.color).frame(width: 4.5, height: 4.5)
+                    RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent)
+                        .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.textPrimary)
+                }
+            } else {
+                Text("—")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Theme.textMuted)
+            }
+        }
+        .frame(width: 48, alignment: .trailing)
+    }
+
+    private func resetCards(_ credits: [ResetCredit]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("重置卡").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(Array(credits.enumerated()), id: \.offset) { i, credit in
+                        ResetCreditCard(credit: credit, brandID: entry.descriptor.brandID, hue: [0.58, 0.78, 0.08, 0.45][i % 4], now: now)
+                    }
+                }
+                .padding(.vertical, 8).padding(.horizontal, 2)
+            }
+        }
+    }
+
+    private func balances(_ items: [Balance]) -> some View {
+        VStack(spacing: 8) {
+            ForEach(items, id: \.label) { b in
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(b.label).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                        if let detail = b.detail { Text(detail).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted) }
+                    }
+                    Spacer()
+                    RollingText(balance: b.value).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
+                }
+            }
+        }
+        .instrumentCard(padding: 12, cornerRadius: 12)
+    }
+
+    private func errorCard(_ error: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber).font(.system(size: 12))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(error).font(.system(size: 11)).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
+                if let retry = entry.state.retryAt, retry > now {
+                    Text("\(QuotaFormat.until(retry, now: now) ?? "")后可再请求").font(.system(size: 10)).foregroundStyle(Theme.textMuted)
+                }
+                Button("去处理") { SettingsWindow.show(.quota, editingQuota: entry.id) }
+                    .controlSize(.small)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(11)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.amber.opacity(0.08))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.amber.opacity(0.35), lineWidth: 0.75)))
+    }
+
+    private var footer: some View {
+        let rateLimitedUntil = entry.state.retryAt.flatMap { $0 > now ? $0 : nil }
+        let locked = rateLimitedUntil != nil
+        return HStack {
+            Text("\(QuotaFormat.ago(entry.state.snapshot?.fetchedAt, now: now)) · 每 \(entry.effectiveRefreshMinutes) 分钟")
+                .font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
+            Spacer()
+            Button {
+                Task { await store.refresh(entry.id, force: true) }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.clockwise").rotationEffect(.degrees(entry.state.isFetching ? 360 : 0))
+                        .animation(entry.state.isFetching ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default, value: entry.state.isFetching)
+                    Text(locked ? "\(QuotaFormat.until(rateLimitedUntil, now: now) ?? "")后可刷新" : "刷新")
+                }
+                .font(.system(size: 10, weight: .medium))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(locked ? Theme.textMuted : Theme.textSecondary)
+            .disabled(locked || entry.state.isFetching)
+            .help(locked ? "该来源正处于服务端限流退避期" : "立即刷新额度")
+        }
+        .padding(.top, 2)
+    }
+}
+
+/// 详情页的 ←/→/Esc。弹出面板里没有菜单栏快捷键，只能接 NSEvent 本地监听。
+private struct KeyNavigation: NSViewRepresentable {
+    let onLeft: () -> Void
+    let onRight: () -> Void
+    let onEscape: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let coordinator = context.coordinator
+        coordinator.handlers = (onLeft, onRight, onEscape)
+        coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // 文本框正在输入时不拦截。
+            if event.window?.firstResponder is NSTextView { return event }
+            switch event.keyCode {
+            case 123: coordinator.handlers?.0(); return nil
+            case 124: coordinator.handlers?.1(); return nil
+            case 53: coordinator.handlers?.2(); return nil
+            default: return event
+            }
+        }
+        return NSView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.handlers = (onLeft, onRight, onEscape)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        if let monitor = coordinator.monitor { NSEvent.removeMonitor(monitor) }
+    }
+
+    final class Coordinator {
+        var monitor: Any?
+        var handlers: (() -> Void, () -> Void, () -> Void)?
+    }
+}

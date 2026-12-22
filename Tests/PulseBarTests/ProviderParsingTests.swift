@@ -1,0 +1,689 @@
+import Foundation
+import Testing
+@testable import PulseBar
+
+/// 解析测试：样本按各厂商接口的已知返回格式手写。
+/// 不发网络请求，不读本机凭证。
+private let now = Date(timeIntervalSince1970: 1_800_000_000) // 2027-01-15T08:00:00Z
+private func json(_ s: String) -> Data { Data(s.utf8) }
+private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.windows.first { $0.id == id } }
+
+@Suite struct ClaudeParsing {
+    let p = ClaudeProvider()
+
+    func decode(_ s: String) throws -> ClaudeProvider.UsageResponse {
+        try QuotaJSON.decode(ClaudeProvider.UsageResponse.self, from: json(s), what: "t")
+    }
+
+    @Test func windowsAndModelScoped() throws {
+        let usage = try decode("""
+        {"five_hour":{"utilization":42.0,"resets_at":"2027-01-15T10:00:00.123456+00:00"},
+         "seven_day":{"utilization":10,"resets_at":"2027-01-20T00:00:00Z"},
+         "limits":[{"kind":"weekly_scoped","percent":71,"scope":{"model":{"display_name":"Fable 5"}}},
+                   {"kind":"weekly_scoped","percent":5,"scope":{"model":{"display_name":"Fable 5.2"}}},
+                   {"kind":"other","percent":99}]}
+        """)
+        let w = p.windows(from: usage)
+        #expect(w.map(\.id) == ["5h", "weekly", "model:fable"])
+        #expect(w[0].remainingPercent == 58)
+        #expect(w[0].resetsAt == QuotaDates.iso("2027-01-15T10:00:00.123Z"))
+        #expect(w[2].label == "Fable 周")
+        // 没给 resets_at 的模型周额度沿用每周的重置时间
+        #expect(w[2].resetsAt == w[1].resetsAt)
+    }
+
+    /// `spend` 的金额是 {amount_minor, currency, exponent}。
+    @Test func prefersSpendOverLegacyExtraUsage() throws {
+        let usage = try decode("""
+        {"five_hour":{"utilization":20,"resets_at":null},
+         "spend":{"enabled":true,"used":{"amount_minor":125,"currency":"USD","exponent":2},
+                  "limit":{"amount_minor":1000,"currency":"USD","exponent":2}},
+         "extra_usage":{"is_enabled":true,"used_credits":541,"monthly_limit":2000,"decimal_places":2}}
+        """)
+        #expect(p.windows(from: usage).map(\.id) == ["5h"])
+        let money = p.extraUsage(from: usage)
+        #expect(money?.value == "$1.25")
+        #expect(money?.detail == "本月上限 $10.00")
+    }
+
+    @Test func fallsBackToExtraUsageWhenSpendNegative() throws {
+        let usage = try decode("""
+        {"spend":{"enabled":true,"used":{"amount_minor":-1,"currency":"USD","exponent":2}},
+         "extra_usage":{"is_enabled":true,"used_credits":541,"monthly_limit":null,"decimal_places":2}}
+        """)
+        #expect(p.extraUsage(from: usage)?.value == "$5.41")
+        #expect(p.extraUsage(from: usage)?.detail == "本月不设上限")
+    }
+
+    @Test func ultraHasNoFiveHourWindow() throws {
+        let w = p.windows(from: try decode(#"{"five_hour":null,"seven_day":{"utilization":3,"resets_at":null}}"#))
+        #expect(w.map(\.id) == ["weekly"])
+    }
+
+    @Test func resetCreditsCountOnlyUsableGrants() throws {
+        let usage = try decode("""
+        {"cedar_ember":{"eligible":true,"grants":[
+          {"resets_left":2,"ends_at":"2027-01-25T00:00:00Z","starts_at":"2027-01-01T00:00:00Z"},
+          {"resets_left":1,"ends_at":"2027-01-18T00:00:00Z"},
+          {"resets_left":3,"paused":true},
+          {"resets_left":1,"starts_at":"2027-02-01T00:00:00Z"},
+          {"resets_left":1,"ends_at":"2027-01-01T00:00:00Z"},
+          {"resets_left":1,"gives_back_weekly":true}
+        ]}}
+        """)
+        let credits = p.resetCredits(from: usage.cedar_ember!, now: now)
+        #expect(credits.count == 2)
+        #expect(credits[0].label == "Limit Reset")
+        #expect(credits[0].count == 3)
+        #expect(credits[0].expiresAt == QuotaDates.iso("2027-01-18T00:00:00Z"))
+        #expect(credits[1].label == "Fable Reset")
+        #expect(credits[1].count == 1)
+        #expect(credits[1].expiresAt == nil)
+    }
+
+    @Test func ineligibleMeansNoCredits() throws {
+        let usage = try decode(#"{"cedar_ember":{"eligible":false,"ineligible_reason":"plan","grants":[{"resets_left":2}]}}"#)
+        #expect(p.resetCredits(from: usage.cedar_ember!, now: now).isEmpty)
+    }
+
+    @Test func throttlesCedarEmberSeparatelyFromQuotaReads() throws {
+        // 首次拉取必须查重置卡
+        #expect(ClaudeProvider.shouldQueryResets(enabled: true, previous: nil, isManual: false, now: now))
+
+        let initialUsage = try decode("""
+        {"five_hour":{"utilization":25,"resets_at":"2027-01-15T10:00:00Z"},
+         "cedar_ember":{"eligible":true,"grants":[{"resets_left":2,"ends_at":"2027-01-25T00:00:00Z"}]}}
+        """)
+        let first = try p.buildSnapshot(usage: initialUsage, plan: "MAX", withResets: true, queriedResets: true, previous: nil, now: now)
+        #expect(first.resetCredits.first?.count == 2)
+        #expect(first.resetsFetchedAt == now)
+
+        // 5 分钟后自动刷新（裸 /api/oauth/usage，不带 cedar_ember）：额度更新，但沿用上次的重置卡缓存
+        let fiveMinLater = now.addingTimeInterval(5 * 60)
+        #expect(!ClaudeProvider.shouldQueryResets(enabled: true, previous: first, isManual: false, now: fiveMinLater))
+        #expect(!ClaudeProvider.shouldQueryResets(enabled: true, previous: first, isManual: true, now: fiveMinLater))
+
+        let plainUsage = try decode(#"{"five_hour":{"utilization":40,"resets_at":"2027-01-15T10:00:00Z"}}"#)
+        let second = try p.buildSnapshot(usage: plainUsage, plan: "MAX", withResets: true, queriedResets: false, previous: first, now: fiveMinLater)
+        #expect(second.windows.first?.usedPercent == 40)
+        #expect(second.resetCredits == first.resetCredits)
+        #expect(second.resetsFetchedAt == now)
+
+        // 15 分钟后：手动刷新可再查重置卡，后台自动刷新仍不查（等满 60 分钟）
+        let fifteenMinLater = now.addingTimeInterval(15 * 60)
+        #expect(ClaudeProvider.shouldQueryResets(enabled: true, previous: second, isManual: true, now: fifteenMinLater))
+        #expect(!ClaudeProvider.shouldQueryResets(enabled: true, previous: second, isManual: false, now: fifteenMinLater))
+
+        let oneHourLater = now.addingTimeInterval(60 * 60)
+        #expect(ClaudeProvider.shouldQueryResets(enabled: true, previous: second, isManual: false, now: oneHourLater))
+
+        // 关闭“读取重置卡”时不请求、也不保留旧重置卡
+        #expect(!ClaudeProvider.shouldQueryResets(enabled: false, previous: nil, isManual: true, now: oneHourLater))
+        let disabled = try p.buildSnapshot(usage: plainUsage, plan: "MAX", withResets: false, queriedResets: false, previous: second, now: oneHourLater)
+        #expect(disabled.resetCredits.isEmpty)
+        #expect(disabled.resetsFetchedAt == nil)
+    }
+}
+
+@Suite struct CodexParsing {
+    let p = CodexProvider()
+
+    @Test func namesWindowsByLengthIncludingSpark() throws {
+        let usage = try QuotaJSON.decode(CodexProvider.UsageResponse.self, from: json("""
+        {"plan_type":"pro",
+         "rate_limit":{"primary_window":{"used_percent":20,"limit_window_seconds":604800,"reset_at":1800086400},
+                       "secondary_window":null},
+         "additional_rate_limits":[{"limit_name":"codex_spark","rate_limit":{"primary_window":{"used_percent":"55","reset_after_seconds":3600}}}],
+         "rate_limit_reset_credits":{"available_count":2}}
+        """), what: "t")
+        let w = p.windows(from: usage, now: now)
+        #expect(w.map(\.label) == ["每周", "Spark 5 小时"])
+        #expect(w[0].resetsAt == Date(timeIntervalSince1970: 1_800_086_400))
+        #expect(w[1].usedPercent == 55)
+        #expect(w[1].resetsAt == now.addingTimeInterval(3600))
+        #expect(usage.rate_limit_reset_credits?.available_count?.value == 2)
+    }
+}
+
+@Suite struct AntigravityParsing {
+    let p = AntigravityProvider()
+
+    @Test func takesLastJSONLineAndKnownBuckets() throws {
+        let out = """
+        Checking for updates…
+        {"status":"OK","command":{"data":{"groups":[{"buckets":[{"bucketId":"gemini-5h","remainingFraction":0.25,"resetTime":"2027-01-15T12:00:00Z"},{"bucketId":"gemini-weekly","remainingFraction":0.9,"resetTime":"1970-01-01T00:00:00Z"},{"bucketId":"3p-5h","disabled":true,"remainingFraction":0.1},{"bucketId":"3p-weekly"},{"bucketId":"unknown","remainingFraction":0.5}]}]}}}
+        """
+        let s = try p.parse(out, now: now)
+        #expect(s.windows.map(\.id) == ["gemini-5h", "gemini-weekly"])
+        #expect(window(s, "gemini-5h")?.remainingPercent == 25)
+        // epoch 0 当作“没有重置时间”
+        #expect(window(s, "gemini-weekly")?.resetsAt == nil)
+    }
+
+    @Test func loginErrorIsAuth() {
+        #expect {
+            try p.parse(#"{"status":"ERROR","error":"You are not signed in"}"#, now: now)
+        } throws: { error in
+            if case ProviderError.authExpired = error { return true }
+            return false
+        }
+    }
+}
+
+@Suite struct GrokBotParsing {
+    let p = GrokBotProvider()
+
+    @Test func sandWeeklyUsage() throws {
+        let s = try p.parseSand(json(#"{"usagePercent":62.5,"nextResetTimestampUtc":"2027-01-19T00:00:00Z","hasNonZeroIncludedLimit":true,"grokPlanLabel":"SuperGrok"}"#), now: now)
+        #expect(s.plan == "SUPERGROK")
+        #expect(s.windows.first?.label == "Grok Bot 每周")
+        #expect(s.windows.first?.remainingPercent == 37.5)
+        #expect(s.windows.first?.resetsAt == QuotaDates.iso("2027-01-19T00:00:00Z"))
+    }
+
+    @Test func sandResetAsMillisString() throws {
+        let s = try p.parseSand(json(#"{"usagePercent":10,"nextResetTimestampUtc":"1800086400000"}"#), now: now)
+        #expect(s.windows.first?.resetsAt == Date(timeIntervalSince1970: 1_800_086_400))
+    }
+
+    @Test(arguments: [#"{"usesPooledEnterpriseAllowance":true,"usagePercent":5}"#, #"{"hasNonZeroIncludedLimit":false}"#, #"{}"#])
+    func sandWithoutPersonalReadingThrows(body: String) {
+        #expect(throws: ProviderError.self) { try p.parseSand(json(body), now: now) }
+    }
+
+    @Test func picksActiveAccountToken() throws {
+        let accounts = #"{"active":"b","accounts":{"a":{"cursor-access-token":"AAA"},"b":{"cursor-access-token":"BBB","cursor-refresh-token":"R"}}}"#
+        let file = try JSONSerialization.data(withJSONObject: ["version": 1, "cursor-accounts": accounts])
+        #expect(try GrokBotProvider.grokBotSealedToken(file) == "BBB")
+    }
+
+    @Test func signedOutIsAuthError() throws {
+        let file = try JSONSerialization.data(withJSONObject: ["version": 1, "cursor-accounts": #"{"accounts":{}}"#])
+        #expect { try GrokBotProvider.grokBotSealedToken(file) } throws: { error in
+            if case ProviderError.authExpired = error { return true }
+            return false
+        }
+    }
+
+    /// 测试向量用 Python hashlib + openssl 按 Electron safeStorage 的规则生成（密码 test-password）。
+    @Test func decryptsElectronSafeStorage() throws {
+        let sealed = Data(base64Encoded: "djEwsZ4sxFwtHRRXROZDGKqTLx5c+9PTNWSiBfCYxcL3Thso5GQXL+XWHJUdXKo1akCd5zrrEzhoY85W79sxgPKMoCKMjqPcpweJJ+1KlZWZEVo=")!
+        let token = try GrokBotProvider.decrypt(sealed, password: "test-password", app: "t")
+        #expect(token == "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhdXRoMHx1c2VyXzEyMyJ9.c2lnbmF0dXJl")
+        #expect(LocalCredentials.jwtPayload(token)?["sub"] as? String == "auth0|user_123")
+        #expect(throws: ProviderError.self) { try GrokBotProvider.decrypt(sealed, password: "wrong", app: "t") }
+    }
+
+    @Test func planPercentsAndOnDemand() throws {
+        let s = try p.parse(json("""
+        {"membershipType":"pro","billingCycleStart":"2027-01-01T00:00:00.000Z","billingCycleEnd":"2027-02-01T00:00:00.000Z",
+         "individualUsage":{"plan":{"totalPercentUsed":37.5,"autoPercentUsed":12,"apiPercentUsed":-1},
+                            "onDemand":{"enabled":true,"used":1234,"limit":5000}}}
+        """), now: now)
+        #expect(s.plan == "PRO")
+        #expect(s.windows.map(\.id) == ["monthly", "auto"])
+        #expect(window(s, "monthly")?.duration == TimeInterval(31 * 86400), "\(String(describing: window(s, "monthly")?.duration))")
+        #expect(s.balances.first?.value == "$12.34")
+    }
+
+    @Test func enterpriseOverallInCents() throws {
+        let s = try p.parse(json(#"{"individualUsage":{"overall":{"enabled":true,"used":2500,"limit":10000}}}"#), now: now)
+        #expect(window(s, "monthly")?.usedPercent == 25)
+    }
+
+    @Test func unlimitedWithoutWindowsIsNotAnError() throws {
+        let s = try p.parse(json(#"{"membershipType":"ultra","isUnlimited":true,"individualUsage":{}}"#), now: now)
+        #expect(s.windows.isEmpty)
+    }
+}
+
+@Suite struct KimiParsing {
+    let p = KimiProvider()
+
+    @Test func stringNumbersAndWeeklyPlan() throws {
+        let s = try p.parse(json("""
+        {"usage":{"limit":"2048","used":"512","resetTime":"2027-01-20T00:00:00Z"},
+         "limits":[{"window":{"duration":"300","timeUnit":"TIME_UNIT_MINUTE"},
+                    "detail":{"limit":"100","remaining":"30","resetTime":"2027-01-15T10:00:00Z"}},
+                   {"window":{"duration":"5","timeUnit":"TIME_UNIT_HOUR"},"detail":{"limit":"0","used":"0"}}]}
+        """), now: now)
+        #expect(s.plan == "Moderato")
+        #expect(s.windows.count == 2)
+        #expect(s.windows[0].label == "5 小时")
+        #expect(s.windows[0].usedPercent == 70)
+        #expect(window(s, "plan")?.label == "每周")
+        #expect(window(s, "plan")?.usedPercent == 25)
+    }
+
+    @Test func unknownPlanHasNoMadeUpDuration() throws {
+        let s = try p.parse(json(#"{"usage":{"limit":"999","used":"1"}}"#), now: now)
+        #expect(window(s, "plan")?.label == "套餐额度")
+        #expect(window(s, "plan")?.duration == nil)
+    }
+}
+
+@Suite struct GLMParsing {
+    let p = GLMProvider()
+
+    @Test func mapsUnitsToWindows() throws {
+        let s = try p.parse(json("""
+        {"success":true,"data":{"level":"pro","limits":[
+          {"type":"TIME_LIMIT","percentage":12,"nextResetTime":1800003600000},
+          {"type":"TOKENS_LIMIT","unit":3,"percentage":"64"},
+          {"type":"TOKENS_LIMIT","unit":6,"percentage":20},
+          {"type":"CREDIT_LIMIT","unit":7,"percentage":140},
+          {"type":"OTHER","percentage":1}
+        ]}}
+        """), now: now)
+        #expect(s.plan == "PRO")
+        #expect(s.windows.map(\.id) == ["mcp", "5h", "weekly", "monthly"])
+        #expect(window(s, "mcp")?.resetsAt == Date(timeIntervalSince1970: 1_800_003_600))
+        #expect(window(s, "monthly")?.usedPercent == 100) // 超过 100 截到 100
+    }
+
+    @Test func vendorFailure() {
+        #expect(throws: ProviderError.self) {
+            try p.parse(json(#"{"success":false,"msg":"token expired"}"#), now: now)
+        }
+    }
+}
+
+@Suite struct MiniMaxParsing {
+    let p = MiniMaxProvider()
+
+    @Test func percentAndLegacyRemainingCounts() throws {
+        let s = try p.parse(json("""
+        {"base_resp":{"status_code":0},"model_remains":[
+          {"model_name":"MiniMax-M3","current_interval_remaining_percent":80,"current_weekly_remaining_percent":"40",
+           "start_time":1799990000000,"end_time":1800008000000},
+          {"model_name":"Legacy","current_interval_total_count":200,"current_interval_usage_count":150}
+        ]}
+        """), now: now)
+        #expect(window(s, "MiniMax-M3-5h")?.remainingPercent == 80)
+        #expect(window(s, "MiniMax-M3-5h")?.duration == 18000)
+        #expect(window(s, "MiniMax-M3-weekly")?.remainingPercent == 40)
+        // usage_count 实际是剩余次数：剩 150/200 → 用了 25%
+        #expect(window(s, "Legacy-5h")?.usedPercent == 25)
+    }
+
+    @Test func nonZeroStatusIsVendorError() {
+        #expect(throws: ProviderError.self) {
+            try p.parse(json(#"{"base_resp":{"status_code":1004,"status_msg":"invalid key"}}"#), now: now)
+        }
+    }
+}
+
+@Suite struct DeepSeekParsing {
+    let p = DeepSeekProvider()
+
+    @Test func picksFirstCurrencyWithMoney() throws {
+        let s = try p.parse(json("""
+        {"is_available":true,"balance_infos":[
+          {"currency":"CNY","total_balance":"0.00","granted_balance":"0.00","topped_up_balance":"0.00"},
+          {"currency":"USD","total_balance":"12.50","granted_balance":"2.50","topped_up_balance":"10.00"}
+        ]}
+        """), now: now)
+        #expect(s.balances.first?.value == "$12.50")
+        #expect(s.notes.isEmpty)
+    }
+
+    @Test func unavailableAddsNote() throws {
+        let s = try p.parse(json(#"{"is_available":false,"balance_infos":[{"currency":"CNY","total_balance":"0"}]}"#), now: now)
+        #expect(s.balances.first?.value == "¥0.00")
+        #expect(!s.notes.isEmpty)
+    }
+}
+
+@Suite struct Infra {
+    @Test func isoFractionalSecondsNormalized() {
+        #expect(QuotaDates.iso("2027-01-15T08:00:00.123456789Z") == QuotaDates.iso("2027-01-15T08:00:00.123Z"))
+        #expect(QuotaDates.iso("2027-01-15T08:00:00Z") == now)
+    }
+
+    @Test func missingFieldBecomesResponseChanged() {
+        #expect {
+            try DeepSeekProvider().parse(json(#"{"balance_infos":[{"currency":"CNY"}]}"#), now: now)
+        } throws: { error in
+            guard case ProviderError.responseChanged(let m) = error else { return false }
+            return m.contains("total_balance")
+        }
+    }
+
+    @Test func hexKeychainOutputDecoded() {
+        let hex = Data(#"{"a":1}"#.utf8).map { String(format: "%02x", $0) }.joined()
+        #expect(LocalCredentials.decodeHexIfNeeded(hex) == #"{"a":1}"#)
+        #expect(LocalCredentials.decodeHexIfNeeded("plain-token") == "plain-token")
+    }
+
+    @Test @MainActor func refreshIntervalClampedBetweenOneAndFifteenMinutes() {
+        #expect(QuotaSource.clampMinutes(0) == 1)
+        #expect(QuotaSource.clampMinutes(1) == 1)
+        #expect(QuotaSource.clampMinutes(7) == 7)
+        #expect(QuotaSource.clampMinutes(15) == 15)
+        #expect(QuotaSource.clampMinutes(30) == 15)
+
+        let testDefaults = UserDefaults(suiteName: "com.local.pulsebar.tests.\(UUID().uuidString)")!
+        let tempDB = FileManager.default.temporaryDirectory.appendingPathComponent("pb-test-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: tempDB) }
+        let store = QuotaStore(defaults: testDefaults, historyStore: QuotaHistoryStore(databaseURL: tempDB))
+        #expect(store.defaultRefreshMinutes == 2)
+        store.defaultRefreshMinutes = 6
+        #expect(testDefaults.integer(forKey: QuotaStore.defaultRefreshKey) == 6)
+
+        let followGlobal = QuotaSource(id: UUID(), providerID: "claude", options: [:], refreshMinutes: nil, addedAt: now)
+        let customThree = QuotaSource(id: UUID(), providerID: "claude", options: [:], refreshMinutes: 3, addedAt: now)
+        let outOfBounds = QuotaSource(id: UUID(), providerID: "claude", options: [:], refreshMinutes: 99, addedAt: now)
+
+        #expect(store.effectiveRefreshMinutes(for: followGlobal) == 6)
+        #expect(store.effectiveRefreshMinutes(for: customThree) == 3)
+        #expect(store.effectiveRefreshMinutes(for: outOfBounds) == 15)
+    }
+}
+
+@Suite struct WindowLayoutPairing {
+    @Test func pairsFiveHourAndWeeklyEvenWhenMCPComesFirst() throws {
+        // GLM 往往先返回 MCP，再返回 5 小时、每周、每月：配对后主项必须是 5h + 周，且同心环外环固定 5h、次环 周
+        let glm = try GLMProvider().parse(json("""
+        {"success":true,"data":{"level":"pro","limits":[
+          {"type":"TIME_LIMIT","percentage":12},
+          {"type":"TOKENS_LIMIT","unit":3,"percentage":38},
+          {"type":"TOKENS_LIMIT","unit":6,"percentage":71},
+          {"type":"CREDIT_LIMIT","unit":7,"percentage":90}
+        ]}}
+        """), now: now)
+        let layout = glm.windowLayout
+        guard case let .paired(fh, wk, poolName, extras) = layout.mode else {
+            Issue.record("Expected paired mode, got \(layout.mode)")
+            return
+        }
+        #expect(poolName == nil)
+        #expect(fh.id == "5h" && fh.remainingPercent == 62)
+        #expect(wk.id == "weekly" && wk.remainingPercent == 29)
+        // extras 按紧迫度排序：每月（剩 10%）排在 MCP（剩 88%）前面
+        #expect(extras.map(\.id) == ["monthly", "mcp"])
+        #expect(layout.ringWindows.map(\.id) == ["5h", "weekly", "monthly"])
+    }
+
+    @Test func claudeModelScopedStaysExtraUnderPairedMainWindows() throws {
+        let usage = try QuotaJSON.decode(ClaudeProvider.UsageResponse.self, from: json("""
+        {"five_hour":{"utilization":40,"resets_at":"2027-01-15T10:00:00Z"},
+         "seven_day":{"utilization":55,"resets_at":"2027-01-20T00:00:00Z"},
+         "limits":[{"kind":"weekly_scoped","percent":85,"scope":{"model":{"display_name":"Opus 4"}}}]}
+        """), what: "t")
+        let windows = ClaudeProvider().windows(from: usage)
+        let layout = QuotaWindowLayout.build(from: windows)
+        guard case let .paired(fh, wk, poolName, extras) = layout.mode else {
+            Issue.record("Expected paired mode")
+            return
+        }
+        #expect(poolName == nil)
+        #expect(fh.id == "5h")
+        #expect(wk.id == "weekly")
+        #expect(extras.map(\.label) == ["Opus 周"])
+    }
+
+    @Test func antigravityAndMiniMaxBuildMultiPoolMatrix() throws {
+        let agy = try AntigravityProvider().parse(
+            #"{"status":"OK","command":{"data":{"groups":[{"buckets":[{"bucketId":"gemini-5h","remainingFraction":0.75},{"bucketId":"gemini-weekly","remainingFraction":0.90},{"bucketId":"3p-5h","remainingFraction":0.45},{"bucketId":"3p-weekly","remainingFraction":0.68},{"bucketId":"gemini-argon-wtu-weekly","remainingFraction":0.80}]}]}}}"#,
+            now: now
+        )
+        guard case let .multiPool(pools, extras) = agy.windowLayout.mode else {
+            Issue.record("Expected multiPool mode")
+            return
+        }
+        #expect(pools.map(\.displayPoolName) == ["Gemini", "Claude"])
+        #expect(pools[0].fiveHour?.remainingPercent.rounded() == 75)
+        #expect(pools[0].weekly?.remainingPercent.rounded() == 90)
+        #expect(pools[1].fiveHour?.remainingPercent.rounded() == 45)
+        #expect(pools[1].weekly?.remainingPercent.rounded() == 68)
+        #expect(extras.map(\.label) == ["Argon 每周"])
+
+        let mm = try MiniMaxProvider().parse(json("""
+        {"base_resp":{"status_code":0},"model_remains":[
+          {"model_name":"MiniMax-M3","current_interval_remaining_percent":80,"current_weekly_remaining_percent":40},
+          {"model_name":"MiniMax-M2.5","current_interval_remaining_percent":95,"current_weekly_remaining_percent":70}
+        ]}
+        """), now: now)
+        guard case let .multiPool(mmPools, mmExtras) = mm.windowLayout.mode else {
+            Issue.record("Expected MiniMax multiPool mode")
+            return
+        }
+        #expect(mmPools.map(\.displayPoolName) == ["M3", "M2.5"])
+        #expect(mmExtras.isEmpty)
+    }
+
+    @Test func crossPoolSingleWindowsDoNotFalselyPair() throws {
+        // Codex Pro 主窗口是每周，额外有 Spark 5 小时：属于两个不同池，不应误拼成同一个 5h+周
+        let usage = try QuotaJSON.decode(CodexProvider.UsageResponse.self, from: json("""
+        {"plan_type":"pro",
+         "rate_limit":{"primary_window":{"used_percent":20,"limit_window_seconds":604800}},
+         "additional_rate_limits":[{"limit_name":"codex_spark","rate_limit":{"primary_window":{"used_percent":55}}}]}
+        """), what: "t")
+        let windows = CodexProvider().windows(from: usage, now: now)
+        let layout = QuotaWindowLayout.build(from: windows)
+        guard case let .list(primary, extras) = layout.mode else {
+            Issue.record("Expected list mode, got \(layout.mode)")
+            return
+        }
+        #expect(primary.map(\.label) == ["每周", "Spark 5 小时"])
+        #expect(extras.isEmpty)
+    }
+}
+
+@Suite struct QuotaCycleHistoryTests {
+    private func makeTempStore() -> (QuotaHistoryStore, URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pb-history-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dbURL = dir.appendingPathComponent("quota-history.sqlite")
+        return (QuotaHistoryStore(databaseURL: dbURL), dir)
+    }
+
+    @Test func rollsOverAcrossWeeksAndComputesCompletedWeeklyAverage() {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sourceID = UUID()
+        let week: TimeInterval = 7 * 86400
+        let w1Reset = now.addingTimeInterval(2 * 86400)
+        let w2Reset = w1Reset.addingTimeInterval(week)
+        let w3Reset = w2Reset.addingTimeInterval(week)
+
+        // 第 1 周：20% -> 64%（模拟服务端 resetsAt 有 45 秒抖动，仍应归为同一周期）
+        store.recordImmediately(
+            sourceID: sourceID, providerID: "claude",
+            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 20, resetsAt: w1Reset, duration: week)],
+            now: w1Reset.addingTimeInterval(-3 * 86400)
+        )
+        store.recordImmediately(
+            sourceID: sourceID, providerID: "claude",
+            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 64, resetsAt: w1Reset.addingTimeInterval(45), duration: week)],
+            now: w1Reset.addingTimeInterval(-4 * 3600)
+        )
+
+        // 第 2 周：跨过重置点后从 8% 用到 80%
+        store.recordImmediately(
+            sourceID: sourceID, providerID: "claude",
+            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 8, resetsAt: w2Reset, duration: week)],
+            now: w1Reset.addingTimeInterval(2 * 3600)
+        )
+        store.recordImmediately(
+            sourceID: sourceID, providerID: "claude",
+            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 80, resetsAt: w2Reset, duration: week)],
+            now: w2Reset.addingTimeInterval(-6 * 3600)
+        )
+
+        // 第 3 周（当前进行中）：刚用 30%，不应拉低已完成周的均值
+        let currentNow = w2Reset.addingTimeInterval(12 * 3600)
+        let currentWin = QuotaWindow(id: "weekly", label: "每周", usedPercent: 30, resetsAt: w3Reset, duration: week)
+        store.recordImmediately(sourceID: sourceID, providerID: "claude", windows: [currentWin], now: currentNow)
+
+        let overview = store.loadOverview(for: sourceID, currentWindows: [currentWin], now: currentNow)
+        #expect(overview.summaries.count == 1)
+        let summary = overview.summaries[0]
+        #expect(summary.cycles.count == 3)
+        #expect(summary.completedCount == 2)
+        // 周均 = (64 + 80) / 2 = 72%
+        #expect(summary.averageUsedPercent?.rounded() == 72)
+        #expect(summary.peakCycle?.totalUsedPercent.rounded() == 80)
+        #expect(summary.currentCycle?.totalUsedPercent.rounded() == 30)
+        #expect(summary.currentCycle?.isClosed == false)
+    }
+
+    @Test func accumulatesMidCycleResetCardUsageWithinSameWeek() {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sourceID = UUID()
+        let week: TimeInterval = 7 * 86400
+        let reset = now.addingTimeInterval(4 * 86400)
+
+        // 上半周用到 85%
+        store.recordImmediately(
+            sourceID: sourceID, providerID: "claude",
+            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 85, resetsAt: reset, duration: week)],
+            now: now
+        )
+        // 用了一张重置卡清零到 2%（resetsAt 不变）
+        store.recordImmediately(
+            sourceID: sourceID, providerID: "claude",
+            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 2, resetsAt: reset, duration: week)],
+            now: now.addingTimeInterval(3600)
+        )
+        // 下半周又用到 60% → 本周真实累计应为 85 + 60 = 145%
+        let latestWin = QuotaWindow(id: "weekly", label: "每周", usedPercent: 60, resetsAt: reset, duration: week)
+        let t2 = now.addingTimeInterval(2 * 86400)
+        store.recordImmediately(sourceID: sourceID, providerID: "claude", windows: [latestWin], now: t2)
+
+        let records = store.records(sourceID: sourceID, windowID: "weekly")
+        #expect(records.count == 1)
+        #expect(records[0].resetCardUses == 1)
+        #expect(records[0].baseUsedPercent.rounded() == 85)
+        #expect(records[0].totalUsedPercent.rounded() == 145)
+        #expect(records[0].peakUsedPercent.rounded() == 85)
+    }
+
+    @Test func excludesIncompleteTailFromAverageAndProjectsFirstWeek() {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let week: TimeInterval = 7 * 86400
+
+        // 1. 首周刚开始记录，进程过半（已过 3.5 天，消耗 36%）：预计周耗约 72%
+        let firstWeekSource = UUID()
+        let firstReset = now.addingTimeInterval(3.5 * 86400)
+        let firstWin = QuotaWindow(id: "weekly", label: "每周", usedPercent: 36, resetsAt: firstReset, duration: week)
+        store.recordImmediately(sourceID: firstWeekSource, providerID: "codex", windows: [firstWin], now: now)
+        let firstSummary = store.loadOverview(for: firstWeekSource, currentWindows: [firstWin], now: now).summaries.first
+        #expect(firstSummary?.averageUsedPercent == nil)
+        #expect(firstSummary?.projectedCurrentPercent?.rounded() == 72)
+
+        // 2. 尾段缺失剔除：第 1 周周二看到 15% 后合盖休假 5 天，直到第 2 周才开机；第 2 周完整观测到 70% 并进入第 3 周
+        let sourceID = UUID()
+        let r1 = now.addingTimeInterval(5 * 86400)
+        let r2 = r1.addingTimeInterval(week)
+        let r3 = r2.addingTimeInterval(week)
+        store.recordImmediately(
+            sourceID: sourceID, providerID: "codex",
+            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 15, resetsAt: r1, duration: week)],
+            now: now // 距 r1 还有 5 天 (> 36h)
+        )
+        store.recordImmediately(
+            sourceID: sourceID, providerID: "codex",
+            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 70, resetsAt: r2, duration: week)],
+            now: r2.addingTimeInterval(-3 * 3600) // 完整观测到第 2 周末尾
+        )
+        let w3 = QuotaWindow(id: "weekly", label: "每周", usedPercent: 10, resetsAt: r3, duration: week)
+        let t3 = r2.addingTimeInterval(3600)
+        store.recordImmediately(sourceID: sourceID, providerID: "codex", windows: [w3], now: t3)
+
+        let summary = store.loadOverview(for: sourceID, currentWindows: [w3], now: t3).summaries.first
+        // 第 1 周被标为 isIncompleteTail 排除，完整周均只取第 2 周的 70%
+        #expect(summary?.completedCount == 1)
+        #expect(summary?.averageUsedPercent?.rounded() == 70)
+    }
+
+    @Test func skipsIdleZeroShortWindowsAndSummarizesActiveSessions() throws {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sourceID = UUID()
+        let fiveH: TimeInterval = 5 * 3600
+        let week: TimeInterval = 7 * 86400
+        let wReset = now.addingTimeInterval(4 * 86400)
+
+        // 空闲 0% 的 5h 窗口不建档
+        store.recordImmediately(
+            sourceID: sourceID, providerID: "claude",
+            windows: [
+                QuotaWindow(id: "5h", label: "5 小时", usedPercent: 0, resetsAt: now.addingTimeInterval(fiveH), duration: fiveH),
+                QuotaWindow(id: "weekly", label: "每周", usedPercent: 12, resetsAt: wReset, duration: week),
+            ],
+            now: now
+        )
+        #expect(store.records(sourceID: sourceID, windowID: "5h").isEmpty)
+
+        // 两轮有消耗的 5h 会话：40% 与 98%（触顶）
+        let s1Reset = now.addingTimeInterval(fiveH)
+        store.recordImmediately(
+            sourceID: sourceID, providerID: "claude",
+            windows: [QuotaWindow(id: "5h", label: "5 小时", usedPercent: 40, resetsAt: s1Reset, duration: fiveH)],
+            now: now.addingTimeInterval(600)
+        )
+        let s2Reset = s1Reset.addingTimeInterval(fiveH)
+        let latest5h = QuotaWindow(id: "5h", label: "5 小时", usedPercent: 98, resetsAt: s2Reset, duration: fiveH)
+        let latestWeekly = QuotaWindow(id: "weekly", label: "每周", usedPercent: 35, resetsAt: wReset, duration: week)
+        let t2 = s1Reset.addingTimeInterval(600)
+        store.recordImmediately(sourceID: sourceID, providerID: "claude", windows: [latest5h, latestWeekly], now: t2)
+
+        let overview = store.loadOverview(for: sourceID, currentWindows: [latest5h, latestWeekly], now: t2)
+        let short = try #require(overview.short.first)
+        #expect(short.recentCount == 2)
+        #expect(short.maxedOutCount == 0) // 98% 还没用满
+        #expect(short.averageUsedPercent == 40) // 进行中的 98% 不算进平均
+        #expect(short.rounds.map(\.totalUsedPercent) == [40, 98])
+        #expect(overview.summaries.map(\.windowID) == ["weekly"])
+    }
+
+    /// 两个额度池各算各的；7 天以前的不计入汇总，但图上还在。
+    @Test func shortWindowsAreSeparateAndSummaryCoversSevenDays() throws {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sourceID = UUID()
+        let fiveH: TimeInterval = 5 * 3600
+        func use(_ id: String, _ used: Double, daysAgo: Double) {
+            let start = now.addingTimeInterval(-daysAgo * 86400)
+            store.recordImmediately(sourceID: sourceID, providerID: "antigravity", windows: [
+                QuotaWindow(id: id, label: id, usedPercent: used, resetsAt: start.addingTimeInterval(fiveH), duration: fiveH),
+            ], now: start.addingTimeInterval(fiveH - 60))
+        }
+        use("gemini-5h", 10, daysAgo: 9)
+        use("gemini-5h", 100, daysAgo: 2)
+        use("gemini-5h", 20, daysAgo: 1)
+        use("gemini-5h", 5, daysAgo: 0.1) // 进行中
+        use("3p-5h", 80, daysAgo: 1)
+        let short = store.loadOverview(for: sourceID, currentWindows: [], now: now).short
+        let gemini = try #require(short.first { $0.windowID == "gemini-5h" })
+        #expect((gemini.recentCount, gemini.averageUsedPercent, gemini.maxedOutCount) == (3, 60, 1))
+        #expect(gemini.rounds.map(\.totalUsedPercent) == [10, 100, 20, 5])
+        #expect(short.first { $0.windowID == "3p-5h" }?.rounds.map(\.totalUsedPercent) == [80])
+    }
+
+    /// 到点后服务端先返回 0% 且不带重置时间：是正常重置，不是重置卡。
+    @Test func naturalResetIsNotAResetCard() {
+        let (store, dir) = makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sourceID = UUID()
+        func see(_ used: Double, resetsAt: Date?, at time: Date) {
+            store.recordImmediately(sourceID: sourceID, providerID: "antigravity", windows: [
+                QuotaWindow(id: "3p-5h", label: "Claude 池 5 小时", usedPercent: used, resetsAt: resetsAt, duration: 5 * 3600),
+            ], now: time)
+        }
+        let reset = now.addingTimeInterval(3600)
+        see(93, resetsAt: reset, at: now)
+        see(0, resetsAt: nil, at: reset.addingTimeInterval(85))
+        let records = store.records(sourceID: sourceID, windowID: "3p-5h")
+        #expect(records.map(\.totalUsedPercent) == [93])
+        #expect(records.map(\.resetCardUses) == [0])
+        #expect(records.map(\.isClosed) == [true])
+    }
+}

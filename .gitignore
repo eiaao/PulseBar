@@ -1,0 +1,14 @@
+# 构建产物
+.build/
+.swiftpm/
+dist/
+
+# 参考用的第三方项目，只在本机看
+references/
+
+# 本机工具和备份
+.backup/
+.claude/
+.starlink/
+
+.DS_Store

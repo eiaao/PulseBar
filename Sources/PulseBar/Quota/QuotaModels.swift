@@ -1,0 +1,348 @@
+import Foundation
+
+// MARK: - 一家厂商一次拉取的结果
+
+/// 一个额度窗口：5 小时、每周、某个模型的周额度……
+struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let label: String
+    /// 已用百分比，不截断：超额时可能大于 100。
+    let usedPercent: Double
+    let resetsAt: Date?
+    /// 窗口长度（秒），用来算“是否超速”。厂商没给就留空，不猜。
+    let duration: TimeInterval?
+
+    var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
+
+    func pace(now: Date = Date()) -> PaceInfo? {
+        guard let duration, duration > 0, let resetsAt else { return nil }
+        let left = resetsAt.timeIntervalSince(now)
+        guard left > 0, left <= duration else { return nil }
+        let expected = (duration - left) / duration * 100
+        return PaceInfo(expectedUsedPercent: expected, deltaPercent: min(max(usedPercent, 0), 100) - expected)
+    }
+}
+
+/// 重置卡、赠送额度等“一次性可用”的东西。
+struct ResetCredit: Codable, Equatable, Identifiable, Sendable {
+    var id: String { label }
+    let label: String
+    let count: Int
+    /// 最早到期的那一张。
+    let expiresAt: Date?
+    let refills: String?
+}
+
+/// 余额类数字：DeepSeek 余额、Codex Credits、Claude Extra usage。展示用，格式化在厂商实现里完成。
+struct Balance: Codable, Equatable, Identifiable, Sendable {
+    var id: String { label }
+    let label: String
+    let value: String
+    let detail: String?
+}
+
+struct ProviderSnapshot: Codable, Equatable, Sendable {
+    var plan: String?
+    var windows: [QuotaWindow] = []
+    var resetCredits: [ResetCredit] = []
+    var balances: [Balance] = []
+    /// 部分失败（比如重置卡没读到）。主数据成功、附加信息失败时写在这里，不让失败看起来像“没有”。
+    var notes: [String] = []
+    var fetchedAt: Date
+    /// 最近一次实际向服务端查询重置卡的时间（Claude 用来单独限频 `?cedar_ember=1`，平时刷额度沿用缓存）。
+    var resetsFetchedAt: Date? = nil
+
+    /// 剩余最少的窗口。
+    var tightestWindow: QuotaWindow? {
+        windows.min { $0.remainingPercent < $1.remainingPercent }
+    }
+
+    var windowLayout: QuotaWindowLayout {
+        QuotaWindowLayout.build(from: windows)
+    }
+}
+
+// MARK: - 5 小时 / 周限额智能配对布局
+
+/// 把各家不同命名的窗口整理成统一的「5h + 周」对照结构，不编造不存在的窗口。
+struct QuotaWindowLayout: Equatable, Sendable {
+    struct PoolPair: Equatable, Identifiable, Sendable {
+        let id: String
+        /// 空字符串代表单池厂商的默认主池；非空代表多池/多模型名（如 "Gemini"、"Claude"、"M3"、"Spark"）。
+        let poolName: String
+        var fiveHour: QuotaWindow?
+        var weekly: QuotaWindow?
+
+        var isCompletePair: Bool { fiveHour != nil && weekly != nil }
+
+        var displayPoolName: String { poolName.isEmpty ? "主额度" : poolName }
+    }
+
+    enum Mode: Equatable, Sendable {
+        /// 两个及以上池同时具备 5h + 周（如 Antigravity 的 Gemini/Claude 双池、MiniMax 多模型）。
+        case multiPool(pools: [PoolPair], extras: [QuotaWindow])
+        /// 单个主池同时具备 5h + 周（如 Claude、Codex、Kimi、GLM、单模型 MiniMax）。
+        case paired(fiveHour: QuotaWindow, weekly: QuotaWindow, poolName: String?, extras: [QuotaWindow])
+        /// 仅单一窗口或非「同池 5h+周」组合（如 Claude Ultra、Codex Pro、Grok Bot 周 + Cursor 月）。
+        case list(primary: [QuotaWindow], extras: [QuotaWindow])
+    }
+
+    let mode: Mode
+    /// 供同心环绘制的窗口顺序：成对模式下固定外环 = 5h、次环 = 周，第三环取最紧附加项。
+    let ringWindows: [QuotaWindow]
+
+    private enum Kind { case fiveHour, weekly, other }
+
+    static func build(from windows: [QuotaWindow]) -> QuotaWindowLayout {
+        guard !windows.isEmpty else {
+            return QuotaWindowLayout(mode: .list(primary: [], extras: []), ringWindows: [])
+        }
+
+        var poolOrder: [String] = []
+        var poolsByKey: [String: PoolPair] = [:]
+        var nonPoolWindows: [QuotaWindow] = []
+
+        for w in windows {
+            let (kind, rawPool) = classify(w)
+            switch kind {
+            case .fiveHour:
+                let key = rawPool.lowercased()
+                if poolsByKey[key] == nil {
+                    poolOrder.append(key)
+                    poolsByKey[key] = PoolPair(id: key.isEmpty ? "main" : key, poolName: rawPool)
+                }
+                if poolsByKey[key]?.fiveHour == nil {
+                    poolsByKey[key]?.fiveHour = w
+                } else {
+                    nonPoolWindows.append(w)
+                }
+            case .weekly:
+                let key = rawPool.lowercased()
+                if poolsByKey[key] == nil {
+                    poolOrder.append(key)
+                    poolsByKey[key] = PoolPair(id: key.isEmpty ? "main" : key, poolName: rawPool)
+                }
+                if poolsByKey[key]?.weekly == nil {
+                    poolsByKey[key]?.weekly = w
+                } else {
+                    nonPoolWindows.append(w)
+                }
+            case .other:
+                nonPoolWindows.append(w)
+            }
+        }
+
+        let orderedPools = poolOrder.compactMap { poolsByKey[$0] }
+        let completePairs = orderedPools.filter(\.isCompletePair)
+
+        // 1. 多池成对（>= 2 个完整 5h+周 池）：按「池名 · 5h | 周」矩阵展示
+        if completePairs.count >= 2 {
+            var unpaired: [QuotaWindow] = nonPoolWindows
+            for p in orderedPools where !p.isCompletePair {
+                if let fh = p.fiveHour { unpaired.append(fh) }
+                if let wk = p.weekly { unpaired.append(wk) }
+            }
+            let sortedExtras = sortByTightest(unpaired)
+            let pairWindows = completePairs.flatMap { [$0.fiveHour, $0.weekly].compactMap { $0 } }
+            return QuotaWindowLayout(
+                mode: .multiPool(pools: completePairs, extras: sortedExtras),
+                ringWindows: selectRings(from: pairWindows + sortedExtras)
+            )
+        }
+
+        // 2. 单池成对（正好 1 个完整 5h+周 池）：突出展示 5h 与 周
+        if let pair = completePairs.first, let fh = pair.fiveHour, let wk = pair.weekly {
+            var unpaired: [QuotaWindow] = nonPoolWindows
+            for p in orderedPools where p.id != pair.id {
+                if let extraFH = p.fiveHour { unpaired.append(extraFH) }
+                if let extraWK = p.weekly { unpaired.append(extraWK) }
+            }
+            let sortedExtras = sortByTightest(unpaired)
+            let rings = [fh, wk] + Array(sortedExtras.prefix(1))
+            return QuotaWindowLayout(
+                mode: .paired(
+                    fiveHour: fh,
+                    weekly: wk,
+                    poolName: pair.poolName.isEmpty ? nil : pair.poolName,
+                    extras: sortedExtras
+                ),
+                ringWindows: rings
+            )
+        }
+
+        // 3. 没有同池的 5h+周 成对：保留原顺序前两项为主展示，其余按紧迫度排入 extras
+        let primary = Array(windows.prefix(2))
+        let primaryIDs = Set(primary.map(\.id))
+        let extras = sortByTightest(windows.filter { !primaryIDs.contains($0.id) })
+        return QuotaWindowLayout(
+            mode: .list(primary: primary, extras: extras),
+            ringWindows: selectRings(from: primary + extras)
+        )
+    }
+
+    private static func classify(_ w: QuotaWindow) -> (Kind, String) {
+        // Claude 的模型独立周限额（如 Opus 周 / Fable 周）属于主周额度之外的附加子限额，不单独拆池
+        if w.id.hasPrefix("model:") {
+            return (.other, "")
+        }
+        let isFiveHour: Bool = {
+            if let d = w.duration, d >= 3600, d <= 12 * 3600 { return true }
+            return w.id == "5h" || w.id.hasSuffix("-5h") || w.label.contains("5 小时")
+        }()
+        if isFiveHour {
+            return (.fiveHour, extractPoolName(from: w.label, suffixes: [" 池 5 小时", "池 5 小时", " 5 小时", "5 小时", " 5h"]))
+        }
+        let isWeekly: Bool = {
+            if let d = w.duration, d >= 6 * 86400, d <= 8 * 86400 { return true }
+            return w.id == "weekly" || w.id.hasSuffix("-weekly") || w.label.contains("每周")
+        }()
+        if isWeekly {
+            return (.weekly, extractPoolName(from: w.label, suffixes: [" 池每周", "池每周", " 每周", "每周"]))
+        }
+        return (.other, "")
+    }
+
+    private static func extractPoolName(from label: String, suffixes: [String]) -> String {
+        var base = label.trimmingCharacters(in: .whitespaces)
+        for s in suffixes where base.hasSuffix(s) {
+            base = String(base.dropLast(s.count)).trimmingCharacters(in: .whitespaces)
+            break
+        }
+        if base.hasSuffix(" 池") {
+            base = String(base.dropLast(2)).trimmingCharacters(in: .whitespaces)
+        }
+        // MiniMax 模型名形如 "MiniMax-M3"，缩成 "M3" 方便磁贴矩阵对齐
+        if base.lowercased().hasPrefix("minimax-") {
+            let stripped = String(base.dropFirst("minimax-".count))
+            if !stripped.isEmpty { return stripped }
+        }
+        return base
+    }
+
+    private static func sortByTightest(_ list: [QuotaWindow]) -> [QuotaWindow] {
+        list.sorted { $0.remainingPercent < $1.remainingPercent }
+    }
+
+    private static func selectRings(from windows: [QuotaWindow]) -> [QuotaWindow] {
+        guard windows.count > 3 else { return windows }
+        let keep = Set(windows.sorted { $0.remainingPercent < $1.remainingPercent }.prefix(3).map(\.id))
+        return windows.filter { keep.contains($0.id) }
+    }
+}
+
+// MARK: - 错误
+
+enum ProviderError: Error, Equatable, LocalizedError {
+    /// 本机没有凭据 / 没装 CLI / 没填 key。
+    case notConfigured(String)
+    /// 凭据过期或被拒绝。只提示，不自己刷新。
+    case authExpired(String)
+    case rateLimited(retryAt: Date)
+    case http(status: Int, host: String)
+    /// 返回格式和预期不一致，多半是厂商改了接口。
+    case responseChanged(String)
+    /// CLI 退出码非 0 或超时。
+    case toolFailed(String)
+    /// 厂商明确返回了业务错误。
+    case vendor(String)
+    case network(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notConfigured(let m), .authExpired(let m), .toolFailed(let m), .vendor(let m), .network(let m):
+            return m
+        case .rateLimited(let at):
+            return "请求太频繁，被限流到 \(Self.timeFormatter.string(from: at))"
+        case .http(let status, let host):
+            return "\(host) 返回 HTTP \(status)"
+        case .responseChanged(let m):
+            return "返回格式变了：\(m)"
+        }
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+}
+
+// MARK: - 用户添加的一个“额度来源”
+
+/// 管理页里的一行。同一家可以添加多次（比如两个 GLM key、国内站和国际站各一个）。
+struct QuotaSource: Codable, Equatable, Identifiable, Sendable {
+    static let refreshMinutesRange = 1...15
+
+    let id: UUID
+    let providerID: String
+    /// 用户起的名字，空就用厂商名。
+    var nickname: String?
+    /// 站点（区域）选项的 id；单站点厂商为空。
+    var regionID: String?
+    /// 厂商自定义开关，比如 Claude 的“读取重置卡”。
+    var options: [String: Bool]
+    /// 自定义 CLI 路径（Antigravity）。
+    var toolPath: String?
+    /// 单来源自定义自动刷新间隔（1–15 分钟）；nil 表示跟随配置页的全局后台同步周期。
+    var refreshMinutes: Int? = nil
+    let addedAt: Date
+    /// 读取本机凭据类：用户同意的时间。填 key 类为空。
+    var consentedAt: Date?
+
+    static func clampMinutes(_ minutes: Int) -> Int {
+        min(max(minutes, refreshMinutesRange.lowerBound), refreshMinutesRange.upperBound)
+    }
+
+    func option(_ id: String, default value: Bool) -> Bool { options[id] ?? value }
+}
+
+// MARK: - 厂商描述（管理页、授权弹框、调度器都靠它）
+
+struct RegionOption: Equatable, Sendable, Identifiable {
+    let id: String
+    let name: String
+    let host: String
+}
+
+struct ProviderOption: Equatable, Sendable, Identifiable {
+    let id: String
+    let title: String
+    let detail: String
+    let defaultValue: Bool
+}
+
+/// 授权弹框里逐条告诉用户“会做什么”。
+struct AccessDisclosure: Equatable, Sendable, Identifiable {
+    enum Kind: Sendable { case file, keychain, database, command, network }
+    var id: String { title }
+    let kind: Kind
+    let title: String
+    let detail: String
+}
+
+enum AccessMode: Equatable, Sendable {
+    /// 用户自己填 key，不需要授权弹框。
+    case apiKey(fieldLabel: String, placeholder: String, helpURL: URL?)
+    /// 读本机凭据或跑 CLI，添加前必须弹框说明并取得同意。
+    case localCredential(disclosures: [AccessDisclosure])
+}
+
+struct ProviderDescriptor: Sendable {
+    enum Kind: Sendable { case subscription, balance }
+
+    let id: String
+    let name: String
+    /// ProviderBrands 里的 id，用来取 logo 和主题色。
+    let brandID: String
+    let kind: Kind
+    let summary: String
+    let access: AccessMode
+    let regions: [RegionOption]
+    let options: [ProviderOption]
+    /// 需要用户指定 CLI 路径时的默认候选。
+    let toolCandidates: [String]
+
+    func region(_ id: String?) -> RegionOption? {
+        regions.first { $0.id == id } ?? regions.first
+    }
+}

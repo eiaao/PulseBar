@@ -1,0 +1,1088 @@
+import SwiftUI
+
+// MARK: - 状态：颜色 + 图标 + 文字，三者一起出现，不只靠颜色
+
+enum QuotaStatus {
+    case good, warn, serious, critical
+
+    init(remaining: Double) {
+        switch remaining {
+        case 50...: self = .good
+        case 25..<50: self = .warn
+        case 10..<25: self = .serious
+        default: self = .critical
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .good: Theme.emerald
+        case .warn: Theme.amber
+        case .serious: Theme.orange
+        case .critical: Theme.coral
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .good: "充足"
+        case .warn: "留意"
+        case .serious: "偏紧"
+        case .critical: "告急"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .good: "checkmark.circle.fill"
+        case .warn: "circle.fill"
+        case .serious: "exclamationmark.triangle.fill"
+        case .critical: "xmark.octagon.fill"
+        }
+    }
+}
+
+struct StatusChip: View {
+    let status: QuotaStatus
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: status.symbol).font(.system(size: compact ? 7.5 : 8.5, weight: .bold))
+            Text(status.label).font(.system(size: compact ? 9 : 10, weight: .semibold))
+        }
+        .foregroundStyle(status.color)
+        .padding(.horizontal, compact ? 0 : 6)
+        .padding(.vertical, compact ? 0 : 1.5)
+        .background(compact ? Color.clear : status.color.opacity(0.13), in: Capsule())
+    }
+}
+
+enum QuotaFormat {
+    /// “2小时14分” / “3天6小时” / “12分钟”。
+    static func until(_ date: Date?, now: Date = Date()) -> String? {
+        guard let date else { return nil }
+        let seconds = date.timeIntervalSince(now)
+        if seconds <= 0 { return "即将" }
+        let minutes = Int(seconds / 60)
+        let d = minutes / 1440, h = minutes % 1440 / 60, m = minutes % 60
+        if d > 0 { return "\(d)天\(h)小时" }
+        if h > 0 { return "\(h)小时\(m)分" }
+        return "\(max(1, m))分钟"
+    }
+
+    static func resetText(_ date: Date?, now: Date = Date()) -> String {
+        guard let text = until(date, now: now) else { return "重置时间未知" }
+        return text == "即将" ? "即将重置" : "\(text)后重置"
+    }
+
+    /// 磁贴双行并排用的短倒计时：`"2h14m"` / `"3d6h"` / `"12m"` / `"即将"`。
+    static func shortReset(_ date: Date?, now: Date = Date()) -> String? {
+        guard let date else { return nil }
+        let seconds = date.timeIntervalSince(now)
+        if seconds <= 0 { return "即将" }
+        let minutes = Int(seconds / 60)
+        let d = minutes / 1440, h = minutes % 1440 / 60, m = minutes % 60
+        if d > 0 { return "\(d)d\(h)h" }
+        if h > 0 { return "\(h)h\(m)m" }
+        return "\(max(1, m))m"
+    }
+
+    /// 磁贴内紧凑展示用的短标签。
+    static func compactWindowLabel(_ label: String) -> String {
+        switch label {
+        case "5 小时": return "5h"
+        case "每周": return "周"
+        case "本月总额", "每月": return "本月"
+        case "套餐额度": return "套餐"
+        case "Grok Bot 每周": return "Grok 周"
+        default:
+            var s = label.replacingOccurrences(of: " 池 ", with: " ")
+                .replacingOccurrences(of: "池", with: "")
+            if s.hasSuffix(" 5 小时") { s = String(s.dropLast(5)) + " 5h" }
+            else if s.hasSuffix(" 每周") { s = String(s.dropLast(3)) + " 周" }
+            return s
+        }
+    }
+
+    static func ago(_ date: Date?, now: Date = Date()) -> String {
+        guard let date else { return "从未更新" }
+        let s = Int(now.timeIntervalSince(date))
+        if s < 60 { return "刚刚更新" }
+        if s < 3600 { return "\(s / 60) 分钟前更新" }
+        if s < 86400 { return "\(s / 3600) 小时前更新" }
+        return "\(s / 86400) 天前更新"
+    }
+
+    static func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
+}
+
+// MARK: - 同心环：一个窗口一个环，中间放 logo
+
+struct ConcentricRings: View {
+    let windows: [QuotaWindow]
+    let brandID: String
+    let size: CGFloat
+    var showPace = false
+    var now = Date()
+    @State private var appeared = false
+
+    /// 窗口太多（MiniMax 每个模型两个）时只画最紧的 3 个。
+    private var shown: [QuotaWindow] {
+        guard windows.count > 3 else { return windows }
+        let keep = Set(windows.sorted { $0.remainingPercent < $1.remainingPercent }.prefix(3).map(\.id))
+        return windows.filter { keep.contains($0.id) }
+    }
+
+    var body: some View {
+        let line = size * 0.085
+        let gap = size * 0.035
+        ZStack {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, window in
+                let inset = CGFloat(index) * (line + gap) + line / 2
+                let status = QuotaStatus(remaining: window.remainingPercent)
+                Circle().inset(by: inset).stroke(Theme.ink(0.07), lineWidth: line)
+                Circle().inset(by: inset)
+                    .trim(from: 0, to: appeared ? max(0.004, window.remainingPercent / 100) : 0)
+                    .stroke(status.color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .shadow(color: status.color.opacity(0.45), radius: showPace ? 4 : 2)
+                    .animation(.easeOut(duration: 1.1).delay(0.1 * Double(index)), value: appeared)
+                    .dataAnimation(value: window.remainingPercent)
+                if showPace, let pace = window.pace(now: now) {
+                    // 刻度：按时间进度应该剩多少。
+                    Capsule().fill(Theme.ink())
+                        .frame(width: 2, height: line + 4)
+                        .offset(y: -(size / 2 - inset))
+                        .rotationEffect(.degrees((100 - pace.expectedUsedPercent) / 100 * 360))
+                        .opacity(appeared ? 1 : 0)
+                        .animation(.easeOut(duration: 0.4).delay(1.0), value: appeared)
+                }
+            }
+            let inner = size - 2 * (CGFloat(shown.count) * (line + gap))
+            ProviderLogoBadge(providerID: brandID, size: max(12, min(inner * 0.62, size * 0.34)))
+        }
+        .frame(width: size, height: size)
+        .onAppear { appeared = true }
+    }
+}
+
+// MARK: - 横向进度条：显示剩余，竖线 = 按时间应剩多少
+
+struct WindowBar: View {
+    let window: QuotaWindow
+    let now: Date
+    @State private var appeared = false
+
+    var body: some View {
+        let status = QuotaStatus(remaining: window.remainingPercent)
+        let pace = window.pace(now: now)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(window.label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
+                if let pace, pace.deltaPercent > 8 {
+                    HStack(spacing: 2) {
+                        Image(systemName: "hare.fill").font(.system(size: 8))
+                        RollingText("超速 +\(Int(pace.deltaPercent.rounded()))%", value: pace.deltaPercent).font(.system(size: 9.5, weight: .semibold))
+                    }
+                    .foregroundStyle(Theme.amber)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Theme.amber.opacity(0.13), in: Capsule())
+                }
+                Spacer()
+                RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent)
+                    .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("剩余").font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
+            }
+            GeometryReader { geo in
+                let w = geo.size.width
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.ink(0.07))
+                    Capsule()
+                        .fill(LinearGradient(colors: [status.color.opacity(0.75), status.color], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: appeared ? max(window.remainingPercent > 0 ? 4 : 0, w * window.remainingPercent / 100) : 0)
+                        .shadow(color: status.color.opacity(0.4), radius: 3)
+                        .animation(.easeOut(duration: 1.0), value: appeared)
+                        .dataAnimation(value: window.remainingPercent)
+                    if let pace {
+                        let x = w * (100 - pace.expectedUsedPercent) / 100
+                        RoundedRectangle(cornerRadius: 1).fill(Theme.ink())
+                            .frame(width: 2, height: 12)
+                            .shadow(color: Theme.shadow(0.6), radius: 1.5)
+                            .offset(x: max(0, min(w - 2, x - 1)))
+                            .help("按时间进度，现在应该还剩 \(Int((100 - pace.expectedUsedPercent).rounded()))%")
+                    }
+                }
+            }
+            .frame(height: 7)
+            HStack {
+                if let pace, pace.deltaPercent > 0, let reset = window.resetsAt {
+                    let rate = window.usedPercent / max(1, (window.duration ?? 1) - reset.timeIntervalSince(now))
+                    let exhaust = rate > 0 ? window.remainingPercent / rate : .infinity
+                    if now.addingTimeInterval(exhaust) < reset {
+                        Text("按当前速度约 \(QuotaFormat.until(now.addingTimeInterval(exhaust), now: now) ?? "")后用完")
+                            .foregroundStyle(status == .good ? Theme.textMuted : status.color)
+                    }
+                }
+                Spacer()
+                Text(QuotaFormat.resetText(window.resetsAt, now: now)).foregroundStyle(Theme.textMuted)
+            }
+            .font(.system(size: 10))
+        }
+        .onAppear { appeared = true }
+    }
+}
+
+// MARK: - 重置卡：流动的光彩，鼠标悬停时倾斜并变亮
+
+struct ResetCreditCard: View {
+    let credit: ResetCredit
+    let brandID: String
+    let hue: Double
+    let now: Date
+    @State private var hover: CGPoint?
+
+    var body: some View {
+        let soon = credit.expiresAt.map { $0.timeIntervalSince(now) < 7 * 86400 } ?? false
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(LinearGradient(colors: [Color(hue: hue, saturation: 0.55, brightness: 0.34),
+                                              Color(hue: hue + 0.1, saturation: 0.45, brightness: 0.14)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .shadow(color: .black.opacity(0.45), radius: hover == nil ? 6 : 12, y: 6)
+            ResetGlow(cornerRadius: 12, highlighted: hover != nil,
+                      border: [.clear, .clear, .systemCyan, .white, .systemPink, .clear, .clear], delay: hue * 10)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    ProviderLogoBadge(providerID: brandID, size: 16)
+                    Spacer()
+                    Text("RESET").font(.system(size: 8.5, weight: .bold)).tracking(1.4).foregroundStyle(.white.opacity(0.55))
+                }
+                Spacer(minLength: 4)
+                Text(credit.label).font(.system(size: 12.5, weight: .bold)).foregroundStyle(.white)
+                if let refills = credit.refills {
+                    Text(refills).font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                }
+                HStack(alignment: .lastTextBaseline) {
+                    if let expires = credit.expiresAt {
+                        Label("\(QuotaFormat.until(expires, now: now) ?? "")后到期", systemImage: soon ? "exclamationmark.triangle.fill" : "clock")
+                            .font(.system(size: 9.5, weight: soon ? .semibold : .regular))
+                            .foregroundStyle(soon ? Theme.amber : .white.opacity(0.6))
+                    } else {
+                        Text("到期时间未知").font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.5))
+                    }
+                    Spacer()
+                    RollingText("×\(credit.count)", value: credit.count).font(.system(size: 26, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                        .shadow(color: Color(hue: hue, saturation: 0.9, brightness: 1).opacity(0.7), radius: 8)
+                }
+            }
+            .padding(10)
+        }
+        .frame(width: 168, height: 104)
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(Color(hue: hue, saturation: 0.6, brightness: 0.9).opacity(0.35), lineWidth: 0.75))
+        .rotation3DEffect(.degrees(Double(((hover?.x ?? 0.5) - 0.5) * 18)), axis: (x: 0, y: 1, z: 0))
+        .rotation3DEffect(.degrees(Double((0.5 - (hover?.y ?? 0.5)) * 18)), axis: (x: 1, y: 0, z: 0))
+        .environment(\.colorScheme, .dark) // 卡片本身是深色的，两种外观下都一样
+        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: hover)
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let p): hover = CGPoint(x: p.x / 168, y: p.y / 104)
+            case .ended: hover = nil
+            }
+        }
+    }
+}
+
+// MARK: - 总览磁贴：左侧同心环，右侧 5 小时和每周对照
+
+struct QuotaTile: View {
+    let entry: QuotaStore.Entry
+    let now: Date
+
+    var body: some View {
+        let snapshot = entry.state.snapshot
+        let tight = snapshot?.tightestWindow
+        let status = tight.map { QuotaStatus(remaining: $0.remainingPercent) }
+        VStack(alignment: .leading, spacing: 8) {
+            header(snapshot: snapshot, status: status)
+            if let snapshot, !snapshot.windows.isEmpty {
+                let layout = snapshot.windowLayout
+                HStack(alignment: .center, spacing: 8) {
+                    ConcentricRings(windows: layout.ringWindows, brandID: entry.descriptor.brandID, size: 48, now: now)
+                    metricsColumn(layout: layout)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let footnote = resetFootnote(layout: layout, tight: tight) {
+                    Text(footnote)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Theme.textMuted)
+                        .lineLimit(1)
+                }
+            } else if let error = entry.state.error {
+                HStack(spacing: 7) {
+                    ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
+                    Text(error).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(3)
+                }
+            } else {
+                HStack(spacing: 7) {
+                    ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
+                    Text("等待第一次刷新").font(.system(size: 10)).foregroundStyle(Theme.textMuted)
+                }
+            }
+            Spacer(minLength: 0)
+            footer(snapshot)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .instrumentCard(accentGlow: status.map { $0 == .serious || $0 == .critical ? $0.color : nil } ?? nil, padding: 0, cornerRadius: 12)
+        .overlay {
+            if let status, status == .serious || status == .critical {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(status.color.opacity(0.45), lineWidth: 1)
+            }
+        }
+    }
+
+    private func header(snapshot: ProviderSnapshot?, status: QuotaStatus?) -> some View {
+        HStack(spacing: 5) {
+            Text(entry.title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+            if let plan = snapshot?.plan {
+                Text(plan)
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.ink(0.15), lineWidth: 0.75))
+            }
+            Spacer(minLength: 0)
+            if entry.state.isFetching {
+                ProgressView().controlSize(.mini)
+            } else if entry.state.error != nil {
+                Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.amber)
+            } else if let status {
+                StatusChip(status: status, compact: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func metricsColumn(layout: QuotaWindowLayout) -> some View {
+        switch layout.mode {
+        case let .paired(fiveHour, weekly, poolName, extras):
+            VStack(alignment: .leading, spacing: 4) {
+                if let poolName {
+                    Text(poolName)
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(Theme.textMuted)
+                        .lineLimit(1)
+                }
+                pairedMetricRow(tag: "5h", window: fiveHour)
+                pairedMetricRow(tag: "周", window: weekly)
+                if let extra = extras.first {
+                    extraMetricRow(extra, moreCount: extras.count - 1)
+                }
+            }
+
+        case let .multiPool(pools, extras):
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 3) {
+                    Spacer(minLength: 0)
+                    Text("5h")
+                        .frame(width: 30, alignment: .trailing)
+                    Text("周")
+                        .frame(width: 30, alignment: .trailing)
+                }
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(Theme.textMuted)
+
+                ForEach(pools.prefix(3)) { pool in
+                    HStack(spacing: 3) {
+                        Text(pool.displayPoolName)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Spacer(minLength: 2)
+                        poolPercentCell(pool.fiveHour)
+                        poolPercentCell(pool.weekly)
+                    }
+                }
+
+                let hiddenPools = max(0, pools.count - 3)
+                if hiddenPools == 0, pools.count <= 2, let extra = extras.first {
+                    extraMetricRow(extra, moreCount: extras.count - 1)
+                } else if hiddenPools + extras.count > 0 {
+                    Text("还有 \(hiddenPools + extras.count) 项")
+                        .font(.system(size: 9))
+                        .foregroundStyle(Theme.textMuted)
+                }
+            }
+
+        case let .list(primary, extras):
+            if primary.count == 1, extras.isEmpty, let only = primary.first {
+                VStack(alignment: .leading, spacing: 2) {
+                    RollingText(QuotaFormat.percent(only.remainingPercent), value: only.remainingPercent)
+                        .font(.system(size: 21, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.textPrimary)
+                    Text(only.label)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                    Text(QuotaFormat.resetText(only.resetsAt, now: now))
+                        .font(.system(size: 9))
+                        .foregroundStyle(Theme.textMuted)
+                        .lineLimit(1)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(primary) { w in
+                        let st = QuotaStatus(remaining: w.remainingPercent)
+                        HStack(spacing: 4) {
+                            Circle().fill(st.color).frame(width: 5.5, height: 5.5)
+                            Text(QuotaFormat.compactWindowLabel(w.label))
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(Theme.textSecondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 2)
+                            RollingText(QuotaFormat.percent(w.remainingPercent), value: w.remainingPercent)
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.textPrimary)
+                                .layoutPriority(1)
+                        }
+                    }
+                    if let extra = extras.first {
+                        extraMetricRow(extra, moreCount: extras.count - 1)
+                    }
+                }
+            }
+        }
+    }
+
+    private func pairedMetricRow(tag: String, window: QuotaWindow) -> some View {
+        let st = QuotaStatus(remaining: window.remainingPercent)
+        return HStack(spacing: 4) {
+            Circle()
+                .fill(st.color)
+                .frame(width: 5.5, height: 5.5)
+            Text(tag)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 17, alignment: .leading)
+            RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent)
+                .font(.system(size: 13, weight: .bold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(Theme.textPrimary)
+                .layoutPriority(1)
+            Spacer(minLength: 2)
+            if let short = QuotaFormat.shortReset(window.resetsAt, now: now) {
+                Text(short)
+                    .font(.system(size: 9, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.textMuted)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func poolPercentCell(_ window: QuotaWindow?) -> some View {
+        Group {
+            if let window {
+                let st = QuotaStatus(remaining: window.remainingPercent)
+                RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent)
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(st == .good ? Theme.textPrimary : st.color)
+            } else {
+                Text("—")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Theme.textMuted)
+            }
+        }
+        .frame(width: 30, alignment: .trailing)
+    }
+
+    private func extraMetricRow(_ window: QuotaWindow, moreCount: Int) -> some View {
+        let st = QuotaStatus(remaining: window.remainingPercent)
+        return HStack(spacing: 3.5) {
+            Circle()
+                .fill(st.color.opacity(0.85))
+                .frame(width: 4.5, height: 4.5)
+            Text(QuotaFormat.compactWindowLabel(window.label))
+                .font(.system(size: 9.5))
+                .foregroundStyle(Theme.textMuted)
+                .lineLimit(1)
+            Spacer(minLength: 2)
+            RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(st == .good ? Theme.textSecondary : st.color)
+            if moreCount > 0 {
+                Text("+\(moreCount)")
+                    .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Theme.textMuted)
+            }
+        }
+    }
+
+    /// 单池 5h+周 与单窗口模式已经在行内展示了各自的重置时间；只有多池矩阵与多行列表才在下方补一行最紧重置时间。
+    private func resetFootnote(layout: QuotaWindowLayout, tight: QuotaWindow?) -> String? {
+        guard let tight else { return nil }
+        switch layout.mode {
+        case .paired:
+            return nil
+        case .multiPool:
+            return "\(QuotaFormat.compactWindowLabel(tight.label)) · \(QuotaFormat.resetText(tight.resetsAt, now: now))"
+        case .list(let primary, let extras):
+            if primary.count == 1 && extras.isEmpty { return nil }
+            return "\(QuotaFormat.compactWindowLabel(tight.label)) · \(QuotaFormat.resetText(tight.resetsAt, now: now))"
+        }
+    }
+
+    @ViewBuilder
+    private func footer(_ snapshot: ProviderSnapshot?) -> some View {
+        let resets = snapshot?.resetCredits.reduce(0) { $0 + $1.count } ?? 0
+        let balance = snapshot?.balances.first
+        if resets > 0 || balance != nil {
+            HStack(spacing: 6) {
+                if let balance {
+                    RollingText(balance: "\(balance.label) \(balance.value)")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Theme.textMuted)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if resets > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "ticket.fill").font(.system(size: 8.5))
+                        RollingText("重置卡 ×\(resets)", value: resets).font(.system(size: 9.5, weight: .bold))
+                    }
+                    .foregroundStyle(Theme.textPrimary)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(GeometryReader { proxy in
+                        ResetGlow(cornerRadius: proxy.size.height / 2,
+                                  border: [.systemPink, .systemYellow, .systemMint, .systemCyan, .systemPurple, .systemPink],
+                                  delay: Double(entry.descriptor.brandID.utf8.reduce(0) { $0 + Int($1) }))
+                    })
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 详情页：周期消耗记录与周均卡片
+
+struct QuotaCycleHistoryCard: View {
+    let summaries: [QuotaWindowHistorySummary]
+    let short: [ShortWindowHistory]
+    let brandID: String
+    let now: Date
+
+    private enum Period: String, Identifiable {
+        case short = "5 小时"
+        case week = "每周"
+        case month = "每月"
+        var id: String { rawValue }
+    }
+
+    /// nil 表示用户没选过：有周、月记录就先看它。
+    @State private var pickedPeriod: Period?
+    @State private var selectedWindowID: String?
+    @State private var hoveredCycleID: Int64?
+
+    private var activeSummary: QuotaWindowHistorySummary? {
+        summaries.first(where: { $0.windowID == selectedWindowID }) ?? summaries.first
+    }
+
+    private var activeShort: ShortWindowHistory? {
+        short.first(where: { $0.windowID == selectedWindowID }) ?? short.first
+    }
+
+    private var periods: [Period] {
+        (short.isEmpty ? [] : [.short]) + (summaries.isEmpty ? [] : [summaries.allSatisfy(\.isMonthly) ? .month : .week])
+    }
+
+    private var period: Period {
+        pickedPeriod.flatMap { periods.contains($0) ? $0 : nil } ?? periods.last ?? .week
+    }
+
+    private var accent: Color {
+        ProviderBrands.brand(for: brandID).accent
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            titleRow
+            if period == .short, let history = activeShort {
+                captionRow(
+                    cycles: history.rounds, idle: "最近 \(history.rounds.count) 轮", selected: history.windowID,
+                    windows: short.map { ($0.windowID, $0.windowLabel) }, describe: Self.roundText
+                )
+                shortKPIRow(history)
+                shortBarStrip(history)
+            } else if let summary = activeSummary {
+                let unit = summary.periodUnitLabel
+                captionRow(
+                    cycles: summary.cycles, idle: summary.completedCount > 0 ? "已归档 \(summary.completedCount) \(unit)" : "首\(unit)采集中",
+                    selected: summary.windowID, windows: summaries.map { ($0.windowID, $0.windowLabel) }, describe: { hoverSummaryText($0, unit: unit) }
+                )
+                kpiRow(summary)
+                cycleBarStrip(summary)
+            }
+        }
+        .instrumentCard(padding: 12, cornerRadius: 12)
+    }
+
+    // MARK: 顶栏
+
+    private var titleRow: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "chart.bar.xaxis")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(accent)
+            Text("额度消耗记录")
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundStyle(Theme.textPrimary)
+            Spacer(minLength: 4)
+            if periods.count > 1 {
+                GeekSegmentedBar(
+                    items: periods,
+                    selection: Binding(get: { period }, set: { pickedPeriod = $0; hoveredCycleID = nil }),
+                    title: { $0.rawValue }
+                )
+                .frame(width: 136)
+            }
+        }
+    }
+
+    /// 左边：悬停的那一期，没悬停时是概况；右边：有多个额度池时的选择菜单。
+    private func captionRow(
+        cycles: [QuotaCycleRecord], idle: String, selected: String, windows: [(id: String, label: String)], describe: (QuotaCycleRecord) -> String
+    ) -> some View {
+        let hovered = cycles.first { $0.id == hoveredCycleID }
+        return HStack(spacing: 6) {
+            Text(hovered.map(describe) ?? idle)
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(hovered == nil ? Theme.textMuted : Theme.cyan)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if windows.count > 1 {
+                Menu {
+                    ForEach(windows, id: \.id) { window in
+                        Button {
+                            selectedWindowID = window.id
+                            hoveredCycleID = nil
+                        } label: {
+                            if window.id == selected {
+                                Label(window.label, systemImage: "checkmark")
+                            } else {
+                                Text(window.label)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(windows.first { $0.id == selected }?.label ?? "")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 7.5, weight: .bold))
+                    }
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule()
+                            .fill(Theme.ink(0.05))
+                            .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 0.75))
+                    )
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+        }
+        .frame(height: 18)
+    }
+
+    // MARK: 5 小时
+
+    private func shortKPIRow(_ history: ShortWindowHistory) -> some View {
+        HStack(spacing: 6) {
+            historyKPITile(
+                title: "近 7 天用了", value: "\(history.recentCount) 轮", number: Double(history.recentCount),
+                subtitle: "没用的时段不算", tint: Theme.textSecondary
+            )
+            historyKPITile(
+                title: "平均每轮", value: history.averageUsedPercent.map(QuotaFormat.percent) ?? "—", number: history.averageUsedPercent ?? 0,
+                subtitle: history.averageUsedPercent == nil ? "结束一轮后生成" : "只算已结束的", tint: Theme.cyan
+            )
+            historyKPITile(
+                title: "用满", value: "\(history.maxedOutCount) 次", number: Double(history.maxedOutCount),
+                subtitle: "近 7 天", tint: history.maxedOutCount > 0 ? Theme.amber : Theme.textSecondary
+            )
+        }
+    }
+
+    private func shortBarStrip(_ history: ShortWindowHistory) -> some View {
+        let height: CGFloat = 68
+        // 用过重置卡的一轮可能超过 100%。
+        let scaleMax = max(100, (history.rounds.map(\.totalUsedPercent).max() ?? 100) * 1.08)
+        let labels = Self.dayLabels(history.rounds)
+        return ZStack(alignment: .bottom) {
+            referenceLine(percent: 100, scaleMax: scaleMax, areaHeight: height, label: "100%", color: Theme.ink(0.18))
+            HStack(alignment: .bottom, spacing: 3) {
+                ForEach(0..<max(0, QuotaHistoryStore.shortChartLimit - history.rounds.count), id: \.self) { _ in
+                    placeholderSlot(height: height)
+                }
+                ForEach(history.rounds) { round in
+                    cycleSlot(cycle: round, label: labels[round.id] ?? "", scaleMax: scaleMax, areaHeight: height)
+                }
+            }
+        }
+        .frame(height: height + 16)
+        .padding(.top, 2)
+    }
+
+    /// 每天的第一轮标日期；离上一个标签不到三根柱子就不标，免得叠在一起。
+    private static func dayLabels(_ rounds: [QuotaCycleRecord]) -> [Int64: String] {
+        var labels: [Int64: String] = [:]
+        var previousDay = "", lastLabeled = -3
+        for (index, round) in rounds.enumerated() {
+            let day = shortDateLabel(for: round)
+            if day != previousDay, index - lastLabeled >= 3 {
+                labels[round.id] = day
+                lastLabeled = index
+            }
+            previousDay = day
+        }
+        return labels
+    }
+
+    private static func roundText(_ round: QuotaCycleRecord) -> String {
+        let start = round.cycleStartAt ?? round.firstSeenAt, end = round.cycleResetAt ?? round.lastSeenAt
+        let card = round.resetCardUses > 0 ? " · 重置卡×\(round.resetCardUses)" : ""
+        return "\(shortDateLabel(for: round)) \(hourMinute(start))–\(hourMinute(end)) · \(round.isClosed ? "用了" : "进行中，已用") \(QuotaFormat.percent(round.totalUsedPercent))\(card)"
+    }
+
+    private static func hourMinute(_ date: Date) -> String { hourMinuteFormatter.string(from: date) }
+
+    private static let hourMinuteFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    // MARK: 三项核心指标
+
+    private func kpiRow(_ summary: QuotaWindowHistorySummary) -> some View {
+        let unit = summary.periodUnitLabel
+        return HStack(spacing: 6) {
+            // 1. 周均 / 期均消耗
+            if let avg = summary.averageUsedPercent {
+                historyKPITile(
+                    title: "\(unit)均消耗",
+                    value: QuotaFormat.percent(avg),
+                    number: avg,
+                    subtitle: "近 \(summary.completedCount) \(unit)完整均值",
+                    tint: Theme.cyan
+                )
+            } else if let projected = summary.projectedCurrentPercent {
+                historyKPITile(
+                    title: "\(unit)均消耗",
+                    value: "~\(QuotaFormat.percent(projected))",
+                    number: projected,
+                    subtitle: "首\(unit)按进度预估",
+                    tint: Theme.amber
+                )
+            } else {
+                historyKPITile(
+                    title: "\(unit)均消耗",
+                    value: "—",
+                    number: 0,
+                    subtitle: "跨重置后生成",
+                    tint: Theme.textMuted
+                )
+            }
+
+            // 2. 历史最高
+            let peakVal = summary.peakCycle?.totalUsedPercent ?? 0
+            let peakSub: String = {
+                guard let peak = summary.peakCycle else { return "暂无记录" }
+                if peak.resetCardUses > 0 { return "含重置卡 ×\(peak.resetCardUses)" }
+                return peak.isClosed ? Self.shortDateLabel(for: peak) : "本\(unit)最高"
+            }()
+            historyKPITile(
+                title: "单\(unit)最高",
+                value: QuotaFormat.percent(peakVal),
+                number: peakVal,
+                subtitle: peakSub,
+                tint: peakVal >= 100 ? Theme.amber : Theme.textSecondary
+            )
+
+            // 3. 本周累计
+            let curVal = summary.currentCycle?.totalUsedPercent ?? 0
+            let curSub: String = {
+                guard let cur = summary.currentCycle else { return "等待刷新" }
+                if cur.resetCardUses > 0 { return "含重置卡 ×\(cur.resetCardUses)" }
+                if let avg = summary.averageUsedPercent {
+                    let delta = Int((cur.totalUsedPercent - avg).rounded())
+                    if delta > 5 { return "比\(unit)均 +\(delta)%" }
+                    if delta < -5 { return "比\(unit)均 \(delta)%" }
+                    return "接近\(unit)均"
+                }
+                return "进行中"
+            }()
+            historyKPITile(
+                title: "本\(unit)累计",
+                value: QuotaFormat.percent(curVal),
+                number: curVal,
+                subtitle: curSub,
+                tint: Theme.emerald
+            )
+        }
+    }
+
+    private func historyKPITile(title: String, value: String, number: Double, subtitle: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2.5) {
+            Text(title)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(Theme.textMuted)
+                .lineLimit(1)
+            RollingText(value, value: number)
+                .font(.system(size: 15, weight: .heavy, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(subtitle)
+                .font(.system(size: 8.5, weight: .medium))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6.5)
+        .background(
+            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                .fill(Theme.well(0.26))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        .strokeBorder(Theme.hairline, lineWidth: 0.75)
+                )
+        )
+    }
+
+    // MARK: 近 8 期柱状轨迹图
+
+    private func cycleBarStrip(_ summary: QuotaWindowHistorySummary) -> some View {
+        let slotCount = 8
+        let cycles = Array(summary.cycles.suffix(slotCount))
+        let leadingPlaceholders = max(0, slotCount - cycles.count)
+        let maxRecorded = cycles.map(\.totalUsedPercent).max() ?? 100
+        let scaleMax = max(100.0, maxRecorded * 1.08)
+        let barAreaHeight: CGFloat = 68
+
+        return VStack(spacing: 4) {
+            ZStack(alignment: .bottom) {
+                // 100% 满额参考虚线
+                referenceLine(
+                    percent: 100,
+                    scaleMax: scaleMax,
+                    areaHeight: barAreaHeight,
+                    label: "100%",
+                    color: Theme.ink(0.18)
+                )
+
+                // 周均参考虚线（已生成完整周均且与 100% 拉开间距时显示）
+                if let avg = summary.averageUsedPercent, avg > 5, abs(avg - 100) > 10 {
+                    referenceLine(
+                        percent: avg,
+                        scaleMax: scaleMax,
+                        areaHeight: barAreaHeight,
+                        label: "均",
+                        color: Theme.cyan.opacity(0.45)
+                    )
+                }
+
+                HStack(alignment: .bottom, spacing: 6) {
+                    ForEach(0..<leadingPlaceholders, id: \.self) { _ in
+                        placeholderSlot(height: barAreaHeight)
+                    }
+                    ForEach(cycles) { cycle in
+                        cycleSlot(
+                            cycle: cycle,
+                            label: cycle.isClosed ? Self.shortDateLabel(for: cycle) : "本\(summary.periodUnitLabel)",
+                            scaleMax: scaleMax,
+                            areaHeight: barAreaHeight
+                        )
+                    }
+                }
+            }
+            .frame(height: barAreaHeight + 16)
+        }
+        .padding(.top, 2)
+    }
+
+    private func referenceLine(
+        percent: Double,
+        scaleMax: Double,
+        areaHeight: CGFloat,
+        label: String,
+        color: Color
+    ) -> some View {
+        let yOffset = CGFloat(min(max(percent / scaleMax, 0), 1)) * areaHeight + 14
+        return HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(color)
+            GeometryReader { geo in
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: geo.size.height / 2))
+                    path.addLine(to: CGPoint(x: geo.size.width, y: geo.size.height / 2))
+                }
+                .stroke(color, style: StrokeStyle(lineWidth: 0.75, dash: [3, 3]))
+            }
+            .frame(height: 1)
+        }
+        .offset(y: -yOffset)
+        .allowsHitTesting(false)
+    }
+
+    private func placeholderSlot(height: CGFloat) -> some View {
+        VStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(Theme.ink(0.025))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(Theme.ink(0.04), lineWidth: 0.6)
+                )
+                .frame(height: height)
+            Text("·")
+                .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(Theme.textMuted.opacity(0.5))
+                .frame(height: 10)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func cycleSlot(
+        cycle: QuotaCycleRecord,
+        label: String,
+        scaleMax: Double,
+        areaHeight: CGFloat
+    ) -> some View {
+        let ratio = min(max(cycle.totalUsedPercent / max(scaleMax, 1), 0), 1)
+        let filledHeight = cycle.totalUsedPercent > 0 ? max(4, areaHeight * CGFloat(ratio)) : 2
+        let isHovered = hoveredCycleID == cycle.id
+        let barColor = barColorFor(cycle)
+
+        return VStack(spacing: 4) {
+            ZStack(alignment: .bottom) {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Theme.ink(0.045))
+                    .frame(height: areaHeight)
+
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(
+                        cycle.isClosed
+                            ? LinearGradient(
+                                colors: [barColor, barColor.opacity(0.62)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            : LinearGradient(
+                                colors: [accent.opacity(0.55), accent.opacity(0.22)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                    )
+                    .frame(height: filledHeight)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .strokeBorder(
+                                isHovered
+                                    ? Theme.ink()
+                                    : (cycle.isClosed ? barColor.opacity(0.35) : accent.opacity(0.85)),
+                                style: StrokeStyle(
+                                    lineWidth: isHovered ? 1.2 : 0.9,
+                                    dash: cycle.isClosed ? [] : [3, 2]
+                                )
+                            )
+                    )
+                    .dataAnimation(value: filledHeight)
+
+                if cycle.resetCardUses > 0 {
+                    Circle()
+                        .fill(Theme.amber)
+                        .frame(width: 4.5, height: 4.5)
+                        .offset(y: -(filledHeight + 3))
+                }
+            }
+            .frame(height: areaHeight)
+
+            // 标签比柱子宽，浮在下面，不参与排版，否则会把这根柱子撑宽。
+            Color.clear.frame(height: 10).overlay {
+                Text(label)
+                    .font(.system(size: 8.5, weight: cycle.isClosed ? .medium : .bold, design: .monospaced))
+                    .foregroundStyle(cycle.isClosed ? Theme.textMuted : Theme.textPrimary)
+                    .fixedSize()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside {
+                hoveredCycleID = cycle.id
+            } else if hoveredCycleID == cycle.id {
+                hoveredCycleID = nil
+            }
+        }
+    }
+
+    private func barColorFor(_ cycle: QuotaCycleRecord) -> Color {
+        if cycle.totalUsedPercent > 100 { return Theme.amber }
+        if cycle.totalUsedPercent >= 90 { return Theme.coral }
+        return accent
+    }
+
+    // MARK: 日期格式化
+
+    private func hoverSummaryText(_ cycle: QuotaCycleRecord, unit: String) -> String {
+        let rangeText = Self.rangeLabel(for: cycle, unit: unit)
+        let resetPart = cycle.resetCardUses > 0 ? " · 重置×\(cycle.resetCardUses)" : ""
+        let tailPart = cycle.isIncompleteTail ? " · 未观测尾段" : ""
+        return "\(rangeText) · 消耗 \(QuotaFormat.percent(cycle.totalUsedPercent))\(resetPart)\(tailPart)"
+    }
+
+    private static let monthDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM/dd"
+        return f
+    }()
+
+    private static func shortDateLabel(for cycle: QuotaCycleRecord) -> String {
+        let anchor = cycle.cycleStartAt ?? cycle.firstSeenAt
+        return monthDayFormatter.string(from: anchor)
+    }
+
+    private static func rangeLabel(for cycle: QuotaCycleRecord, unit: String) -> String {
+        if !cycle.isClosed {
+            if let start = cycle.cycleStartAt {
+                return "本\(unit) (\(monthDayFormatter.string(from: start))起)"
+            }
+            return "本\(unit)进行中"
+        }
+        let start = cycle.cycleStartAt ?? cycle.firstSeenAt
+        let end = cycle.cycleResetAt ?? cycle.lastSeenAt
+        return "\(monthDayFormatter.string(from: start))–\(monthDayFormatter.string(from: end))"
+    }
+}

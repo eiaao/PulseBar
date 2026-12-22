@@ -1,0 +1,108 @@
+import Foundation
+import SwiftUI
+
+// MARK: - 用量快慢
+
+struct PaceInfo: Equatable, Sendable {
+    let expectedUsedPercent: Double
+    let deltaPercent: Double
+
+    enum Tone: Equatable, Sendable {
+        case fast      // 比按时间平均用得快
+        case steady    // 接近平均
+        case surplus   // 余量充足，可能用不完
+    }
+
+    var tone: Tone {
+        if deltaPercent >= 12 { return .fast }
+        if deltaPercent <= -15 { return .surplus }
+        return .steady
+    }
+
+    var label: String {
+        switch tone {
+        case .fast: return "偏快 +\(Int(deltaPercent.rounded()))%"
+        case .steady: return "平稳"
+        case .surplus: return "充裕"
+        }
+    }
+}
+
+// MARK: - 界面选项
+
+enum AppTab: String, CaseIterable, Identifiable {
+    case quotas = "额度"
+    case usage = "用量"
+
+    var id: String { rawValue }
+}
+
+enum UsageRange: String, CaseIterable, Identifiable {
+    case today = "今天"
+    case sevenDays = "7天"
+    case thirtyDays = "30天"
+
+    var id: String { rawValue }
+
+    var dayCount: Int {
+        switch self {
+        case .today: return 1
+        case .sevenDays: return 7
+        case .thirtyDays: return 30
+        }
+    }
+}
+
+/// 菜单栏上显示哪几个来源。
+enum MenuBarWindow {
+    static let sizes = 1...5
+
+    /// 从 `start` 起取 `size` 个，末尾不够就从头补齐；总数不超过 `size` 时全部显示。
+    static func indices(start: Int, size: Int, total: Int) -> [Int] {
+        total <= size ? Array(0..<total) : (0..<size).map { (start + $0) % total }
+    }
+}
+
+// MARK: - 数字格式
+
+enum MetricFormat {
+    /// 折算费用。全部没有价格时写“未定价”；只有部分有价格时加“+”，表示实际更高。
+    static func cost(_ totals: UsageTotals) -> String {
+        if totals.unpricedTokens == 0 { return usd(totals.cost) }
+        return totals.cost == 0 ? "未定价" : usd(totals.cost) + "+"
+    }
+
+    static func usd(_ amount: Double) -> String {
+        if amount == 0 { return "$0.00" }
+        if amount < 0.01 { return "<$0.01" }
+        if amount >= 1000 { return String(format: "$%.0f", amount) }
+        return String(format: "$%.2f", amount)
+    }
+
+    static func axisUSD(_ amount: Double) -> String {
+        if amount == 0 { return "$0" }
+        if amount >= 1000 {
+            let k = amount / 1000.0
+            return k.truncatingRemainder(dividingBy: 1) == 0
+                ? String(format: "$%.0fK", k)
+                : String(format: "$%.1fK", k)
+        }
+        if amount >= 10 { return String(format: "$%.0f", amount) }
+        return String(format: "$%.1f", amount)
+    }
+
+    static func tokens(_ count: Int) -> String {
+        let value = Double(count)
+        if value >= 1_000_000_000 { return String(format: "%.2fB", value / 1_000_000_000) }
+        if value >= 1_000_000 { return String(format: "%.1fM", value / 1_000_000) }
+        if value >= 1_000 { return String(format: "%.1fK", value / 1_000) }
+        return "\(count)"
+    }
+
+    static func rpm(_ value: Double) -> String { String(format: "%.1f", value) }
+    static func tpm(_ value: Double) -> String { tokens(Int(value.rounded())) }
+
+    static func percent(_ value: Double) -> String {
+        "\(Int(value.rounded()))%"
+    }
+}
