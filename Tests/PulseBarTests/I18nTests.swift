@@ -218,7 +218,7 @@ import Testing
         ("额外 5 小时", "Extra 5-hour", "Extra 5h"), ("额外 12 小时", "Extra 12-hour", "Extra 12h"), ("模型 每周", "Model weekly", "Model wk"),
         ("Opus 周", "Opus weekly", "Opus wk"), ("Grok Bot 每周", "Grok Bot weekly", "Grok wk"), ("MCP", "MCP", "MCP"),
     ]) func legacyWindowNamesAreRecognized(old: String, english: String, short: String) throws {
-        let message = LocalizedMessage(encoded: old).restoringWindowName()
+        let message = LocalizedMessage(encoded: old).restoringWindowName(duration: nil)
         #expect(message.text(in: "zh-CN") == old)
         #expect(message.text(in: "en-US") == english)
         #expect(message.short.text(in: "en-US") == short)
@@ -226,14 +226,58 @@ import Testing
         #expect(try JSONDecoder().decode(QuotaWindow.self, from: Data(json.utf8)).label == message)
     }
 
+    /// 旧版 MiniMax 把 3 小时的窗口存成了“5 小时”。缓存和历史库读进来都要按真实时长改，窗口 id 和模型名不动。
+    @Test(arguments: [
+        "MiniMax-M3 5 小时",
+        LocalizedMessage("window.scoped.fiveHour", ["name": "MiniMax-M3"]).encoded,
+        LocalizedMessage("window.scoped.fiveHour", ["name": LocalizedMessage.verbatim("MiniMax-M3")]).encoded,
+    ]) func mislabeledShortWindowIsCorrected(stored: String) throws {
+        // 缓存：旧版存的是字符串，新版存的是对象。
+        let label = stored.hasPrefix("{") ? stored : "\"\(stored)\""
+        let json = #"{"fetchedAt":0,"windows":[{"id":"MiniMax-M3-5h","label":\#(label),"usedPercent":20,"duration":10800},{"id":"MiniMax-M3-weekly","label":"MiniMax-M3 每周","usedPercent":60,"duration":604800}],"resetCredits":[],"balances":[],"notes":[]}"#
+        let snapshot = try JSONDecoder().decode(ProviderSnapshot.self, from: Data(json.utf8))
+        #expect(snapshot.windows.map(\.id) == ["MiniMax-M3-5h", "MiniMax-M3-weekly"])
+        let layout = snapshot.windowLayout
+        guard case .list = layout.mode else {
+            Issue.record("Expected list, got \(layout.mode)")
+            return
+        }
+        #expect(layout.headings.map { $0.short.text(in: "en-US") } == ["M3 3h", "M3 wk"])
+        #expect(layout.headings.map { $0.text(in: "en-US") } == ["MiniMax-M3 3-hour", "MiniMax-M3 weekly"])
+        #expect(layout.headings.map { $0.text(in: "zh-CN") } == ["MiniMax-M3 3 小时", "MiniMax-M3 每周"])
+
+        // 历史库：直接写入旧标签，再从查询入口读。
+        let folder = FileManager.default.temporaryDirectory.appending(path: "pb-label-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let database = folder.appending(path: "history.sqlite")
+        let source = UUID(), now = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = QuotaHistoryStore(databaseURL: database)
+        store.recordImmediately(sourceID: source, providerID: "minimax", windows: snapshot.windows, now: now)
+        let raw = try SQLiteConnection(uri: database.absoluteString, readOnly: false)
+        try raw.run("UPDATE quota_cycles SET window_label = ? WHERE window_id = 'MiniMax-M3-5h'", [.text(stored)])
+        let record = try #require(store.records(sourceID: source, windowID: "MiniMax-M3-5h").first)
+        #expect(record.windowLabel.text(in: "en-US") == "MiniMax-M3 3-hour")
+        let short = store.loadOverview(for: source, currentWindows: snapshot.windows, now: now).short
+        #expect(short.map(\.windowID) == ["MiniMax-M3-5h"])
+        #expect(short.map { $0.windowLabel.text(in: "zh-CN") } == ["MiniMax-M3 3 小时"])
+    }
+
+    @Test func correctFiveHourLabelIsKept() {
+        let label = LocalizedMessage("window.scoped.fiveHour", ["name": "MiniMax-M3"])
+        #expect(label.restoringWindowName(duration: 5 * 3600) == label)
+        #expect(label.restoringWindowName(duration: 17900) == label) // 差几分钟
+        #expect(label.restoringWindowName(duration: nil) == label)
+        #expect(LocalizedMessage(encoded: "5 小时").restoringWindowName(duration: 10800).text(in: "en-US") == "3-hour")
+    }
+
     /// 厂商给的池名照原文保留；不是窗口名称的文字，就算长得像也不动。
     @Test func legacyOriginalTextIsKept() throws {
-        #expect(LocalizedMessage(encoded: "我的池 3 小时").restoringWindowName().text(in: "en-US") == "我的池 3-hour")
+        #expect(LocalizedMessage(encoded: "我的池 3 小时").restoringWindowName(duration: nil).text(in: "en-US") == "我的池 3-hour")
         for text in ["MiniMax 返回错误：超出 5 小时", "3 小时", "自定义说明"] {
             #expect(LocalizedMessage(encoded: text) == .verbatim(text))
         }
         #expect(LocalizedMessage(encoded: "刷新 5 小时与每周额度").text(in: "en-US") == "Refills 5-hour and weekly")
-        #expect(LocalizedMessage.verbatim("自定义窗口").restoringWindowName() == .verbatim("自定义窗口"))
+        #expect(LocalizedMessage.verbatim("自定义窗口").restoringWindowName(duration: nil) == .verbatim("自定义窗口"))
     }
 
     @Test func legacyHotKeyNames() throws {

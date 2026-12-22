@@ -51,6 +51,9 @@ except (OSError, ValueError) as error:
     sys.exit(f"error: bad translation table: {error}")
 if not isinstance(table, dict) or not table:
     sys.exit(f"error: empty translation table: {sys.argv[1]}")
+bad = [key for key, text in table.items() if not key.strip() or not isinstance(text, str) or not text.strip()]
+if bad:
+    sys.exit(f"error: entries that are not non-empty strings in {sys.argv[1]}: {', '.join(map(repr, bad))}")
 PY
 done
 echo "==> Translations verified"

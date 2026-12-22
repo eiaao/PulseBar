@@ -662,7 +662,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
             sourceID: srcUUID,
             providerID: String(cString: provText),
             windowID: String(cString: winIDText),
-            windowLabel: LocalizedMessage(encoded: String(cString: winLabelText)).restoringWindowName(),
+            windowLabel: LocalizedMessage(encoded: String(cString: winLabelText)).restoringWindowName(duration: duration),
             duration: duration,
             cycleStartAt: startAt,
             cycleResetAt: resetAt,

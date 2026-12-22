@@ -99,7 +99,21 @@ extension LocalizedMessage: Codable {
 
     /// 0.1.0 存下的窗口名称是拼好的中文，例如“Spark 3 小时”，还原成词条和参数。
     /// 只用在窗口名称上：报错里碰巧以“5 小时”结尾的原文不能动。
-    func restoringWindowName() -> LocalizedMessage {
+    ///
+    /// 旧版 MiniMax 不看时长，短窗口一律存成“5 小时”；知道真实时长时按时长改过来，模型名不变。
+    func restoringWindowName(duration: TimeInterval?) -> LocalizedMessage {
+        let restored = parsingWindowName()
+        guard restored.key == "window.fiveHour" || restored.key == "window.scoped.fiveHour",
+              let duration, !WindowNaming.isFiveHours(duration) else { return restored }
+        let name: LocalizedMessage? = switch restored.params["name"] {
+        case let .text(text)?: .verbatim(text)
+        case let .message(message)?: message
+        case nil: nil
+        }
+        return WindowNaming.label(forDuration: duration, name: name)
+    }
+
+    private func parsingWindowName() -> LocalizedMessage {
         guard isVerbatim, case let .text(text)? = params["text"] else { return self }
         for (key, pieces, regex) in Self.legacyWindowNames {
             guard let match = text.wholeMatch(of: regex) else { continue }

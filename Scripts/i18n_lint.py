@@ -15,7 +15,7 @@ from collections import Counter
 from pathlib import Path
 
 SOURCE = "zh-CN"
-HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]")
+HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef\U00020000-\U0003ffff]")
 ALLOW = re.compile(r"//\s*i18n:allow\b")
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
 CALL = re.compile(r"\b(?:t|LocalizedMessage)\(")
@@ -24,11 +24,13 @@ DERIVED = (".one", ".short")
 
 
 def scan(source):
-    """把源码切成注释和字符串。返回 (去掉注释的源码, [字符串的 (起点, 终点)], [单行注释的 (起点, 终点)])，长度和换行都不变。
+    """把源码切成注释和字符串。
+
+    返回 (去掉注释的源码, [字符串的 (起点, 终点)], [单行注释的 (起点, 终点)], [\\u{...} 转义的 (起点, 字符)])，长度和换行都不变。
 
     插值 \\(...) 里的代码会继续往里扫，嵌套的字符串单独算一段。
     """
-    code, strings, comments = list(source), [], []
+    code, strings, comments, escapes = list(source), [], [], []
 
     def blank(start, end):
         for k in range(start, end):
@@ -78,13 +80,17 @@ def scan(source):
                     strings.append((start, i))
                     start = i = walk(i + 1, True)
                 else:
+                    if escape := re.compile(r"u\{([0-9A-Fa-f]{1,8})\}").match(source, i):
+                        value = int(escape.group(1), 16)
+                        if value <= 0x10FFFF:
+                            escapes.append((i, chr(value)))
                     i += 1
             else:
                 i += 1
         raise ValueError("unterminated string")
 
     walk(0, False)
-    return "".join(code), strings, comments
+    return "".join(code), strings, comments, escapes
 
 
 def call_arguments(code, masked, start):
@@ -118,7 +124,7 @@ def load_catalogs(root, problems):
     folder = root / "Resources/i18n"
     declaration = re.search(r"static let languages = \[(.*?)\]", (root / "Sources/PulseBar/I18n/Catalog.swift").read_text(encoding="utf-8"), re.S)
     languages = re.findall(r'"([^"]+)"', declaration.group(1))
-    catalogs = {}
+    catalogs, broken = {}, {}
     for language in languages:
         name = f"Resources/i18n/{language}.json"
 
@@ -129,11 +135,23 @@ def load_catalogs(root, problems):
             return dict(pairs)
 
         try:
-            catalogs[language] = json.loads((folder / f"{language}.json").read_text(encoding="utf-8"), object_pairs_hook=unique)
+            table = json.loads((folder / f"{language}.json").read_text(encoding="utf-8"), object_pairs_hook=unique)
         except FileNotFoundError:
             problems.append(f"{name}: 缺少这个正式语种的词条文件")
         except ValueError as error:
             problems.append(f"{name}: 不是合法的 JSON：{error}")
+        else:
+            if not isinstance(table, dict):
+                problems.append(f"{name}: 最外层要是 key → 文字的对象")
+                continue
+            for key, text in table.items():
+                if not key.strip():
+                    problems.append(f"{name}: 有空的 key")
+                if not isinstance(text, str):
+                    problems.append(f"{name}: {key} 的值要是字符串，现在是 {json.dumps(text, ensure_ascii=False)}")
+            # 坏的词条已经报过，后面只比较正常的。
+            catalogs[language] = {key: text for key, text in table.items() if isinstance(text, str)}
+            broken[language] = table.keys() - catalogs[language].keys()
     for path in sorted(folder.glob("*.json")):
         if path.stem not in languages:
             problems.append(f"Resources/i18n/{path.name}: 没有在 Catalog.languages 里声明")
@@ -141,8 +159,8 @@ def load_catalogs(root, problems):
     source = catalogs.get(SOURCE, {})
     for language, table in catalogs.items():
         name = f"Resources/i18n/{language}.json"
-        problems += [f"{name}: 缺少词条 {key}" for key in source if key not in table]
-        problems += [f"{name}: 多出词条 {key}" for key in table if key not in source]
+        problems += [f"{name}: 缺少词条 {key}" for key in source if key not in table and key not in broken[language]]
+        problems += [f"{name}: 多出词条 {key}" for key in table if key not in source and key not in broken.get(SOURCE, ())]
         for key, text in table.items():
             if not text.strip():
                 problems.append(f"{name}: {key} 是空的")
@@ -162,7 +180,7 @@ def main():
         source = path.read_text(encoding="utf-8")
         lines = source.split("\n")
         name = path.relative_to(root)
-        code, strings, comments = scan(source)
+        code, strings, comments, escapes = scan(source)
         masked = list(code)
         for start, end in strings:
             masked[start:end] = ["\n" if char == "\n" else "_" for char in masked[start:end]]
@@ -173,12 +191,13 @@ def main():
             problems.append(f"{name}:{source.count(chr(10), 0, position) + 1}: {message}")
 
         flagged = set()
-        for start, end in strings:
-            for hit in HAN.finditer(source, start, end):
-                line = source.count("\n", 0, hit.start())
-                if line not in flagged and line not in allowed:
-                    flagged.add(line)
-                    report(hit.start(), f"硬编码的中文：{lines[line].strip()}")
+        hits = [hit.start() for start, end in strings for hit in HAN.finditer(source, start, end)]
+        hits += [position for position, char in escapes if HAN.match(char)]
+        for position in sorted(hits):
+            line = source.count("\n", 0, position)
+            if line not in flagged and line not in allowed:
+                flagged.add(line)
+                report(position, f"硬编码的中文：{lines[line].strip()}")
 
         # 任何长得像词条 key 的字符串都算用到，例如三目运算里的那种。
         for literal in re.finditer(r'"((?:[\w.]|\\\([^()"]*(?:\([^()"]*\)[^()"]*)*\))+)"', code):

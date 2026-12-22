@@ -50,6 +50,22 @@ class LintTest(unittest.TestCase):
         self.assertReports("硬编码的中文", 'let x = "中文"\n')
         self.assertReports("硬编码的中文", 'let x = "a \\(c ? "嵌套" : "b")"\n')
 
+    def test_unicode_escapes(self):
+        self.assertReports("Uses.swift:4: 硬编码的中文", r'let x = "\u{4e2d}\u{6587}"' + "\n")
+        self.assertReports("硬编码的中文", r'let x = "a \(c ? "\u{4E2D}" : "b")"' + "\n")
+        self.assertReports("硬编码的中文", r'let x = #"\#u{4e2d}"#' + "\n")
+        self.assertReports("硬编码的中文", r'let x = "\u{20000}"' + "\n")
+        self.assertClean(r'let x = "\u{4e2d}" // i18n:allow' + "\n")
+        self.assertClean(r'let x = "\u{e9} \u{2014}"; let y = #"\u{4e2d}"#; let z = "\\u{4e2d}" // \u{4e2d}' + "\n") # 后两个不是转义
+
+    def test_values_must_be_strings(self):
+        for value, shown in ((None, "null"), (3, "3"), ({"x": "y"}, '{"x": "y"}'), (["x"], '["x"]')):
+            for language in ("zh-CN", "en-US"):
+                tables = {"zh-CN": TABLE, "en-US": TABLE} | {language: TABLE | {"a.plain": value}}
+                self.assertReports(f"{language}.json: a.plain 的值要是字符串，现在是 {shown}", tables=tables)
+        self.assertReports("en-US.json: a.plain 是空的", tables={"zh-CN": TABLE, "en-US": TABLE | {"a.plain": " "}})
+        self.assertReports("en-US.json: 最外层", tables={"zh-CN": TABLE, "en-US": "[]"})
+
     def test_allow_only_counts_in_comments(self):
         self.assertClean('let x = "中文" // i18n:allow\n')
         self.assertReports("硬编码的中文", 'let x = "中文 // i18n:allow"\n')

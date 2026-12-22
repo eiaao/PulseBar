@@ -61,7 +61,7 @@ PulseBar --snapshot <输出目录> --light    # 浅色
 PulseBar --snapshot <输出目录> --lang en-US   # 指定语言：zh-CN、en-US 或检查布局用的伪语言 qps-ploc
 ```
 
-把各界面渲染成 PNG，用来检查界面改动。会读取本机日志统计用量，但不发额度请求。设置环境变量 `PULSEBAR_SUPPORT_DIR` 指向一个空目录，就不会用到正式的配置和数据库。
+把各界面渲染成 PNG，用来检查界面改动。会读取本机日志统计用量，但不发额度请求。设置环境变量 `PULSEBAR_SUPPORT_DIR` 指向一个空目录，就不会用到正式的配置和数据库；偏好设置和本机日志不受它影响，隔离方法见 [docs/i18n.md](docs/i18n.md#隔离真实数据)。
 
 ## 目录结构
 

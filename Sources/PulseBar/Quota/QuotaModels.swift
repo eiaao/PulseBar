@@ -27,12 +27,13 @@ extension QuotaWindow {
     /// 放在扩展里，保留逐项赋值的初始化方法。
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let duration = try c.decodeIfPresent(TimeInterval.self, forKey: .duration)
         try self.init(
             id: c.decode(String.self, forKey: .id),
-            label: c.decode(LocalizedMessage.self, forKey: .label).restoringWindowName(),
+            label: c.decode(LocalizedMessage.self, forKey: .label).restoringWindowName(duration: duration),
             usedPercent: c.decode(Double.self, forKey: .usedPercent),
             resetsAt: c.decodeIfPresent(Date.self, forKey: .resetsAt),
-            duration: c.decodeIfPresent(TimeInterval.self, forKey: .duration)
+            duration: duration
         )
     }
 }
