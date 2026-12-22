@@ -5,7 +5,7 @@ import Foundation
 /// 一个额度窗口：5 小时、每周、某个模型的周额度……
 struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
     let id: String
-    let label: String
+    let label: LocalizedMessage
     /// 已用百分比，不截断：超额时可能大于 100。
     let usedPercent: Double
     let resetsAt: Date?
@@ -25,20 +25,20 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
 
 /// 重置卡、赠送额度等“一次性可用”的东西。
 struct ResetCredit: Codable, Equatable, Identifiable, Sendable {
-    var id: String { label }
-    let label: String
+    var id: LocalizedMessage { label }
+    let label: LocalizedMessage
     let count: Int
     /// 最早到期的那一张。
     let expiresAt: Date?
-    let refills: String?
+    let refills: LocalizedMessage?
 }
 
 /// 余额类数字：DeepSeek 余额、Codex Credits、Claude Extra usage。展示用，格式化在厂商实现里完成。
 struct Balance: Codable, Equatable, Identifiable, Sendable {
-    var id: String { label }
-    let label: String
-    let value: String
-    let detail: String?
+    var id: LocalizedMessage { label }
+    let label: LocalizedMessage
+    let value: LocalizedMessage
+    let detail: LocalizedMessage?
 }
 
 struct ProviderSnapshot: Codable, Equatable, Sendable {
@@ -47,7 +47,7 @@ struct ProviderSnapshot: Codable, Equatable, Sendable {
     var resetCredits: [ResetCredit] = []
     var balances: [Balance] = []
     /// 部分失败（比如重置卡没读到）。主数据成功、附加信息失败时写在这里，不让失败看起来像“没有”。
-    var notes: [String] = []
+    var notes: [LocalizedMessage] = []
     var fetchedAt: Date
     /// 最近一次实际向服务端查询重置卡的时间（Claude 用来单独限频 `?cedar_ember=1`，平时刷额度沿用缓存）。
     var resetsFetchedAt: Date? = nil
@@ -68,21 +68,21 @@ struct ProviderSnapshot: Codable, Equatable, Sendable {
 struct QuotaWindowLayout: Equatable, Sendable {
     struct PoolPair: Equatable, Identifiable, Sendable {
         let id: String
-        /// 空字符串代表单池厂商的默认主池；非空代表多池/多模型名（如 "Gemini"、"Claude"、"M3"、"Spark"）。
-        let poolName: String
+        /// nil 代表单池厂商的默认主池；否则是多池/多模型名（如 "Gemini"、"Claude"、"M3"、"Spark"）。
+        let poolName: LocalizedMessage?
         var fiveHour: QuotaWindow?
         var weekly: QuotaWindow?
 
         var isCompletePair: Bool { fiveHour != nil && weekly != nil }
 
-        var displayPoolName: String { poolName.isEmpty ? "主额度" : poolName }
+        var displayPoolName: LocalizedMessage { poolName ?? LocalizedMessage("quota.mainPool") }
     }
 
     enum Mode: Equatable, Sendable {
         /// 两个及以上池同时具备 5h + 周（如 Antigravity 的 Gemini/Claude 双池、MiniMax 多模型）。
         case multiPool(pools: [PoolPair], extras: [QuotaWindow])
         /// 单个主池同时具备 5h + 周（如 Claude、Codex、Kimi、GLM、单模型 MiniMax）。
-        case paired(fiveHour: QuotaWindow, weekly: QuotaWindow, poolName: String?, extras: [QuotaWindow])
+        case paired(fiveHour: QuotaWindow, weekly: QuotaWindow, poolName: LocalizedMessage?, extras: [QuotaWindow])
         /// 仅单一窗口或非「同池 5h+周」组合（如 Claude Ultra、Codex Pro、Grok Bot 周 + Cursor 月）。
         case list(primary: [QuotaWindow], extras: [QuotaWindow])
     }
@@ -98,18 +98,17 @@ struct QuotaWindowLayout: Equatable, Sendable {
             return QuotaWindowLayout(mode: .list(primary: [], extras: []), ringWindows: [])
         }
 
-        var poolOrder: [String] = []
-        var poolsByKey: [String: PoolPair] = [:]
+        var poolOrder: [LocalizedMessage?] = []
+        var poolsByKey: [LocalizedMessage?: PoolPair] = [:]
         var nonPoolWindows: [QuotaWindow] = []
 
         for w in windows {
-            let (kind, rawPool) = classify(w)
+            let (kind, key) = classify(w)
             switch kind {
             case .fiveHour:
-                let key = rawPool.lowercased()
                 if poolsByKey[key] == nil {
                     poolOrder.append(key)
-                    poolsByKey[key] = PoolPair(id: key.isEmpty ? "main" : key, poolName: rawPool)
+                    poolsByKey[key] = PoolPair(id: key?.encoded ?? "main", poolName: key)
                 }
                 if poolsByKey[key]?.fiveHour == nil {
                     poolsByKey[key]?.fiveHour = w
@@ -117,10 +116,9 @@ struct QuotaWindowLayout: Equatable, Sendable {
                     nonPoolWindows.append(w)
                 }
             case .weekly:
-                let key = rawPool.lowercased()
                 if poolsByKey[key] == nil {
                     poolOrder.append(key)
-                    poolsByKey[key] = PoolPair(id: key.isEmpty ? "main" : key, poolName: rawPool)
+                    poolsByKey[key] = PoolPair(id: key?.encoded ?? "main", poolName: key)
                 }
                 if poolsByKey[key]?.weekly == nil {
                     poolsByKey[key]?.weekly = w
@@ -163,7 +161,7 @@ struct QuotaWindowLayout: Equatable, Sendable {
                 mode: .paired(
                     fiveHour: fh,
                     weekly: wk,
-                    poolName: pair.poolName.isEmpty ? nil : pair.poolName,
+                    poolName: pair.poolName,
                     extras: sortedExtras
                 ),
                 ringWindows: rings
@@ -180,43 +178,41 @@ struct QuotaWindowLayout: Equatable, Sendable {
         )
     }
 
-    private static func classify(_ w: QuotaWindow) -> (Kind, String) {
+    private static func classify(_ w: QuotaWindow) -> (Kind, LocalizedMessage?) {
         // Claude 的模型独立周限额（如 Opus 周 / Fable 周）属于主周额度之外的附加子限额，不单独拆池
         if w.id.hasPrefix("model:") {
-            return (.other, "")
+            return (.other, nil)
         }
         let isFiveHour: Bool = {
             if let d = w.duration, d >= 3600, d <= 12 * 3600 { return true }
-            return w.id == "5h" || w.id.hasSuffix("-5h") || w.label.contains("5 小时")
+            return w.id == "5h" || w.id.hasSuffix("-5h")
         }()
         if isFiveHour {
-            return (.fiveHour, extractPoolName(from: w.label, suffixes: [" 池 5 小时", "池 5 小时", " 5 小时", "5 小时", " 5h"]))
+            return (.fiveHour, poolName(of: w))
         }
         let isWeekly: Bool = {
             if let d = w.duration, d >= 6 * 86400, d <= 8 * 86400 { return true }
-            return w.id == "weekly" || w.id.hasSuffix("-weekly") || w.label.contains("每周")
+            return w.id == "weekly" || w.id.hasSuffix("-weekly")
         }()
         if isWeekly {
-            return (.weekly, extractPoolName(from: w.label, suffixes: [" 池每周", "池每周", " 每周", "每周"]))
+            return (.weekly, poolName(of: w))
         }
-        return (.other, "")
+        return (.other, nil)
     }
 
-    private static func extractPoolName(from label: String, suffixes: [String]) -> String {
-        var base = label.trimmingCharacters(in: .whitespaces)
-        for s in suffixes where base.hasSuffix(s) {
-            base = String(base.dropLast(s.count)).trimmingCharacters(in: .whitespaces)
-            break
-        }
-        if base.hasSuffix(" 池") {
-            base = String(base.dropLast(2)).trimmingCharacters(in: .whitespaces)
+    /// 窗口名称里的 `name` 参数就是额度池；没有这个参数的是主额度。
+    private static func poolName(of window: QuotaWindow) -> LocalizedMessage? {
+        let name: String
+        switch window.label.params["name"] {
+        case nil: return nil
+        case let .text(text)?: name = text
+        case let .message(message)?:
+            guard message.isVerbatim else { return message }
+            name = message.text(in: Catalog.source)
         }
         // MiniMax 模型名形如 "MiniMax-M3"，缩成 "M3" 方便磁贴矩阵对齐
-        if base.lowercased().hasPrefix("minimax-") {
-            let stripped = String(base.dropFirst("minimax-".count))
-            if !stripped.isEmpty { return stripped }
-        }
-        return base
+        let prefix = "minimax-"
+        return .verbatim(name.lowercased().hasPrefix(prefix) && name.count > prefix.count ? String(name.dropFirst(prefix.count)) : name)
     }
 
     private static func sortByTightest(_ list: [QuotaWindow]) -> [QuotaWindow] {
@@ -232,31 +228,31 @@ struct QuotaWindowLayout: Equatable, Sendable {
 
 // MARK: - 错误
 
-enum ProviderError: Error, Equatable, LocalizedError {
+enum ProviderError: LocalizedMessageError, Equatable {
     /// 本机没有凭据 / 没装 CLI / 没填 key。
-    case notConfigured(String)
+    case notConfigured(LocalizedMessage)
     /// 凭据过期或被拒绝。只提示，不自己刷新。
-    case authExpired(String)
+    case authExpired(LocalizedMessage)
     case rateLimited(retryAt: Date)
     case http(status: Int, host: String)
     /// 返回格式和预期不一致，多半是厂商改了接口。
-    case responseChanged(String)
+    case responseChanged(LocalizedMessage)
     /// CLI 退出码非 0 或超时。
-    case toolFailed(String)
+    case toolFailed(LocalizedMessage)
     /// 厂商明确返回了业务错误。
-    case vendor(String)
-    case network(String)
+    case vendor(LocalizedMessage)
+    case network(LocalizedMessage)
 
-    var errorDescription: String? {
+    var message: LocalizedMessage {
         switch self {
         case .notConfigured(let m), .authExpired(let m), .toolFailed(let m), .vendor(let m), .network(let m):
             return m
         case .rateLimited(let at):
-            return "请求太频繁，被限流到 \(Self.timeFormatter.string(from: at))"
+            return LocalizedMessage("error.rateLimited", ["time": Self.timeFormatter.string(from: at)])
         case .http(let status, let host):
-            return "\(host) 返回 HTTP \(status)"
+            return LocalizedMessage("error.http", ["host": host, "status": status])
         case .responseChanged(let m):
-            return "返回格式变了：\(m)"
+            return LocalizedMessage("error.responseChanged", ["what": m])
         }
     }
 
@@ -300,29 +296,29 @@ struct QuotaSource: Codable, Equatable, Identifiable, Sendable {
 
 struct RegionOption: Equatable, Sendable, Identifiable {
     let id: String
-    let name: String
+    let name: LocalizedMessage
     let host: String
 }
 
 struct ProviderOption: Equatable, Sendable, Identifiable {
     let id: String
-    let title: String
-    let detail: String
+    let title: LocalizedMessage
+    let detail: LocalizedMessage
     let defaultValue: Bool
 }
 
 /// 授权弹框里逐条告诉用户“会做什么”。
 struct AccessDisclosure: Equatable, Sendable, Identifiable {
     enum Kind: Sendable { case file, keychain, database, command, network }
-    var id: String { title }
+    var id: LocalizedMessage { title }
     let kind: Kind
-    let title: String
-    let detail: String
+    let title: LocalizedMessage
+    let detail: LocalizedMessage
 }
 
 enum AccessMode: Equatable, Sendable {
     /// 用户自己填 key，不需要授权弹框。
-    case apiKey(fieldLabel: String, placeholder: String, helpURL: URL?)
+    case apiKey(fieldLabel: LocalizedMessage, placeholder: String, helpURL: URL?)
     /// 读本机凭据或跑 CLI，添加前必须弹框说明并取得同意。
     case localCredential(disclosures: [AccessDisclosure])
 }
@@ -335,7 +331,7 @@ struct ProviderDescriptor: Sendable {
     /// ProviderBrands 里的 id，用来取 logo 和主题色。
     let brandID: String
     let kind: Kind
-    let summary: String
+    let summary: LocalizedMessage
     let access: AccessMode
     let regions: [RegionOption]
     let options: [ProviderOption]

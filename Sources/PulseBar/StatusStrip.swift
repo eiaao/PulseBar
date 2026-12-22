@@ -4,10 +4,10 @@ import AppKit
 enum StatusBarKind: String, Codable, CaseIterable {
     case quota, tokens, tpm, rpm
 
-    var title: String {
+    @MainActor var title: String {
         switch self {
-        case .quota: return "额度图标"
-        case .tokens: return "今日 token"
+        case .quota: return t("statusBar.quota")
+        case .tokens: return t("statusBar.tokens")
         case .tpm: return "TPM"
         case .rpm: return "RPM"
         }

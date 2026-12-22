@@ -35,7 +35,7 @@ struct UsageTests {
         var config = UsageSourceConfig()
 
         @discardableResult
-        func scan(rereadAll: Bool = false) async throws -> [String: String] {
+        func scan(rereadAll: Bool = false) async throws -> [String: LocalizedMessage] {
             try await UsageScanner(databaseURL: database).scan(config.enabled(home: home), rereadAll: rereadAll)
         }
 
@@ -335,7 +335,7 @@ struct UsageTests {
 
     // MARK: - 汇总
 
-    @Test func daysFollowLocalMidnightAndUnpricedIsMarked() async throws {
+    @MainActor @Test func daysFollowLocalMidnightAndUnpricedIsMarked() async throws {
         let box = try Sandbox()
         try box.write(Self.claudeLog,
             Self.claude("before", at: "2026-12-21T07:59:00.000Z") + Self.claude("after", at: "2026-12-21T08:01:00.000Z")
@@ -350,7 +350,7 @@ struct UsageTests {
         #expect(days[1].tokens == 274)
         #expect(days[1].unpricedTokens == 137)
         #expect(MetricFormat.cost(days[1]).hasSuffix("+"))
-        #expect(summary.models(last: 1).map(\.title) == ["claude-opus-5-5", "mystery"])
+        #expect(summary.models(last: 1).map(\.model) == ["claude-opus-5-5", "mystery"])
     }
 
     // MARK: - 自定义来源
@@ -365,7 +365,7 @@ struct UsageTests {
         try await box.scan()
         let groups = try box.summary().groups(last: 7)
         #expect(groups.map(\.source.name) == ["GLM", "Claude Code"])
-        #expect(groups.map { $0.models.map(\.title) } == [["glm-5.3", "glm-5.4"], ["glm-5.3"]])
+        #expect(groups.map { $0.models.map(\.model) } == [["glm-5.3", "glm-5.4"], ["glm-5.3"]])
         #expect(groups.map(\.totals.tokens) == [137 + 133, 137])
         #expect(try box.summary().totals(last: 7).tokens == 137 * 2 + 133)
     }
@@ -520,9 +520,9 @@ struct HotKeyTests {
     }
 
     @Test func recordingRequiresCommandOrControl() throws {
-        #expect(HotKey.standard.title == "⌃⌥P")
-        #expect(try HotKey(recording: press(kVK_Space, [.command, .shift])).title == "⇧⌘空格")
-        #expect(try HotKey(recording: press(kVK_F5, [])).title == "F5")
+        #expect(HotKey.standard.title == .verbatim("⌃⌥P"))
+        #expect(try HotKey(recording: press(kVK_Space, [.command, .shift])).title.text(in: "zh-CN") == "⇧⌘空格")
+        #expect(try HotKey(recording: press(kVK_F5, [])).title == .verbatim("F5"))
         #expect(throws: HotKeyError.needsModifier) { try HotKey(recording: press(kVK_ANSI_P, [.option, .shift], "p")) }
     }
 
@@ -539,7 +539,7 @@ struct HotKeyTests {
         var other: EventHotKeyRef?
         #expect(RegisterEventHotKey(taken.keyCode, taken.modifiers, EventHotKeyID(signature: 9, id: 9), GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &other) == noErr)
         defer { UnregisterEventHotKey(other) }
-        #expect(state.setHotKey(taken) == HotKeyError.usedByOtherApp(taken.title).errorDescription)
+        #expect(state.setHotKey(taken) == HotKeyError.usedByOtherApp(taken).message)
         #expect(AppState(defaults: defaults).hotKey == rare)
         #expect(state.setHotKey(nil) == nil)
         #expect(AppState(defaults: defaults).hotKey == nil)
@@ -573,7 +573,7 @@ struct StatusBarTests {
         state.statusBarItems = [
             StatusBarItem(kind: .rpm), StatusBarItem(kind: .quota, isOn: false), StatusBarItem(kind: .tokens), StatusBarItem(kind: .tpm, isOn: false),
         ]
-        #expect(state.statusStrip == [.metric(value: "—", name: "RPM"), .metric(value: "—", name: "今日")]) // 还没统计
+        #expect(state.statusStrip == [.metric(value: "—", name: "RPM"), .metric(value: "—", name: t("statusBar.today"))]) // 还没统计
         #expect(AppState(defaults: defaults).statusBarItems == state.statusBarItems)
 
         state.statusBarItems = state.statusBarItems.map { StatusBarItem(kind: $0.kind, isOn: false) }

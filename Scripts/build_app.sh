@@ -8,13 +8,16 @@ BIN="$(swift build -c release --show-bin-path)/PulseBar"
 
 APP="dist/PulseBar.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/logos"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/logos" "$APP/Contents/Resources/i18n"
 
 cp "$BIN" "$APP/Contents/MacOS/PulseBar"
 chmod +x "$APP/Contents/MacOS/PulseBar"
 
 # Bundle official provider logos
 cp -a Resources/logos/. "$APP/Contents/Resources/logos/"
+
+# Bundle translations (loaded by Sources/PulseBar/I18n/Catalog.swift)
+cp Resources/i18n/*.json "$APP/Contents/Resources/i18n/"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -26,6 +29,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleIdentifier</key><string>com.local.pulsebar</string>
     <key>CFBundleExecutable</key><string>PulseBar</string>
     <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>

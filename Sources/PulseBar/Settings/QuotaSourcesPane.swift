@@ -20,7 +20,7 @@ struct QuotaSourcesPane: View {
     }
 
     var body: some View {
-        SettingsPage(title: "额度来源", subtitle: "只读取和请求这里添加的来源。读本机凭证前会先征得你同意，凭证不会被改写。") {
+        SettingsPage(title: t("settings.pane.quota"), subtitle: t("quotaSources.subtitle")) {
         } content: {
             addedSection
             catalogSection
@@ -31,11 +31,11 @@ struct QuotaSourcesPane: View {
             case .edit(let s, let d): QuotaSourceEditor(store: store, descriptor: d, existing: s)
             }
         }
-        .confirmationDialog("移除这个额度来源？", isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+        .confirmationDialog(t("quotaSources.removeTitle"), isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
                             presenting: pendingRemoval) { entry in
-            Button("移除 \(entry.title)", role: .destructive) { store.remove(entry.id) }
+            Button(t("quotaSources.removeAction", ["source": entry.title]), role: .destructive) { store.remove(entry.id) }
         } message: { entry in
-            Text(isAPIKey(entry.descriptor) ? "保存在钥匙串里的 key 会一并删除。" : "PulseBar 不再读取这个来源的本机凭证。")
+            Text(isAPIKey(entry.descriptor) ? t("quotaSources.removeKeyDetail") : t("quotaSources.removeLocalDetail"))
         }
         .onChange(of: editing, initial: true) {
             guard let id = editing else { return }
@@ -54,12 +54,12 @@ struct QuotaSourcesPane: View {
     @ViewBuilder
     private var addedSection: some View {
         if store.entries.isEmpty {
-            Text("还没有添加。从下面选一个厂商开始。")
+            Text(t("quotaSources.empty"))
                 .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .instrumentCard(padding: 14, cornerRadius: 12)
         } else {
-            SettingsGroup(title: "已添加") {
+            SettingsGroup(title: t("quotaSources.added")) {
                 ForEach(store.entries) { addedRow($0) }
             }
         }
@@ -72,7 +72,7 @@ struct QuotaSourcesPane: View {
                 HStack(spacing: 6) {
                     Text(entry.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textPrimary)
                     if let region = entry.regionName {
-                        Text(region).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
+                        Text(region.text).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
                     }
                 }
                 statusLine(entry)
@@ -82,46 +82,46 @@ struct QuotaSourcesPane: View {
             if entry.state.isFetching {
                 ProgressView().controlSize(.small).frame(width: 24, height: 24)
             } else {
-                RowIconButton(symbol: "arrow.clockwise", help: "刷新") { Task { await store.refresh(entry.id, force: true) } }
+                RowIconButton(symbol: "arrow.clockwise", help: t("common.refresh")) { Task { await store.refresh(entry.id, force: true) } }
             }
-            RowIconButton(symbol: "pencil", help: "编辑") { sheet = .edit(entry.source, entry.descriptor) }
-            RowIconButton(symbol: "trash", help: "移除") { pendingRemoval = entry }
+            RowIconButton(symbol: "pencil", help: t("common.edit")) { sheet = .edit(entry.source, entry.descriptor) }
+            RowIconButton(symbol: "trash", help: t("common.remove")) { pendingRemoval = entry }
         }
     }
 
     @ViewBuilder
     private func statusLine(_ entry: QuotaStore.Entry) -> some View {
         if let error = entry.state.error {
-            Label(error, systemImage: "exclamationmark.circle.fill")
+            Label(error.text, systemImage: "exclamationmark.circle.fill")
                 .font(.system(size: 11)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
         } else if let snapshot = entry.state.snapshot {
-            let parts = [snapshot.tightestWindow.map { "\($0.label) 剩 \(QuotaFormat.percent($0.remainingPercent))" },
-                         snapshot.balances.first.map { "\($0.label) \($0.value)" },
+            let parts = [snapshot.tightestWindow.map { t("quotaSources.status", ["window": $0.label, "percent": QuotaFormat.percent($0.remainingPercent)]) },
+                         snapshot.balances.first.map { t("quotaSources.balance", ["label": $0.label, "value": $0.value]) },
                          QuotaFormat.ago(snapshot.fetchedAt)].compactMap { $0 }
-            Text(parts.joined(separator: " · ")).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+            Text(parts.joined(separator: " · ")).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(2)
         } else {
-            Text("等待第一次刷新").font(.system(size: 10.5)).foregroundStyle(Theme.textMuted)
+            Text(t("quota.waitingFirstRefresh")).font(.system(size: 10.5)).foregroundStyle(Theme.textMuted)
         }
     }
 
     private func intervalMenu(_ entry: QuotaStore.Entry) -> some View {
-        Picker("自动刷新间隔", selection: Binding(
+        Picker(t("settings.refresh.interval"), selection: Binding(
             get: { entry.source.refreshMinutes },
             set: { store.setRefreshMinutes($0, for: entry.id) }
         )) {
-            Text("跟随通用").tag(Int?.none)
+            Text(t("quotaSources.followGeneral")).tag(Int?.none)
             Divider()
-            ForEach(Array(QuotaSource.refreshMinutesRange), id: \.self) { Text("每 \($0) 分钟").tag(Int?.some($0)) }
+            ForEach(Array(QuotaSource.refreshMinutesRange), id: \.self) { Text(t("common.everyMinutes", ["count": $0])).tag(Int?.some($0)) }
         }
         .labelsHidden().pickerStyle(.menu).controlSize(.small).fixedSize()
-        .help("这个来源的自动刷新间隔；通用里现在是 \(store.defaultRefreshMinutes) 分钟")
+        .help(t("quotaSources.intervalHint", ["count": store.defaultRefreshMinutes]))
     }
 
     // MARK: 可添加
 
     private var catalogSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("可添加的厂商", trailing: nil)
+            Text(t("quotaSources.catalog")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(ProviderRegistry.all.map(\.descriptor), id: \.id) { d in
                     catalogCard(d)
@@ -137,34 +137,28 @@ struct QuotaSourcesPane: View {
                 ProviderLogoBadge(providerID: d.brandID, size: 26)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(d.name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                    Text(isAPIKey(d) ? "填写 API key" : "读取本机登录").font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
+                    Text(isAPIKey(d) ? t("quotaSources.needsKey") : t("quotaSources.readsLocalLogin")).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
                 }
                 Spacer()
                 if count > 0 {
-                    Text("已添加 \(count)").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.emerald)
+                    Text(t("quotaSources.addedCount", ["count": count])).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.emerald)
                 }
             }
-            Text(d.summary).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
-                .lineLimit(2, reservesSpace: true)
+            Text(d.summary.text).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
+                .lineLimit(2...3).fixedSize(horizontal: false, vertical: true)
             HStack {
                 if !d.regions.isEmpty {
-                    Text(d.regions.map(\.name).joined(separator: "\n")).font(.system(size: 9)).foregroundStyle(Theme.textMuted).fixedSize()
+                    Text(d.regions.map(\.name.text).joined(separator: "\n")).font(.system(size: 9)).foregroundStyle(Theme.textMuted)
+                        .lineLimit(d.regions.count).minimumScaleFactor(0.7)
                 }
                 Spacer()
-                Button(count > 0 ? "再添加一个" : "添加") { sheet = .add(d) }
-                    .controlSize(.small)
+                Button(count > 0 ? t("quotaSources.addAnother") : t("common.add")) { sheet = .add(d) }
+                    .controlSize(.small).fixedSize()
             }
         }
         .instrumentCard(padding: 12, cornerRadius: 12)
     }
 
-    private func sectionTitle(_ title: String, trailing: String?) -> some View {
-        HStack {
-            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
-            Spacer()
-            if let trailing { Text(trailing).font(.system(size: 10.5)).foregroundStyle(Theme.textMuted) }
-        }
-    }
 }
 
 // MARK: - 添加 / 编辑弹框
@@ -190,7 +184,7 @@ struct QuotaSourceEditor: View {
 
     enum Phase: Equatable {
         case editing, testing
-        case failed(String)
+        case failed(LocalizedMessage)
     }
 
     private var isAPIKey: Bool {
@@ -203,9 +197,9 @@ struct QuotaSourceEditor: View {
             HStack(spacing: 10) {
                 ProviderLogoBadge(providerID: descriptor.brandID, size: 32)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(existing == nil ? "添加 \(descriptor.name)" : "编辑 \(descriptor.name)")
+                    Text(existing == nil ? t("quotaSources.editor.addTitle", ["provider": descriptor.name]) : t("quotaSources.editor.editTitle", ["provider": descriptor.name]))
                         .font(.system(size: 15, weight: .bold))
-                    Text(descriptor.summary).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(descriptor.summary.text).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
 
@@ -213,28 +207,28 @@ struct QuotaSourceEditor: View {
                 VStack(alignment: .leading, spacing: 14) {
                     switch descriptor.access {
                     case .localCredential(let disclosures): consentList(disclosures)
-                    case .apiKey(let label, let placeholder, let helpURL): keyFields(label, placeholder, helpURL)
+                    case .apiKey(let label, let placeholder, let helpURL): keyFields(label.text, placeholder, helpURL)
                     }
                     ForEach(descriptor.options) { option in
                         Toggle(isOn: Binding(get: { options[option.id] ?? option.defaultValue }, set: { options[option.id] = $0 })) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(option.title).font(.system(size: 12, weight: .medium))
-                                Text(option.detail).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                Text(option.title.text).font(.system(size: 12, weight: .medium))
+                                Text(option.detail.text).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         .toggleStyle(.switch).controlSize(.small)
                     }
                     if !descriptor.toolCandidates.isEmpty {
-                        field("CLI 路径（可选）") {
+                        field(t("quotaSources.editor.cliPath")) {
                             TextField(descriptor.toolCandidates.first ?? "", text: $toolPath).textFieldStyle(.roundedBorder)
-                            Text("留空时依次查找：\(descriptor.toolCandidates.joined(separator: "、"))")
+                            Text(t("quotaSources.editor.cliPathHint", ["paths": descriptor.toolCandidates.joined(separator: t("common.listSeparator"))]))
                                 .font(.system(size: 10)).foregroundStyle(.secondary)
                         }
                     }
                     refreshIntervalField
-                    field("名称（可选）") {
+                    field(t("quotaSources.editor.name")) {
                         TextField(descriptor.name, text: $nickname).textFieldStyle(.roundedBorder)
-                        Text("同一厂商添加多个账号时用来区分。").font(.system(size: 10)).foregroundStyle(.secondary)
+                        Text(t("quotaSources.editor.nameHint")).font(.system(size: 10)).foregroundStyle(.secondary)
                     }
                 }
                 .padding(.trailing, 4)
@@ -243,7 +237,7 @@ struct QuotaSourceEditor: View {
             if case .failed(let message) = phase {
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber)
-                    Text("验证失败：\(message)").font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+                    Text(t("quotaSources.editor.testFailed", ["reason": message])).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -262,7 +256,7 @@ struct QuotaSourceEditor: View {
 
     private func consentList(_ disclosures: [AccessDisclosure]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(existing == nil ? "添加后 PulseBar 会做这些事（只读）：" : "这个来源会做这些事（只读）：")
+            Text(existing == nil ? t("quotaSources.editor.willDo") : t("quotaSources.editor.does"))
                 .font(.system(size: 12, weight: .semibold))
             ForEach(disclosures) { d in
                 HStack(alignment: .top, spacing: 10) {
@@ -272,13 +266,15 @@ struct QuotaSourceEditor: View {
                         .frame(width: 26, height: 26)
                         .background(RoundedRectangle(cornerRadius: 7).fill(color(d.kind).opacity(0.15)))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(d.title).font(.system(size: 11.5, weight: .medium)).textSelection(.enabled)
-                        Text(d.detail).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(d.title.text).font(.system(size: 11.5, weight: .medium)).textSelection(.enabled)
+                        Text(d.detail.text).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
             if let consented = existing?.consentedAt {
-                Text("你在 \(consented.formatted(date: .abbreviated, time: .shortened)) 同意过。").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(t("quotaSources.editor.consentedAt", [
+                    "date": consented.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: I18n.shared.locale)),
+                ])).font(.system(size: 10)).foregroundStyle(.secondary)
             }
         }
         .padding(12)
@@ -309,33 +305,33 @@ struct QuotaSourceEditor: View {
     @ViewBuilder
     private func keyFields(_ label: String, _ placeholder: String, _ helpURL: URL?) -> some View {
         if !descriptor.regions.isEmpty {
-            field("站点") {
+            field(t("quotaSources.editor.region")) {
                 Picker("", selection: Binding(get: { regionID ?? descriptor.regions[0].id }, set: { regionID = $0 })) {
-                    ForEach(descriptor.regions) { r in Text(r.name).tag(r.id) }
+                    ForEach(descriptor.regions) { r in Text(r.name.text).tag(r.id) }
                 }
                 .labelsHidden().pickerStyle(.radioGroup)
-                Text("key 只对它所属的站点有效，选错会提示 key 无效。").font(.system(size: 10)).foregroundStyle(.secondary)
+                Text(t("quotaSources.editor.regionHint")).font(.system(size: 10)).foregroundStyle(.secondary)
             }
         }
         field(label) {
-            SecureField(existing == nil ? placeholder : "留空表示不修改", text: $key).textFieldStyle(.roundedBorder)
+            SecureField(existing == nil ? placeholder : t("quotaSources.editor.keyUnchanged"), text: $key).textFieldStyle(.roundedBorder)
             HStack(spacing: 4) {
-                Text("保存在 macOS 钥匙串里，只发给 \(currentHost)。").font(.system(size: 10)).foregroundStyle(.secondary)
-                if let helpURL { Link("去哪里获取", destination: helpURL).font(.system(size: 10)) }
+                Text(t("quotaSources.editor.keyStorage", ["host": currentHost])).font(.system(size: 10)).foregroundStyle(.secondary)
+                if let helpURL { Link(t("quotaSources.editor.getKey"), destination: helpURL).font(.system(size: 10)) }
             }
         }
     }
 
     private var currentHost: String {
-        descriptor.region(regionID)?.host ?? descriptor.regions.first?.host ?? "厂商接口"
+        descriptor.region(regionID)?.host ?? descriptor.regions.first?.host ?? t("quotaSources.editor.providerHost")
     }
 
     private var refreshIntervalField: some View {
-        field("自动刷新间隔") {
+        field(t("settings.refresh.interval")) {
             Toggle(isOn: $useCustomInterval) {
                 Text(useCustomInterval
-                     ? "自定义：每 \(customRefreshMinutes) 分钟"
-                     : "跟随通用设置（当前每 \(store.defaultRefreshMinutes) 分钟）")
+                     ? t("quotaSources.editor.customInterval", ["count": customRefreshMinutes])
+                     : t("quotaSources.editor.defaultInterval", ["count": store.defaultRefreshMinutes]))
                     .font(.system(size: 11.5))
             }
             .toggleStyle(.switch)
@@ -343,7 +339,7 @@ struct QuotaSourceEditor: View {
 
             if useCustomInterval {
                 HStack(spacing: 10) {
-                    Text("1m").font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                    Text(t("duration.compact.minutes", ["minutes": QuotaSource.refreshMinutesRange.lowerBound])).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
                     Slider(
                         value: Binding(
                             get: { Double(customRefreshMinutes) },
@@ -352,7 +348,7 @@ struct QuotaSourceEditor: View {
                         in: Double(QuotaSource.refreshMinutesRange.lowerBound)...Double(QuotaSource.refreshMinutesRange.upperBound),
                         step: 1
                     )
-                    Text("15m").font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                    Text(t("duration.compact.minutes", ["minutes": QuotaSource.refreshMinutesRange.upperBound])).font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
                     Stepper("", value: $customRefreshMinutes, in: QuotaSource.refreshMinutesRange)
                         .labelsHidden()
                         .controlSize(.small)
@@ -373,11 +369,11 @@ struct QuotaSourceEditor: View {
     @ViewBuilder
     private var buttons: some View {
         HStack {
-            Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(t("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
             Spacer()
             if phase == .testing { ProgressView().controlSize(.small) }
             if case .failed = phase {
-                Button(isAPIKey ? "仍然保存" : "仍然添加") { commit(snapshot: nil) }
+                Button(isAPIKey ? t("quotaSources.editor.saveAnyway") : t("quotaSources.editor.addAnyway")) { commit(snapshot: nil) }
             }
             Button(primaryTitle) { primary() }
                 .keyboardShortcut(.defaultAction)
@@ -386,9 +382,9 @@ struct QuotaSourceEditor: View {
     }
 
     private var primaryTitle: String {
-        if existing != nil { return "保存" }
-        if case .failed = phase { return "重试" }
-        return isAPIKey ? "验证并添加" : "允许并添加"
+        if existing != nil { return t("common.save") }
+        if case .failed = phase { return t("quotaSources.editor.retry") }
+        return isAPIKey ? t("quotaSources.editor.verifyAndAdd") : t("quotaSources.editor.allowAndAdd")
     }
 
     private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -431,7 +427,7 @@ struct QuotaSourceEditor: View {
                 let snapshot = try await store.test(source, secret: secret)
                 commit(snapshot: snapshot, source: source)
             } catch {
-                phase = .failed(error.localizedDescription)
+                phase = .failed(LocalizedMessage(error))
             }
         }
     }
@@ -447,7 +443,7 @@ struct QuotaSourceEditor: View {
             }
             dismiss()
         } catch {
-            phase = .failed("保存失败：\(error.localizedDescription)")
+            phase = .failed(LocalizedMessage("quotaSources.editor.saveFailed", ["reason": LocalizedMessage(error)]))
         }
     }
 }

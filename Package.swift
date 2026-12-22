@@ -18,6 +18,8 @@ let package = Package(
             name: "PulseBar",
             dependencies: [.product(name: "libzstd", package: "zstd")],
             path: "Sources/PulseBar",
+            // 词条；build_app.sh 另外放一份到 .app 的 Contents/Resources/i18n。
+            resources: [.copy("../../Resources/i18n")],
             swiftSettings: [
                 .swiftLanguageMode(.v5),
             ]),

@@ -2,11 +2,11 @@ import AppKit
 import SwiftUI
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general = "通用"
-    case quota = "额度来源"
-    case usage = "用量来源"
+    case general, quota, usage
 
     var id: String { rawValue }
+
+    @MainActor var title: String { t("settings.pane.\(rawValue)") }
 
     var symbol: String {
         switch self {
@@ -43,6 +43,8 @@ enum SettingsWindow {
 
     static func apply(_ mode: AppearanceMode) { window?.appearance = mode.appearance }
 
+    static func updateTitle() { window?.title = t("settings.windowTitle") }
+
     /// 不指定 `pane` 时停在上次看的那页。
     static func show(_ pane: SettingsPane? = nil, editingQuota: UUID? = nil) {
         guard let state else { return }
@@ -51,7 +53,6 @@ enum SettingsWindow {
         router.editingQuota = editingQuota
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(state: state, router: router)))
-            w.title = "PulseBar 配置"
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
@@ -62,6 +63,7 @@ enum SettingsWindow {
             w.center()
             w.setFrameAutosaveName("PulseBarSettings")
             window = w
+            updateTitle()
         }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
@@ -100,9 +102,11 @@ struct SettingsView: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(selected ? Theme.cyan : Theme.textSecondary)
                             .frame(width: 18)
-                        Text(pane.rawValue)
+                        Text(pane.title)
                             .font(.system(size: 13, weight: selected ? .semibold : .regular))
                             .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                         Spacer(minLength: 0)
                         let problems = problemCount(pane)
                         if problems > 0 {
@@ -111,7 +115,7 @@ struct SettingsView: View {
                                 .foregroundStyle(Theme.onAccent)
                                 .frame(minWidth: 16, minHeight: 16)
                                 .background(Capsule().fill(Theme.amber))
-                                .accessibilityLabel("\(problems) 项需处理")
+                                .accessibilityLabel(t("common.needsAttention", ["count": problems]))
                         }
                     }
                     .padding(.horizontal, 9)
@@ -126,7 +130,7 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 10)
         .padding(.top, 48) // 让开窗口左上角的按钮
-        .frame(width: 170)
+        .frame(width: 188)
         // 窗口打开时系统会把焦点交给第一个按钮并画蓝框；选中项已有底色，这里不需要。
         .focusEffectDisabled()
         .background(Theme.well(0.22))

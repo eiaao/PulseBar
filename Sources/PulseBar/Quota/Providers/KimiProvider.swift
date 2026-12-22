@@ -7,12 +7,12 @@ struct KimiProvider: QuotaProvider {
         name: "Kimi",
         brandID: "kimi",
         kind: .subscription,
-        summary: "5 小时与套餐（每周或每月）额度",
-        access: .apiKey(fieldLabel: "Kimi Code API key", placeholder: "sk-…",
+        summary: LocalizedMessage("provider.kimi.summary"),
+        access: .apiKey(fieldLabel: .verbatim("Kimi Code API key"), placeholder: "sk-…",
                         helpURL: URL(string: "https://www.kimi.com/code/console")),
         regions: [
-            RegionOption(id: "china", name: "中国站 kimi.com", host: "api.kimi.com"),
-            RegionOption(id: "international", name: "国际站 kimi.ai", host: "api.kimi.ai"),
+            RegionOption(id: "china", name: LocalizedMessage("provider.kimi.regionChina", ["host": "kimi.com"]), host: "api.kimi.com"),
+            RegionOption(id: "international", name: LocalizedMessage("provider.regionInternational", ["host": "kimi.ai"]), host: "api.kimi.ai"),
         ],
         options: [],
         toolCandidates: []
@@ -28,7 +28,7 @@ struct KimiProvider: QuotaProvider {
             "Authorization": "Bearer \(key)",
             "Accept": "application/json",
         ])
-        let data = try HTTP.requireOK(result, authHint: "Kimi 拒绝了这个 API key：检查 key 是否有效、站点是否选对")
+        let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.keyRejectedCheckRegion", ["provider": "Kimi"]))
         return try parse(data, now: context.now)
     }
 
@@ -49,7 +49,7 @@ struct KimiProvider: QuotaProvider {
     }
 
     func parse(_ data: Data, now: Date) throws -> ProviderSnapshot {
-        let response = try QuotaJSON.decode(Response.self, from: data, what: "Kimi 用量")
+        let response = try QuotaJSON.decode(Response.self, from: data, what: LocalizedMessage("provider.payload.usage", ["provider": "Kimi"]))
         var snapshot = ProviderSnapshot(fetchedAt: now)
         for limit in response.limits ?? [] {
             guard let detail = limit.detail, let used = usedPercent(detail) else { continue }
@@ -60,11 +60,11 @@ struct KimiProvider: QuotaProvider {
         if let plan = response.usage, let used = usedPercent(plan) {
             let weekly = plan.limit.flatMap { Self.weeklyPlans[$0.value] }
             snapshot.plan = weekly
-            snapshot.windows.append(QuotaWindow(id: "plan", label: weekly != nil ? "每周" : "套餐额度", usedPercent: used,
+            snapshot.windows.append(QuotaWindow(id: "plan", label: LocalizedMessage(weekly != nil ? "window.weekly" : "window.plan"), usedPercent: used,
                                                 resetsAt: QuotaDates.iso(plan.resetTime), duration: weekly != nil ? 7 * 86400 : nil))
         }
         if snapshot.windows.isEmpty {
-            throw ProviderError.responseChanged("Kimi 用量里没有额度")
+            throw ProviderError.responseChanged(LocalizedMessage("provider.kimi.noQuota"))
         }
         return snapshot
     }

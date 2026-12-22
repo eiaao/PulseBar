@@ -12,8 +12,20 @@ struct PulseBarApp: App {
         .commands {
             // 系统自带的“设置”会打开上面那个空窗口，换成我们自己的。
             CommandGroup(replacing: .appSettings) {
-                Button("配置…") { SettingsWindow.show() }.keyboardShortcut(",")
-                Button("关闭窗口") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w")
+                Button(t("menu.settings")) { SettingsWindow.show() }.keyboardShortcut(",")
+                Button(t("menu.closeWindow")) { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w")
+            }
+        }
+    }
+
+    /// 切换语言后调用：应用不在前台时 SwiftUI 不更新菜单，只能直接改。
+    @MainActor
+    static func updateMenuTitles() {
+        for item in NSApp.mainMenu?.items.first?.submenu?.items ?? [] {
+            switch item.keyEquivalent {
+            case ",": item.title = t("menu.settings")
+            case "w": item.title = t("menu.closeWindow")
+            default: continue
             }
         }
     }
@@ -28,6 +40,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let args = CommandLine.arguments
         if let idx = args.firstIndex(of: "--snapshot"), idx + 1 < args.count {
             let outDir = URL(fileURLWithPath: args[idx + 1], isDirectory: true)
+            if let flag = args.firstIndex(of: "--lang") {
+                let language = flag + 1 < args.count ? args[flag + 1] : ""
+                let allowed = Catalog.languages + [Catalog.pseudo]
+                guard allowed.contains(language) else {
+                    FileHandle.standardError.write(Data("--lang must be one of: \(allowed.joined(separator: ", "))\n".utf8))
+                    exit(64)
+                }
+                I18n.shared.preview(language)
+            }
             Task { @MainActor in
                 await Snapshotter.captureAll(state: state, outputDirectory: outDir)
                 NSApp.terminate(nil)
@@ -55,10 +76,16 @@ enum Snapshotter {
         state.selectedTab = .quotas
         save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("quotas.png"))
 
-        // 1b. 额度详情页（第一个来源）+ 添加额度来源
+        // 1b. 第一个来源的详情页；弹窗高度固定，每个来源另外单独截全 + 添加额度来源
         if let first = state.quotaStore.subscriptionEntries.first {
             save(PopoverRootView(state: state, quotaSelection: first.id), to: outputDirectory.appendingPathComponent("quota_detail.png"))
         }
+        for entry in state.quotaStore.entries {
+            save(QuotasTabView(state: state, selectedID: entry.id).background(Theme.canvasTop),
+                 to: outputDirectory.appendingPathComponent("quota_detail_\(entry.source.providerID)_full.png"), size: NSSize(width: 408, height: 1000))
+        }
+        save(QuotasTabView(state: state).background(Theme.canvasTop), to: outputDirectory.appendingPathComponent("quotas_full.png"),
+             size: NSSize(width: 408, height: 760))
         if let claude = ProviderRegistry.provider("claude"), let kimi = ProviderRegistry.provider("kimi") {
             save(QuotaSourceEditor(store: state.quotaStore, descriptor: claude.descriptor, existing: nil),
                  to: outputDirectory.appendingPathComponent("quota_add_claude.png"), size: NSSize(width: 480, height: 540))
@@ -70,13 +97,14 @@ enum Snapshotter {
         if let claude = ProviderRegistry.provider("claude") {
             let now = Date()
             let credits = [
-                ResetCredit(label: "每周额度重置", count: 2, expiresAt: now.addingTimeInterval(20 * 86400), refills: "5 小时、每周额度"),
-                ResetCredit(label: "5 小时额度重置", count: 1, expiresAt: now.addingTimeInterval(86400), refills: nil),
+                ResetCredit(label: LocalizedMessage("provider.credit.weeklyReset"), count: 2, expiresAt: now.addingTimeInterval(20 * 86400),
+                            refills: LocalizedMessage("provider.credit.refillsBoth")),
+                ResetCredit(label: LocalizedMessage("provider.credit.fiveHourReset"), count: 1, expiresAt: now.addingTimeInterval(86400), refills: nil),
             ]
             var snapshot = ProviderSnapshot(plan: "MAX", fetchedAt: now)
             snapshot.windows = [
-                QuotaWindow(id: "5h", label: "5 小时", usedPercent: 38, resetsAt: now.addingTimeInterval(7200), duration: 5 * 3600),
-                QuotaWindow(id: "week", label: "每周", usedPercent: 61, resetsAt: now.addingTimeInterval(3 * 86400), duration: 7 * 86400),
+                QuotaWindow(id: "5h", label: LocalizedMessage("window.fiveHour"), usedPercent: 38, resetsAt: now.addingTimeInterval(7200), duration: 5 * 3600),
+                QuotaWindow(id: "week", label: LocalizedMessage("window.weekly"), usedPercent: 61, resetsAt: now.addingTimeInterval(3 * 86400), duration: 7 * 86400),
             ]
             snapshot.resetCredits = credits
             let source = QuotaSource(id: UUID(), providerID: "claude", options: [:], addedAt: now)
@@ -114,13 +142,13 @@ enum Snapshotter {
             let router = SettingsRouter()
             router.pane = pane
             save(SettingsView(state: state, router: router), to: outputDirectory.appendingPathComponent("settings_\(name).png"),
-                 size: NSSize(width: 740, height: pane == .quota ? 1100 : 600)) // 额度来源较长，截全
+                 size: NSSize(width: 740, height: pane == .usage ? 600 : 1100)) // 另外两页较长，截全
         }
 
         // 5. 状态栏图像
         let strip = StatusStrip.draw([
             .quota(providerID: "codex", remaining: 59), .quota(providerID: "antigravity", remaining: 46), .quota(providerID: "claude", remaining: 12),
-            .metric(value: "939.6M", name: "今日"), .metric(value: "724.8K", name: "TPM"), .metric(value: "2.9", name: "RPM"),
+            .metric(value: "939.6M", name: t("statusBar.today")), .metric(value: "724.8K", name: "TPM"), .metric(value: "2.9", name: "RPM"),
         ], onDark: isDark)
         let barPreview = HStack(spacing: 14) {
             Text("macOS Menu Bar")

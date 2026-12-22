@@ -24,15 +24,15 @@ actor UsageScanner {
     /// 返回列不出目录的来源和原因；它们不影响其他来源。
     func scan(
         _ sources: [UsageSource], rereadAll: Bool = false, onProgress: @escaping @Sendable (Progress) -> Void = { _ in }
-    ) async throws -> [String: String] {
+    ) async throws -> [String: LocalizedMessage] {
         var jobs: [Job] = []
-        var unreadable: [String: String] = [:]
+        var unreadable: [String: LocalizedMessage] = [:]
         for source in sources {
             let logs: [UsageLog]
             do {
                 logs = try Self.logs(of: source)
             } catch {
-                unreadable[source.id] = error.localizedDescription
+                unreadable[source.id] = LocalizedMessage(error)
                 continue
             }
             let states = try store.logStates(source)
@@ -58,7 +58,7 @@ actor UsageScanner {
             while let (log, result) = try await group.next() {
                 switch result {
                 case let .success(value): try store.commit(value, for: log)
-                case let .failure(error): try store.recordFailure(error.localizedDescription, for: log)
+                case let .failure(error): try store.recordFailure(LocalizedMessage(error), for: log)
                 }
                 done += 1
                 onProgress(Progress(done: done, total: total))
@@ -110,7 +110,7 @@ actor UsageScanner {
         var rootPath = Array(root.utf8CString)
         return try rootPath.withUnsafeMutableBufferPointer { buffer in
             var paths: [UnsafeMutablePointer<CChar>?] = [buffer.baseAddress, nil]
-            guard let stream = fts_open(&paths, FTS_PHYSICAL | FTS_COMFOLLOW | FTS_NOCHDIR, nil) else { throw UsageError.posix("读取目录 \(root)", errno) }
+            guard let stream = fts_open(&paths, FTS_PHYSICAL | FTS_COMFOLLOW | FTS_NOCHDIR, nil) else { throw UsageError.posix(.readDirectory(root), errno) }
             defer { fts_close(stream) }
             var found: [(String, FileSignature)] = []
             while let entry = fts_read(stream) {
@@ -119,7 +119,7 @@ actor UsageScanner {
                     let path = String(cString: entry.pointee.fts_path)
                     if suffixes.contains(where: path.hasSuffix) { found.append((path, FileSignature(entry.pointee.fts_statp.pointee))) }
                 case FTS_DNR, FTS_ERR:
-                    throw UsageError.posix("读取目录 \(String(cString: entry.pointee.fts_path))", entry.pointee.fts_errno)
+                    throw UsageError.posix(.readDirectory(String(cString: entry.pointee.fts_path)), entry.pointee.fts_errno)
                 default: // 含 FTS_NS：列目录期间文件被移走，下轮会在新位置看到
                     continue
                 }

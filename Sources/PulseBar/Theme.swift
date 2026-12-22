@@ -168,6 +168,8 @@ struct GeekSegmentedBar<Item: Identifiable & Hashable>: View {
                         }
                         Text(title(item))
                             .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
                     .foregroundStyle(isSelected ? Theme.textPrimary : Theme.textSecondary)
                     .frame(maxWidth: .infinity)

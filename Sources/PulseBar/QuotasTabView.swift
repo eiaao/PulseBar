@@ -60,7 +60,7 @@ struct QuotasTabView: View {
                         .buttonStyle(TilePressStyle())
                 }
                 Button { SettingsWindow.show(.quota) } label: {
-                    Label("管理额度来源", systemImage: "slider.horizontal.3")
+                    Label(t("quota.manageSources"), systemImage: "slider.horizontal.3")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Theme.textMuted)
                 }
@@ -84,22 +84,23 @@ struct QuotasTabView: View {
             if let first, let window = first.state.snapshot?.tightestWindow {
                 let status = QuotaStatus(remaining: window.remainingPercent)
                 Image(systemName: status.symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(status.color)
-                Text("最先见底").font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
-                Text("\(first.title) · \(window.label)").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                Text(t("quota.tightest")).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).fixedSize()
+                Text(t("quota.tightestWindow", ["source": first.title, "window": window.label])).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
                 RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent).font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(Theme.textPrimary)
             } else {
                 Image(systemName: "hourglass").font(.system(size: 10.5)).foregroundStyle(Theme.textMuted)
-                Text(store.isAnyFetching ? "正在获取额度…" : "还没有额度数据").font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
+                Text(store.isAnyFetching ? t("quota.fetching") : t("quota.noData")).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
             }
             Spacer(minLength: 4)
             if errors > 0 {
                 Button { SettingsWindow.show(.quota) } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "exclamationmark.circle.fill")
-                        Text("\(errors) 项需处理")
+                        Text(t("common.needsAttention", ["count": errors]))
                     }
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Theme.amber)
+                    .fixedSize()
                 }
                 .buttonStyle(.plain)
             }
@@ -120,11 +121,11 @@ struct QuotasTabView: View {
                 Image(systemName: "gauge.with.dots.needle.33percent").font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.cyan)
             }
             .frame(height: 110)
-            Text("还没有添加额度来源").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-            Text("PulseBar 只读取你添加的来源。\n读取本机凭证前会先告诉你要读什么，经你同意再读。")
+            Text(t("quota.empty.title")).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+            Text(t("quota.empty.detail"))
                 .font(.system(size: 11)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).lineSpacing(3)
             Button { SettingsWindow.show(.quota) } label: {
-                Label("添加额度来源", systemImage: "plus.circle.fill")
+                Label(t("quota.addSource"), systemImage: "plus.circle.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .padding(.horizontal, 14).padding(.vertical, 7)
                     .background(Capsule().fill(Theme.cyan.opacity(0.18)))
@@ -156,13 +157,13 @@ private struct BalanceRow: View {
             ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                Text(entry.state.error ?? entry.state.snapshot?.balances.first?.detail ?? "按量付费余额")
+                Text((entry.state.error ?? entry.state.snapshot?.balances.first?.detail)?.text ?? t("quota.payAsYouGoBalance"))
                     .font(.system(size: 9.5)).foregroundStyle(entry.state.error == nil ? Theme.textMuted : Theme.amber).lineLimit(1)
             }
             Spacer()
             if entry.state.isFetching { ProgressView().controlSize(.mini) }
             if let balance = entry.state.snapshot?.balances.first {
-                RollingText(balance: balance.value).font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
+                RollingText(balance: balance.value.text).font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
             }
         }
         .instrumentCard(padding: 10, cornerRadius: 12)
@@ -207,7 +208,7 @@ private struct QuotaDetailView: View {
                         if !snapshot.resetCredits.isEmpty { resetCards(snapshot.resetCredits) }
                         if !snapshot.balances.isEmpty { balances(snapshot.balances) }
                         ForEach(snapshot.notes, id: \.self) { note in
-                            Label(note, systemImage: "info.circle").font(.system(size: 10)).foregroundStyle(Theme.textMuted)
+                            Label(note.text, systemImage: "info.circle").font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                         }
                     } else if !history.summaries.isEmpty || !history.short.isEmpty {
                         QuotaCycleHistoryCard(
@@ -217,7 +218,7 @@ private struct QuotaDetailView: View {
                             now: now
                         )
                     } else if entry.state.error == nil {
-                        Text("还没有数据，正在等待第一次刷新。").font(.system(size: 11)).foregroundStyle(Theme.textMuted)
+                        Text(t("quota.waitingFirstRefreshDetail")).font(.system(size: 11)).foregroundStyle(Theme.textMuted)
                             .frame(maxWidth: .infinity).padding(.top, 40)
                     }
                     footer
@@ -240,7 +241,7 @@ private struct QuotaDetailView: View {
                 Image(systemName: "chevron.left").font(.system(size: 11, weight: .bold))
                     .frame(width: 24, height: 24).background(Circle().fill(Theme.ink(0.06)))
             }
-            .buttonStyle(.plain).foregroundStyle(Theme.textSecondary).help("返回总览（Esc）")
+            .buttonStyle(.plain).foregroundStyle(Theme.textSecondary).help(t("quota.back"))
             ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 20)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 5) {
@@ -252,7 +253,7 @@ private struct QuotaDetailView: View {
                     }
                 }
                 if let region = entry.regionName {
-                    Text(region).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
+                    Text(region.text).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
                 }
             }
             Spacer()
@@ -274,7 +275,7 @@ private struct QuotaDetailView: View {
                 .background(RoundedRectangle(cornerRadius: 5).fill(Theme.ink(0.05)))
         }
         .buttonStyle(.plain).foregroundStyle(Theme.textSecondary)
-        .help(delta < 0 ? "上一个（←）" : "下一个（→）")
+        .help(delta < 0 ? t("quota.previous") : t("quota.next"))
     }
 
     private func hero(_ snapshot: ProviderSnapshot) -> some View {
@@ -288,7 +289,7 @@ private struct QuotaDetailView: View {
                     HStack(spacing: 6) {
                         StatusChip(status: QuotaStatus(remaining: tight.remainingPercent))
                         if case let .paired(_, _, poolName?, _) = layout.mode {
-                            Text(poolName)
+                            Text(poolName.text)
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(Theme.textMuted)
                         }
@@ -297,7 +298,7 @@ private struct QuotaDetailView: View {
                 heroBody(layout: layout, tight: tight)
                 HStack(spacing: 4) {
                     Capsule().fill(Theme.ink()).frame(width: 2, height: 9)
-                    Text("刻度线 = 按时间进度应剩多少").font(.system(size: 9)).foregroundStyle(Theme.textMuted)
+                    Text(t("quota.paceLegend")).font(.system(size: 9)).foregroundStyle(Theme.textMuted)
                 }
                 .padding(.top, 1)
             }
@@ -310,21 +311,21 @@ private struct QuotaDetailView: View {
     private func heroBody(layout: QuotaWindowLayout, tight: QuotaWindow?) -> some View {
         switch layout.mode {
         case let .paired(fiveHour, weekly, _, _):
-            dualHeroColumns(leftTitle: "5 小时", left: fiveHour, rightTitle: "每周", right: weekly)
+            dualHeroColumns(leftTitle: t("window.fiveHour"), left: fiveHour, rightTitle: t("window.weekly"), right: weekly)
 
         case let .multiPool(pools, _):
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Spacer(minLength: 0)
-                    Text("5 小时").frame(width: 48, alignment: .trailing)
-                    Text("每周").frame(width: 48, alignment: .trailing)
+                    Text(t("window.fiveHour")).frame(width: 48, alignment: .trailing)
+                    Text(t("window.weekly")).frame(width: 48, alignment: .trailing)
                 }
                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .foregroundStyle(Theme.textMuted)
 
                 ForEach(pools.prefix(3)) { pool in
                     HStack(spacing: 6) {
-                        Text(pool.displayPoolName)
+                        Text(pool.displayPoolName.text)
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Theme.textSecondary)
                             .lineLimit(1)
@@ -335,19 +336,20 @@ private struct QuotaDetailView: View {
                 }
 
                 if let tight {
-                    Text("最紧 \(QuotaFormat.compactWindowLabel(tight.label)) · \(QuotaFormat.resetText(tight.resetsAt, now: now))")
+                    Text(t("quota.tightestReset", ["window": tight.label.short, "reset": QuotaFormat.resetText(tight.resetsAt, now: now)]))
                         .font(.system(size: 9.5))
                         .foregroundStyle(Theme.textMuted)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
             }
 
         case let .list(primary, _):
             if primary.count == 2 {
                 dualHeroColumns(
-                    leftTitle: QuotaFormat.compactWindowLabel(primary[0].label),
+                    leftTitle: primary[0].label.short.text,
                     left: primary[0],
-                    rightTitle: QuotaFormat.compactWindowLabel(primary[1].label),
+                    rightTitle: primary[1].label.short.text,
                     right: primary[1]
                 )
             } else if let tight {
@@ -358,7 +360,7 @@ private struct QuotaDetailView: View {
                         Text("%").font(.system(size: 15, weight: .semibold, design: .rounded)).foregroundStyle(Theme.textSecondary)
                     }
                     .foregroundStyle(Theme.textPrimary)
-                    Text("\(tight.label) 剩余").font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                    Text(t("quota.windowRemaining", ["window": tight.label])).font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
                     Text(QuotaFormat.resetText(tight.resetsAt, now: now)).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                 }
             }
@@ -427,7 +429,7 @@ private struct QuotaDetailView: View {
 
     private func resetCards(_ credits: [ResetCredit]) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("重置卡").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+            Text(t("quota.resetCredits")).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textSecondary)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(Array(credits.enumerated()), id: \.offset) { i, credit in
@@ -444,26 +446,26 @@ private struct QuotaDetailView: View {
             ForEach(items, id: \.label) { b in
                 HStack {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(b.label).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
-                        if let detail = b.detail { Text(detail).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted) }
+                        Text(b.label.text).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                        if let detail = b.detail { Text(detail.text).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted) }
                     }
                     Spacer()
-                    RollingText(balance: b.value).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
+                    RollingText(balance: b.value.text).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
                 }
             }
         }
         .instrumentCard(padding: 12, cornerRadius: 12)
     }
 
-    private func errorCard(_ error: String) -> some View {
+    private func errorCard(_ error: LocalizedMessage) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber).font(.system(size: 12))
             VStack(alignment: .leading, spacing: 6) {
-                Text(error).font(.system(size: 11)).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
-                if let retry = entry.state.retryAt, retry > now {
-                    Text("\(QuotaFormat.until(retry, now: now) ?? "")后可再请求").font(.system(size: 10)).foregroundStyle(Theme.textMuted)
+                Text(error.text).font(.system(size: 11)).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
+                if let wait = QuotaFormat.until(entry.state.retryAt, now: now) {
+                    Text(t("quota.retryIn", ["duration": wait])).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                 }
-                Button("去处理") { SettingsWindow.show(.quota, editingQuota: entry.id) }
+                Button(t("quota.handleError")) { SettingsWindow.show(.quota, editingQuota: entry.id) }
                     .controlSize(.small)
             }
             Spacer(minLength: 0)
@@ -474,10 +476,12 @@ private struct QuotaDetailView: View {
     }
 
     private var footer: some View {
-        let rateLimitedUntil = entry.state.retryAt.flatMap { $0 > now ? $0 : nil }
-        let locked = rateLimitedUntil != nil
+        let wait = QuotaFormat.until(entry.state.retryAt, now: now)
+        let locked = wait != nil
         return HStack {
-            Text("\(QuotaFormat.ago(entry.state.snapshot?.fetchedAt, now: now)) · 每 \(entry.effectiveRefreshMinutes) 分钟")
+            Text(t("quota.footer", [
+                "updated": QuotaFormat.ago(entry.state.snapshot?.fetchedAt, now: now), "count": entry.effectiveRefreshMinutes,
+            ]))
                 .font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
             Spacer()
             Button {
@@ -486,14 +490,14 @@ private struct QuotaDetailView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.clockwise").rotationEffect(.degrees(entry.state.isFetching ? 360 : 0))
                         .animation(entry.state.isFetching ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default, value: entry.state.isFetching)
-                    Text(locked ? "\(QuotaFormat.until(rateLimitedUntil, now: now) ?? "")后可刷新" : "刷新")
+                    Text(wait.map { t("quota.refreshIn", ["duration": $0]) } ?? t("common.refresh"))
                 }
                 .font(.system(size: 10, weight: .medium))
             }
             .buttonStyle(.plain)
             .foregroundStyle(locked ? Theme.textMuted : Theme.textSecondary)
             .disabled(locked || entry.state.isFetching)
-            .help(locked ? "该来源正处于服务端限流退避期" : "立即刷新额度")
+            .help(locked ? t("quota.refreshLocked") : t("quota.refreshNow"))
         }
         .padding(.top, 2)
     }

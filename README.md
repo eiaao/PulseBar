@@ -9,6 +9,7 @@ macOS 菜单栏应用，用于实时查看各家 AI 编程工具（Codex、Claud
 - **用量页**：今天、7 天、30 天的 token 和折算费用，以及速率和近 18 周热力图。
 - **本机用量**：读取 Claude Code、Codex、Antigravity CLI（agy）的本机日志，按天、按来源和模型统计 token 和折算费用，不联网。
 - **外观**：弹窗和配置窗口可选跟随系统、浅色、深色，默认跟随系统；状态栏的深浅由 macOS 按壁纸决定。
+- **语言**：简体中文、English，默认跟随系统；在“配置 → 通用”里切换，立即生效。
 - **快捷键**：默认 ⌃⌥P，在任何应用里打开或关闭弹窗；可在“配置 → 通用”里修改或清除。
 - **配置窗口**：点弹窗右上角的齿轮或按 ⌘, 打开，分通用、额度来源、用量来源三页。
 
@@ -50,13 +51,14 @@ swift build -c release --product PulseBar
 ./Scripts/build_app.sh
 ```
 
-`build_app.sh` 会产出 `dist/PulseBar.app`：捆绑 provider logo，并自动用 Apple Development 证书签名（无证书时退化为 ad-hoc 签名）。
+`build_app.sh` 会产出 `dist/PulseBar.app`：捆绑 provider logo 和界面词条，并自动用 Apple Development 证书签名（无证书时退化为 ad-hoc 签名）。
 
 ## 截图模式
 
 ```bash
 PulseBar --snapshot <输出目录>            # 深色
 PulseBar --snapshot <输出目录> --light    # 浅色
+PulseBar --snapshot <输出目录> --lang en-US   # 指定语言：zh-CN、en-US 或检查布局用的伪语言 qps-ploc
 ```
 
 把各界面渲染成 PNG，用来检查界面改动。会读取本机日志统计用量，但不发额度请求。设置环境变量 `PULSEBAR_SUPPORT_DIR` 指向一个空目录，就不会用到正式的配置和数据库。
@@ -76,13 +78,16 @@ PulseBar/
 │   ├── PopoverRootView.swift  # 弹窗根视图
 │   ├── QuotasTabView.swift    # 配额页
 │   ├── UsageTabView.swift     # 用量页
+│   ├── I18n/                  # 界面语言：词条、切换、可重译的消息
 │   ├── Settings/              # 配置窗口：通用、额度来源、用量来源
 │   ├── Quota/                 # 额度来源
 │   ├── Usage/                 # 本机用量：读取、存储、价格、汇总
 │   ├── Models.swift           # 数据模型
 │   └── Theme.swift            # 主题样式
 ├── Resources/logos/       # 官方 provider logo
+├── Resources/i18n/        # 界面文字，规范见 docs/i18n.md
 ├── Scripts/build_app.sh   # 打包脚本，产物在 dist/
+├── Scripts/i18n_lint.py   # 检查硬编码的中文和词条
 ├── Tests/                 # 测试
 └── docs/                  # 设计说明
 ```

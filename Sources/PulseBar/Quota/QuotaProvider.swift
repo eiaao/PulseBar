@@ -12,7 +12,7 @@ struct ProviderContext: Sendable {
 
     func requireKey(_ name: String) throws -> String {
         guard let key = secret?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
-            throw ProviderError.notConfigured("还没有填写 \(name) 的 API key")
+            throw ProviderError.notConfigured(LocalizedMessage("error.missingKey", ["provider": name]))
         }
         return key
     }
@@ -43,13 +43,18 @@ enum ProviderRegistry {
 
 /// 按窗口长度给名字：Codex、Antigravity 的“主窗口”不一定是 5 小时。
 enum WindowNaming {
-    static func label(forDuration seconds: TimeInterval?) -> String {
-        guard let seconds, seconds > 0 else { return "额度" }
-        let hours = seconds / 3600
-        if hours >= 24 * 27 { return "每月" }
-        if hours >= 24 * 6 { return "每周" }
-        if hours >= 23 { return "每日" }
-        return "\(Int(hours.rounded())) 小时"
+    /// `name`：不是主额度时，这个窗口属于哪个额度池。
+    static func label(forDuration seconds: TimeInterval?, name: LocalizedMessage? = nil) -> LocalizedMessage {
+        let hours = Int(((seconds ?? 0) / 3600).rounded())
+        let period = switch (seconds ?? 0) / 3600 {
+        case ...0: "generic"
+        case (24 * 27)...: "monthly"
+        case (24 * 6)...: "weekly"
+        case 23...: "daily"
+        default: hours == 5 ? "fiveHour" : "hours"
+        }
+        guard let name else { return LocalizedMessage("window.\(period)", ["hours": hours]) }
+        return LocalizedMessage("window.scoped.\(period)", ["hours": hours, "name": name])
     }
 }
 

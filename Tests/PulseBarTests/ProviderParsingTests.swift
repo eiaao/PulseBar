@@ -8,11 +8,15 @@ private let now = Date(timeIntervalSince1970: 1_800_000_000) // 2027-01-15T08:00
 private func json(_ s: String) -> Data { Data(s.utf8) }
 private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.windows.first { $0.id == id } }
 
+private extension LocalizedMessage {
+    var zh: String { text(in: "zh-CN") }
+}
+
 @Suite struct ClaudeParsing {
     let p = ClaudeProvider()
 
     func decode(_ s: String) throws -> ClaudeProvider.UsageResponse {
-        try QuotaJSON.decode(ClaudeProvider.UsageResponse.self, from: json(s), what: "t")
+        try QuotaJSON.decode(ClaudeProvider.UsageResponse.self, from: json(s), what: .verbatim("t"))
     }
 
     @Test func windowsAndModelScoped() throws {
@@ -27,7 +31,7 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         #expect(w.map(\.id) == ["5h", "weekly", "model:fable"])
         #expect(w[0].remainingPercent == 58)
         #expect(w[0].resetsAt == QuotaDates.iso("2027-01-15T10:00:00.123Z"))
-        #expect(w[2].label == "Fable 周")
+        #expect(w[2].label.zh == "Fable 周")
         // 没给 resets_at 的模型周额度沿用每周的重置时间
         #expect(w[2].resetsAt == w[1].resetsAt)
     }
@@ -42,8 +46,8 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         """)
         #expect(p.windows(from: usage).map(\.id) == ["5h"])
         let money = p.extraUsage(from: usage)
-        #expect(money?.value == "$1.25")
-        #expect(money?.detail == "本月上限 $10.00")
+        #expect(money?.value.zh == "$1.25")
+        #expect(money?.detail?.zh == "本月上限 $10.00")
     }
 
     @Test func fallsBackToExtraUsageWhenSpendNegative() throws {
@@ -51,8 +55,8 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         {"spend":{"enabled":true,"used":{"amount_minor":-1,"currency":"USD","exponent":2}},
          "extra_usage":{"is_enabled":true,"used_credits":541,"monthly_limit":null,"decimal_places":2}}
         """)
-        #expect(p.extraUsage(from: usage)?.value == "$5.41")
-        #expect(p.extraUsage(from: usage)?.detail == "本月不设上限")
+        #expect(p.extraUsage(from: usage)?.value.zh == "$5.41")
+        #expect(p.extraUsage(from: usage)?.detail?.zh == "本月不设上限")
     }
 
     @Test func ultraHasNoFiveHourWindow() throws {
@@ -73,10 +77,10 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         """)
         let credits = p.resetCredits(from: usage.cedar_ember!, now: now)
         #expect(credits.count == 2)
-        #expect(credits[0].label == "Limit Reset")
+        #expect(credits[0].label.zh == "Limit Reset")
         #expect(credits[0].count == 3)
         #expect(credits[0].expiresAt == QuotaDates.iso("2027-01-18T00:00:00Z"))
-        #expect(credits[1].label == "Fable Reset")
+        #expect(credits[1].label.zh == "Fable Reset")
         #expect(credits[1].count == 1)
         #expect(credits[1].expiresAt == nil)
     }
@@ -135,9 +139,9 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
                        "secondary_window":null},
          "additional_rate_limits":[{"limit_name":"codex_spark","rate_limit":{"primary_window":{"used_percent":"55","reset_after_seconds":3600}}}],
          "rate_limit_reset_credits":{"available_count":2}}
-        """), what: "t")
+        """), what: .verbatim("t"))
         let w = p.windows(from: usage, now: now)
-        #expect(w.map(\.label) == ["每周", "Spark 5 小时"])
+        #expect(w.map(\.label.zh) == ["每周", "Spark 5 小时"])
         #expect(w[0].resetsAt == Date(timeIntervalSince1970: 1_800_086_400))
         #expect(w[1].usedPercent == 55)
         #expect(w[1].resetsAt == now.addingTimeInterval(3600))
@@ -176,7 +180,7 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
     @Test func sandWeeklyUsage() throws {
         let s = try p.parseSand(json(#"{"usagePercent":62.5,"nextResetTimestampUtc":"2027-01-19T00:00:00Z","hasNonZeroIncludedLimit":true,"grokPlanLabel":"SuperGrok"}"#), now: now)
         #expect(s.plan == "SUPERGROK")
-        #expect(s.windows.first?.label == "Grok Bot 每周")
+        #expect(s.windows.first?.label.zh == "Grok Bot 每周")
         #expect(s.windows.first?.remainingPercent == 37.5)
         #expect(s.windows.first?.resetsAt == QuotaDates.iso("2027-01-19T00:00:00Z"))
     }
@@ -223,7 +227,7 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         #expect(s.plan == "PRO")
         #expect(s.windows.map(\.id) == ["monthly", "auto"])
         #expect(window(s, "monthly")?.duration == TimeInterval(31 * 86400), "\(String(describing: window(s, "monthly")?.duration))")
-        #expect(s.balances.first?.value == "$12.34")
+        #expect(s.balances.first?.value.zh == "$12.34")
     }
 
     @Test func enterpriseOverallInCents() throws {
@@ -249,15 +253,15 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         """), now: now)
         #expect(s.plan == "Moderato")
         #expect(s.windows.count == 2)
-        #expect(s.windows[0].label == "5 小时")
+        #expect(s.windows[0].label.zh == "5 小时")
         #expect(s.windows[0].usedPercent == 70)
-        #expect(window(s, "plan")?.label == "每周")
+        #expect(window(s, "plan")?.label.zh == "每周")
         #expect(window(s, "plan")?.usedPercent == 25)
     }
 
     @Test func unknownPlanHasNoMadeUpDuration() throws {
         let s = try p.parse(json(#"{"usage":{"limit":"999","used":"1"}}"#), now: now)
-        #expect(window(s, "plan")?.label == "套餐额度")
+        #expect(window(s, "plan")?.label.zh == "套餐额度")
         #expect(window(s, "plan")?.duration == nil)
     }
 }
@@ -323,13 +327,13 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
           {"currency":"USD","total_balance":"12.50","granted_balance":"2.50","topped_up_balance":"10.00"}
         ]}
         """), now: now)
-        #expect(s.balances.first?.value == "$12.50")
+        #expect(s.balances.first?.value.zh == "$12.50")
         #expect(s.notes.isEmpty)
     }
 
     @Test func unavailableAddsNote() throws {
         let s = try p.parse(json(#"{"is_available":false,"balance_infos":[{"currency":"CNY","total_balance":"0"}]}"#), now: now)
-        #expect(s.balances.first?.value == "¥0.00")
+        #expect(s.balances.first?.value.zh == "¥0.00")
         #expect(!s.notes.isEmpty)
     }
 }
@@ -345,7 +349,7 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
             try DeepSeekProvider().parse(json(#"{"balance_infos":[{"currency":"CNY"}]}"#), now: now)
         } throws: { error in
             guard case ProviderError.responseChanged(let m) = error else { return false }
-            return m.contains("total_balance")
+            return m.text(in: "en-US").contains("total_balance")
         }
     }
 
@@ -409,7 +413,7 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         {"five_hour":{"utilization":40,"resets_at":"2027-01-15T10:00:00Z"},
          "seven_day":{"utilization":55,"resets_at":"2027-01-20T00:00:00Z"},
          "limits":[{"kind":"weekly_scoped","percent":85,"scope":{"model":{"display_name":"Opus 4"}}}]}
-        """), what: "t")
+        """), what: .verbatim("t"))
         let windows = ClaudeProvider().windows(from: usage)
         let layout = QuotaWindowLayout.build(from: windows)
         guard case let .paired(fh, wk, poolName, extras) = layout.mode else {
@@ -419,7 +423,7 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         #expect(poolName == nil)
         #expect(fh.id == "5h")
         #expect(wk.id == "weekly")
-        #expect(extras.map(\.label) == ["Opus 周"])
+        #expect(extras.map(\.label.zh) == ["Opus 周"])
     }
 
     @Test func antigravityAndMiniMaxBuildMultiPoolMatrix() throws {
@@ -431,12 +435,12 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
             Issue.record("Expected multiPool mode")
             return
         }
-        #expect(pools.map(\.displayPoolName) == ["Gemini", "Claude"])
+        #expect(pools.map(\.displayPoolName.zh) == ["Gemini", "Claude"])
         #expect(pools[0].fiveHour?.remainingPercent.rounded() == 75)
         #expect(pools[0].weekly?.remainingPercent.rounded() == 90)
         #expect(pools[1].fiveHour?.remainingPercent.rounded() == 45)
         #expect(pools[1].weekly?.remainingPercent.rounded() == 68)
-        #expect(extras.map(\.label) == ["Argon 每周"])
+        #expect(extras.map(\.label.zh) == ["Argon 每周"])
 
         let mm = try MiniMaxProvider().parse(json("""
         {"base_resp":{"status_code":0},"model_remains":[
@@ -448,7 +452,7 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
             Issue.record("Expected MiniMax multiPool mode")
             return
         }
-        #expect(mmPools.map(\.displayPoolName) == ["M3", "M2.5"])
+        #expect(mmPools.map(\.displayPoolName.zh) == ["M3", "M2.5"])
         #expect(mmExtras.isEmpty)
     }
 
@@ -458,14 +462,14 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         {"plan_type":"pro",
          "rate_limit":{"primary_window":{"used_percent":20,"limit_window_seconds":604800}},
          "additional_rate_limits":[{"limit_name":"codex_spark","rate_limit":{"primary_window":{"used_percent":55}}}]}
-        """), what: "t")
+        """), what: .verbatim("t"))
         let windows = CodexProvider().windows(from: usage, now: now)
         let layout = QuotaWindowLayout.build(from: windows)
         guard case let .list(primary, extras) = layout.mode else {
             Issue.record("Expected list mode, got \(layout.mode)")
             return
         }
-        #expect(primary.map(\.label) == ["每周", "Spark 5 小时"])
+        #expect(primary.map(\.label.zh) == ["每周", "Spark 5 小时"])
         #expect(extras.isEmpty)
     }
 }
@@ -491,30 +495,30 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         // 第 1 周：20% -> 64%（模拟服务端 resetsAt 有 45 秒抖动，仍应归为同一周期）
         store.recordImmediately(
             sourceID: sourceID, providerID: "claude",
-            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 20, resetsAt: w1Reset, duration: week)],
+            windows: [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 20, resetsAt: w1Reset, duration: week)],
             now: w1Reset.addingTimeInterval(-3 * 86400)
         )
         store.recordImmediately(
             sourceID: sourceID, providerID: "claude",
-            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 64, resetsAt: w1Reset.addingTimeInterval(45), duration: week)],
+            windows: [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 64, resetsAt: w1Reset.addingTimeInterval(45), duration: week)],
             now: w1Reset.addingTimeInterval(-4 * 3600)
         )
 
         // 第 2 周：跨过重置点后从 8% 用到 80%
         store.recordImmediately(
             sourceID: sourceID, providerID: "claude",
-            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 8, resetsAt: w2Reset, duration: week)],
+            windows: [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 8, resetsAt: w2Reset, duration: week)],
             now: w1Reset.addingTimeInterval(2 * 3600)
         )
         store.recordImmediately(
             sourceID: sourceID, providerID: "claude",
-            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 80, resetsAt: w2Reset, duration: week)],
+            windows: [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 80, resetsAt: w2Reset, duration: week)],
             now: w2Reset.addingTimeInterval(-6 * 3600)
         )
 
         // 第 3 周（当前进行中）：刚用 30%，不应拉低已完成周的均值
         let currentNow = w2Reset.addingTimeInterval(12 * 3600)
-        let currentWin = QuotaWindow(id: "weekly", label: "每周", usedPercent: 30, resetsAt: w3Reset, duration: week)
+        let currentWin = QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 30, resetsAt: w3Reset, duration: week)
         store.recordImmediately(sourceID: sourceID, providerID: "claude", windows: [currentWin], now: currentNow)
 
         let overview = store.loadOverview(for: sourceID, currentWindows: [currentWin], now: currentNow)
@@ -540,17 +544,17 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         // 上半周用到 85%
         store.recordImmediately(
             sourceID: sourceID, providerID: "claude",
-            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 85, resetsAt: reset, duration: week)],
+            windows: [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 85, resetsAt: reset, duration: week)],
             now: now
         )
         // 用了一张重置卡清零到 2%（resetsAt 不变）
         store.recordImmediately(
             sourceID: sourceID, providerID: "claude",
-            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 2, resetsAt: reset, duration: week)],
+            windows: [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 2, resetsAt: reset, duration: week)],
             now: now.addingTimeInterval(3600)
         )
         // 下半周又用到 60% → 本周真实累计应为 85 + 60 = 145%
-        let latestWin = QuotaWindow(id: "weekly", label: "每周", usedPercent: 60, resetsAt: reset, duration: week)
+        let latestWin = QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 60, resetsAt: reset, duration: week)
         let t2 = now.addingTimeInterval(2 * 86400)
         store.recordImmediately(sourceID: sourceID, providerID: "claude", windows: [latestWin], now: t2)
 
@@ -571,7 +575,7 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         // 1. 首周刚开始记录，进程过半（已过 3.5 天，消耗 36%）：预计周耗约 72%
         let firstWeekSource = UUID()
         let firstReset = now.addingTimeInterval(3.5 * 86400)
-        let firstWin = QuotaWindow(id: "weekly", label: "每周", usedPercent: 36, resetsAt: firstReset, duration: week)
+        let firstWin = QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 36, resetsAt: firstReset, duration: week)
         store.recordImmediately(sourceID: firstWeekSource, providerID: "codex", windows: [firstWin], now: now)
         let firstSummary = store.loadOverview(for: firstWeekSource, currentWindows: [firstWin], now: now).summaries.first
         #expect(firstSummary?.averageUsedPercent == nil)
@@ -584,15 +588,15 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         let r3 = r2.addingTimeInterval(week)
         store.recordImmediately(
             sourceID: sourceID, providerID: "codex",
-            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 15, resetsAt: r1, duration: week)],
+            windows: [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 15, resetsAt: r1, duration: week)],
             now: now // 距 r1 还有 5 天 (> 36h)
         )
         store.recordImmediately(
             sourceID: sourceID, providerID: "codex",
-            windows: [QuotaWindow(id: "weekly", label: "每周", usedPercent: 70, resetsAt: r2, duration: week)],
+            windows: [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 70, resetsAt: r2, duration: week)],
             now: r2.addingTimeInterval(-3 * 3600) // 完整观测到第 2 周末尾
         )
-        let w3 = QuotaWindow(id: "weekly", label: "每周", usedPercent: 10, resetsAt: r3, duration: week)
+        let w3 = QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 10, resetsAt: r3, duration: week)
         let t3 = r2.addingTimeInterval(3600)
         store.recordImmediately(sourceID: sourceID, providerID: "codex", windows: [w3], now: t3)
 
@@ -615,8 +619,8 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         store.recordImmediately(
             sourceID: sourceID, providerID: "claude",
             windows: [
-                QuotaWindow(id: "5h", label: "5 小时", usedPercent: 0, resetsAt: now.addingTimeInterval(fiveH), duration: fiveH),
-                QuotaWindow(id: "weekly", label: "每周", usedPercent: 12, resetsAt: wReset, duration: week),
+                QuotaWindow(id: "5h", label: LocalizedMessage("window.fiveHour"), usedPercent: 0, resetsAt: now.addingTimeInterval(fiveH), duration: fiveH),
+                QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 12, resetsAt: wReset, duration: week),
             ],
             now: now
         )
@@ -626,12 +630,12 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         let s1Reset = now.addingTimeInterval(fiveH)
         store.recordImmediately(
             sourceID: sourceID, providerID: "claude",
-            windows: [QuotaWindow(id: "5h", label: "5 小时", usedPercent: 40, resetsAt: s1Reset, duration: fiveH)],
+            windows: [QuotaWindow(id: "5h", label: LocalizedMessage("window.fiveHour"), usedPercent: 40, resetsAt: s1Reset, duration: fiveH)],
             now: now.addingTimeInterval(600)
         )
         let s2Reset = s1Reset.addingTimeInterval(fiveH)
-        let latest5h = QuotaWindow(id: "5h", label: "5 小时", usedPercent: 98, resetsAt: s2Reset, duration: fiveH)
-        let latestWeekly = QuotaWindow(id: "weekly", label: "每周", usedPercent: 35, resetsAt: wReset, duration: week)
+        let latest5h = QuotaWindow(id: "5h", label: LocalizedMessage("window.fiveHour"), usedPercent: 98, resetsAt: s2Reset, duration: fiveH)
+        let latestWeekly = QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 35, resetsAt: wReset, duration: week)
         let t2 = s1Reset.addingTimeInterval(600)
         store.recordImmediately(sourceID: sourceID, providerID: "claude", windows: [latest5h, latestWeekly], now: t2)
 
@@ -653,7 +657,7 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         func use(_ id: String, _ used: Double, daysAgo: Double) {
             let start = now.addingTimeInterval(-daysAgo * 86400)
             store.recordImmediately(sourceID: sourceID, providerID: "antigravity", windows: [
-                QuotaWindow(id: id, label: id, usedPercent: used, resetsAt: start.addingTimeInterval(fiveH), duration: fiveH),
+                QuotaWindow(id: id, label: .verbatim(id), usedPercent: used, resetsAt: start.addingTimeInterval(fiveH), duration: fiveH),
             ], now: start.addingTimeInterval(fiveH - 60))
         }
         use("gemini-5h", 10, daysAgo: 9)
@@ -675,7 +679,7 @@ private func window(_ s: ProviderSnapshot, _ id: String) -> QuotaWindow? { s.win
         let sourceID = UUID()
         func see(_ used: Double, resetsAt: Date?, at time: Date) {
             store.recordImmediately(sourceID: sourceID, providerID: "antigravity", windows: [
-                QuotaWindow(id: "3p-5h", label: "Claude 池 5 小时", usedPercent: used, resetsAt: resetsAt, duration: 5 * 3600),
+                QuotaWindow(id: "3p-5h", label: LocalizedMessage("window.pool.fiveHour", ["name": "Claude"]), usedPercent: used, resetsAt: resetsAt, duration: 5 * 3600),
             ], now: time)
         }
         let reset = now.addingTimeInterval(3600)

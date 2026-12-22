@@ -13,7 +13,7 @@ struct UsageSourceEditor: View {
     @State private var path: String
     @State private var name: String
     @State private var brandID: String
-    @State private var error: String?
+    @State private var error: LocalizedMessage?
 
     init(state: AppState, existing: UsageSource?) {
         self.state = state
@@ -25,23 +25,23 @@ struct UsageSourceEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(existing == nil ? "添加用量来源" : "编辑用量来源").font(.system(size: 15, weight: .bold))
-            field("目录") {
+            Text(existing == nil ? t("usageSources.editor.addTitle") : t("usageSources.editor.editTitle")).font(.system(size: 15, weight: .bold))
+            field(t("usageSources.editor.directory")) {
                 if existing == nil {
                     HStack {
-                        TextField("例如 ~/.glm-claude", text: $path).textFieldStyle(.roundedBorder)
-                        Button("选择…", action: choose)
+                        TextField(t("usageSources.editor.directoryExample"), text: $path).textFieldStyle(.roundedBorder)
+                        Button(t("usageSources.editor.choose"), action: choose)
                     }
-                    hint("Claude Code 的数据目录，里面要有 projects 文件夹。只读 projects 里的日志，不读设置和密钥。")
+                    hint(t("usageSources.editor.directoryHint"))
                 } else {
                     Text(path).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
-                    hint("目录不能改。要换目录请另外添加一个来源。")
+                    hint(t("usageSources.editor.directoryFixed"))
                 }
             }
-            field("名称") {
+            field(t("usageSources.editor.name")) {
                 TextField(defaultName, text: $name).textFieldStyle(.roundedBorder)
             }
-            field("图标") {
+            field(t("usageSources.editor.icon")) {
                 HStack(spacing: 8) {
                     ForEach(ProviderBrands.ids, id: \.self) { id in
                         Button { brandID = id } label: {
@@ -56,14 +56,14 @@ struct UsageSourceEditor: View {
                 }
             }
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
+                Label(error.text, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
-                Button("取消", action: { dismiss() }).keyboardShortcut(.cancelAction)
-                Button(existing == nil ? "添加" : "保存", action: save)
+                Button(t("common.cancel"), action: { dismiss() }).keyboardShortcut(.cancelAction)
+                Button(existing == nil ? t("common.add") : t("common.save"), action: save)
                     .keyboardShortcut(.defaultAction)
                     .disabled(path.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -74,7 +74,7 @@ struct UsageSourceEditor: View {
     }
 
     private var defaultName: String {
-        path.isEmpty ? "默认用目录名" : (path as NSString).lastPathComponent
+        path.isEmpty ? t("usageSources.editor.defaultName") : (path as NSString).lastPathComponent
     }
 
     private func choose() {
@@ -83,7 +83,7 @@ struct UsageSourceEditor: View {
         panel.canChooseDirectories = true
         panel.showsHiddenFiles = true // 这类目录通常以点开头
         panel.directoryURL = .homeDirectory
-        panel.prompt = "选择"
+        panel.prompt = t("usageSources.editor.choosePrompt")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         path = (url.path as NSString).abbreviatingWithTildeInPath
         error = nil
@@ -98,7 +98,7 @@ struct UsageSourceEditor: View {
             }
             dismiss()
         } catch {
-            self.error = error.localizedDescription
+            self.error = LocalizedMessage(error)
         }
     }
 

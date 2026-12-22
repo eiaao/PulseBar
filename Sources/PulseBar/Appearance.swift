@@ -6,13 +6,7 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var title: String {
-        switch self {
-        case .system: return "跟随系统"
-        case .light: return "浅色"
-        case .dark: return "深色"
-        }
-    }
+    @MainActor var title: String { t("appearance.\(rawValue)") }
 
     /// nil 表示不指定，窗口自己跟随系统。
     var appearance: NSAppearance? {

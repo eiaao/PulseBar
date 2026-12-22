@@ -8,12 +8,12 @@ struct MiniMaxProvider: QuotaProvider {
         name: "MiniMax",
         brandID: "minimax",
         kind: .subscription,
-        summary: "每个模型的 5 小时与每周额度",
-        access: .apiKey(fieldLabel: "M Plan API key（不是按量付费的 key）", placeholder: "eyJ…",
+        summary: LocalizedMessage("provider.minimax.summary"),
+        access: .apiKey(fieldLabel: LocalizedMessage("provider.minimax.keyLabel"), placeholder: "eyJ…",
                         helpURL: URL(string: "https://platform.minimaxi.com/user-center/payment/token-plan")),
         regions: [
-            RegionOption(id: "china", name: "国内站 minimaxi.com", host: "api.minimaxi.com"),
-            RegionOption(id: "international", name: "国际站 minimax.io", host: "api.minimax.io"),
+            RegionOption(id: "china", name: LocalizedMessage("provider.regionChina", ["host": "minimaxi.com"]), host: "api.minimaxi.com"),
+            RegionOption(id: "international", name: LocalizedMessage("provider.regionInternational", ["host": "minimax.io"]), host: "api.minimax.io"),
         ],
         options: [],
         toolCandidates: []
@@ -26,7 +26,7 @@ struct MiniMaxProvider: QuotaProvider {
             "Authorization": "Bearer \(key)",
             "Accept": "application/json",
         ])
-        let data = try HTTP.requireOK(result, authHint: "MiniMax 拒绝了这个 API key：确认用的是 M Plan 的 key，站点是否选对")
+        let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.minimax.keyRejected"))
         return try parse(data, now: context.now)
     }
 
@@ -48,33 +48,38 @@ struct MiniMaxProvider: QuotaProvider {
     }
 
     func parse(_ data: Data, now: Date) throws -> ProviderSnapshot {
-        let response = try QuotaJSON.decode(Response.self, from: data, what: "MiniMax 额度")
+        let response = try QuotaJSON.decode(Response.self, from: data, what: LocalizedMessage("provider.payload.quota", ["provider": "MiniMax"]))
         if let code = response.base_resp?.status_code, code != 0 {
-            throw ProviderError.vendor("MiniMax 返回错误：\(response.base_resp?.status_msg ?? "代码 \(code)")")
+            throw ProviderError.vendor(LocalizedMessage("error.vendorReply", [
+                "provider": "MiniMax",
+                "reason": response.base_resp?.status_msg.map(LocalizedMessage.verbatim) ?? LocalizedMessage("provider.minimax.statusCode", ["code": code]),
+            ]))
         }
         var snapshot = ProviderSnapshot(fetchedAt: now)
         for model in response.model_remains ?? [] {
-            let name = model.model_name ?? "模型"
+            // 这个名字是窗口 id 的一部分，历史记录按它查，不能跟着语言变。
+            let name = model.model_name ?? "模型" // i18n:allow
+            let title = model.model_name.map(LocalizedMessage.verbatim) ?? LocalizedMessage("provider.minimax.modelName")
             let intervalEnd = QuotaDates.epochMillis(model.end_time?.value)
             let intervalLength = span(model.start_time, model.end_time) ?? 5 * 3600
             if let remaining = model.current_interval_remaining_percent?.value {
-                snapshot.windows.append(QuotaWindow(id: "\(name)-5h", label: "\(name) 5 小时", usedPercent: 100 - remaining,
+                snapshot.windows.append(QuotaWindow(id: "\(name)-5h", label: LocalizedMessage("window.scoped.fiveHour", ["name": title]), usedPercent: 100 - remaining,
                                                     resetsAt: intervalEnd, duration: intervalLength))
             } else if let total = model.current_interval_total_count?.value, total > 0,
                       let left = model.current_interval_usage_count?.value {
                 // 旧版计数：名字叫 usage_count，实际是“剩余”次数。
                 let clamped = min(max(left, 0), total)
-                snapshot.windows.append(QuotaWindow(id: "\(name)-5h", label: "\(name) 5 小时", usedPercent: (total - clamped) / total * 100,
+                snapshot.windows.append(QuotaWindow(id: "\(name)-5h", label: LocalizedMessage("window.scoped.fiveHour", ["name": title]), usedPercent: (total - clamped) / total * 100,
                                                     resetsAt: intervalEnd, duration: intervalLength))
             }
             if let weekly = model.current_weekly_remaining_percent?.value {
-                snapshot.windows.append(QuotaWindow(id: "\(name)-weekly", label: "\(name) 每周", usedPercent: 100 - weekly,
+                snapshot.windows.append(QuotaWindow(id: "\(name)-weekly", label: LocalizedMessage("window.scoped.weekly", ["name": title]), usedPercent: 100 - weekly,
                                                     resetsAt: QuotaDates.epochMillis(model.weekly_end_time?.value),
                                                     duration: span(model.weekly_start_time, model.weekly_end_time) ?? 7 * 86400))
             }
         }
         if snapshot.windows.isEmpty {
-            throw ProviderError.responseChanged("MiniMax 没有返回任何模型的额度")
+            throw ProviderError.responseChanged(LocalizedMessage("provider.minimax.noModels"))
         }
         return snapshot
     }

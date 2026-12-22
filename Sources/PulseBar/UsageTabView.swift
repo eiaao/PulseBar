@@ -18,13 +18,13 @@ struct UsageTabView: View {
             VStack(alignment: .leading, spacing: 10) {
                 // 顶部：标题和时间范围
                 HStack {
-                    Text("LOCAL LOG TELEMETRY")
+                    Text(t("usage.title"))
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .tracking(1.0)
                         .foregroundStyle(Theme.textMuted)
 
                     if let scan = state.usageScan, scan.total > 20 {
-                        Text("正在统计历史 \(scan.done)/\(scan.total)")
+                        Text(t("usage.scanning", ["done": scan.done, "total": scan.total]))
                             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                             .foregroundStyle(Theme.amber)
                     }
@@ -34,7 +34,7 @@ struct UsageTabView: View {
                     GeekSegmentedBar(
                         items: UsageRange.allCases,
                         selection: $state.selectedRange,
-                        title: { $0.rawValue }
+                        title: \.title
                     )
                     .frame(width: 168)
                 }
@@ -47,7 +47,7 @@ struct UsageTabView: View {
                             Circle()
                                 .fill(Theme.emerald)
                                 .frame(width: 5.5, height: 5.5)
-                            Text("EST. API VALUE")
+                            Text(t("usage.estimatedValue"))
                                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                                 .tracking(0.8)
                                 .foregroundStyle(Theme.textSecondary)
@@ -62,18 +62,20 @@ struct UsageTabView: View {
 
                         let avg = totals.cost / Double(count)
                         HStack(spacing: 6) {
-                            RollingText(state.selectedRange == .today ? "今日实时折算" : "日均 \(MetricFormat.usd(avg))", value: avg)
+                            RollingText(state.selectedRange == .today ? t("usage.todayEstimate") : t("usage.dailyAverage", ["amount": MetricFormat.usd(avg)]), value: avg)
                                 .foregroundStyle(Theme.emerald)
                             if state.selectedRange != .today {
-                                Text("· 活跃 \(activeDays)/\(count)d")
+                                Text(t("usage.activeDays", ["active": activeDays, "total": count]))
                                     .foregroundStyle(Theme.textMuted)
                             }
                         }
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
 
                         Text(totals.unpricedTokens > 0
-                            ? "按标准 API 价折算 · 不含未定价 \(MetricFormat.tokens(totals.unpricedTokens))"
-                            : "按标准 API 价折算，不是账单")
+                            ? t("usage.priceNoteUnpriced", ["tokens": MetricFormat.tokens(totals.unpricedTokens)])
+                            : t("usage.priceNote"))
                             .font(.system(size: 9))
                             .foregroundStyle(Theme.textMuted)
                             .lineLimit(1)
@@ -85,15 +87,15 @@ struct UsageTabView: View {
                     // 右：token 数
                     VStack(spacing: 8) {
                         MiniMetricTile(
-                            label: "TOTAL TOKENS",
+                            label: t("usage.totalTokens"),
                             tokens: totals.tokens,
-                            sub: "含缓存命中",
+                            sub: t("usage.totalTokensDetail"),
                             accent: Theme.cyan
                         )
                         MiniMetricTile(
-                            label: "NET IN + OUT",
+                            label: t("usage.netTokens"),
                             tokens: totals.input + totals.output,
-                            sub: "纯新增吞吐",
+                            sub: t("usage.netTokensDetail"),
                             accent: Theme.amber
                         )
                     }
@@ -107,13 +109,13 @@ struct UsageTabView: View {
                             Image(systemName: state.selectedRange == .today ? "cpu" : "chart.bar.fill")
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(Theme.cyan)
-                            Text(state.selectedRange == .today ? "今日模型消耗占比" : "\(state.selectedRange.rawValue) 每日折算趋势")
+                            Text(t("usage.chart.title.\(state.selectedRange.rawValue)"))
                                 .font(.system(size: 11.5, weight: .bold))
                                 .foregroundStyle(Theme.textPrimary)
                         }
                         Spacer()
                         if let peak = days.map(\.totals.cost).max(), peak > 0, state.selectedRange != .today {
-                            RollingText("PEAK \(MetricFormat.usd(peak))", value: peak)
+                            RollingText(t("usage.chart.peak", ["amount": MetricFormat.usd(peak)]), value: peak)
                                 .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(Theme.textMuted)
                         }
@@ -131,10 +133,10 @@ struct UsageTabView: View {
 
                 // Token 构成
                 HStack(spacing: 6) {
-                    MiniMetricTile(label: "输入", tokens: totals.input, sub: "", accent: Theme.cyan)
-                    MiniMetricTile(label: "输出", tokens: totals.output, sub: "", accent: Theme.emerald)
-                    MiniMetricTile(label: "缓存读", tokens: totals.cacheRead, sub: "", accent: Theme.indigo)
-                    MiniMetricTile(label: "缓存写", tokens: totals.cacheWrite, sub: "", accent: Theme.amber)
+                    MiniMetricTile(label: t("usage.input"), tokens: totals.input, sub: "", accent: Theme.cyan)
+                    MiniMetricTile(label: t("usage.output"), tokens: totals.output, sub: "", accent: Theme.emerald)
+                    MiniMetricTile(label: t("usage.cacheRead"), tokens: totals.cacheRead, sub: "", accent: Theme.indigo)
+                    MiniMetricTile(label: t("usage.cacheWrite"), tokens: totals.cacheWrite, sub: "", accent: Theme.amber)
                 }
 
                 // 一列一周的活跃热力图
@@ -144,7 +146,7 @@ struct UsageTabView: View {
                             Image(systemName: "square.grid.3x3.fill")
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(Theme.emerald)
-                            Text("近 \(UsageSummary.weekCount) 周活跃热力图")
+                            Text(t("usage.heatmap.title", ["count": UsageSummary.weekCount]))
                                 .font(.system(size: 11.5, weight: .bold))
                                 .foregroundStyle(Theme.textPrimary)
                         }
@@ -152,18 +154,18 @@ struct UsageTabView: View {
                         Spacer()
 
                         if let hoveredDay {
-                            Text("\(hoveredDay.date.formatted(.dateTime.month(.twoDigits).day(.twoDigits))) · \(MetricFormat.cost(hoveredDay.totals)) · \(MetricFormat.tokens(hoveredDay.totals.tokens))")
+                            Text("\(hoveredDay.date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).locale(I18n.shared.locale))) · \(MetricFormat.cost(hoveredDay.totals)) · \(MetricFormat.tokens(hoveredDay.totals.tokens))")
                                 .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                                 .foregroundStyle(Theme.emerald)
                         } else {
                             HStack(spacing: 3) {
-                                Text("LESS")
+                                Text(t("usage.heatmap.less"))
                                 ForEach(0..<5, id: \.self) { lv in
                                     RoundedRectangle(cornerRadius: 2)
                                         .fill(heatmapCellColor(level: lv))
                                         .frame(width: 7, height: 7)
                                 }
-                                Text("MORE")
+                                Text(t("usage.heatmap.more"))
                             }
                             .font(.system(size: 8, weight: .bold, design: .monospaced))
                             .foregroundStyle(Theme.textMuted)
@@ -178,12 +180,12 @@ struct UsageTabView: View {
                 if !models.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("BY SOURCE & MODEL")
+                            Text(t("usage.breakdown.title"))
                                 .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                                 .tracking(0.8)
                                 .foregroundStyle(Theme.textMuted)
                             Spacer()
-                            Text("TOKENS / VALUE")
+                            Text(t("usage.breakdown.columns"))
                                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                                 .foregroundStyle(Theme.textMuted)
                         }
@@ -205,7 +207,7 @@ struct UsageTabView: View {
                 }
 
                 Button { SettingsWindow.show(.usage) } label: {
-                    Label("管理用量来源", systemImage: "slider.horizontal.3")
+                    Label(t("usage.manageSources"), systemImage: "slider.horizontal.3")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Theme.textMuted)
                 }
@@ -246,15 +248,15 @@ struct UsageTabView: View {
     private func dailyTrendChart(days: [UsageDay]) -> some View {
         let hasAny = days.contains { $0.totals.tokens > 0 }
         if !hasAny {
-            Text("当前时间窗口内无本地日志记录")
+            Text(t("usage.chart.empty"))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(Theme.textMuted)
                 .frame(maxWidth: .infinity, minHeight: 96)
         } else {
             Chart(days) { day in
                 BarMark(
-                    x: .value("日期", day.date, unit: .day),
-                    y: .value("费用", day.totals.cost),
+                    x: .value(t("usage.chart.date"), day.date, unit: .day),
+                    y: .value(t("usage.chart.cost"), day.totals.cost),
                     width: state.selectedRange == .sevenDays ? .fixed(22) : .fixed(7)
                 )
                 .foregroundStyle(
@@ -268,7 +270,7 @@ struct UsageTabView: View {
             }
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: state.selectedRange == .sevenDays ? 7 : 5)) { _ in
-                    AxisValueLabel(format: .dateTime.month(.twoDigits).day(.twoDigits))
+                    AxisValueLabel(format: .dateTime.month(.twoDigits).day(.twoDigits).locale(I18n.shared.locale))
                         .font(.system(size: 9, weight: .medium, design: .monospaced))
                         .foregroundStyle(Theme.textMuted)
                 }
@@ -294,7 +296,7 @@ struct UsageTabView: View {
     @ViewBuilder
     private func todayModelChart(models: [UsageModelRow]) -> some View {
         if models.isEmpty {
-            Text("今日暂无本地 Token 消耗记录")
+            Text(t("usage.chart.emptyToday"))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(Theme.textMuted)
                 .frame(maxWidth: .infinity, minHeight: 68)
@@ -323,6 +325,8 @@ private struct MiniMetricTile: View {
                     .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                     .tracking(0.6)
                     .foregroundStyle(Theme.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                 RollingText(MetricFormat.tokens(tokens), value: tokens)
                     .font(.system(size: 14.5, weight: .heavy, design: .monospaced))
                     .monospacedDigit()
@@ -334,6 +338,8 @@ private struct MiniMetricTile: View {
             Text(sub)
                 .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(accent.opacity(0.9))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7.5)
@@ -364,6 +370,8 @@ private struct UsageAmounts: View {
                 .foregroundStyle(Theme.textPrimary)
                 .frame(minWidth: 52, alignment: .trailing)
         }
+        .lineLimit(1)
+        .fixedSize()
     }
 }
 
@@ -456,7 +464,7 @@ private struct ActivityHeatmapGrid: View {
     }
 
     private func weekdayName(_ row: Int) -> String {
-        weeks.first?[row].map { $0.date.formatted(.dateTime.weekday(.narrow).locale(Locale(identifier: "zh_CN"))) } ?? ""
+        weeks.first?[row].map { $0.date.formatted(.dateTime.weekday(.narrow).locale(I18n.shared.locale)) } ?? ""
     }
 
     /// 换月的那一列标月份；第一列剩不到两周就换月时不标，免得和下一个挤在一起。
@@ -464,8 +472,8 @@ private struct ActivityHeatmapGrid: View {
         func month(_ index: Int) -> Int? {
             weeks.indices.contains(index) ? weeks[index][0].map { Calendar.current.component(.month, from: $0.date) } : nil
         }
-        guard let current = month(index), index == 0 ? month(1) == current : month(index - 1) != current else { return "" }
-        return "\(current)月"
+        guard let first = weeks[index][0], index == 0 ? month(1) == month(0) : month(index - 1) != month(index) else { return "" }
+        return first.date.formatted(.dateTime.month(.abbreviated).locale(I18n.shared.locale))
     }
 
     private func square(_ day: UsageDay, level: Int) -> some View {

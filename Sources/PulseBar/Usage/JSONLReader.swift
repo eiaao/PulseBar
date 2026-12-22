@@ -43,12 +43,12 @@ enum JSONLReader {
 
         init(path: String) throws {
             fd = open(path, O_RDONLY)
-            guard fd >= 0 else { throw UsageError.posix("打开日志", errno) }
+            guard fd >= 0 else { throw UsageError.posix(.openLog, errno) }
             var st = stat()
             guard fstat(fd, &st) == 0 else {
                 let code = errno
                 close(fd)
-                throw UsageError.posix("读取文件状态", code)
+                throw UsageError.posix(.fileStatus, code)
             }
             signature = FileSignature(st)
         }
@@ -63,7 +63,7 @@ enum JSONLReader {
             while position < signature.size {
                 let want = Int(min(Int64(buffer.count), signature.size - position))
                 let got = pread(fd, buffer.baseAddress, want, position)
-                if got < 0 { throw UsageError.posix("读取日志", errno) }
+                if got < 0 { throw UsageError.posix(.readLog, errno) }
                 if got == 0 { throw UsageError.changedWhileReading }
                 try body(UnsafeRawBufferPointer(start: buffer.baseAddress, count: got))
                 position += Int64(got)
@@ -90,7 +90,7 @@ enum JSONLReader {
 
     /// 逐行读取整个 `.zst`；没有完整解压到结尾就抛错。
     static func readZstd(_ file: OpenFile, _ body: (UnsafeRawBufferPointer) throws -> Void) throws {
-        guard let stream = ZSTD_createDStream() else { throw UsageError.zstd("无法创建解压器") }
+        guard let stream = ZSTD_createDStream() else { throw UsageError.zstd(LocalizedMessage("error.usage.zstdUnavailable")) }
         defer { ZSTD_freeDStream(stream) }
         let out = UnsafeMutableRawBufferPointer.allocate(byteCount: chunkSize, alignment: 16)
         defer { out.deallocate() }
@@ -101,7 +101,7 @@ enum JSONLReader {
             while input.pos < input.size || outputFull {
                 var output = ZSTD_outBuffer(dst: out.baseAddress, size: out.count, pos: 0)
                 remaining = ZSTD_decompressStream(stream, &output, &input)
-                if ZSTD_isError(remaining) != 0 { throw UsageError.zstd(String(cString: ZSTD_getErrorName(remaining))) }
+                if ZSTD_isError(remaining) != 0 { throw UsageError.zstd(.verbatim(String(cString: ZSTD_getErrorName(remaining)))) }
                 outputFull = output.pos == output.size && remaining != 0
                 try body(UnsafeRawBufferPointer(start: out.baseAddress, count: output.pos))
             }

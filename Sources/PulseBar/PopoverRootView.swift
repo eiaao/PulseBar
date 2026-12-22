@@ -101,7 +101,7 @@ struct PopoverRootView: View {
 
                 // 今日折算费用
                 HStack(spacing: 4) {
-                    Text("TODAY")
+                    Text(t("popover.today"))
                         .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(Theme.textMuted)
                     let today = state.usage.totals(last: 1)
@@ -139,7 +139,7 @@ struct PopoverRootView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(state.isRefreshing)
-                .help("刷新数据")
+                .help(t("popover.refresh"))
 
                 Button { SettingsWindow.show() } label: {
                     Image(systemName: "gearshape")
@@ -153,14 +153,14 @@ struct PopoverRootView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .help("配置（⌘,）")
-                .accessibilityLabel("配置")
+                .help(t("popover.settingsHint"))
+                .accessibilityLabel(t("popover.settings"))
             }
 
             GeekSegmentedBar(
                 items: AppTab.allCases,
                 selection: $state.selectedTab,
-                title: { $0.rawValue },
+                title: \.title,
                 icon: { tab in
                     switch tab {
                     case .quotas: return "gauge.with.dots.needle.67percent"
@@ -174,12 +174,12 @@ struct PopoverRootView: View {
         .padding(.bottom, 10)
     }
 
-    private func errorBanner(_ error: String) -> some View {
+    private func errorBanner(_ error: LocalizedMessage) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 10.5))
                 .foregroundStyle(Theme.amber)
-            Text(error)
+            Text(error.text)
                 .font(.system(size: 10.5))
                 .foregroundStyle(Theme.textSecondary)
                 .lineLimit(2)
@@ -202,12 +202,12 @@ struct PopoverRootView: View {
         HStack(spacing: 8) {
             let activeCount = state.quotaStore.sources.count
             HStack(spacing: 5) {
-                Text("ACTIVE \(activeCount)")
+                Text(t("popover.active", ["count": activeCount]))
                     .foregroundStyle(Theme.textSecondary)
                 Text("·")
                     .foregroundStyle(Theme.textMuted)
                 if let updated = state.lastUpdated {
-                    Text("SYNC \(Self.timeFormatter.string(from: updated))")
+                    Text(t("popover.synced", ["time": Self.timeFormatter.string(from: updated)]))
                         .foregroundStyle(Theme.textMuted)
                 } else {
                     Text("PULSEBAR")
@@ -226,7 +226,7 @@ struct PopoverRootView: View {
                 HStack(spacing: 3) {
                     Image(systemName: "power")
                         .font(.system(size: 9, weight: .bold))
-                    Text("退出")
+                    Text(t("popover.quit"))
                         .font(.system(size: 10, weight: .medium))
                 }
                 .foregroundStyle(Theme.textSecondary)

@@ -88,7 +88,7 @@ struct UsageSourceConfig: Codable, Equatable, Sendable {
             // 与额度来源一致：先改名保留原文件，避免下次保存把它覆盖掉。
             let backup = url.deletingPathExtension().appendingPathExtension("broken-\(Int(Date().timeIntervalSince1970)).json")
             try? FileManager.default.moveItem(at: url, to: backup)
-            NSLog("PulseBar: usage-sources.json 读取失败（\(error)），已改名为 \(backup.lastPathComponent)")
+            NSLog("PulseBar: cannot read usage-sources.json (\(error)), renamed it to \(backup.lastPathComponent)")
             return UsageSourceConfig()
         }
     }
@@ -101,14 +101,14 @@ struct UsageSourceConfig: Codable, Equatable, Sendable {
     }
 }
 
-enum UsageSourceError: LocalizedError, Equatable {
+enum UsageSourceError: LocalizedMessageError, Equatable {
     case noProjects
     case duplicate(String)
 
-    var errorDescription: String? {
+    var message: LocalizedMessage {
         switch self {
-        case .noProjects: return "这个目录里没有 projects 文件夹，不是 Claude Code 的数据目录"
-        case let .duplicate(name): return "这个目录已经添加过了：\(name)"
+        case .noProjects: return LocalizedMessage("usageSources.noProjects")
+        case let .duplicate(name): return LocalizedMessage("usageSources.duplicate", ["source": name])
         }
     }
 }

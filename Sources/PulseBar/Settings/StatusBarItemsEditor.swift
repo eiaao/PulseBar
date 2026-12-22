@@ -14,9 +14,9 @@ struct StatusBarItemsEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("状态栏显示内容").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+                Text(t("settings.items.title")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
                 Spacer()
-                Text("拖动左侧把手调整顺序").font(.system(size: 11)).foregroundStyle(Theme.textMuted)
+                Text(t("settings.items.hint")).font(.system(size: 11)).foregroundStyle(Theme.textMuted)
             }
             VStack(spacing: 0) {
                 ForEach($state.statusBarItems) { $item in
@@ -45,12 +45,12 @@ struct StatusBarItemsEditor: View {
                 .contentShape(Rectangle())
                 .gesture(reorder(kind))
                 .pointerStyle(.grabIdle)
-                .accessibilityLabel("\(kind.title)的位置")
+                .accessibilityLabel(t("settings.items.position", ["item": kind.title]))
                 .accessibilityAdjustableAction { move(kind, by: $0 == .increment ? -1 : 1) }
             Text(kind.title).font(.system(size: 13)).foregroundStyle(Theme.textPrimary)
             Spacer(minLength: 0)
             if kind == .quota, state.menuBarEligibleEntries.isEmpty {
-                Button("添加额度来源", action: openQuota).controlSize(.small)
+                Button(t("quota.addSource"), action: openQuota).controlSize(.small)
             } else {
                 Text(currentValue(kind)).font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Theme.textSecondary)
             }
@@ -60,15 +60,16 @@ struct StatusBarItemsEditor: View {
         .padding(.leading, 6)
         .padding(.trailing, 12)
         .contextMenu {
-            Button("上移") { move(kind, by: -1) }
-            Button("下移") { move(kind, by: 1) }
+            Button(t("settings.items.moveUp")) { move(kind, by: -1) }
+            Button(t("settings.items.moveDown")) { move(kind, by: 1) }
         }
     }
 
     private func currentValue(_ kind: StatusBarKind) -> String {
         if kind == .quota {
             let shown = min(state.menuBarCount, state.menuBarEligibleEntries.count)
-            return "\(shown) 个" + (state.menuBarRotates && state.menuBarEligibleEntries.count > shown ? "，自动轮换" : "")
+            let rotates = state.menuBarRotates && state.menuBarEligibleEntries.count > shown
+            return t(rotates ? "settings.items.shownRotating" : "settings.items.shown", ["count": shown])
         }
         return state.statusBarMetric(kind)
     }

@@ -32,7 +32,7 @@ struct UsageModelRow: Identifiable, Equatable, Sendable {
     let model: String?
     var totals: UsageTotals
     var id: String { "\(source.id):\(model ?? "")" }
-    var title: String { model ?? "未知模型" }
+    @MainActor var title: String { model ?? t("usage.unknownModel") }
 }
 
 /// 一个来源的小计和它用过的全部模型。

@@ -5,13 +5,13 @@ import SwiftUI
 struct HotKeyRecorder: View {
     let state: AppState
     @State private var monitor: Any?
-    @State private var hint: String?
+    @State private var hint: LocalizedMessage?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
             HStack(spacing: 6) {
                 Button(action: { monitor == nil ? start() : stop() }) {
-                    Text(monitor != nil ? "按下新的组合…" : state.hotKey?.title ?? "点击设置")
+                    Text(monitor != nil ? t("hotkey.recording") : state.hotKey?.title.text ?? t("hotkey.set"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(monitor != nil ? Theme.cyan : Theme.textPrimary)
                         .frame(minWidth: 92)
@@ -21,15 +21,15 @@ struct HotKeyRecorder: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(monitor != nil ? "按 Esc 取消" : "点击后按下新的组合")
-                .accessibilityLabel("打开弹窗的快捷键")
-                .accessibilityValue(state.hotKey?.title ?? "未设置")
+                .help(monitor != nil ? t("hotkey.cancelHint") : t("hotkey.recordHint"))
+                .accessibilityLabel(t("hotkey.accessibilityLabel"))
+                .accessibilityValue(state.hotKey?.title.text ?? t("hotkey.notSet"))
                 if monitor == nil, state.hotKey != nil {
-                    RowIconButton(symbol: "xmark", help: "不用快捷键") { hint = state.setHotKey(nil) }
+                    RowIconButton(symbol: "xmark", help: t("hotkey.clear")) { hint = state.setHotKey(nil) }
                 }
             }
             if let message = hint ?? state.hotKeyError {
-                Text(message).font(.system(size: 11)).foregroundStyle(Theme.amber)
+                Text(message.text).font(.system(size: 11)).foregroundStyle(Theme.amber)
             }
         }
         .onDisappear(perform: stop)
@@ -49,7 +49,7 @@ struct HotKeyRecorder: View {
                 endRecording()
                 hint = state.setHotKey(hotKey)
             } catch {
-                hint = error.localizedDescription
+                hint = LocalizedMessage(error)
             }
             return nil
         }

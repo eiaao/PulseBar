@@ -21,21 +21,21 @@ struct ClaudeProvider: QuotaProvider {
         name: "Claude",
         brandID: "claude",
         kind: .subscription,
-        summary: "5 小时、每周、模型周额度、Extra usage、重置卡",
+        summary: LocalizedMessage("provider.claude.summary"),
         access: .localCredential(disclosures: [
-            AccessDisclosure(kind: .file, title: "读取 ~/.claude/.credentials.json",
-                             detail: "只读取其中 Claude Code 的登录令牌（accessToken），不修改文件。"),
-            AccessDisclosure(kind: .keychain, title: "读取钥匙串条目「Claude Code-credentials」",
-                             detail: "上面的文件不存在时（macOS 上通常不存在），通过系统自带的 /usr/bin/security 只读取这一条。系统可能弹框请你允许。"),
-            AccessDisclosure(kind: .command, title: "运行 claude --version",
-                             detail: "查询重置卡时读取一次本机版本号，用在请求头里。"),
-            AccessDisclosure(kind: .network, title: "请求 api.anthropic.com/api/oauth/usage",
-                             detail: "额度按配置的 1–15 分钟周期更新（支持随时手动刷新）；限流严格的重置卡参数（cedar_ember=1）后台每小时、手动至少间隔 15 分钟才附带一次。令牌过期时只提示你打开 Claude Code，PulseBar 不会刷新或改写登录信息。"),
+            AccessDisclosure(kind: .file, title: LocalizedMessage("provider.claude.file.title"),
+                             detail: LocalizedMessage("provider.claude.file.detail")),
+            AccessDisclosure(kind: .keychain, title: LocalizedMessage("provider.claude.keychain.title"),
+                             detail: LocalizedMessage("provider.claude.keychain.detail")),
+            AccessDisclosure(kind: .command, title: LocalizedMessage("provider.claude.version.title"),
+                             detail: LocalizedMessage("provider.claude.version.detail")),
+            AccessDisclosure(kind: .network, title: LocalizedMessage("provider.claude.network.title"),
+                             detail: LocalizedMessage("provider.claude.network.detail")),
         ]),
         regions: [],
         options: [
-            ProviderOption(id: ClaudeProvider.resetOption, title: "读取重置卡",
-                           detail: "服务端只对 Claude Code 客户端返回重置卡，查询重置卡时会使用 Claude Code 的 User-Agent。关闭后只显示额度。",
+            ProviderOption(id: ClaudeProvider.resetOption, title: LocalizedMessage("provider.claude.resetOption.title"),
+                           detail: LocalizedMessage("provider.claude.resetOption.detail"),
                            defaultValue: true),
         ],
         toolCandidates: []
@@ -72,8 +72,8 @@ struct ClaudeProvider: QuotaProvider {
             result = try await request(token: credential.token, version: version, withResets: false)
             resetRejectedFallback = true
         }
-        let data = try HTTP.requireOK(result, authHint: "Claude Code 的登录已失效：打开 Claude Code 运行一次（或重新 /login）后再刷新")
-        let usage = try QuotaJSON.decode(UsageResponse.self, from: data, what: "Claude 用量")
+        let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.claude.loginInvalid"))
+        let usage = try QuotaJSON.decode(UsageResponse.self, from: data, what: LocalizedMessage("provider.payload.usage", ["provider": "Claude"]))
 
         return try buildSnapshot(
             usage: usage,
@@ -98,7 +98,7 @@ struct ClaudeProvider: QuotaProvider {
         var snapshot = ProviderSnapshot(plan: plan, fetchedAt: now)
         snapshot.windows = windows(from: usage)
         if snapshot.windows.isEmpty {
-            throw ProviderError.responseChanged("Claude 用量里没有任何额度窗口")
+            throw ProviderError.responseChanged(LocalizedMessage("provider.claude.noWindows"))
         }
         if let extra = extraUsage(from: usage) { snapshot.balances.append(extra) }
 
@@ -106,18 +106,18 @@ struct ClaudeProvider: QuotaProvider {
 
         if queriedResets {
             snapshot.resetsFetchedAt = now
-            var notes: [String] = []
+            var notes: [LocalizedMessage] = []
             if resetRejectedFallback {
                 snapshot.resetCredits = previous?.resetCredits ?? []
-                notes.append("重置卡没有返回（服务端拒绝了重置卡查询）")
+                notes.append(LocalizedMessage("provider.claude.resetsRejected"))
             } else if let cedar = usage.cedar_ember {
                 snapshot.resetCredits = resetCredits(from: cedar, now: now)
                 if cedar.eligible != true {
-                    notes.append("这个账户目前不能领重置卡（\(cedar.ineligible_reason ?? "未说明原因")）")
+                    notes.append(LocalizedMessage("provider.claude.resetsIneligible", ["reason": cedar.ineligible_reason.map(LocalizedMessage.verbatim) ?? LocalizedMessage("error.noReason")]))
                 }
             } else {
                 snapshot.resetCredits = previous?.resetCredits ?? []
-                notes.append("重置卡没有返回")
+                notes.append(LocalizedMessage("provider.claude.resetsMissing"))
             }
             snapshot.notes = notes
         } else if let previous {
@@ -149,14 +149,14 @@ struct ClaudeProvider: QuotaProvider {
         } else if let text = try await LocalCredentials.keychainPassword(service: Self.keychainService) {
             raw = Data(text.utf8)
         } else {
-            throw ProviderError.notConfigured("没有找到 Claude Code 的登录：先安装 Claude Code 并完成登录")
+            throw ProviderError.notConfigured(LocalizedMessage("provider.claude.notFound"))
         }
-        let file = try QuotaJSON.decode(CredentialFile.self, from: raw, what: "Claude Code 登录信息")
+        let file = try QuotaJSON.decode(CredentialFile.self, from: raw, what: LocalizedMessage("provider.payload.login", ["provider": "Claude Code"]))
         guard let oauth = file.claudeAiOauth else {
-            throw ProviderError.notConfigured("Claude Code 没有用 Claude 账号登录（可能用的是 API key），没有订阅额度可查")
+            throw ProviderError.notConfigured(LocalizedMessage("provider.claude.noSubscription"))
         }
         if let expires = oauth.expiresAt, Date(timeIntervalSince1970: expires / 1000) < now {
-            throw ProviderError.authExpired("Claude Code 的登录令牌已过期：打开 Claude Code 运行一次后再刷新")
+            throw ProviderError.authExpired(LocalizedMessage("provider.claude.tokenExpired"))
         }
         return Credential(token: oauth.accessToken, plan: plan(oauth.subscriptionType, tier: oauth.rateLimitTier))
     }
@@ -220,17 +220,17 @@ struct ClaudeProvider: QuotaProvider {
         let weeklyReset = QuotaDates.iso(usage.seven_day?.resets_at)
         // Ultra 没有 5 小时窗口（five_hour 为 null），这是正常情况。
         if let w = usage.five_hour, let used = w.utilization {
-            list.append(QuotaWindow(id: "5h", label: "5 小时", usedPercent: used, resetsAt: QuotaDates.iso(w.resets_at), duration: 5 * 3600))
+            list.append(QuotaWindow(id: "5h", label: LocalizedMessage("window.fiveHour"), usedPercent: used, resetsAt: QuotaDates.iso(w.resets_at), duration: 5 * 3600))
         }
         if let w = usage.seven_day, let used = w.utilization {
-            list.append(QuotaWindow(id: "weekly", label: "每周", usedPercent: used, resetsAt: weeklyReset, duration: 7 * 86400))
+            list.append(QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: used, resetsAt: weeklyReset, duration: 7 * 86400))
         }
         var seen = Set<String>()
         for limit in usage.limits ?? [] where limit.kind == "weekly_scoped" {
             guard let percent = limit.percent,
                   let name = limit.scope?.model?.display_name?.split(separator: " ").first.map(String.init),
                   seen.insert(name.lowercased()).inserted else { continue }
-            list.append(QuotaWindow(id: "model:\(name.lowercased())", label: "\(name) 周", usedPercent: percent,
+            list.append(QuotaWindow(id: "model:\(name.lowercased())", label: LocalizedMessage("window.model.weekly", ["name": name]), usedPercent: percent,
                                     resetsAt: QuotaDates.iso(limit.resets_at) ?? weeklyReset, duration: 7 * 86400))
         }
         return list
@@ -253,8 +253,8 @@ struct ClaudeProvider: QuotaProvider {
         } else {
             return nil
         }
-        let detail = limit.map { "本月上限 \(MoneyFormat.amount($0, currency: currency))" } ?? "本月不设上限"
-        return Balance(label: "Extra usage 已用", value: MoneyFormat.amount(used, currency: currency), detail: detail)
+        let detail = limit.map { LocalizedMessage("provider.claude.extraLimit", ["amount": MoneyFormat.amount($0, currency: currency)]) } ?? LocalizedMessage("provider.claude.extraUnlimited")
+        return Balance(label: LocalizedMessage("provider.claude.extraUsage"), value: .verbatim(MoneyFormat.amount(used, currency: currency)), detail: detail)
     }
 
     /// 只数现在能用的：没暂停、已开始、没过期。Fable 重置（gives_back_weekly）单独一组。
@@ -274,10 +274,10 @@ struct ClaudeProvider: QuotaProvider {
         }
         var credits: [ResetCredit] = []
         if let g = groups[false] {
-            credits.append(ResetCredit(label: "Limit Reset", count: g.count, expiresAt: g.expiry, refills: "刷新 5 小时与每周额度"))
+            credits.append(ResetCredit(label: .verbatim("Limit Reset"), count: g.count, expiresAt: g.expiry, refills: LocalizedMessage("provider.credit.refillsBoth")))
         }
         if let g = groups[true] {
-            credits.append(ResetCredit(label: "Fable Reset", count: g.count, expiresAt: g.expiry, refills: "只刷新 Fable 用掉的部分"))
+            credits.append(ResetCredit(label: .verbatim("Fable Reset"), count: g.count, expiresAt: g.expiry, refills: LocalizedMessage("provider.credit.refillsFable")))
         }
         return credits
     }

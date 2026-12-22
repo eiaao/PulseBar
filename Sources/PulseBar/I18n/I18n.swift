@@ -1,0 +1,73 @@
+import Foundation
+import Observation
+
+/// 当前界面语言。界面在 body 里读它（通过 `t` 或 `LocalizedMessage.text`），切换后立即重画，不用重启。
+@MainActor
+@Observable
+final class I18n {
+    static let shared = I18n()
+    nonisolated static let automatic = "auto"
+    static let languageKey = "pb.language"
+
+    /// 用户的选择：“auto”或语种代码。存字符串而不是枚举：旧版本读到新版本才有的语种时不会丢掉它。
+    var language: String {
+        didSet {
+            defaults.set(language, forKey: Self.languageKey)
+            current = Self.resolve(language, preferred: preferredLanguages())
+        }
+    }
+
+    /// 实际使用的语种。
+    private(set) var current: String {
+        didSet { if current != oldValue { onChange?() } }
+    }
+
+    /// 语言变了，通知不归 SwiftUI 管的部分（状态栏图像、窗口标题）。
+    @ObservationIgnored var onChange: (() -> Void)?
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let preferredLanguages: () -> [String]
+
+    init(defaults: UserDefaults = .standard, preferredLanguages: @escaping () -> [String] = { Locale.preferredLanguages }) {
+        self.defaults = defaults
+        self.preferredLanguages = preferredLanguages
+        let saved = defaults.string(forKey: Self.languageKey) ?? Self.automatic
+        language = saved
+        current = Self.resolve(saved, preferred: preferredLanguages())
+    }
+
+    /// 只换这次运行的显示语言，不保存。截图用。
+    func preview(_ language: String) { current = language }
+
+    /// 选“跟随系统”时会用的语种。
+    var systemLanguage: String { Self.resolve(Self.automatic, preferred: preferredLanguages()) }
+
+    /// 日期、星期等按界面语言显示。
+    var locale: Locale { Locale(identifier: current == Catalog.pseudo ? Catalog.fallback : current) }
+
+    /// 语种用自己的语言写的名字。
+    static func selfName(_ language: String) -> String { Catalog.bundled.template("language.name", in: language) }
+
+    // MARK: - 选语种
+
+    nonisolated static func resolve(_ language: String, preferred: [String]) -> String {
+        if language == Catalog.pseudo { return language }
+        let wanted = language == automatic ? preferred : [language]
+        return wanted.lazy.compactMap { match($0) }.first ?? Catalog.fallback
+    }
+
+    /// 依次按完整代码、语言加文字（zh-Hans）、语言（zh）去对；都对不上为 nil。
+    nonisolated static func match(_ tag: String, in languages: [String] = Catalog.languages) -> String? {
+        func subtags(_ tag: String) -> (language: String, script: String) {
+            let parts = Locale.Language(identifier: Locale.Language(identifier: tag).maximalIdentifier)
+            return (parts.languageCode?.identifier ?? tag, parts.script?.identifier ?? "")
+        }
+        let wanted = subtags(tag)
+        return languages.first { $0.caseInsensitiveCompare(tag) == .orderedSame }
+            ?? languages.first { subtags($0) == wanted }
+            ?? languages.first { subtags($0).language == wanted.language }
+    }
+}
+
+/// 当前语言的一条文字。
+@MainActor
+func t(_ key: String, _ params: [String: any LocalizedParam] = [:]) -> String { LocalizedMessage(key, params).text }

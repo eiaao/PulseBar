@@ -9,7 +9,7 @@ struct QuotaCycleRecord: Equatable, Identifiable, Sendable {
     let sourceID: UUID
     let providerID: String
     let windowID: String
-    var windowLabel: String
+    var windowLabel: LocalizedMessage
     var duration: TimeInterval?
     var cycleStartAt: Date?
     var cycleResetAt: Date?
@@ -46,7 +46,7 @@ struct QuotaCycleRecord: Equatable, Identifiable, Sendable {
 /// 一个 5 小时窗口最近的使用记录。不同额度池各有一份，不混在一起算。
 struct ShortWindowHistory: Equatable, Identifiable, Sendable {
     let windowID: String
-    let windowLabel: String
+    let windowLabel: LocalizedMessage
     /// 最近若干轮，从旧到新；没用过的时段不算一轮。
     let rounds: [QuotaCycleRecord]
     /// 以下三项只看近 7 天。
@@ -61,7 +61,7 @@ struct ShortWindowHistory: Equatable, Identifiable, Sendable {
 /// 单个长周期窗口（如「每周」「Opus 周」「本月总额」）的历史汇总，直接供详情页渲染。
 struct QuotaWindowHistorySummary: Equatable, Identifiable, Sendable {
     let windowID: String
-    let windowLabel: String
+    let windowLabel: LocalizedMessage
     let duration: TimeInterval?
     /// 按时间正序（旧 → 新）排列的最近若干个周期，最后一项通常是当前进行中周期。
     let cycles: [QuotaCycleRecord]
@@ -80,10 +80,9 @@ struct QuotaWindowHistorySummary: Equatable, Identifiable, Sendable {
 
     var isMonthly: Bool {
         if let duration, duration >= 24 * 86400 { return true }
-        return windowID.contains("month") || windowLabel.contains("月")
+        return windowID.contains("month")
     }
 
-    var periodUnitLabel: String { isMonthly ? "月" : "周" }
 }
 
 // MARK: - SQLite 存储实现
@@ -270,12 +269,12 @@ final class QuotaHistoryStore: @unchecked Sendable {
 
     static func isShortWindow(_ window: QuotaWindow) -> Bool {
         if let d = window.duration, d > 0, d <= 24 * 3600 { return true }
-        return window.id == "5h" || window.id.hasSuffix("-5h") || window.label.contains("5 小时")
+        return window.id == "5h" || window.id.hasSuffix("-5h")
     }
 
     private static func isShortRecord(_ record: QuotaCycleRecord) -> Bool {
         if let d = record.duration, d > 0, d <= 24 * 3600 { return true }
-        return record.windowID == "5h" || record.windowID.hasSuffix("-5h") || record.windowLabel.contains("5 小时")
+        return record.windowID == "5h" || record.windowID.hasSuffix("-5h")
     }
 
     private func updateActiveRecord(_ active: QuotaCycleRecord, incoming: QuotaWindow, used: Double, now: Date) {
@@ -323,7 +322,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
         defer { sqlite3_finalize(stmt) }
 
-        bindText(stmt, 1, incoming.label)
+        bindText(stmt, 1, incoming.label.encoded)
         bindOptionalDouble(stmt, 2, duration)
         bindOptionalDate(stmt, 3, startAt)
         bindOptionalDate(stmt, 4, resetAt)
@@ -360,7 +359,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
         bindText(stmt, 1, sourceID)
         bindText(stmt, 2, providerID)
         bindText(stmt, 3, window.id)
-        bindText(stmt, 4, window.label)
+        bindText(stmt, 4, window.label.encoded)
         bindOptionalDouble(stmt, 5, window.duration)
         bindOptionalDate(stmt, 6, startAt)
         bindOptionalDate(stmt, 7, window.resetsAt)
@@ -502,13 +501,13 @@ final class QuotaHistoryStore: @unchecked Sendable {
         do {
             try FileManager.default.createDirectory(at: dbURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         } catch {
-            NSLog("PulseBar: 创建历史数据库目录失败：\(error.localizedDescription)")
+            NSLog("PulseBar: cannot create the history database directory: \(error.localizedDescription)")
         }
 
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
         guard sqlite3_open_v2(dbURL.path, &db, flags, nil) == SQLITE_OK else {
-            let msg = db.map { String(cString: sqlite3_errmsg($0)) } ?? "未知错误"
-            NSLog("PulseBar: 打开 quota-history.sqlite 失败：\(msg)")
+            let msg = db.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown error"
+            NSLog("PulseBar: cannot open quota-history.sqlite: \(msg)")
             sqlite3_close(db)
             db = nil
             return
@@ -663,7 +662,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
             sourceID: srcUUID,
             providerID: String(cString: provText),
             windowID: String(cString: winIDText),
-            windowLabel: String(cString: winLabelText),
+            windowLabel: LocalizedMessage(encoded: String(cString: winLabelText)),
             duration: duration,
             cycleStartAt: startAt,
             cycleResetAt: resetAt,

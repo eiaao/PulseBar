@@ -9,12 +9,12 @@ struct GLMProvider: QuotaProvider {
         name: "GLM",
         brandID: "zai",
         kind: .subscription,
-        summary: "5 小时、每周、每月、MCP 额度；国际站含重置卡",
-        access: .apiKey(fieldLabel: "GLM Coding Plan API key", placeholder: "xxxxxxxx.xxxxxxxx",
+        summary: LocalizedMessage("provider.glm.summary"),
+        access: .apiKey(fieldLabel: .verbatim("GLM Coding Plan API key"), placeholder: "xxxxxxxx.xxxxxxxx",
                         helpURL: URL(string: "https://open.bigmodel.cn/usercenter/apikeys")),
         regions: [
-            RegionOption(id: "china", name: "国内站 open.bigmodel.cn", host: "open.bigmodel.cn"),
-            RegionOption(id: "international", name: "国际站 api.z.ai", host: GLMProvider.zaiHost),
+            RegionOption(id: "china", name: LocalizedMessage("provider.regionChina", ["host": "open.bigmodel.cn"]), host: "open.bigmodel.cn"),
+            RegionOption(id: "international", name: LocalizedMessage("provider.regionInternational", ["host": GLMProvider.zaiHost]), host: GLMProvider.zaiHost),
         ],
         options: [],
         toolCandidates: []
@@ -25,14 +25,14 @@ struct GLMProvider: QuotaProvider {
         let host = descriptor.region(context.source.regionID)!.host
         let headers = ["Authorization": "Bearer \(key)", "Accept": "application/json", "Accept-Language": "en-US,en"]
         let result = try await HTTP.get(URL(string: "https://\(host)/api/monitor/usage/quota/limit")!, headers: headers)
-        let data = try HTTP.requireOK(result, authHint: "GLM 拒绝了这个 API key：检查 key 是否有效、站点是否选对")
+        let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.keyRejectedCheckRegion", ["provider": "GLM"]))
         var snapshot = try parse(data, now: context.now)
         // 重置卡接口只在国际站验证过；国内站是否有同样的接口未实测，不去猜。
         if host == Self.zaiHost {
             do {
                 snapshot.resetCredits = try await resets(headers: headers, now: context.now)
             } catch let error as ProviderError {
-                snapshot.notes.append("重置卡没读到：\(error.localizedDescription)")
+                snapshot.notes.append(LocalizedMessage("provider.credit.unreadable", ["reason": error.message]))
             }
         }
         return snapshot
@@ -52,9 +52,11 @@ struct GLMProvider: QuotaProvider {
     }
 
     func parse(_ data: Data, now: Date) throws -> ProviderSnapshot {
-        let response = try QuotaJSON.decode(Response.self, from: data, what: "GLM 额度")
+        let response = try QuotaJSON.decode(Response.self, from: data, what: LocalizedMessage("provider.payload.quota", ["provider": "GLM"]))
         guard response.success != false, let payload = response.data else {
-            throw ProviderError.vendor("GLM 返回错误：\(response.msg ?? "未说明原因")")
+            throw ProviderError.vendor(LocalizedMessage("error.vendorReply", [
+                "provider": "GLM", "reason": response.msg.map(LocalizedMessage.verbatim) ?? LocalizedMessage("error.noReason"),
+            ]))
         }
         var snapshot = ProviderSnapshot(plan: payload.level?.uppercased(), fetchedAt: now)
         for limit in payload.limits ?? [] {
@@ -63,14 +65,14 @@ struct GLMProvider: QuotaProvider {
             let used = min(max(percent, 0), 100)
             switch (limit.type, limit.unit) {
             case ("TIME_LIMIT", _):
-                snapshot.windows.append(QuotaWindow(id: "mcp", label: "MCP", usedPercent: used, resetsAt: reset, duration: nil))
+                snapshot.windows.append(QuotaWindow(id: "mcp", label: .verbatim("MCP"), usedPercent: used, resetsAt: reset, duration: nil))
             case ("TOKENS_LIMIT", let unit), ("CREDIT_LIMIT", let unit):
                 // unit：3 = 5 小时，6 = 每周，7 = 每月；没有 unit 的老返回按 5 小时算。其余保留但不给窗口长度。
-                let (id, label, duration): (String, String, TimeInterval?) = switch unit {
-                case 3, nil: ("5h", "5 小时", 5 * 3600)
-                case 6: ("weekly", "每周", 7 * 86400)
-                case 7: ("monthly", "每月", nil)
-                case let other?: ("unit\(other)", "额度（unit \(other)）", nil)
+                let (id, label, duration): (String, LocalizedMessage, TimeInterval?) = switch unit {
+                case 3, nil: ("5h", LocalizedMessage("window.fiveHour"), 5 * 3600)
+                case 6: ("weekly", LocalizedMessage("window.weekly"), 7 * 86400)
+                case 7: ("monthly", LocalizedMessage("window.monthly"), nil)
+                case let other?: ("unit\(other)", LocalizedMessage("window.unit", ["unit": other]), nil)
                 }
                 snapshot.windows.append(QuotaWindow(id: id, label: label, usedPercent: used, resetsAt: reset, duration: duration))
             default:
@@ -78,7 +80,7 @@ struct GLMProvider: QuotaProvider {
             }
         }
         if snapshot.windows.isEmpty {
-            throw ProviderError.responseChanged("GLM 额度里没有认识的类型")
+            throw ProviderError.responseChanged(LocalizedMessage("provider.glm.unknownTypes"))
         }
         return snapshot
     }
@@ -94,19 +96,19 @@ struct GLMProvider: QuotaProvider {
 
     private func resets(headers: [String: String], now: Date) async throws -> [ResetCredit] {
         let url = URL(string: "https://\(Self.zaiHost)/api/biz/customer-package-reset/list?targetType=PERSONAL")!
-        let data = try HTTP.requireOK(try await HTTP.get(url, headers: headers), authHint: "GLM 拒绝了重置卡查询")
-        let response = try QuotaJSON.decode(ResetResponse.self, from: data, what: "GLM 重置卡")
+        let data = try HTTP.requireOK(try await HTTP.get(url, headers: headers), authHint: LocalizedMessage("provider.glm.resetsRejected"))
+        let response = try QuotaJSON.decode(ResetResponse.self, from: data, what: LocalizedMessage("provider.payload.resets", ["provider": "GLM"]))
         guard response.success != false, let payload = response.data else {
-            throw ProviderError.vendor("GLM 重置卡接口返回失败")
+            throw ProviderError.vendor(LocalizedMessage("provider.glm.resetsFailed"))
         }
-        func group(_ records: [ResetResponse.Record]?, label: String, refills: String) -> ResetCredit? {
+        func group(_ records: [ResetResponse.Record]?, label: LocalizedMessage, refills: LocalizedMessage) -> ResetCredit? {
             let expiries = (records ?? []).filter { $0.available == true }.compactMap { Self.expiry($0.expireTime) }.filter { $0 > now }
             guard !expiries.isEmpty else { return nil }
             return ResetCredit(label: label, count: expiries.count, expiresAt: expiries.min(), refills: refills)
         }
         return [
-            group(payload.fiveHourResets, label: "5 小时重置卡", refills: "刷新 5 小时额度"),
-            group(payload.weekResets, label: "周重置卡", refills: "刷新每周额度"),
+            group(payload.fiveHourResets, label: LocalizedMessage("provider.credit.fiveHourReset"), refills: LocalizedMessage("provider.credit.refillsFiveHour")),
+            group(payload.weekResets, label: LocalizedMessage("provider.credit.weeklyReset"), refills: LocalizedMessage("provider.credit.refillsWeekly")),
         ].compactMap { $0 }
     }
 

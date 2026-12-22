@@ -6,14 +6,18 @@ struct HotKey: Codable, Equatable {
     let keyCode: UInt32
     /// Carbon 的修饰键位。
     let modifiers: UInt32
-    /// 录制时的按键名，例如“P”“空格”。
+    /// 录制时的按键名，例如“P”“↩”；认不出的键为空。
     let keyName: String
 
     static let standard = HotKey(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(controlKey | optionKey), keyName: "P")
 
-    var title: String {
+    /// 显示用的组合。键帽符号不翻译，只有空格和认不出的键要写成文字。
+    var title: LocalizedMessage {
         let symbols = [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]
-        return symbols.filter { modifiers & UInt32($0.0) != 0 }.map(\.1).joined() + keyName
+        let pressed = symbols.filter { modifiers & UInt32($0.0) != 0 }.map(\.1).joined()
+        if keyCode == UInt32(kVK_Space) { return LocalizedMessage("hotkey.space", ["modifiers": pressed]) }
+        if keyName.isEmpty { return LocalizedMessage("hotkey.unknownKey", ["modifiers": pressed, "code": Int(keyCode)]) }
+        return .verbatim(pressed + keyName)
     }
 
     /// 用户录制的按键；不能当全局快捷键的抛错。
@@ -28,7 +32,7 @@ struct HotKey: Codable, Equatable {
         // 只带 ⌥ 或 ⇧ 的组合是用来打字的，占用后别处就输不进去了。F 键可以单独用。
         guard Self.functionKeys[code] != nil || modifiers & (controlKey | cmdKey) != 0 else { throw HotKeyError.needsModifier }
         let name = Self.functionKeys[code] ?? Self.namedKeys[code] ?? event.characters(byApplyingModifiers: [])?.uppercased() ?? ""
-        self.init(keyCode: UInt32(code), modifiers: UInt32(modifiers), keyName: name.isEmpty ? "键 \(code)" : name)
+        self.init(keyCode: UInt32(code), modifiers: UInt32(modifiers), keyName: name)
     }
 
     init(keyCode: UInt32, modifiers: UInt32, keyName: String) {
@@ -42,23 +46,23 @@ struct HotKey: Codable, Equatable {
         kVK_F11: "F11", kVK_F12: "F12", kVK_F13: "F13", kVK_F14: "F14", kVK_F15: "F15", kVK_F16: "F16", kVK_F17: "F17", kVK_F18: "F18", kVK_F19: "F19", kVK_F20: "F20",
     ]
     private static let namedKeys: [Int: String] = [
-        kVK_Space: "空格", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Delete: "⌫", kVK_ForwardDelete: "⌦", kVK_ANSI_KeypadEnter: "⌤",
+        kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Delete: "⌫", kVK_ForwardDelete: "⌦", kVK_ANSI_KeypadEnter: "⌤",
         kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟",
     ]
 }
 
-enum HotKeyError: LocalizedError, Equatable {
+enum HotKeyError: LocalizedMessageError, Equatable {
     case needsModifier
-    case usedBySystem(String)
-    case usedByOtherApp(String)
+    case usedBySystem(HotKey)
+    case usedByOtherApp(HotKey)
     case failed(Int32)
 
-    var errorDescription: String? {
+    var message: LocalizedMessage {
         switch self {
-        case .needsModifier: return "要带上 ⌘ 或 ⌃，或者用 F1–F20"
-        case let .usedBySystem(title): return "\(title) 已被系统快捷键占用"
-        case let .usedByOtherApp(title): return "\(title) 已被其他应用占用"
-        case let .failed(code): return "快捷键注册失败（\(code)）"
+        case .needsModifier: return LocalizedMessage("hotkey.error.needsModifier")
+        case let .usedBySystem(hotKey): return LocalizedMessage("hotkey.error.usedBySystem", ["shortcut": hotKey.title])
+        case let .usedByOtherApp(hotKey): return LocalizedMessage("hotkey.error.usedByOtherApp", ["shortcut": hotKey.title])
+        case let .failed(code): return LocalizedMessage("hotkey.error.failed", ["code": Int(code)])
         }
     }
 }
@@ -79,7 +83,7 @@ final class HotKeyCenter {
         if let registered { UnregisterEventHotKey(registered) }
         registered = nil
         guard let hotKey else { return }
-        guard !Self.systemUses(hotKey) else { throw HotKeyError.usedBySystem(hotKey.title) }
+        guard !Self.systemUses(hotKey) else { throw HotKeyError.usedBySystem(hotKey) }
         try installHandler()
         // 不用独占方式：独占会让别的应用注册不了同样的组合。
         let status = RegisterEventHotKey(
@@ -87,7 +91,7 @@ final class HotKeyCenter {
         )
         switch Int(status) {
         case Int(noErr): return
-        case eventHotKeyExistsErr: throw HotKeyError.usedByOtherApp(hotKey.title)
+        case eventHotKeyExistsErr: throw HotKeyError.usedByOtherApp(hotKey)
         default: throw HotKeyError.failed(status)
         }
     }

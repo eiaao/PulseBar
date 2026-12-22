@@ -8,7 +8,7 @@ import Observation
 final class QuotaStore {
     struct SourceState: Codable, Equatable {
         var snapshot: ProviderSnapshot?
-        var error: String?
+        var error: LocalizedMessage?
         var errorIsAuth = false
         var lastAttempt: Date?
         var retryAt: Date?
@@ -25,7 +25,7 @@ final class QuotaStore {
         var id: UUID { source.id }
         var descriptor: ProviderDescriptor { provider.descriptor }
         var title: String { source.nickname?.isEmpty == false ? source.nickname! : descriptor.name }
-        var regionName: String? { descriptor.regions.isEmpty ? nil : descriptor.region(source.regionID)?.name }
+        var regionName: LocalizedMessage? { descriptor.regions.isEmpty ? nil : descriptor.region(source.regionID)?.name }
         /// 最紧窗口的剩余百分比；没有窗口（余额类、出错）为 nil。
         var tightestRemaining: Double? { state.snapshot?.tightestWindow?.remainingPercent }
     }
@@ -71,7 +71,7 @@ final class QuotaStore {
             // 来源列表是用户数据：读不出来时先改名保留原文件，避免下次保存把它覆盖掉。
             let backup = sourcesURL.deletingPathExtension().appendingPathExtension("broken-\(Int(Date().timeIntervalSince1970)).json")
             try? FileManager.default.moveItem(at: sourcesURL, to: backup)
-            NSLog("PulseBar: quota-sources.json 读取失败，已改名为 \(backup.lastPathComponent)")
+            NSLog("PulseBar: cannot read quota-sources.json, renamed it to \(backup.lastPathComponent)")
         }
         let loadedStates = Self.load([UUID: SourceState].self, from: cacheURL) ?? [:]
         states = loadedStates
@@ -128,7 +128,7 @@ final class QuotaStore {
     /// 先试拉一次，不保存。添加弹框里用来验证。
     func test(_ source: QuotaSource, secret: String?) async throws -> ProviderSnapshot {
         guard let provider = ProviderRegistry.provider(source.providerID) else {
-            throw ProviderError.notConfigured("未知厂商 \(source.providerID)")
+            throw ProviderError.notConfigured(LocalizedMessage("error.unknownProvider", ["provider": source.providerID]))
         }
         return try await provider.fetch(ProviderContext(source: source, secret: secret, now: Date(), isManual: true))
     }
@@ -223,12 +223,12 @@ final class QuotaStore {
             state.errorIsAuth = false
             state.retryAt = nil
         } catch let error as ProviderError {
-            state.error = error.localizedDescription
+            state.error = error.message
             if case .rateLimited(let at) = error { state.retryAt = at }
             if case .authExpired = error { state.errorIsAuth = true } else { state.errorIsAuth = false }
             if case .notConfigured = error { state.errorIsAuth = true }
         } catch {
-            state.error = error.localizedDescription
+            state.error = LocalizedMessage(error)
             state.errorIsAuth = false
         }
         state.lastAttempt = now
@@ -271,7 +271,7 @@ final class QuotaStore {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try encoder.encode(value).write(to: url, options: .atomic)
         } catch {
-            NSLog("PulseBar: 写入 \(url.lastPathComponent) 失败：\(error.localizedDescription)")
+            NSLog("PulseBar: cannot write \(url.lastPathComponent): \(error.localizedDescription)")
         }
     }
 }

@@ -6,43 +6,24 @@ import SwiftUI
 struct PaceInfo: Equatable, Sendable {
     let expectedUsedPercent: Double
     let deltaPercent: Double
-
-    enum Tone: Equatable, Sendable {
-        case fast      // 比按时间平均用得快
-        case steady    // 接近平均
-        case surplus   // 余量充足，可能用不完
-    }
-
-    var tone: Tone {
-        if deltaPercent >= 12 { return .fast }
-        if deltaPercent <= -15 { return .surplus }
-        return .steady
-    }
-
-    var label: String {
-        switch tone {
-        case .fast: return "偏快 +\(Int(deltaPercent.rounded()))%"
-        case .steady: return "平稳"
-        case .surplus: return "充裕"
-        }
-    }
 }
 
 // MARK: - 界面选项
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case quotas = "额度"
-    case usage = "用量"
+    case quotas, usage
 
     var id: String { rawValue }
+
+    @MainActor var title: String { t("popover.tab.\(rawValue)") }
 }
 
 enum UsageRange: String, CaseIterable, Identifiable {
-    case today = "今天"
-    case sevenDays = "7天"
-    case thirtyDays = "30天"
+    case today, sevenDays, thirtyDays
 
     var id: String { rawValue }
+
+    @MainActor var title: String { t("usage.range.\(rawValue)") }
 
     var dayCount: Int {
         switch self {
@@ -67,9 +48,9 @@ enum MenuBarWindow {
 
 enum MetricFormat {
     /// 折算费用。全部没有价格时写“未定价”；只有部分有价格时加“+”，表示实际更高。
-    static func cost(_ totals: UsageTotals) -> String {
+    @MainActor static func cost(_ totals: UsageTotals) -> String {
         if totals.unpricedTokens == 0 { return usd(totals.cost) }
-        return totals.cost == 0 ? "未定价" : usd(totals.cost) + "+"
+        return totals.cost == 0 ? t("usage.unpriced") : usd(totals.cost) + "+"
     }
 
     static func usd(_ amount: Double) -> String {

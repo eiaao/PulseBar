@@ -32,7 +32,7 @@ struct FileSignature: Equatable, Sendable {
 
     init(path: String) throws {
         var st = stat()
-        guard stat(path, &st) == 0 else { throw UsageError.posix("读取文件状态", errno) }
+        guard stat(path, &st) == 0 else { throw UsageError.posix(.fileStatus, errno) }
         self.init(st)
     }
 
@@ -74,24 +74,36 @@ struct LogReadResult: Sendable {
     let progress: LogProgress
 }
 
-enum UsageError: LocalizedError {
-    case posix(String, Int32)
+enum UsageError: LocalizedMessageError {
+    enum Operation {
+        case fileStatus, openLog, readLog
+        case readDirectory(String)
+    }
+
+    case posix(Operation, Int32)
     case sqlite(String)
     case changedWhileReading
     case incompleteZstd
-    case zstd(String)
+    case zstd(LocalizedMessage)
     case walWithoutShm
-    case malformed(String)
+    case malformed(LocalizedMessage)
 
-    var errorDescription: String? {
+    var message: LocalizedMessage {
         switch self {
-        case let .posix(what, code): return "\(what)失败：\(String(cString: strerror(code)))"
-        case let .sqlite(message): return "数据库错误：\(message)"
-        case .changedWhileReading: return "读取时文件被改动，下轮重试"
-        case .incompleteZstd: return "压缩文件不完整，下轮重试"
-        case let .zstd(message): return "解压失败：\(message)"
-        case .walWithoutShm: return "agy 数据库暂时不能安全读取，下轮重试"
-        case let .malformed(what): return "格式无法识别：\(what)"
+        case let .posix(operation, code):
+            let reason = String(cString: strerror(code))
+            switch operation {
+            case .fileStatus: return LocalizedMessage("error.usage.fileStatus", ["reason": reason])
+            case .openLog: return LocalizedMessage("error.usage.openLog", ["reason": reason])
+            case .readLog: return LocalizedMessage("error.usage.readLog", ["reason": reason])
+            case let .readDirectory(path): return LocalizedMessage("error.usage.readDirectory", ["path": path, "reason": reason])
+            }
+        case let .sqlite(reason): return LocalizedMessage("error.usage.database", ["reason": reason])
+        case .changedWhileReading: return LocalizedMessage("error.usage.changedWhileReading")
+        case .incompleteZstd: return LocalizedMessage("error.usage.incompleteZstd")
+        case let .zstd(reason): return LocalizedMessage("error.usage.zstd", ["reason": reason])
+        case .walWithoutShm: return LocalizedMessage("error.usage.walWithoutShm")
+        case let .malformed(what): return LocalizedMessage("error.usage.malformed", ["what": what])
         }
     }
 }

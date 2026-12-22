@@ -8,8 +8,8 @@ struct DeepSeekProvider: QuotaProvider {
         name: "DeepSeek",
         brandID: "deepseek",
         kind: .balance,
-        summary: "账户余额（充值 / 赠送）",
-        access: .apiKey(fieldLabel: "DeepSeek API key", placeholder: "sk-…",
+        summary: LocalizedMessage("provider.deepseek.summary"),
+        access: .apiKey(fieldLabel: .verbatim("DeepSeek API key"), placeholder: "sk-…",
                         helpURL: URL(string: "https://platform.deepseek.com/api_keys")),
         regions: [],
         options: [],
@@ -22,7 +22,7 @@ struct DeepSeekProvider: QuotaProvider {
             "Authorization": "Bearer \(key)",
             "Accept": "application/json",
         ])
-        let data = try HTTP.requireOK(result, authHint: "DeepSeek 拒绝了这个 API key：新建的 key 可能要过一会儿才生效")
+        let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.deepseek.keyRejected"))
         return try parse(data, now: context.now)
     }
 
@@ -38,23 +38,27 @@ struct DeepSeekProvider: QuotaProvider {
     }
 
     func parse(_ data: Data, now: Date) throws -> ProviderSnapshot {
-        let response = try QuotaJSON.decode(Response.self, from: data, what: "DeepSeek 余额")
+        let response = try QuotaJSON.decode(Response.self, from: data, what: LocalizedMessage("provider.payload.balance", ["provider": "DeepSeek"]))
         // 列表顺序不固定，空币种可能排第一：按币种代码排序后取第一个有钱的，都没钱就取第一个。
         let sorted = response.balance_infos.sorted { $0.currency < $1.currency }
         guard let pick = sorted.first(where: { (Decimal(string: $0.total_balance) ?? 0) > 0 }) ?? sorted.first else {
-            throw ProviderError.responseChanged("DeepSeek 没有返回任何币种的余额")
+            throw ProviderError.responseChanged(LocalizedMessage("provider.deepseek.noBalance"))
         }
         guard let total = Decimal(string: pick.total_balance) else {
-            throw ProviderError.responseChanged("DeepSeek 余额不是数字：\(pick.total_balance)")
+            throw ProviderError.responseChanged(LocalizedMessage("provider.deepseek.notNumber", ["value": pick.total_balance]))
         }
-        let parts = [("充值", pick.topped_up_balance), ("赠送", pick.granted_balance)].compactMap { label, raw in
-            raw.flatMap { Decimal(string: $0) }.map { "\(label) \(MoneyFormat.amount($0, currency: pick.currency))" }
+        func amount(_ raw: String?) -> String? { raw.flatMap { Decimal(string: $0) }.map { MoneyFormat.amount($0, currency: pick.currency) } }
+        let detail: LocalizedMessage? = switch (amount(pick.topped_up_balance), amount(pick.granted_balance)) {
+        case let (toppedUp?, granted?): LocalizedMessage("provider.deepseek.toppedUpAndGranted", ["toppedUp": toppedUp, "granted": granted])
+        case let (toppedUp?, nil): LocalizedMessage("provider.deepseek.toppedUp", ["amount": toppedUp])
+        case let (nil, granted?): LocalizedMessage("provider.deepseek.granted", ["amount": granted])
+        case (nil, nil): nil
         }
         var snapshot = ProviderSnapshot(fetchedAt: now)
-        snapshot.balances = [Balance(label: "余额", value: MoneyFormat.amount(total, currency: pick.currency),
-                                     detail: parts.isEmpty ? nil : parts.joined(separator: " · "))]
+        snapshot.balances = [Balance(label: LocalizedMessage("provider.deepseek.balance"),
+                                     value: .verbatim(MoneyFormat.amount(total, currency: pick.currency)), detail: detail)]
         if response.is_available == false {
-            snapshot.notes.append("DeepSeek 显示账户当前不可用（余额不足或被暂停）")
+            snapshot.notes.append(LocalizedMessage("provider.deepseek.unavailable"))
         }
         return snapshot
     }

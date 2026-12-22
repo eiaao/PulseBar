@@ -67,7 +67,7 @@ enum AgyLogReader {
                 let lastStep = try chat.messages(20).first { $0.string(1) == "last_step_index" }?.string(2).flatMap { Int($0) }
                 if let lastStep { generations.append(Generation(lastStep: lastStep, model: model)) }
                 guard let id = usage.string(11) else { return }
-                guard let lastStep, let ts = stepTimes[lastStep] else { throw UsageError.malformed("agy 请求没有时间") }
+                guard let lastStep, let ts = stepTimes[lastStep] else { throw UsageError.malformed(LocalizedMessage("error.usage.agyRequestWithoutTime")) }
                 events[id] = event(id: id, ts: ts, sessionID: sessionID, model: model, usage: usage)
             } catch { badRows += 1 }
         }
@@ -108,10 +108,10 @@ struct Proto {
                 if byte < 0x80 { return value }
                 shift += 7
             }
-            throw UsageError.malformed("protobuf")
+            throw UsageError.malformed(.verbatim("protobuf"))
         }
         func take(_ count: UInt64) throws -> Data {
-            guard count <= UInt64(data.endIndex - index) else { throw UsageError.malformed("protobuf") }
+            guard count <= UInt64(data.endIndex - index) else { throw UsageError.malformed(.verbatim("protobuf")) }
             defer { index += Int(count) }
             return data[index..<(index + Int(count))]
         }
@@ -123,7 +123,7 @@ struct Proto {
             case 1: _ = try take(8)
             case 2: bytes[field, default: []].append(try take(try varint()))
             case 5: _ = try take(4)
-            default: throw UsageError.malformed("protobuf")
+            default: throw UsageError.malformed(.verbatim("protobuf"))
             }
         }
     }

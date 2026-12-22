@@ -13,14 +13,14 @@ final class AppState {
     var usage = UsageSummary.empty
     var usageStatus: [String: UsageStore.SourceStatus] = [:]
     /// 上一轮列不出目录的来源和原因。
-    private(set) var usageUnreadable: [String: String] = [:]
+    private(set) var usageUnreadable: [String: LocalizedMessage] = [:]
     private(set) var usageSources = UsageSourceConfig.load()
     /// 非 nil 表示正在读取日志。
     var usageScan: UsageScanner.Progress?
 
     var isRefreshing = false
     var lastUpdated: Date?
-    var lastError: String?
+    var lastError: LocalizedMessage?
 
     // MARK: - 界面状态
     var selectedTab: AppTab = .quotas
@@ -74,7 +74,7 @@ final class AppState {
     /// 打开弹窗的全局快捷键；nil 表示用户不用。
     private(set) var hotKey: HotKey?
     /// 启动时没能注册成功的原因，显示在配置页。
-    private(set) var hotKeyError: String?
+    private(set) var hotKeyError: LocalizedMessage?
 
     private let defaults: UserDefaults
     private var usageEngine: (scanner: UsageScanner, reader: UsageReader)?
@@ -162,7 +162,7 @@ final class AppState {
             do {
                 try await runUsageRound(sources, rereadAll: rereadAll)
             } catch {
-                lastError = "本机用量更新失败：\(error.localizedDescription)"
+                lastError = LocalizedMessage("usage.updateFailed", ["reason": LocalizedMessage(error)])
                 return // 没做完的下次刷新再做
             }
             rereadAll = false
@@ -238,12 +238,12 @@ final class AppState {
     private static let hotKeyKey = "pb.hotKey"
 
     /// 换快捷键并保存。注册不了就保持原来的，返回原因。
-    func setHotKey(_ new: HotKey?) -> String? {
+    func setHotKey(_ new: HotKey?) -> LocalizedMessage? {
         do {
             try HotKeyCenter.shared.register(new)
         } catch {
             resumeHotKey()
-            return error.localizedDescription
+            return LocalizedMessage(error)
         }
         hotKey = new
         hotKeyError = nil
@@ -259,7 +259,7 @@ final class AppState {
             try HotKeyCenter.shared.register(hotKey)
             hotKeyError = nil
         } catch {
-            hotKeyError = error.localizedDescription
+            hotKeyError = LocalizedMessage(error)
         }
     }
 
@@ -278,7 +278,7 @@ final class AppState {
                 let eligible = menuBarEligibleEntries
                 return MenuBarWindow.indices(start: menuBarRotates ? carouselIndex : 0, size: menuBarCount, total: eligible.count)
                     .map { .quota(providerID: eligible[$0].descriptor.brandID, remaining: eligible[$0].tightestRemaining!) }
-            case .tokens: return [.metric(value: statusBarMetric(.tokens), name: "今日")]
+            case .tokens: return [.metric(value: statusBarMetric(.tokens), name: t("statusBar.today"))]
             case .tpm, .rpm: return [.metric(value: statusBarMetric(item.kind), name: item.kind.title)]
             }
         }

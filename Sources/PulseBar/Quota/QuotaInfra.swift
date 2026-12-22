@@ -61,16 +61,30 @@ enum HTTP {
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw ProviderError.network("\(url.host ?? "?") 没有返回 HTTP 响应")
+                throw ProviderError.network(LocalizedMessage("error.network.notHTTP", ["host": url.host ?? "?"]))
             }
             return HTTPResult(data: data, response: http)
         } catch let error as URLError {
-            throw ProviderError.network("连不上 \(url.host ?? "?")：\(error.localizedDescription)")
+            throw ProviderError.network(describe(error, host: url.host ?? "?"))
         }
     }
 
+    /// 常见的网络错误用自己的说法：系统给的文字跟着系统语言走，不跟界面语言。
+    private static func describe(_ error: URLError, host: String) -> LocalizedMessage {
+        let kind = switch error.code {
+        case .notConnectedToInternet: "offline"
+        case .timedOut: "timeout"
+        case .cannotFindHost, .dnsLookupFailed: "dns"
+        case .cannotConnectToHost, .networkConnectionLost: "refused"
+        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot,
+             .serverCertificateNotYetValid: "tls"
+        default: "other"
+        }
+        return LocalizedMessage("error.network.\(kind)", ["host": host, "code": error.errorCode])
+    }
+
     /// 2xx 返回 body；401/403 → 凭据失效；429 → 限流；其余 → HTTP 错误。
-    static func requireOK(_ result: HTTPResult, authHint: String) throws -> Data {
+    static func requireOK(_ result: HTTPResult, authHint: LocalizedMessage) throws -> Data {
         switch result.status {
         case 200..<300: return result.data
         case 401, 403: throw ProviderError.authExpired(authHint)
@@ -97,23 +111,23 @@ enum HTTP {
 // MARK: - JSON 解码（入口校验只做这一次）
 
 enum QuotaJSON {
-    static func decode<T: Decodable>(_ type: T.Type, from data: Data, what: String) throws -> T {
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data, what: LocalizedMessage) throws -> T {
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch let error as DecodingError {
-            throw ProviderError.responseChanged("\(what)（\(describe(error))）")
+            throw ProviderError.responseChanged(LocalizedMessage("error.payload", ["what": what, "problem": describe(error)]))
         }
     }
 
-    private static func describe(_ error: DecodingError) -> String {
+    private static func describe(_ error: DecodingError) -> LocalizedMessage {
         func path(_ ctx: DecodingError.Context) -> String {
             ctx.codingPath.map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }.joined(separator: ".")
         }
         switch error {
-        case .keyNotFound(let key, let ctx): return "缺少字段 \(path(ctx)).\(key.stringValue)"
-        case .typeMismatch(_, let ctx), .valueNotFound(_, let ctx): return "字段类型不对 \(path(ctx))"
-        case .dataCorrupted(let ctx): return ctx.codingPath.isEmpty ? "不是合法 JSON" : "数据损坏 \(path(ctx))"
-        @unknown default: return "未知解码错误"
+        case .keyNotFound(let key, let ctx): return LocalizedMessage("error.decode.missingField", ["field": "\(path(ctx)).\(key.stringValue)"])
+        case .typeMismatch(_, let ctx), .valueNotFound(_, let ctx): return LocalizedMessage("error.decode.wrongType", ["field": path(ctx)])
+        case .dataCorrupted(let ctx): return ctx.codingPath.isEmpty ? LocalizedMessage("error.decode.notJSON") : LocalizedMessage("error.decode.corrupted", ["field": path(ctx)])
+        @unknown default: return LocalizedMessage("error.decode.unknown")
         }
     }
 }
@@ -127,7 +141,7 @@ struct FlexNumber: Decodable, Equatable, Sendable {
         if let d = try? c.decode(Double.self) { value = d; return }
         let s = try c.decode(String.self)
         guard let d = Double(s.trimmingCharacters(in: .whitespaces)) else {
-            throw DecodingError.dataCorruptedError(in: c, debugDescription: "不是数字：\(s)")
+            throw DecodingError.dataCorruptedError(in: c, debugDescription: "not a number: \(s)")
         }
         value = d
     }
@@ -210,7 +224,7 @@ enum CLIRunner {
                 do {
                     try process.run()
                 } catch {
-                    continuation.resume(throwing: ProviderError.toolFailed("无法启动 \(executable)：\(error.localizedDescription)"))
+                    continuation.resume(throwing: ProviderError.toolFailed(LocalizedMessage("error.tool.cannotStart", ["tool": executable, "reason": LocalizedMessage(error)])))
                     return
                 }
 
@@ -240,7 +254,7 @@ enum CLIRunner {
                 lock.lock(); let didTimeOut = timedOut; lock.unlock()
                 if didTimeOut {
                     let name = (executable as NSString).lastPathComponent
-                    continuation.resume(throwing: ProviderError.toolFailed("\(name) 运行超过 \(Int(timeout)) 秒，已结束"))
+                    continuation.resume(throwing: ProviderError.toolFailed(LocalizedMessage("error.tool.timeout", ["tool": name, "seconds": Int(timeout)])))
                     return
                 }
                 continuation.resume(returning: CLIResult(stdout: stdout, stderr: stderr, exitCode: process.terminationStatus))
@@ -273,7 +287,7 @@ enum LocalCredentials {
         do {
             return try Data(contentsOf: URL(fileURLWithPath: full))
         } catch {
-            throw ProviderError.notConfigured("读不了 \(path)：\(error.localizedDescription)")
+            throw ProviderError.notConfigured(LocalizedMessage("error.file.unreadable", ["path": path, "reason": LocalizedMessage(error)]))
         }
     }
 
@@ -287,7 +301,7 @@ enum LocalCredentials {
         let result = try await CLIRunner.run("/usr/bin/security", args, timeout: 120)
         if result.exitCode == 44 { return nil } // errSecItemNotFound
         guard result.exitCode == 0 else {
-            throw ProviderError.notConfigured("读取钥匙串「\(service)」失败（security 退出码 \(result.exitCode)）。如果系统弹框时点了拒绝，重新添加即可")
+            throw ProviderError.notConfigured(LocalizedMessage("error.keychain.itemUnreadable", ["item": service, "code": Int(result.exitCode)]))
         }
         let text = result.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
         return decodeHexIfNeeded(text)
@@ -316,14 +330,14 @@ enum LocalCredentials {
         guard FileManager.default.fileExists(atPath: full) else { return nil }
         var db: OpaquePointer?
         guard sqlite3_open_v2(full, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "未知错误"
+            let reason: LocalizedMessage = db.map { .verbatim(String(cString: sqlite3_errmsg($0))) } ?? LocalizedMessage("error.unknown")
             sqlite3_close(db)
-            throw ProviderError.notConfigured("打不开数据库 \(path)：\(message)")
+            throw ProviderError.notConfigured(LocalizedMessage("error.database.cannotOpen", ["path": path, "reason": reason]))
         }
         defer { sqlite3_close(db) }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else {
-            throw ProviderError.responseChanged("数据库查询失败：\(String(cString: sqlite3_errmsg(db)))")
+            throw ProviderError.responseChanged(LocalizedMessage("error.database.queryFailed", ["reason": String(cString: sqlite3_errmsg(db))]))
         }
         defer { sqlite3_finalize(statement) }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -359,7 +373,7 @@ enum SecretStore {
         item[kSecValueData as String] = Data(secret.utf8)
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(item as CFDictionary, nil)
-        guard status == errSecSuccess else { throw keychainError(status, action: "保存密钥") }
+        guard status == errSecSuccess else { throw ProviderError.notConfigured(LocalizedMessage("error.keychain.saveFailed", ["reason": reason(status)])) }
     }
 
     static func read(_ id: UUID) throws -> String? {
@@ -373,7 +387,7 @@ enum SecretStore {
         var out: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &out)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = out as? Data else { throw keychainError(status, action: "读取密钥") }
+        guard status == errSecSuccess, let data = out as? Data else { throw ProviderError.notConfigured(LocalizedMessage("error.keychain.readFailed", ["reason": reason(status)])) }
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -386,8 +400,7 @@ enum SecretStore {
         SecItemDelete(query as CFDictionary)
     }
 
-    private static func keychainError(_ status: OSStatus, action: String) -> ProviderError {
-        let message = (SecCopyErrorMessageString(status, nil) as String?) ?? "OSStatus \(status)"
-        return .notConfigured("\(action)失败：\(message)")
+    private static func reason(_ status: OSStatus) -> String {
+        (SecCopyErrorMessageString(status, nil) as String?) ?? "OSStatus \(status)"
     }
 }

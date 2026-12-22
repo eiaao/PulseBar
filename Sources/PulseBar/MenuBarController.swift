@@ -30,6 +30,11 @@ final class MenuBarController: NSObject {
         state.onMenuBarNeedsUpdate = { [weak self] in
             self?.renderStatusItem()
         }
+        I18n.shared.onChange = { [weak self] in
+            self?.renderStatusItem()
+            SettingsWindow.updateTitle()
+            PulseBarApp.updateMenuTitles()
+        }
         observeAppearance()
         renderStatusItem()
         HotKeyCenter.shared.onPress = { [weak self] in self?.toggleByHotKey() }

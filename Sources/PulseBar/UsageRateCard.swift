@@ -27,19 +27,19 @@ struct UsageRateCard: View {
                 Image(systemName: "speedometer")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Theme.emerald)
-                Text("速率 · 每 \(UsageRates.windowMinutes) 分钟")
+                Text(t("rates.title", ["count": UsageRates.windowMinutes]))
                     .font(.system(size: 11.5, weight: .bold))
                     .foregroundStyle(Theme.textPrimary)
                 Spacer()
-                Text("截至 \(Self.time(rates.asOf))")
+                Text(t("rates.asOf", ["time": Self.time(rates.asOf)]))
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Theme.textMuted)
-                    .help("后台按自动刷新间隔统计，这里是最近一次统计的时间")
+                    .help(t("rates.asOfHint"))
             }
 
             HStack(alignment: .top, spacing: 8) {
-                headline(.rpm, note: "最近 10 分钟 \(rates.current.requests) 次请求", noteValue: Double(rates.current.requests))
-                headline(.tpm, note: "不含缓存读 \(MetricFormat.tokens(Int(rates.current.freshTPM.rounded())))", noteValue: rates.current.freshTPM)
+                headline(.rpm, note: t("rates.requests", ["count": rates.current.requests]), noteValue: Double(rates.current.requests))
+                headline(.tpm, note: t("rates.withoutCacheRead", ["tokens": MetricFormat.tokens(Int(rates.current.freshTPM.rounded()))]), noteValue: rates.current.freshTPM)
             }
 
             HStack {
@@ -52,9 +52,9 @@ struct UsageRateCard: View {
             chart
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("正在使用").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textMuted)
+                Text(t("rates.active")).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textMuted)
                 if rates.active.isEmpty {
-                    Text("最近 10 分钟没有请求").font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
+                    Text(t("rates.noActive")).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
                 } else {
                     ForEach(rates.active) { activeRow($0) }
                 }
@@ -75,7 +75,7 @@ struct UsageRateCard: View {
             RollingText(note, value: noteValue).font(.system(size: 9.5)).foregroundStyle(Theme.textSecondary)
             let peak = rates.peak(by: metric.value)
             RollingText(
-                peak.map { "峰值 \(metric.text($0.totals)) · \(dayTime($0.start))" } ?? "近 24 小时没有请求",
+                peak.map { t("rates.peak", ["value": metric.text($0.totals), "time": dayTime($0.start)]) } ?? t("rates.noRequests"),
                 value: peak.map { metric.value($0.totals) } ?? 0
             )
                 .font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
@@ -91,7 +91,7 @@ struct UsageRateCard: View {
     }
 
     private var chartCaption: String {
-        guard let bucket = selectedBucket else { return "近 24 小时" }
+        guard let bucket = selectedBucket else { return t("rates.last24Hours") }
         let end = bucket.start.addingTimeInterval(TimeInterval(UsageRates.windowMinutes * 60))
         return "\(dayTime(bucket.start))–\(Self.time(end)) · \(metric.text(bucket.totals)) \(metric.rawValue)"
     }
@@ -102,7 +102,7 @@ struct UsageRateCard: View {
         return Chart(rates.buckets) { bucket in
             // 柱子画在窗口正中，悬停位置才对得上。
             BarMark(
-                x: .value("时间", bucket.start.addingTimeInterval(window / 2)),
+                x: .value(t("usage.chart.time"), bucket.start.addingTimeInterval(window / 2)),
                 y: .value(metric.rawValue, metric.value(bucket.totals)),
                 width: .fixed(1.8)
             )
@@ -145,7 +145,7 @@ struct UsageRateCard: View {
     private func activeRow(_ row: UsageRates.Row) -> some View {
         HStack(spacing: 7) {
             ProviderLogoBadge(providerID: row.source.brandID, size: 16)
-            Text(row.model ?? "未知模型")
+            Text(row.model ?? t("usage.unknownModel"))
                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Theme.textPrimary)
                 .layoutPriority(1)
@@ -159,7 +159,7 @@ struct UsageRateCard: View {
     }
 
     private func dayTime(_ date: Date) -> String {
-        Calendar.current.isDate(date, inSameDayAs: rates.asOf) ? Self.time(date) : "昨天 " + Self.time(date)
+        Calendar.current.isDate(date, inSameDayAs: rates.asOf) ? Self.time(date) : t("rates.yesterdayAt", ["time": Self.time(date)])
     }
 
     private static func time(_ date: Date) -> String { formatter.string(from: date) }

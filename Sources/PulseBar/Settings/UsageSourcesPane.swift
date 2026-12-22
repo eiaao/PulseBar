@@ -21,41 +21,41 @@ struct UsageSourcesPane: View {
     }
 
     var body: some View {
-        SettingsPage(title: "用量来源", subtitle: "只读本机日志，不上传。关掉的来源不再读取和显示，已有数据保留。") {
+        SettingsPage(title: t("settings.pane.usage"), subtitle: t("usageSources.subtitle")) {
             rescanButton
-            Button { sheet = .add } label: { Label("添加来源", systemImage: "plus") }
+            Button { sheet = .add } label: { Label(t("usageSources.add"), systemImage: "plus") }
         } content: {
             if let error = state.lastError {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
+                Label(error.text, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            SettingsGroup(title: "内置") {
+            SettingsGroup(title: t("usageSources.builtIn")) {
                 ForEach(UsageSource.builtIn()) { row($0) }
             }
             if state.usageSources.custom.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("还有别的 Claude Code 目录？").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.textPrimary)
-                    Text("用 CLAUDE_CONFIG_DIR 另设的目录可以添加进来，单独统计，不会混进 Claude Code。")
+                    Text(t("usageSources.customHintTitle")).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.textPrimary)
+                    Text(t("usageSources.customHintDetail"))
                         .font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .instrumentCard(padding: 12, cornerRadius: 12)
             } else {
-                SettingsGroup(title: "我添加的") {
+                SettingsGroup(title: t("usageSources.custom")) {
                     ForEach(state.usageSources.custom) { row($0) }
                 }
             }
         }
         .sheet(item: $sheet) { UsageSourceEditor(state: state, existing: $0.source) }
         .confirmationDialog(
-            "移除“\(pendingRemoval?.name ?? "")”？",
+            t("usageSources.removeTitle", ["source": pendingRemoval?.name ?? ""]),
             isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
             presenting: pendingRemoval
         ) { source in
-            Button("移除", role: .destructive) { attempt { try state.removeUsageSource(source.id) } }
+            Button(t("common.remove"), role: .destructive) { attempt { try state.removeUsageSource(source.id) } }
         } message: { source in
-            Text("它已统计的用量会一起删除。\(source.displayRoot) 里的日志不会动。")
+            Text(t("usageSources.removeDetail", ["path": source.displayRoot]))
         }
     }
 
@@ -63,10 +63,15 @@ struct UsageSourcesPane: View {
         Button {
             Task { await state.refreshUsage(rereadAll: true) }
         } label: {
-            Text(state.usageScan.map { $0.total > 0 ? "读取中 \($0.done)/\($0.total)" : "读取中…" } ?? "重新扫描").monospacedDigit()
+            Text(rescanTitle).monospacedDigit()
         }
         .disabled(state.usageScan != nil)
-        .help("把现存日志全部重读一遍；已清理日志的用量会保留")
+        .help(t("usageSources.rescanHint"))
+    }
+
+    private var rescanTitle: String {
+        guard let scan = state.usageScan else { return t("usageSources.rescan") }
+        return scan.total > 0 ? t("usageSources.scanningProgress", ["done": scan.done, "total": scan.total]) : t("usageSources.scanning")
     }
 
     private func row(_ source: UsageSource) -> some View {
@@ -86,7 +91,7 @@ struct UsageSourcesPane: View {
                         Text(statusText(source, enabled: enabled)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.textSecondary)
                     }
                     if let problem {
-                        Label(problem, systemImage: "exclamationmark.circle.fill")
+                        Label(problem.text, systemImage: "exclamationmark.circle.fill")
                             .font(.system(size: 11)).foregroundStyle(Theme.amber)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -95,8 +100,8 @@ struct UsageSourcesPane: View {
             .opacity(enabled ? 1 : 0.5)
             Spacer(minLength: 0)
             if !source.isBuiltIn {
-                RowIconButton(symbol: "pencil", help: "编辑名称和图标") { sheet = .edit(source) }
-                RowIconButton(symbol: "trash", help: "移除") { pendingRemoval = source }
+                RowIconButton(symbol: "pencil", help: t("usageSources.editHint")) { sheet = .edit(source) }
+                RowIconButton(symbol: "trash", help: t("common.remove")) { pendingRemoval = source }
             }
             Toggle(source.name, isOn: Binding(
                 get: { enabled },
@@ -107,34 +112,36 @@ struct UsageSourcesPane: View {
     }
 
     private func statusText(_ source: UsageSource, enabled: Bool) -> String {
-        var parts = enabled ? [] : ["已关闭"]
+        var parts = enabled ? [] : [t("usageSources.off")]
         if let status = state.usageStatus[source.id] {
-            parts.append("\(status.logs) 份日志")
+            parts.append(t("usageSources.logs", ["count": status.logs]))
             if let latest = status.latestEvent {
-                parts.append("最新用量 " + latest.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute()))
+                parts.append(t("usageSources.latest", [
+                    "date": latest.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute().locale(I18n.shared.locale)),
+                ]))
             }
         } else if enabled {
-            parts.append(state.usageScan != nil ? "正在读取…" : "没有找到日志")
+            parts.append(state.usageScan != nil ? t("usageSources.reading") : t("usageSources.noLogs"))
         }
         return parts.joined(separator: " · ")
     }
 
     private func attempt(_ change: () throws -> Void) {
-        do { try change() } catch { state.lastError = "保存来源配置失败：\(error.localizedDescription)" }
+        do { try change() } catch { state.lastError = LocalizedMessage("usageSources.saveFailed", ["reason": LocalizedMessage(error)]) }
     }
 }
 
 extension AppState {
     /// 已打开的来源有什么要处理的；没有问题为 nil。
-    func usageProblem(_ source: UsageSource) -> String? {
+    func usageProblem(_ source: UsageSource) -> LocalizedMessage? {
         guard !usageSources.disabled.contains(source.id) else { return nil }
         if let reason = usageUnreadable[source.id] { return reason }
         if !source.isBuiltIn, !FileManager.default.fileExists(atPath: source.root + "/projects") {
-            return "目录不存在"
+            return LocalizedMessage("usageSources.directoryMissing")
         }
         guard let status = usageStatus[source.id] else { return nil }
-        if status.failures > 0 { return "\(status.failures) 份日志读取失败：\(status.lastError ?? "")" }
-        if status.badLines > 0 { return "\(status.badLines) 行无法识别，没有计入统计" }
+        if let reason = status.lastError { return LocalizedMessage("usageSources.failures", ["count": status.failures, "reason": reason]) }
+        if status.badLines > 0 { return LocalizedMessage("usageSources.badLines", ["count": status.badLines]) }
         return nil
     }
 }

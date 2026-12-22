@@ -61,11 +61,11 @@ final class UsageStore {
     }
 
     /// 只记错误，上次成功的进度和用量都不动。
-    func recordFailure(_ message: String, for log: UsageLog) throws {
+    func recordFailure(_ message: LocalizedMessage, for log: UsageLog) throws {
         try db.run("""
         INSERT INTO scan_logs VALUES (?,?,?,NULL,0,NULL,NULL,0,?,?)
         ON CONFLICT DO UPDATE SET last_error=excluded.last_error
-        """, [.text(log.source.id), .text(log.id), .text(log.path), .int(Int64(log.source.parserVersion)), .text(message)])
+        """, [.text(log.source.id), .text(log.id), .text(log.path), .int(Int64(log.source.parserVersion)), .text(message.encoded)])
     }
 
     /// 用户移除来源时，连同它的统计一起删。
@@ -125,7 +125,7 @@ final class UsageStore {
         var logs = 0
         var badLines = 0
         var failures = 0
-        var lastError: String?
+        var lastError: LocalizedMessage?
         var latestEvent: Date?
     }
 
@@ -133,7 +133,7 @@ final class UsageStore {
         var result: [String: SourceStatus] = [:]
         try db.query("SELECT source, count(*), sum(bad_lines), count(last_error), max(last_error) FROM scan_logs GROUP BY source") { row in
             result[row.string(0)!] = SourceStatus(
-                logs: row.int(1), badLines: row.int(2), failures: row.int(3), lastError: row.string(4)
+                logs: row.int(1), badLines: row.int(2), failures: row.int(3), lastError: row.string(4).map(LocalizedMessage.init(encoded:))
             )
         }
         try db.query("SELECT source, max(ts) FROM usage_events GROUP BY source") { row in
