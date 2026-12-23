@@ -474,6 +474,19 @@ private extension LocalizedMessage {
     }
 }
 
+extension QuotaHistoryStore {
+    /// 只关心周期的测试用：写不进去就让测试失败。
+    func recordImmediately(sourceID: UUID, providerID: String, windows: [QuotaWindow], now: Date) {
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.windows = windows
+        do {
+            try recordImmediately(sourceID: sourceID, providerID: providerID, snapshot: snapshot, now: now)
+        } catch {
+            Issue.record(error)
+        }
+    }
+}
+
 @Suite struct QuotaCycleHistoryTests {
     private func makeTempStore() -> (QuotaHistoryStore, URL) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pb-history-\(UUID().uuidString)", isDirectory: true)
@@ -662,9 +675,9 @@ private extension LocalizedMessage {
         }
         use("gemini-5h", 10, daysAgo: 9)
         use("gemini-5h", 100, daysAgo: 2)
+        use("3p-5h", 80, daysAgo: 1.5)
         use("gemini-5h", 20, daysAgo: 1)
         use("gemini-5h", 5, daysAgo: 0.1) // 进行中
-        use("3p-5h", 80, daysAgo: 1)
         let short = store.loadOverview(for: sourceID, currentWindows: [], now: now).short
         let gemini = try #require(short.first { $0.windowID == "gemini-5h" })
         #expect((gemini.recentCount, gemini.averageUsedPercent, gemini.maxedOutCount) == (3, 60, 1))

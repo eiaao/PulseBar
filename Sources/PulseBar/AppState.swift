@@ -8,7 +8,7 @@ import SwiftUI
 final class AppState {
     // MARK: - 数据
     /// 订阅额度：用户在“额度来源”里添加了什么，就只读取和请求什么。
-    let quotaStore = QuotaStore()
+    let quotaStore: QuotaStore
     /// 本机用量（已打开的来源），最近 18 周，按本地日期分天。
     var usage = UsageSummary.empty
     var usageStatus: [String: UsageStore.SourceStatus] = [:]
@@ -81,7 +81,8 @@ final class AppState {
     private(set) var hotKeyError: LocalizedMessage?
 
     private let defaults: UserDefaults
-    private var usageEngine: (scanner: UsageScanner, reader: UsageReader)?
+    private let usageDatabaseURL: URL
+    private var openedUsageEngine: (scanner: UsageScanner, reader: UsageReader)?
     /// 上一轮成功的扫描从何时开始：那之前的请求都已入库。
     private var usageUpdatedAt: Date?
     /// 已移除、统计还没删的来源。和扫描排队，免得正在跑的一轮又写回来。
@@ -92,8 +93,11 @@ final class AppState {
     var onMenuBarNeedsUpdate: (() -> Void)?
     var onAppearanceChange: (() -> Void)?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, quotaStore: QuotaStore? = nil, usageDatabaseURL: URL = UsageStore.defaultURL) {
         self.defaults = defaults
+        let quotaStore = quotaStore ?? QuotaStore()
+        self.quotaStore = quotaStore
+        self.usageDatabaseURL = usageDatabaseURL
         statusBarItems = StatusBarItem.load(from: defaults)
         appearanceMode = defaults.string(forKey: "pb.appearance").flatMap(AppearanceMode.init) ?? .system
         // 清除后存的是 JSON 的 null，和“从没设置过”区分开。
@@ -174,8 +178,7 @@ final class AppState {
     }
 
     private func runUsageRound(_ sources: [UsageSource], rereadAll: Bool) async throws {
-        let engine = try usageEngine ?? (UsageScanner(), UsageReader())
-        usageEngine = engine
+        let engine = try usageEngine()
         for id in usageDeletions {
             try await engine.scanner.delete(sourceID: id)
             usageDeletions.removeAll { $0 == id }
@@ -202,8 +205,15 @@ final class AppState {
         try await reloadUsage(engine.reader)
     }
 
-    private func reloadUsage(_ reader: UsageReader) async throws {
-        (usage, usageStatus) = try await reader.load(usageSources.enabled(), scannedAt: usageUpdatedAt, now: Date())
+    private func usageEngine() throws -> (scanner: UsageScanner, reader: UsageReader) {
+        if let openedUsageEngine { return openedUsageEngine }
+        let engine = try (scanner: UsageScanner(databaseURL: usageDatabaseURL), reader: UsageReader(databaseURL: usageDatabaseURL))
+        openedUsageEngine = engine
+        return engine
+    }
+
+    private func reloadUsage(_ reader: UsageReader, now: Date = Date(), calendar: Calendar = .current) async throws {
+        (usage, usageStatus) = try await reader.load(usageSources.enabled(), scannedAt: usageUpdatedAt, now: now, calendar: calendar)
         usageRevision &+= 1
         onMenuBarNeedsUpdate?()
     }
@@ -215,54 +225,57 @@ final class AppState {
         Set(quotaStore.usageLinks[id] ?? []).intersection(usageSources.enabled().map(\.id))
     }
 
-    /// 一个额度窗口的每日用量，键是当天零点；空的表示没有本机日志。`windowID` 为 nil 时看整个订阅。
-    func dailyUsage(of entry: QuotaStore.Entry, windowID: String?) -> [Date: UsageTotals] {
-        let providerID = entry.source.providerID
-        return usage.daily(sources: linkedUsageSources(entry.id), calendar: .current) {
-            UsageLink.includes(model: $0, providerID: providerID, windowID: windowID)
-        }
-    }
-
     /// 读出记录并推算。读库和计算都不在主线程。
-    func loadTrend(for entry: QuotaStore.Entry) async {
-        let id = entry.id, providerID = entry.source.providerID, now = Date()
-        var data = QuotaTrendData()
+    func loadTrend(for entry: QuotaStore.Entry, now: Date = Date(), calendar: Calendar = .current) async {
+        var data = QuotaTrendData(now: now, calendar: calendar)
         do {
-            data = try await Self.trendData(sampleStore: quotaStore.sampleStore, id: id, now: now, usageAsOf: usageUpdatedAt)
-
-            // 还要按时间段合计的 token：当前周期的“1%”，和 5 小时窗口的每一轮。
-            let sources = linkedUsageSources(id)
-            if let reader = usageEngine?.reader, !sources.isEmpty {
-                let estimates = data.windows.compactMap { id, trend in trend.span.map { (id: id, span: $0) } }
-                    .filter { $0.span.gain >= QuotaTrendData.minimumGain }
-                let rounds = quotaStore.historyOverview(for: entry, now: now).short
-                    .filter { !dailyUsage(of: entry, windowID: $0.windowID).isEmpty }
-                    .flatMap { history in
-                        Dictionary((history.rounds + history.recent).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }).values
-                            .map { (windowID: history.windowID, round: $0) }
-                    }
-                func span(_ start: Date, _ end: Date, _ windowID: String) -> UsageStore.Span {
-                    UsageStore.Span(range: start.milliseconds..<max(start.milliseconds, end.milliseconds)) {
-                        UsageLink.includes(model: $0, providerID: providerID, windowID: windowID)
-                    }
-                }
-                let totals = try await reader.totals(
-                    of: estimates.map { span($0.span.start, $0.span.end, $0.id) } + rounds.map { span($0.round.startAt, $0.round.endAt, $0.windowID) },
-                    sources: sources
-                )
-                for (estimate, total) in zip(estimates, totals) where total.tokens > 0 {
-                    data.perPoint[estimate.id] = total.divided(by: estimate.span.gain)
-                }
-                for (item, total) in zip(rounds, totals.dropFirst(estimates.count)) { data.rounds[item.round.id] = total }
-            }
+            data = try await Self.trendData(historyStore: quotaStore.historyStore, id: entry.id, now: now, calendar: calendar, usageAsOf: usageUpdatedAt)
+            try await addUsage(to: &data, entry: entry, now: now, calendar: calendar)
         } catch {
             data.error = LocalizedMessage(error)
         }
-        if !Task.isCancelled { trends[id] = data }
+        if !Task.isCancelled { trends[entry.id] = data }
     }
 
-    private nonisolated static func trendData(sampleStore: QuotaSampleStore, id: UUID, now: Date, usageAsOf: Date?) async throws -> QuotaTrendData {
-        QuotaTrendData(samples: try await sampleStore.load(id, now: now), now: now, calendar: .current, usageAsOf: usageAsOf)
+    private func addUsage(to data: inout QuotaTrendData, entry: QuotaStore.Entry, now: Date, calendar: Calendar) async throws {
+        let providerID = entry.source.providerID, sources = linkedUsageSources(entry.id)
+        guard !sources.isEmpty else { return }
+        let reader = try usageEngine().reader
+        // 过了零点或换了时区：用量也从请求的 UTC 时间重新分天，和额度用同一套零点。
+        if usage.context != data.context { try await reloadUsage(reader, now: now, calendar: calendar) }
+        for windowID in (entry.state.snapshot?.windows ?? []).map(\.id) + [nil] {
+            let daily = usage.daily(sources: sources, calendar: calendar) { UsageLink.includes(model: $0, providerID: providerID, windowID: windowID) }
+            if !daily.isEmpty { data.usage[windowID ?? ""] = daily }
+        }
+
+        // 还要按时间段合计的 token：当前周期的“1%”，和 5 小时窗口的每一轮。
+        let estimates = data.windows.compactMap { id, trend in trend.span.map { (id: id, span: $0) } }
+            .filter { $0.span.gain >= QuotaTrendData.minimumGain }
+        let rounds = quotaStore.historyOverview(for: entry, now: now).short
+            .filter { data.usage[$0.windowID] != nil }
+            .flatMap { history in
+                Dictionary((history.rounds + history.recent).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }).values
+                    .map { (windowID: history.windowID, round: $0) }
+            }
+        func span(_ start: Date, _ end: Date, _ windowID: String) -> UsageStore.Span {
+            UsageStore.Span(range: start.milliseconds..<max(start.milliseconds, end.milliseconds)) {
+                UsageLink.includes(model: $0, providerID: providerID, windowID: windowID)
+            }
+        }
+        let totals = try await reader.totals(
+            of: estimates.map { span($0.span.start, $0.span.end, $0.id) } + rounds.map { span($0.round.startAt, $0.round.endAt, $0.windowID) },
+            sources: sources
+        )
+        for (estimate, total) in zip(estimates, totals) where total.tokens > 0 {
+            data.perPoint[estimate.id] = total.divided(by: estimate.span.gain)
+        }
+        for (item, total) in zip(rounds, totals.dropFirst(estimates.count)) { data.rounds[item.round.id] = total }
+    }
+
+    private nonisolated static func trendData(
+        historyStore: QuotaHistoryStore, id: UUID, now: Date, calendar: Calendar, usageAsOf: Date?
+    ) async throws -> QuotaTrendData {
+        QuotaTrendData(samples: try await historyStore.samples(id, now: now), now: now, calendar: calendar, usageAsOf: usageAsOf)
     }
 
     // MARK: - 用量来源配置

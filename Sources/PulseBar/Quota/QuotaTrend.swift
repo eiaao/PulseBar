@@ -1,5 +1,16 @@
 import Foundation
 
+/// 按哪天、哪个时区分的天。两份数据的这个值相同，才能放在一起画。
+struct DayContext: Hashable, Sendable {
+    let today: Date
+    let timeZone: String
+
+    init(now: Date, calendar: Calendar) {
+        today = calendar.startOfDay(for: now)
+        timeZone = calendar.timeZone.identifier
+    }
+}
+
 /// 由原始变化点推算出的连续曲线和每日数值。分天用传入的 `Calendar`，换时区重算即可。
 struct QuotaTrend: Equatable, Sendable {
     /// 相邻两次记录隔得比这久，曲线断开；又跨过零点的，当天标“含离线期间”。
@@ -52,7 +63,7 @@ struct QuotaTrend: Equatable, Sendable {
     private(set) var forecast = Forecast.collecting
     private(set) var span: Span?
     /// 近 7 天平均每天花费；只有按量付费用。
-    private(set) var dailySpend: Double?
+    private(set) var dailySpend = 0.0
 
     /// 最近 `count` 天的零点，从旧到新，最后一天是今天。
     static func days(endingAt now: Date, count: Int = dayCount, calendar: Calendar) -> [Date] {
@@ -74,34 +85,59 @@ struct QuotaTrend: Equatable, Sendable {
         let kind: Kind
         /// 这条记录带来的消耗；换周期后从 0 算起。
         let increment: Double
-        /// 重置发生的时刻：自然重置取旧周期的重置时间，重置卡取看到的那一刻。
+        /// 重置线画在哪里：新周期开始的时刻；用重置卡时是看到的那一刻。
         let resetAt: Date?
+        /// 能确定这个新周期从何时开始，而且那之后的消耗都在 `increment` 里时才有值。
+        let cycleStart: Date?
         let progress: QuotaCycleProgress
     }
 
     static func replay(_ samples: [QuotaSample]) -> [Step] {
         var steps: [Step] = []
-        for sample in samples {
-            let used = max(0, sample.value)
-            let fresh = QuotaCycleProgress(used: used, resetsAt: sample.resetsAt, duration: sample.duration, at: sample.firstAt)
-            guard let last = steps.last else {
-                steps.append(Step(sample: sample, previousAt: nil, kind: .baseline, increment: 0, resetAt: nil, progress: fresh))
-                continue
-            }
-            let previousAt = last.sample.lastAt
-            var progress = last.progress
-            if progress.contains(used: used, resetsAt: sample.resetsAt, duration: sample.duration, now: sample.firstAt) {
-                progress.add(used: used, resetsAt: sample.resetsAt, duration: sample.duration)
-                let isCard = progress.resetCardUses > last.progress.resetCardUses
-                steps.append(Step(sample: sample, previousAt: previousAt, kind: isCard ? .resetCard : .sameCycle,
-                                  increment: progress.total - last.progress.total, resetAt: isCard ? sample.firstAt : nil, progress: progress))
-            } else {
-                let due = last.progress.resetsAt ?? sample.firstAt
-                steps.append(Step(sample: sample, previousAt: previousAt, kind: .newCycle, increment: fresh.total,
-                                  resetAt: min(max(due, previousAt), sample.firstAt), progress: fresh))
-            }
-        }
+        for sample in samples { steps.append(step(after: steps.last, sample)) }
         return steps
+    }
+
+    private static func step(after last: Step?, _ sample: QuotaSample) -> Step {
+        let used = max(0, sample.value)
+        let fresh = QuotaCycleProgress(used: used, resetsAt: sample.resetsAt, duration: sample.duration, at: sample.firstAt)
+        guard let last else {
+            return Step(sample: sample, previousAt: nil, kind: .baseline, increment: 0, resetAt: nil, cycleStart: nil, progress: fresh)
+        }
+        let previousAt = last.sample.lastAt
+        var progress = last.progress
+        if progress.contains(used: used, resetsAt: sample.resetsAt, duration: sample.duration, now: sample.firstAt) {
+            progress.add(used: used, resetsAt: sample.resetsAt, duration: sample.duration)
+            let isCard = progress.resetCardUses > last.progress.resetCardUses
+            return Step(sample: sample, previousAt: previousAt, kind: isCard ? .resetCard : .sameCycle, increment: progress.total - last.progress.total,
+                        resetAt: isCard ? sample.firstAt : nil, cycleStart: nil, progress: progress)
+        }
+        // 起点按新周期自己的重置时间倒推。旧周期的重置时间不能用：中间可能隔了好几个没看到的周期。
+        let start = sample.resetsAt.flatMap { reset in sample.duration.map { reset.addingTimeInterval(-$0) } }
+        return Step(sample: sample, previousAt: previousAt, kind: .newCycle, increment: fresh.total,
+                    resetAt: min(max(start ?? sample.firstAt, previousAt), sample.firstAt),
+                    // 比上次看到旧周期还早，说明倒推不准（例如厂商提前重置）。
+                    cycleStart: start.flatMap { $0 >= previousAt && $0 <= sample.firstAt ? $0 : nil }, progress: fresh)
+    }
+
+    /// 新读数能不能并进最后一行；能就返回并好的那一行。
+    /// 只在值没变、中间没断开，而且并完重放的结果和逐次记录一样时才并。厂商的重置时间会漂移：每次都在容差内，
+    /// 但只留最后一个的话，一步就可能超出容差，被当成换了周期。
+    static func merging(_ new: QuotaSample, into rows: [QuotaSample]) -> QuotaSample? {
+        guard var merged = rows.last, merged.value == new.value, new.firstAt.timeIntervalSince(merged.lastAt) <= offlineGap else { return nil }
+        let steps = replay(rows), last = steps[steps.count - 1]
+        guard last.progress.contains(used: max(0, new.value), resetsAt: new.resetsAt, duration: new.duration, now: new.firstAt) else { return nil }
+        var expected = last.progress
+        expected.add(used: max(0, new.value), resetsAt: new.resetsAt, duration: new.duration)
+
+        merged.lastAt = new.firstAt
+        merged.resetsAt = new.resetsAt ?? merged.resetsAt
+        merged.duration = new.duration ?? merged.duration
+        let replayed = step(after: steps.dropLast().last, merged)
+        guard replayed.kind == last.kind, replayed.increment == last.increment, replayed.progress == expected else { return nil }
+        // 周期起点几秒的抖动不影响结果，明显移动了就另记一行。
+        func isClose(_ a: Date?, _ b: Date?) -> Bool { a.flatMap { a in b.map { abs(a.timeIntervalSince($0)) <= 60 } } ?? (a == b) }
+        return isClose(replayed.resetAt, last.resetAt) && isClose(replayed.cycleStart, last.cycleStart) ? merged : nil
     }
 
     // MARK: - 额度
@@ -141,45 +177,50 @@ struct QuotaTrend: Equatable, Sendable {
         return reset.map { .atReset(used + rate * $0.timeIntervalSince(asOf)) } ?? .idle
     }
 
+    /// 起点能确定时从周期开始算；不能确定时从第一次看到这个周期算起，那之前的消耗也不计。
     private static func span(_ steps: [Step], usageAsOf: Date) -> Span? {
         let first = steps.lastIndex { $0.kind == .newCycle } ?? 0
-        let start = steps[first].resetAt ?? steps[first].sample.firstAt
+        let start = steps[first].cycleStart ?? steps[first].sample.firstAt
+        let counted = steps[(steps[first].cycleStart == nil ? first + 1 : first)...]
         let end = min(steps.last!.sample.lastAt, usageAsOf)
         guard start < end else { return nil }
-        return Span(start: start, end: end, gain: steps[first...].filter { $0.sample.firstAt <= end }.reduce(0) { $0 + $1.increment })
+        return Span(start: start, end: end, gain: counted.filter { $0.sample.firstAt <= end }.reduce(0) { $0 + $1.increment })
     }
 
     // MARK: - 余额
 
-    /// 同一币种的几笔余额（充值、赠送）：下降算花费，上升算充值，各笔分开算，互不抵消。
+    /// 同一币种的余额，每个系列是其中一笔（充值、赠送或总额）。厂商有时给分项、有时只给总额，两种不能相加。
+    /// 下降算花费，上升算充值：相邻两次形式相同时各笔分开算，互不抵消；形式变了就只能比总额。
     static func balance(_ series: [[QuotaSample]], now: Date, calendar: Calendar) -> QuotaTrend? {
-        let series = series.filter { !$0.isEmpty }
-        guard let since = series.map({ $0[0].firstAt }).min() else { return nil }
-        var trend = QuotaTrend(days: days(endingAt: now, calendar: calendar).map { Day(date: $0) },
-                               latest: series.reduce(0) { $0 + $1.last!.value })
-        for samples in series {
-            for (previous, sample) in zip(samples, samples.dropFirst()) {
-                let change = sample.value - previous.value
-                trend.addToDay(sample.firstAt, previousAt: previous.lastAt, calendar: calendar, hasChange: true) {
-                    if change < 0 { $0.amount -= change } else { $0.topUp += change }
-                }
-            }
-        }
-
-        // 各笔是同一次刷新记下的，所以把所有时刻排在一起，就是总额变化过的全部时刻。
-        var rows = series.map { _ in 0 }, segment = 0, previousAt: Date?
-        for at in Set(series.joined().flatMap { [max($0.firstAt, trend.days[0].date), max($0.lastAt, trend.days[0].date)] }).sorted() {
-            var changed = false
+        let times = Set(series.joined().flatMap { [$0.firstAt, $0.lastAt] }).sorted()
+        guard let since = times.first else { return nil }
+        var trend = QuotaTrend(days: days(endingAt: now, calendar: calendar).map { Day(date: $0) }, latest: 0)
+        let left = trend.days[0].date
+        var next = series.map { _ in 0 }, segment = 0
+        var previous: (at: Date, rows: [Int: QuotaSample])?
+        for at in times {
+            // 这一刻看到的各笔。行只在连续看到时才合并，所以没覆盖到这一刻的就是当时没给。
+            var rows: [Int: QuotaSample] = [:]
             for index in series.indices {
-                while rows[index] + 1 < series[index].count, series[index][rows[index] + 1].firstAt <= at {
-                    rows[index] += 1
-                    changed = true
-                }
+                while next[index] < series[index].count, series[index][next[index]].lastAt < at { next[index] += 1 }
+                if next[index] < series[index].count, series[index][next[index]].firstAt <= at { rows[index] = series[index][next[index]] }
             }
-            if changed, let previousAt, at.timeIntervalSince(previousAt) > offlineGap { segment += 1 }
-            let total = zip(series, rows).reduce(0) { $1.0[$1.1].firstAt <= at ? $0 + $1.0[$1.1].value : $0 }
-            trend.append(Point(at: at, value: total, segment: segment))
-            previousAt = at
+            let total = rows.values.reduce(0) { $0 + $1.value }
+            if let previous, rows != previous.rows {
+                let before = previous.rows.values.reduce(0) { $0 + $1.value }
+                let changes = rows.keys == previous.rows.keys ? rows.map { $1.value - previous.rows[$0]!.value } : [total - before]
+                trend.addToDay(at, previousAt: previous.at, calendar: calendar, hasChange: changes.contains { $0 != 0 }) {
+                    for change in changes { if change < 0 { $0.amount -= change } else { $0.topUp += change } }
+                }
+                if at.timeIntervalSince(previous.at) > offlineGap { segment += 1 }
+            }
+            if at >= left {
+                // 跨过图左边界的那一段从边界画起。
+                if let previous, previous.at < left, rows == previous.rows { trend.append(Point(at: left, value: total, segment: segment)) }
+                if trend.points.last?.at != at { trend.append(Point(at: at, value: total, segment: segment)) }
+            }
+            trend.latest = total
+            previous = (at, rows)
         }
 
         let week = trend.days.suffix(7)
@@ -232,6 +273,12 @@ struct QuotaTrendData: Equatable, Sendable {
         let trend: QuotaTrend
     }
 
+    /// 按哪天、哪个时区算的。界面的当前日期或时区已经变了时，这份数据不能用。
+    let context: DayContext
+    /// 图上的每一天（零点），从旧到新，最后一天是今天。
+    let days: [Date]
+    /// 每日用量，键是窗口 ID（整个订阅是空字符串），再按当天零点；没有本机日志的窗口不在里面。
+    var usage: [String: [Date: UsageTotals]] = [:]
     /// 键是窗口 ID。
     var windows: [String: QuotaTrend] = [:]
     /// 当前周期里 1% 约等于多少用量：键是窗口 ID。
@@ -242,9 +289,13 @@ struct QuotaTrendData: Equatable, Sendable {
     var rounds: [Int64: UsageTotals] = [:]
     var error: LocalizedMessage?
 
-    init() {}
+    init(now: Date, calendar: Calendar) {
+        context = DayContext(now: now, calendar: calendar)
+        days = QuotaTrend.days(endingAt: now, calendar: calendar)
+    }
 
     init(samples: [String: [QuotaSample]], now: Date, calendar: Calendar, usageAsOf: Date?) {
+        self.init(now: now, calendar: calendar)
         for (id, rows) in samples where rows[0].unit == QuotaReading.percentUnit {
             windows[id] = QuotaTrend.percent(rows, now: now, calendar: calendar, usageAsOf: usageAsOf)
         }

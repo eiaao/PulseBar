@@ -3,10 +3,10 @@ import SQLite3
 
 /// SQLite 薄封装：任何一步失败都抛错。一个连接同一时间只能由一处使用。
 final class SQLiteConnection {
-    private let db: OpaquePointer
+    let db: OpaquePointer
     private var statements: [String: OpaquePointer] = [:]
 
-    init(uri: String, readOnly: Bool) throws {
+    init(uri: String, readOnly: Bool, busyTimeout: Int32 = 5000) throws {
         var handle: OpaquePointer?
         let flags = SQLITE_OPEN_URI | (readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
         let code = sqlite3_open_v2(uri, &handle, flags, nil)
@@ -16,7 +16,7 @@ final class SQLiteConnection {
             throw UsageError.sqlite(message)
         }
         db = handle
-        sqlite3_busy_timeout(db, 5000)
+        sqlite3_busy_timeout(db, busyTimeout)
     }
 
     deinit {
@@ -31,7 +31,7 @@ final class SQLiteConnection {
     }
 
     struct Row {
-        fileprivate let statement: OpaquePointer
+        let statement: OpaquePointer
 
         func int(_ column: Int32) -> Int { Int(sqlite3_column_int64(statement, column)) }
         func optionalInt(_ column: Int32) -> Int? { sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : int(column) }

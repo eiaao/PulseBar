@@ -196,7 +196,8 @@ struct QuotaCycleProgress: Equatable, Sendable {
 
 // MARK: - SQLite 存储实现
 
-/// 原生 SQLite3（WAL 模式）周期消耗记录库。
+/// `quota-history.sqlite`：周期累计（`quota_cycles`）和原始变化点（`quota_samples`）。
+/// 一次刷新在同一个事务里写两张表，要么都写上，要么都不写；写入失败一律抛错。
 /// 所有读写串行化在独立队列内执行，不阻塞主线程 UI。
 final class QuotaHistoryStore: @unchecked Sendable {
     /// 长周期窗口封账时，若最后一次观测距重置点超过该时长且未用满，标为尾部缺失。
@@ -208,52 +209,66 @@ final class QuotaHistoryStore: @unchecked Sendable {
     /// 5 小时图上最多画几轮。
     static let shortChartLimit = 20
 
-    let dbURL: URL
+    private let dbURL: URL
+    private let busyTimeout: Int32
     private let queue = DispatchQueue(label: "com.local.pulsebar.quota-history", qos: .utility)
-    private var db: OpaquePointer?
+    private var opened: SQLiteConnection?
+    /// 只给下面的查询用；没打开时查询结果为空。
+    private var db: OpaquePointer? { opened?.db }
 
-    init(databaseURL: URL? = nil) {
+    init(databaseURL: URL? = nil, busyTimeout: Int32 = 5000) {
         self.dbURL = databaseURL ?? QuotaPaths.support.appendingPathComponent("quota-history.sqlite")
+        self.busyTimeout = busyTimeout
         queue.sync {
-            openAndMigrate()
-        }
-    }
-
-    deinit {
-        if let db {
-            sqlite3_close(db)
+            do {
+                _ = try connection()
+            } catch {
+                NSLog("PulseBar: cannot open quota-history.sqlite: \(error)") // 写入时会再试，再失败就显示在卡片上
+            }
         }
     }
 
     // MARK: - 写入（每次刷新或添加快照时调用）
 
-    func record(sourceID: UUID, providerID: String, snapshot: ProviderSnapshot, recordedAt: Date? = nil) {
-        let now = recordedAt ?? snapshot.fetchedAt
-        guard !snapshot.windows.isEmpty else { return }
-        queue.async { [weak self] in
-            self?.recordSync(sourceID: sourceID, providerID: providerID, windows: snapshot.windows, now: now)
-        }
+    func record(sourceID: UUID, providerID: String, snapshot: ProviderSnapshot, at now: Date) async throws {
+        try await perform { try $0.recordSync(sourceID: sourceID, providerID: providerID, snapshot: snapshot, now: now) }
     }
 
     /// 同步写入，供测试写完立刻查询。
-    func recordImmediately(sourceID: UUID, providerID: String, windows: [QuotaWindow], now: Date) {
-        queue.sync {
-            recordSync(sourceID: sourceID, providerID: providerID, windows: windows, now: now)
-        }
+    func recordImmediately(sourceID: UUID, providerID: String, snapshot: ProviderSnapshot, now: Date) throws {
+        try queue.sync { try recordSync(sourceID: sourceID, providerID: providerID, snapshot: snapshot, now: now) }
     }
 
     /// 启动时：如果某个已有来源在缓存里有快照、但历史库还没有任何记录，用缓存快照做一次初始种子。
     func seedIfEmpty(sourceID: UUID, providerID: String, snapshot: ProviderSnapshot) {
-        guard !snapshot.windows.isEmpty else { return }
         queue.async { [weak self] in
             guard let self, self.countRows(for: sourceID) == 0 else { return }
-            self.recordSync(sourceID: sourceID, providerID: providerID, windows: snapshot.windows, now: snapshot.fetchedAt)
+            do {
+                try self.recordSync(sourceID: sourceID, providerID: providerID, snapshot: snapshot, now: snapshot.fetchedAt)
+            } catch {
+                NSLog("PulseBar: cannot seed the quota history: \(error)") // 种子只是锦上添花，下次刷新会正常记录并报告错误
+            }
         }
     }
 
-    func removeSource(_ sourceID: UUID) {
-        queue.async { [weak self] in
-            self?.deleteRows(for: sourceID)
+    func removeSource(_ sourceID: UUID) async throws {
+        try await perform { store in
+            let db = try store.connection()
+            try db.transaction("BEGIN IMMEDIATE") {
+                try db.run("DELETE FROM quota_cycles WHERE source_id=?", [.text(sourceID.uuidString)])
+                try QuotaSampleTable(db: db).delete(sourceID)
+            }
+        }
+    }
+
+    /// 近期的原始变化点，按系列分组，从旧到新。
+    func samples(_ sourceID: UUID, now: Date) async throws -> [String: [QuotaSample]] {
+        try await perform { try QuotaSampleTable(db: $0.connection()).load(sourceID, now: now) }
+    }
+
+    private func perform<T: Sendable>(_ body: @escaping @Sendable (QuotaHistoryStore) throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { continuation.resume(with: Result { try body(self) }) }
         }
     }
 
@@ -278,46 +293,59 @@ final class QuotaHistoryStore: @unchecked Sendable {
 
     // MARK: - 核心周期演进逻辑
 
-    private func recordSync(sourceID: UUID, providerID: String, windows: [QuotaWindow], now: Date) {
-        guard db != nil else { return }
-        exec("BEGIN IMMEDIATE TRANSACTION;")
-        for window in windows {
-            recordWindowSync(sourceID: sourceID, providerID: providerID, window: window, now: now)
+    private func recordSync(sourceID: UUID, providerID: String, snapshot: ProviderSnapshot, now: Date) throws {
+        let db = try connection(), readings = snapshot.readings
+        guard !snapshot.windows.isEmpty || !readings.isEmpty else { return }
+        try db.transaction("BEGIN IMMEDIATE") {
+            // 整次刷新一起判断收不收：只有一张表拒绝乱序的话，两边会永远对不上。
+            if let last = try lastRecordedAt(sourceID, db: db) {
+                if now.timeIntervalSince(last) < -300 { throw QuotaSampleError.clockBehind }
+                if now.milliseconds <= last.milliseconds { return } // 校时造成的小幅回拨，下次刷新再记
+            }
+            for window in snapshot.windows {
+                try recordWindowSync(sourceID: sourceID, providerID: providerID, window: window, now: now, db: db)
+            }
+            try QuotaSampleTable(db: db).record(readings, sourceID: sourceID, at: now)
         }
-        exec("COMMIT;")
     }
 
-    private func recordWindowSync(sourceID: UUID, providerID: String, window: QuotaWindow, now: Date) {
+    /// 这个来源上一次记下的刷新时间，两张表取较晚的。
+    private func lastRecordedAt(_ sourceID: UUID, db: SQLiteConnection) throws -> Date? {
+        var last: Date?
+        try db.query("""
+        SELECT max(at) FROM (SELECT max(last_seen_at) AS at FROM quota_cycles WHERE source_id=?1
+                             UNION ALL SELECT max(last_at) / 1000.0 FROM quota_samples WHERE source_id=?1)
+        """, [.text(sourceID.uuidString)]) { last = $0.optionalDouble(0).map(Date.init(timeIntervalSince1970:)) }
+        return last
+    }
+
+    private func recordWindowSync(sourceID: UUID, providerID: String, window: QuotaWindow, now: Date, db: SQLiteConnection) throws {
         let sourceKey = sourceID.uuidString
         let used = max(0, window.usedPercent)
         let shortWindow = Self.isShortWindow(window)
 
-        guard let active = fetchActiveRecord(sourceID: sourceKey, windowID: window.id) else {
+        guard let active = try fetchActiveRecord(sourceID: sourceKey, windowID: window.id, db: db) else {
             // 短期（5h）窗口空闲为 0% 时不落库，避免睡眠期间产生大量无意义的 0% 空行；长周期（周/月）即使 0% 也立即建档。
             if shortWindow && used < 0.5 { return }
-            insertActiveRecord(sourceID: sourceKey, providerID: providerID, window: window, used: used, now: now)
+            try insertActiveRecord(sourceID: sourceKey, providerID: providerID, window: window, used: used, now: now, db: db)
             return
         }
 
-        // 防乱序保护：如果传入时间比已有记录还早，忽略
-        if now < active.firstSeenAt.addingTimeInterval(-5) { return }
-
         if QuotaCycleProgress(active).contains(used: window.usedPercent, resetsAt: window.resetsAt, duration: window.duration, now: now) {
-            updateActiveRecord(active, incoming: window, used: used, now: now)
+            try updateActiveRecord(active, incoming: window, used: used, now: now, db: db)
         } else {
             // 跨入新周期：先把上一周期封账（短期窗口若全程几乎为 0 则清理），再开启新周期
             if shortWindow && active.totalUsedPercent < 0.5 {
-                deleteRecord(id: active.id)
+                try db.run("DELETE FROM quota_cycles WHERE id=?", [.int(active.id)])
             } else {
-                closeRecord(active, shortWindow: shortWindow)
-                pruneClosedRecords(
-                    sourceID: sourceKey,
-                    windowID: window.id,
-                    keep: shortWindow ? Self.maxClosedShortCycles : Self.maxClosedLongCycles
+                try closeRecord(active, shortWindow: shortWindow, db: db)
+                try pruneClosedRecords(
+                    sourceID: sourceKey, windowID: window.id,
+                    keep: shortWindow ? Self.maxClosedShortCycles : Self.maxClosedLongCycles, db: db
                 )
             }
             if !(shortWindow && used < 0.5) {
-                insertActiveRecord(sourceID: sourceKey, providerID: providerID, window: window, used: used, now: now)
+                try insertActiveRecord(sourceID: sourceKey, providerID: providerID, window: window, used: used, now: now, db: db)
             }
         }
     }
@@ -332,7 +360,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
         return record.windowID == "5h" || record.windowID.hasSuffix("-5h")
     }
 
-    private func updateActiveRecord(_ active: QuotaCycleRecord, incoming: QuotaWindow, used: Double, now: Date) {
+    private func updateActiveRecord(_ active: QuotaCycleRecord, incoming: QuotaWindow, used: Double, now: Date, db: SQLiteConnection) throws {
         var progress = QuotaCycleProgress(active)
         progress.add(used: used, resetsAt: incoming.resetsAt, duration: incoming.duration)
         let peak = max(active.peakUsedPercent, used)
@@ -343,110 +371,58 @@ final class QuotaHistoryStore: @unchecked Sendable {
             return active.cycleStartAt
         }()
 
-        let sql = """
+        try db.run("""
         UPDATE quota_cycles
-        SET window_label = ?,
-            duration_sec = ?,
-            cycle_start_at = ?,
-            cycle_reset_at = ?,
-            last_seen_at = ?,
-            last_used_pct = ?,
-            segment_peak_pct = ?,
-            base_used_pct = ?,
-            total_used_pct = ?,
-            peak_used_pct = ?,
-            reset_card_uses = ?,
-            sample_count = sample_count + 1
-        WHERE id = ?;
-        """
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(stmt) }
-
-        bindText(stmt, 1, incoming.label.encoded)
-        bindOptionalDouble(stmt, 2, progress.duration)
-        bindOptionalDate(stmt, 3, startAt)
-        bindOptionalDate(stmt, 4, progress.resetsAt)
-        sqlite3_bind_double(stmt, 5, now.timeIntervalSince1970)
-        sqlite3_bind_double(stmt, 6, used)
-        sqlite3_bind_double(stmt, 7, progress.segmentPeak)
-        sqlite3_bind_double(stmt, 8, progress.base)
-        sqlite3_bind_double(stmt, 9, progress.total)
-        sqlite3_bind_double(stmt, 10, peak)
-        sqlite3_bind_int(stmt, 11, Int32(progress.resetCardUses))
-        sqlite3_bind_int64(stmt, 12, active.id)
-        _ = sqlite3_step(stmt)
+        SET window_label=?, duration_sec=?, cycle_start_at=?, cycle_reset_at=?, last_seen_at=?, last_used_pct=?, segment_peak_pct=?,
+            base_used_pct=?, total_used_pct=?, peak_used_pct=?, reset_card_uses=?, sample_count=sample_count + 1
+        WHERE id=?
+        """, [
+            .text(incoming.label.encoded), .double(progress.duration), .double(startAt?.timeIntervalSince1970),
+            .double(progress.resetsAt?.timeIntervalSince1970), .double(now.timeIntervalSince1970), .double(used), .double(progress.segmentPeak),
+            .double(progress.base), .double(progress.total), .double(peak), .int(Int64(progress.resetCardUses)), .int(active.id),
+        ])
     }
 
-    private func insertActiveRecord(sourceID: String, providerID: String, window: QuotaWindow, used: Double, now: Date) {
+    private func insertActiveRecord(sourceID: String, providerID: String, window: QuotaWindow, used: Double, now: Date, db: SQLiteConnection) throws {
         let startAt: Date? = {
             if let reset = window.resetsAt, let d = window.duration, d > 0 {
                 return reset.addingTimeInterval(-d)
             }
             return nil
         }()
-        let sql = """
+        try db.run("""
         INSERT INTO quota_cycles (
             source_id, provider_id, window_id, window_label, duration_sec,
             cycle_start_at, cycle_reset_at, first_seen_at, last_seen_at,
             last_used_pct, segment_peak_pct, base_used_pct, total_used_pct, peak_used_pct,
             reset_card_uses, sample_count, is_closed, is_incomplete_tail
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 1, 0, 0);
-        """
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(stmt) }
-
-        bindText(stmt, 1, sourceID)
-        bindText(stmt, 2, providerID)
-        bindText(stmt, 3, window.id)
-        bindText(stmt, 4, window.label.encoded)
-        bindOptionalDouble(stmt, 5, window.duration)
-        bindOptionalDate(stmt, 6, startAt)
-        bindOptionalDate(stmt, 7, window.resetsAt)
-        sqlite3_bind_double(stmt, 8, now.timeIntervalSince1970)
-        sqlite3_bind_double(stmt, 9, now.timeIntervalSince1970)
-        sqlite3_bind_double(stmt, 10, used)
-        sqlite3_bind_double(stmt, 11, used)
-        sqlite3_bind_double(stmt, 12, used)
-        sqlite3_bind_double(stmt, 13, used)
-        _ = sqlite3_step(stmt)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 1, 0, 0)
+        """, [
+            .text(sourceID), .text(providerID), .text(window.id), .text(window.label.encoded), .double(window.duration),
+            .double(startAt?.timeIntervalSince1970), .double(window.resetsAt?.timeIntervalSince1970),
+            .double(now.timeIntervalSince1970), .double(now.timeIntervalSince1970), .double(used), .double(used), .double(used), .double(used),
+        ])
     }
 
-    private func closeRecord(_ active: QuotaCycleRecord, shortWindow: Bool) {
+    private func closeRecord(_ active: QuotaCycleRecord, shortWindow: Bool, db: SQLiteConnection) throws {
         let incompleteTail: Bool = {
             guard !shortWindow, active.totalUsedPercent < 99, let reset = active.cycleResetAt else { return false }
             return reset.timeIntervalSince(active.lastSeenAt) > Self.incompleteTailThreshold
         }()
-        let sql = "UPDATE quota_cycles SET is_closed = 1, is_incomplete_tail = ? WHERE id = ?;"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_int(stmt, 1, incompleteTail ? 1 : 0)
-        sqlite3_bind_int64(stmt, 2, active.id)
-        _ = sqlite3_step(stmt)
+        try db.run("UPDATE quota_cycles SET is_closed=1, is_incomplete_tail=? WHERE id=?", [.int(incompleteTail ? 1 : 0), .int(active.id)])
     }
 
-    private func pruneClosedRecords(sourceID: String, windowID: String, keep: Int) {
-        let sql = """
+    private func pruneClosedRecords(sourceID: String, windowID: String, keep: Int, db: SQLiteConnection) throws {
+        try db.run("""
         DELETE FROM quota_cycles
-        WHERE source_id = ? AND window_id = ? AND is_closed = 1
+        WHERE source_id = ?1 AND window_id = ?2 AND is_closed = 1
           AND id NOT IN (
               SELECT id FROM quota_cycles
-              WHERE source_id = ? AND window_id = ? AND is_closed = 1
+              WHERE source_id = ?1 AND window_id = ?2 AND is_closed = 1
               ORDER BY COALESCE(cycle_reset_at, last_seen_at) DESC, id DESC
-              LIMIT ?
-          );
-        """
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(stmt) }
-        bindText(stmt, 1, sourceID)
-        bindText(stmt, 2, windowID)
-        bindText(stmt, 3, sourceID)
-        bindText(stmt, 4, windowID)
-        sqlite3_bind_int(stmt, 5, Int32(keep))
-        _ = sqlite3_step(stmt)
+              LIMIT ?3
+          )
+        """, [.text(sourceID), .text(windowID), .int(Int64(keep))])
     }
 
     // MARK: - 汇总构建
@@ -538,26 +514,14 @@ final class QuotaHistoryStore: @unchecked Sendable {
 
     // MARK: - SQLite 底层查询与初始化
 
-    private func openAndMigrate() {
-        do {
-            try FileManager.default.createDirectory(at: dbURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        } catch {
-            NSLog("PulseBar: cannot create the history database directory: \(error.localizedDescription)")
-        }
-
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
-        guard sqlite3_open_v2(dbURL.path, &db, flags, nil) == SQLITE_OK else {
-            let msg = db.map { String(cString: sqlite3_errmsg($0)) } ?? "unknown error"
-            NSLog("PulseBar: cannot open quota-history.sqlite: \(msg)")
-            sqlite3_close(db)
-            db = nil
-            return
-        }
-
-        sqlite3_busy_timeout(db, 5000) // `QuotaSampleStore` 也在写这个文件，撞上时等它写完
-        exec("PRAGMA journal_mode = WAL;")
-        exec("PRAGMA synchronous = NORMAL;")
-        exec("""
+    /// 打开失败时下次用到再试。
+    private func connection() throws -> SQLiteConnection {
+        if let opened { return opened }
+        try FileManager.default.createDirectory(at: dbURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let db = try SQLiteConnection(uri: dbURL.absoluteString, readOnly: false, busyTimeout: busyTimeout)
+        try db.execute("""
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
         CREATE TABLE IF NOT EXISTS quota_cycles (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             source_id TEXT NOT NULL,
@@ -581,16 +545,10 @@ final class QuotaHistoryStore: @unchecked Sendable {
         );
         CREATE INDEX IF NOT EXISTS idx_quota_cycles_lookup
             ON quota_cycles(source_id, window_id, is_closed, cycle_reset_at DESC);
+        \(QuotaSampleTable.schema)
         """)
-    }
-
-    private func exec(_ sql: String) {
-        guard let db else { return }
-        var err: UnsafeMutablePointer<CChar>?
-        if sqlite3_exec(db, sql, nil, nil, &err) != SQLITE_OK, let err {
-            NSLog("PulseBar SQLite error: \(String(cString: err))")
-            sqlite3_free(err)
-        }
+        opened = db
+        return db
     }
 
     private static let selectColumns = """
@@ -600,20 +558,14 @@ final class QuotaHistoryStore: @unchecked Sendable {
     reset_card_uses, sample_count, is_closed, is_incomplete_tail
     """
 
-    private func fetchActiveRecord(sourceID: String, windowID: String) -> QuotaCycleRecord? {
-        let sql = """
-        SELECT \(Self.selectColumns)
-        FROM quota_cycles
+    private func fetchActiveRecord(sourceID: String, windowID: String, db: SQLiteConnection) throws -> QuotaCycleRecord? {
+        var record: QuotaCycleRecord?
+        try db.query("""
+        SELECT \(Self.selectColumns) FROM quota_cycles
         WHERE source_id = ? AND window_id = ? AND is_closed = 0
-        ORDER BY id DESC LIMIT 1;
-        """
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
-        defer { sqlite3_finalize(stmt) }
-        bindText(stmt, 1, sourceID)
-        bindText(stmt, 2, windowID)
-        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
-        return readRow(stmt)
+        ORDER BY id DESC LIMIT 1
+        """, [.text(sourceID), .text(windowID)]) { record = readRow($0.statement) }
+        return record
     }
 
     private func fetchRecords(sourceID: String, windowID: String, limit: Int) -> [QuotaCycleRecord] {
@@ -668,24 +620,6 @@ final class QuotaHistoryStore: @unchecked Sendable {
         return Int(sqlite3_column_int(stmt, 0))
     }
 
-    private func deleteRecord(id: Int64) {
-        let sql = "DELETE FROM quota_cycles WHERE id = ?;"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_int64(stmt, 1, id)
-        _ = sqlite3_step(stmt)
-    }
-
-    private func deleteRows(for sourceID: UUID) {
-        let sql = "DELETE FROM quota_cycles WHERE source_id = ?;"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-        defer { sqlite3_finalize(stmt) }
-        bindText(stmt, 1, sourceID.uuidString)
-        _ = sqlite3_step(stmt)
-    }
-
     private func readRow(_ stmt: OpaquePointer?) -> QuotaCycleRecord? {
         guard let stmt,
               let srcText = sqlite3_column_text(stmt, 1),
@@ -725,21 +659,5 @@ final class QuotaHistoryStore: @unchecked Sendable {
     private func bindText(_ stmt: OpaquePointer?, _ index: Int32, _ value: String) {
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         sqlite3_bind_text(stmt, index, value, -1, transient)
-    }
-
-    private func bindOptionalDouble(_ stmt: OpaquePointer?, _ index: Int32, _ value: Double?) {
-        if let value {
-            sqlite3_bind_double(stmt, index, value)
-        } else {
-            sqlite3_bind_null(stmt, index)
-        }
-    }
-
-    private func bindOptionalDate(_ stmt: OpaquePointer?, _ index: Int32, _ date: Date?) {
-        if let date {
-            sqlite3_bind_double(stmt, index, date.timeIntervalSince1970)
-        } else {
-            sqlite3_bind_null(stmt, index)
-        }
     }
 }

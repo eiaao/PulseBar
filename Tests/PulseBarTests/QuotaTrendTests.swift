@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import SQLite3
+import SwiftUI
 import Testing
 @testable import PulseBar
 
@@ -19,25 +21,34 @@ private let utc = calendar("UTC")
 private final class Box {
     let dir = FileManager.default.temporaryDirectory.appending(path: "pb-trend-\(UUID().uuidString)")
     let id = UUID()
-    let cycles: QuotaHistoryStore
-    let samples: QuotaSampleStore
+    let store: QuotaHistoryStore
+    var database: URL { dir.appending(path: "quota-history.sqlite") }
 
-    init() {
-        cycles = QuotaHistoryStore(databaseURL: dir.appending(path: "quota-history.sqlite"))
-        samples = QuotaSampleStore(databaseURL: cycles.dbURL)
+    init(busyTimeout: Int32 = 5000) {
+        store = QuotaHistoryStore(databaseURL: dir.appending(path: "quota-history.sqlite"), busyTimeout: busyTimeout)
     }
 
     deinit { try? FileManager.default.removeItem(at: dir) }
 
     func see(_ used: Double, at now: Date, resetsAt: Date?, id windowID: String = "weekly", duration: TimeInterval? = week) async throws {
         let window = QuotaWindow(id: windowID, label: LocalizedMessage("window.weekly"), usedPercent: used, resetsAt: resetsAt, duration: duration)
-        cycles.recordImmediately(sourceID: id, providerID: "claude", windows: [window], now: now)
         var snapshot = ProviderSnapshot(fetchedAt: now)
         snapshot.windows = [window]
-        try await samples.record(snapshot.readings, sourceID: id, at: now)
+        try await store.record(sourceID: id, providerID: "claude", snapshot: snapshot, at: now)
     }
 
-    func rows(_ series: String = "weekly", now: Date) async throws -> [QuotaSample] { try await samples.load(id, now: now)[series] ?? [] }
+    /// `parts`：分项名 → 金额。
+    func see(balance parts: [BalanceAmount.Kind: Double], currency: String = "CNY", at now: Date) async throws {
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.balanceAmounts = parts.map { BalanceAmount(currency: currency, kind: $0, value: $1) }
+        try await store.record(sourceID: id, providerID: "deepseek", snapshot: snapshot, at: now)
+    }
+
+    func money(now: Date) async throws -> [QuotaTrendData.Money] {
+        QuotaTrendData(samples: try await store.samples(id, now: now), now: now, calendar: utc, usageAsOf: nil).money
+    }
+
+    func rows(_ series: String = "weekly", now: Date) async throws -> [QuotaSample] { try await store.samples(id, now: now)[series] ?? [] }
 }
 
 private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
@@ -72,55 +83,133 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
     @Test func shortWindowsAreNotSampled() async throws {
         let box = Box(), now = date("2026-12-14T00:00:00Z")
         try await box.see(20, at: now, resetsAt: nil, id: "5h", duration: 5 * 3600)
-        #expect(try await box.samples.load(box.id, now: now).isEmpty)
+        #expect(try await box.store.samples(box.id, now: now).isEmpty)
     }
 
     @Test func removingASourceDeletesOnlyItsRows() async throws {
         let box = Box(), other = UUID(), now = date("2026-12-14T00:00:00Z")
-        let reading = QuotaReading(seriesID: "weekly", unit: "percent", value: 1)
-        try await box.samples.record([reading], sourceID: box.id, at: now)
-        try await box.samples.record([reading], sourceID: other, at: now)
-        try await box.samples.delete(box.id)
-        #expect(try await box.samples.load(box.id, now: now).isEmpty)
-        #expect(try await box.samples.load(other, now: now).count == 1)
+        try await box.see(1, at: now, resetsAt: nil)
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 1, resetsAt: nil, duration: week)]
+        try await box.store.record(sourceID: other, providerID: "claude", snapshot: snapshot, at: now)
+        try await box.store.removeSource(box.id)
+        #expect(try await box.store.samples(box.id, now: now).isEmpty)
+        #expect(box.store.records(sourceID: box.id, windowID: "weekly").isEmpty)
+        #expect(try await box.store.samples(other, now: now).count == 1)
+        #expect(box.store.records(sourceID: other, windowID: "weekly").count == 1)
     }
 
-    /// 时钟往回拨很多时要报错，不能悄悄停止记录；校时的几秒不算。
+    /// 时钟往回拨很多时要报错，不能悄悄停止记录。
     @Test func clockMovedBackIsReported() async throws {
         let box = Box(), now = date("2026-12-14T00:00:00Z")
         try await box.see(1, at: now, resetsAt: nil)
-        try await box.see(2, at: now.addingTimeInterval(-5), resetsAt: nil)
         await #expect(throws: QuotaSampleError.self) { try await box.see(2, at: now.addingTimeInterval(-3600), resetsAt: nil) }
         #expect(try await box.rows(now: now).map(\.value) == [1])
+    }
+
+    /// 小幅回拨：两张表要么都收，要么都不收。只有周期表收下的话，它会多算一次重置卡。
+    @Test func smallClockStepIsRejectedByBothTables() async throws {
+        let box = Box(), now = date("2026-12-14T00:00:00Z"), reset = now.addingTimeInterval(4 * 86400)
+        try await box.see(60, at: now, resetsAt: reset)
+        try await box.see(5, at: now.addingTimeInterval(-3), resetsAt: reset)
+        try await box.see(61, at: now.addingTimeInterval(60), resetsAt: reset)
+        #expect(try await box.rows(now: now).map(\.value) == [60, 61])
+        let record = try #require(box.store.records(sourceID: box.id, windowID: "weekly").first)
+        #expect((record.totalUsedPercent, record.resetCardUses, record.sampleCount) == (61, 0, 2))
     }
 
     @Test func failedWriteThrows() async throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "pb-trend-\(UUID().uuidString)")
         try Data("not a database, but long enough to be rejected as one".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
-        let store = QuotaSampleStore(databaseURL: file)
-        await #expect(throws: UsageError.self) {
-            try await store.record([QuotaReading(seriesID: "weekly", unit: "percent", value: 1)], sourceID: UUID(), at: Date())
-        }
+        let store = QuotaHistoryStore(databaseURL: file)
+        var snapshot = ProviderSnapshot(fetchedAt: Date())
+        snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 1, resetsAt: nil, duration: week)]
+        await #expect(throws: UsageError.self) { try await store.record(sourceID: UUID(), providerID: "claude", snapshot: snapshot, at: Date()) }
     }
 
-    /// 两张表在同一个文件里：另一个连接正在写时，周期记录要等它，不能丢。
-    @Test func cycleTableWaitsForTheOtherWriter() async throws {
-        let box = Box(), now = date("2026-12-14T00:00:00Z")
-        try await box.see(1, at: now, resetsAt: nil)
+    /// 等锁超时：报错，两张表都不变；锁放开后下一次照常记。
+    @Test func lockTimeoutLeavesBothTablesUntouched() async throws {
+        let box = Box(busyTimeout: 50), now = date("2026-12-14T00:00:00Z"), reset = now.addingTimeInterval(4 * 86400)
+        try await box.see(10, at: now, resetsAt: reset)
         var other: OpaquePointer?
-        #expect(sqlite3_open(box.cycles.dbURL.path, &other) == SQLITE_OK)
+        #expect(sqlite3_open(box.database.path, &other) == SQLITE_OK)
         defer { sqlite3_close(other) }
         #expect(sqlite3_exec(other, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK)
-        let cycles = box.cycles, id = box.id
-        let write = Task.detached {
-            cycles.recordImmediately(sourceID: id, providerID: "claude",
-                                     windows: [QuotaWindow(id: "other", label: LocalizedMessage("window.weekly"), usedPercent: 5, resetsAt: nil, duration: week)], now: now)
-        }
-        try await Task.sleep(for: .milliseconds(300))
+        await #expect(throws: UsageError.self) { try await box.see(20, at: now.addingTimeInterval(60), resetsAt: reset) }
         #expect(sqlite3_exec(other, "COMMIT", nil, nil, nil) == SQLITE_OK)
-        await write.value
-        #expect(box.cycles.records(sourceID: box.id, windowID: "other").count == 1)
+        #expect(try await box.rows(now: now).map(\.value) == [10])
+        #expect(box.store.records(sourceID: box.id, windowID: "weekly").map(\.totalUsedPercent) == [10])
+        try await box.see(30, at: now.addingTimeInterval(120), resetsAt: reset)
+        #expect(try await box.rows(now: now).map(\.value) == [10, 30])
+        #expect(box.store.records(sourceID: box.id, windowID: "weekly").map(\.totalUsedPercent) == [30])
+    }
+
+    /// 写到一半失败：先写的周期表也要撤销。
+    @Test func failureInTheSecondTableUndoesTheFirst() async throws {
+        let box = Box(), now = date("2026-12-14T00:00:00Z")
+        try await box.see(10, at: now, resetsAt: nil)
+        var other: OpaquePointer?
+        #expect(sqlite3_open(box.database.path, &other) == SQLITE_OK)
+        defer { sqlite3_close(other) }
+        #expect(sqlite3_exec(other, "CREATE TRIGGER stop BEFORE INSERT ON quota_samples BEGIN SELECT RAISE(ABORT, 'stop'); END", nil, nil, nil) == SQLITE_OK)
+        await #expect(throws: UsageError.self) { try await box.see(20, at: now.addingTimeInterval(60), resetsAt: nil) }
+        #expect(box.store.records(sourceID: box.id, windowID: "weekly").map(\.totalUsedPercent) == [10])
+    }
+
+    /// 厂商的重置时间每次漂 4 小时：都在容差内，但只留最后一个就成了一步 8 小时，会误判换周。
+    @Test func driftingResetTimeIsNotANewCycle() async throws {
+        let box = Box(), start = date("2026-12-14T00:00:00Z"), reset = start.addingTimeInterval(4 * 86400)
+        for (index, used) in [0.0, 40, 60, 60].enumerated() {
+            try await box.see(used, at: start.addingTimeInterval(Double(index) * 600), resetsAt: reset.addingTimeInterval(Double(max(0, index - 1)) * 4 * 3600))
+        }
+        let trend = QuotaTrend.percent(try await box.rows(now: start), now: start.addingTimeInterval(3000), calendar: utc)!
+        #expect(amounts(trend) == ["2026-12-14": 60])
+        #expect(trend.resets.isEmpty)
+    }
+
+    /// 随机漂移、抖动、重置和断线：合并后重放的结果和逐次记录一致，也和周期表一致。
+    @Test(arguments: 0..<8) func mergedRowsReplayLikeRawReadings(seed: Int) async throws {
+        var state = UInt64(seed + 1) &* 0x9E37_79B9_7F4A_7C15
+        func random(_ bound: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(bound))
+        }
+        let box = Box()
+        var now = date("2026-11-20T00:00:00Z"), used = 0.0, reset = now.addingTimeInterval(week), raw: [QuotaSample] = []
+        for _ in 0..<400 {
+            now += [120, 600, 1700, 1900, 40_000][random(12) < 10 ? random(3) : 3 + random(2)]
+            if now >= reset { reset += week; used = 0 }
+            if random(3) == 0 { used += Double(random(6)) }
+            if random(60) == 0 { used = 0 }
+            reset += Double(random(5) - 2) * 3600 // 每次漂移不超过 2 小时
+            let anchor = random(10) == 0 ? nil : reset
+            try await box.see(used, at: now, resetsAt: anchor)
+            raw.append(QuotaSample(seriesID: "weekly", unit: "percent", firstAt: now, lastAt: now, value: used, resetsAt: anchor, duration: week))
+        }
+        let merged = try await box.rows(now: now)
+        #expect(merged.count < raw.count)
+        let a = QuotaTrend.replay(raw), b = QuotaTrend.replay(merged)
+        #expect(a.last?.progress == b.last?.progress)
+        #expect(a.filter { $0.kind == .newCycle }.map(\.sample.firstAt) == b.filter { $0.kind == .newCycle }.map(\.sample.firstAt))
+        #expect(a.filter { $0.kind == .resetCard }.map(\.sample.firstAt) == b.filter { $0.kind == .resetCard }.map(\.sample.firstAt))
+        #expect(QuotaTrend.percent(raw, now: now, calendar: utc)!.days == QuotaTrend.percent(merged, now: now, calendar: utc)!.days)
+        let cycles = box.store.records(sourceID: box.id, windowID: "weekly")
+        #expect(cycles.count == a.filter { $0.kind == .newCycle }.count + 1)
+        #expect(cycles.first { !$0.isClosed }?.totalUsedPercent == b.last?.progress.total)
+    }
+
+    /// 隔很久又看到同一个值：不知道中间发生过什么，曲线要断开。
+    @Test func sameValueAfterAGapStartsANewRow() async throws {
+        let box = Box(), start = date("2026-12-14T00:00:00Z"), reset = start.addingTimeInterval(4 * 86400)
+        try await box.see(30, at: start, resetsAt: reset)
+        try await box.see(30, at: start.addingTimeInterval(1800), resetsAt: reset)
+        try await box.see(30, at: start.addingTimeInterval(1800 + 25 * 3600), resetsAt: reset)
+        let rows = try await box.rows(now: start)
+        #expect(rows.count == 2)
+        let trend = QuotaTrend.percent(rows, now: start.addingTimeInterval(2 * 86400), calendar: utc)!
+        #expect(trend.points.map(\.segment) == [0, 0, 1])
+        #expect(amounts(trend).isEmpty)
     }
 
     @Test func deepSeekGivesEveryCurrencyAndPart() throws {
@@ -164,7 +253,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
             try await box.see(max(0, used + jitter), at: now, resetsAt: start.addingTimeInterval(week * Double(cycle + 1) + Double(tick % 3)))
         }
         let trend = try #require(QuotaTrend.percent(try await box.rows(now: now), now: now, calendar: utc))
-        let records = box.cycles.records(sourceID: box.id, windowID: "weekly")
+        let records = box.store.records(sourceID: box.id, windowID: "weekly")
         #expect(records.count == 4)
         #expect(records.map(\.resetCardUses).reduce(0, +) == 1)
         for record in records where record.totalUsedPercent > 0 {
@@ -252,12 +341,14 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
 
     /// 曲线从图的左边界开始，而不是从图内第一次变化开始。
     @Test func lineStartsAtTheLeftEdge() async throws {
-        let box = Box(), now = date("2026-12-22T12:00:00Z"), first = now.addingTimeInterval(-40 * 86400)
-        try await box.see(20, at: first, resetsAt: nil, duration: nil)
-        try await box.see(20, at: now.addingTimeInterval(-600), resetsAt: nil, duration: nil)
-        try await box.see(21, at: now, resetsAt: nil, duration: nil)
-        let trend = QuotaTrend.percent(try await box.rows(now: now), now: now, calendar: utc)!
+        let now = date("2026-12-22T12:00:00Z")
+        let rows = [(-40 * 86400.0, -600.0, 20.0), (0, 0, 21)].map { from, to, value in
+            QuotaSample(seriesID: "weekly", unit: "percent", firstAt: now.addingTimeInterval(from), lastAt: now.addingTimeInterval(to), value: value)
+        }
+        let trend = QuotaTrend.percent(rows, now: now, calendar: utc)!
         #expect(trend.points.first?.at == trend.days[0].date)
+        let balance = QuotaTrend.balance([rows], now: now, calendar: utc)!
+        #expect(balance.points.map(\.at) == trend.points.map(\.at))
     }
 
     @Test func forecastFollowsThreeDayPace() async throws {
@@ -290,19 +381,42 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         #expect(QuotaTrend.percent(rows, now: reset, calendar: utc)!.span == nil)
     }
 
+    /// 隔了好几周才恢复：重置线画在当前周期的起点，“1%”不能把中间几周的 token 算进来。
+    @Test func skippedCyclesStayOutOfTheCurrentOne() async throws {
+        let box = Box(), firstReset = date("2026-11-25T12:00:00Z"), start = firstReset.addingTimeInterval(3 * week), seen = start.addingTimeInterval(86400)
+        try await box.see(50, at: firstReset.addingTimeInterval(-86400), resetsAt: firstReset)
+        try await box.see(20, at: seen, resetsAt: start.addingTimeInterval(week))
+        try await box.see(26, at: seen.addingTimeInterval(600), resetsAt: start.addingTimeInterval(week))
+        let rows = try await box.rows(now: seen), now = seen.addingTimeInterval(700)
+        let trend = QuotaTrend.percent(rows, now: now, calendar: utc, usageAsOf: now)!
+        #expect(trend.resets == [start])
+        #expect(trend.span == QuotaTrend.Span(start: start, end: seen.addingTimeInterval(600), gain: 26))
+        #expect(amounts(trend) == ["2026-12-17": 26])
+        #expect(trend.days.first { $0.amount > 0 }?.includesOffline == true)
+    }
+
+    /// 厂商没给窗口长度，不知道周期从何时开始：只用看到之后的那一段。
+    @Test func unknownCycleStartUsesOnlyWhatWasSeen() async throws {
+        let box = Box(), firstReset = date("2026-11-25T12:00:00Z"), seen = firstReset.addingTimeInterval(2 * week)
+        try await box.see(50, at: firstReset.addingTimeInterval(-600), resetsAt: firstReset, duration: nil)
+        try await box.see(20, at: seen, resetsAt: seen.addingTimeInterval(week), duration: nil)
+        try await box.see(26, at: seen.addingTimeInterval(600), resetsAt: seen.addingTimeInterval(week), duration: nil)
+        let now = seen.addingTimeInterval(700)
+        let trend = QuotaTrend.percent(try await box.rows(now: now), now: now, calendar: utc, usageAsOf: now)!
+        #expect(trend.resets == [seen])
+        #expect(trend.span == QuotaTrend.Span(start: seen, end: seen.addingTimeInterval(600), gain: 6))
+    }
+
     // MARK: 余额
 
     @Test func topUpDoesNotCancelSpending() async throws {
         let box = Box(), start = date("2026-12-16T10:00:00Z")
         // (充值余额, 赠送余额)
         for (index, value) in [(10.0, 5.0), (8, 5), (58, 4), (55, 4)].enumerated() {
-            try await box.samples.record([
-                QuotaReading(seriesID: "balance:CNY:topped_up", unit: "CNY", value: value.0), QuotaReading(seriesID: "balance:CNY:granted", unit: "CNY", value: value.1),
-            ], sourceID: box.id, at: start.addingTimeInterval(Double(index) * 600))
+            try await box.see(balance: [.toppedUp: value.0, .granted: value.1], at: start.addingTimeInterval(Double(index) * 600))
         }
         let now = start.addingTimeInterval(2 * 86400)
-        let data = QuotaTrendData(samples: try await box.samples.load(box.id, now: now), now: now, calendar: utc, usageAsOf: nil)
-        let trend = try #require(data.money.first?.trend)
+        let trend = try #require(try await box.money(now: now).first?.trend)
         #expect(amounts(trend) == ["2026-12-16": 2 + 1 + 3])
         #expect(trend.days.map(\.topUp).reduce(0, +) == 50)
         #expect(trend.latest == 59)
@@ -313,11 +427,150 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
 
     @Test func currencyWithMoneyComesFirst() async throws {
         let box = Box(), now = date("2026-12-16T10:00:00Z")
-        try await box.samples.record([
-            QuotaReading(seriesID: "balance:CNY:total", unit: "CNY", value: 0), QuotaReading(seriesID: "balance:USD:total", unit: "USD", value: 3),
-        ], sourceID: box.id, at: now)
-        let data = QuotaTrendData(samples: try await box.samples.load(box.id, now: now), now: now, calendar: utc, usageAsOf: nil)
-        #expect(data.money.map(\.currency) == ["USD", "CNY"])
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.balanceAmounts = [BalanceAmount(currency: "CNY", kind: .total, value: 0), BalanceAmount(currency: "USD", kind: .total, value: 3)]
+        try await box.store.record(sourceID: box.id, providerID: "deepseek", snapshot: snapshot, at: now)
+        #expect(try await box.money(now: now).map(\.currency) == ["USD", "CNY"])
+    }
+
+    /// 接口有时给分项、有时只给总额：两种不能相加，换形式时比总额。
+    @Test func switchingBetweenTotalAndPartsIsNotCountedTwice() async throws {
+        let box = Box(), start = date("2026-12-16T10:00:00Z")
+        let readings: [[BalanceAmount.Kind: Double]] = [[.toppedUp: 95, .granted: 5], [.total: 90], [.toppedUp: 75, .granted: 5], [.total: 70]]
+        var levels: [Double] = []
+        for (index, parts) in readings.enumerated() {
+            let at = start.addingTimeInterval(Double(index) * 1500)
+            try await box.see(balance: parts, at: at)
+            levels.append(try #require(try await box.money(now: at).first?.trend.latest))
+        }
+        #expect(levels == [100, 90, 80, 70])
+        let trend = try #require(try await box.money(now: start.addingTimeInterval(6000)).first?.trend)
+        #expect(trend.points.map(\.value) == [100, 90, 80, 70])
+        #expect(amounts(trend) == ["2026-12-16": 30])
+        #expect(trend.days.allSatisfy { $0.topUp == 0 })
+    }
+
+    /// 换形式前后分项的值没变：不能并成一行，否则中间那次总额会和它叠在一起。
+    @Test func partsBeforeAndAfterATotalStaySeparate() async throws {
+        let box = Box(), start = date("2026-12-16T10:00:00Z")
+        for (index, parts) in [[BalanceAmount.Kind.toppedUp: 50.0, .granted: 5], [.total: 55], [.toppedUp: 50, .granted: 5]].enumerated() {
+            try await box.see(balance: parts, at: start.addingTimeInterval(Double(index) * 600))
+        }
+        let trend = try #require(try await box.money(now: start.addingTimeInterval(3000)).first?.trend)
+        #expect(Set(trend.points.map(\.value)) == [55])
+        #expect(amounts(trend).isEmpty)
+    }
+}
+
+// MARK: - 详情页取数
+
+@MainActor @Suite struct TrendLoadingTests {
+    private struct Fixture {
+        let box: Box // 留住临时目录
+        let state: AppState
+        let entry: QuotaStore.Entry
+    }
+
+    /// 一个 Claude 来源，本机日志里有 2026-12-20 23:30 UTC 和 2026-12-21 00:30 UTC 两次请求。
+    private func fixture(provider: String = "claude", window: QuotaWindow? = nil, model: String = "claude-opus-5-5", at now: Date) async throws -> Fixture {
+        let box = Box(), sandbox = try UsageTests.Sandbox()
+        try sandbox.write(UsageTests.claudeLog, (UsageTests.claude("a", at: "2026-12-20T23:30:00.000Z") + UsageTests.claude("b", at: "2026-12-21T00:30:00.000Z"))
+            .replacing("claude-opus-5-5", with: model))
+        let database = box.dir.appending(path: "usage.sqlite")
+        _ = try await UsageScanner(databaseURL: database).scan(sandbox.config.enabled(home: sandbox.home))
+        let quotaStore = QuotaStore(defaults: try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")), directory: box.dir, historyStore: box.store)
+        let state = AppState(defaults: try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")), quotaStore: quotaStore, usageDatabaseURL: database)
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.windows = [window ?? QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 30, resetsAt: now.addingTimeInterval(week / 2), duration: week)]
+        let source = QuotaSource(id: box.id, providerID: provider, options: [:], usageSourceIDs: ["claude"], addedAt: now)
+        // 和界面加载用同一份记录，先确认写完。
+        try await box.store.record(sourceID: box.id, providerID: provider, snapshot: snapshot, at: now)
+        try quotaStore.add(source, secret: nil, snapshot: snapshot)
+        return Fixture(box: box, state: state, entry: try #require(quotaStore.entries.first))
+    }
+
+    /// 换时区、跨零点后，额度和用量都按新的零点分天，不等下一次扫描。
+    @Test func usageIsRegroupedWhenTheDayOrZoneChanges() async throws {
+        let now = date("2026-12-21T03:00:00Z"), f = try await fixture(at: now)
+        func tokens(_ zone: String, _ now: Date) async throws -> [Date: Int] {
+            await f.state.loadTrend(for: f.entry, now: now, calendar: calendar(zone))
+            let data = try #require(f.state.trends[f.entry.id])
+            #expect(data.error == nil)
+            #expect(data.context == DayContext(now: now, calendar: calendar(zone)))
+            #expect(f.state.usage.context == data.context)
+            #expect(data.windows["weekly"]?.days.map(\.date) == data.days)
+            return try #require(data.usage["weekly"]).mapValues(\.tokens)
+        }
+        #expect(try await tokens("UTC", now) == [date("2026-12-20T00:00:00Z"): 137, date("2026-12-21T00:00:00Z"): 137])
+        #expect(try await tokens("Asia/Tokyo", now) == [date("2026-12-20T15:00:00Z"): 274])
+        #expect(try await tokens("UTC", now.addingTimeInterval(86400)) == [date("2026-12-20T00:00:00Z"): 137, date("2026-12-21T00:00:00Z"): 137])
+        #expect(f.state.usage.days.last == date("2026-12-22T00:00:00Z"))
+    }
+
+    private func render(_ view: some View) -> Data? {
+        let hosting = NSHostingView(rootView: view.frame(width: 408, height: 460))
+        hosting.frame = NSRect(x: 0, y: 0, width: 408, height: 460)
+        hosting.layoutSubtreeIfNeeded()
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return nil }
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    /// 刚过零点、刚换时区时手上还是旧数据：显示加载中，不能崩溃，也不能把旧的一天当成今天。
+    @Test(arguments: ["claude", "deepseek"]) func staleTrendIsNotDrawn(provider: String) throws {
+        let now = Date(), state = AppState(defaults: try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")))
+        let isBalance = provider == "deepseek"
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        if !isBalance { snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 30, resetsAt: nil, duration: week)] }
+        let entry = QuotaStore.Entry(source: QuotaSource(id: UUID(), providerID: provider, options: [:], addedAt: now),
+                                     provider: try #require(ProviderRegistry.provider(provider)), state: QuotaStore.SourceState(snapshot: snapshot), effectiveRefreshMinutes: 2)
+        let sample = QuotaSample(seriesID: isBalance ? "balance:CNY:total" : "weekly", unit: isBalance ? "CNY" : "percent",
+                                 firstAt: now.addingTimeInterval(-40 * 3600), lastAt: now, value: 30, resetsAt: nil, duration: nil)
+        func image(_ data: QuotaTrendData) throws -> Data { try #require(render(QuotaTrendCard(state: state, entry: entry, data: data, now: now))) }
+        func data(_ now: Date, _ calendar: Calendar) -> QuotaTrendData {
+            QuotaTrendData(samples: [sample.seriesID: [sample]], now: now, calendar: calendar, usageAsOf: nil)
+        }
+        let elsewhere = calendar(TimeZone.current.secondsFromGMT() == 9 * 3600 ? "Asia/Kolkata" : "Asia/Tokyo")
+        let fresh = try image(data(now, .current))
+        let yesterday = try image(data(now.addingTimeInterval(-86400), .current)), abroad = try image(data(now, elsewhere))
+        #expect(yesterday == abroad) // 都是同一个加载状态
+        #expect(fresh != yesterday)
+    }
+
+    /// GLM 只有 5 小时和 MCP 时只看 token：MCP 是工具调用额度，不能拿来估算。
+    @Test func glmWithoutWeeklyQuotaShowsOnlyTokens() async throws {
+        let now = date("2026-12-21T03:00:00Z")
+        let mcp = QuotaWindow(id: "mcp", label: .verbatim("MCP"), usedPercent: 30, resetsAt: now.addingTimeInterval(week), duration: nil)
+        let f = try await fixture(provider: "glm", window: mcp, model: "glm-5.3", at: now)
+        await f.state.loadTrend(for: f.entry, now: now, calendar: utc)
+        let data = try #require(f.state.trends[f.entry.id])
+        #expect(data.usage.keys.sorted() == [""])
+        #expect(UsageLink.trendWindows([mcp], providerID: "glm").isEmpty)
+        let weekly = QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 1, resetsAt: nil, duration: week)
+        #expect(UsageLink.trendWindows([mcp, weekly], providerID: "glm").map(\.id) == ["weekly"])
+        #expect(!UsageLink.includes(model: "glm-5.3", providerID: "glm", windowID: "mcp"))
+    }
+
+    @Test func emptyCardSaysWhatIsMissing() {
+        #expect(QuotaTrendCard.emptyMessage(hasLevel: true, canLink: true)?.key == "trend.empty")
+        #expect(QuotaTrendCard.emptyMessage(hasLevel: false, canLink: false)?.key == "trend.noUsage")
+        #expect(QuotaTrendCard.emptyMessage(hasLevel: false, canLink: true) == nil) // 只留关联提示
+    }
+
+    /// 全部没有价格时不画 $0 的图，部分没有时注明。
+    @Test func priceCoverageTellsUnpricedApart() async throws {
+        let now = date("2026-12-21T03:00:00Z")
+        let f = try await fixture(provider: "kimi", window: QuotaWindow(id: "plan", label: LocalizedMessage("window.weekly"), usedPercent: 1, resetsAt: nil, duration: week),
+                                  model: "kimi-for-coding", at: now)
+        await f.state.loadTrend(for: f.entry, now: now, calendar: utc)
+        let unpriced = try #require(f.state.trends[f.entry.id]?.usage["plan"]).values.reduce(into: UsageTotals()) { $0 += $1 }
+        #expect(unpriced.tokens == 274)
+        #expect(unpriced.priceCoverage == .none)
+        var mixed = unpriced
+        mixed += UsageTotals(input: 10, cost: 1)
+        #expect(mixed.priceCoverage == .partial)
+        #expect(UsageTotals(input: 10, cost: 1).priceCoverage == .full)
+        #expect(UsageTotals().priceCoverage == .full)
     }
 }
 

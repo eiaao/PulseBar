@@ -21,6 +21,11 @@ enum UsageLink {
         return result
     }
 
+    /// 每日变化里可以看的长周期窗口。5 小时窗口不记；GLM 的 MCP 是工具调用额度，不是模型用量。
+    static func trendWindows(_ windows: [QuotaWindow], providerID: String) -> [QuotaWindow] {
+        windows.filter { !QuotaHistoryStore.isShortWindow($0) && !(providerID == "glm" && $0.id == "mcp") }
+    }
+
     /// `windowID` 为 nil 时看整个订阅。模型名未知的只有 Codex 能确定归属。
     static func includes(model: String?, providerID: String, windowID: String?) -> Bool {
         let window = windowID?.lowercased() ?? ""
@@ -37,7 +42,7 @@ enum UsageLink {
             if window.hasPrefix("gemini-argon") { return model.hasPrefix("gemini") && model.contains("argon") }
             return window.isEmpty || model.hasPrefix("gemini")
         case "glm":
-            return model.hasPrefix("glm-")
+            return model.hasPrefix("glm-") && window != "mcp" // MCP 额度按工具调用次数算，和 token 无关
         case "kimi":
             // Kimi Code 的模型名有 kimi-for-coding，也有 k3.1-pro。
             return model.hasPrefix("kimi") || model.prefixMatch(of: #/k\d/#) != nil

@@ -11,6 +11,13 @@ struct UsageTotals: Equatable, Sendable {
 
     var tokens: Int { input + output + cacheRead + cacheWrite }
 
+    enum PriceCoverage { case none, partial, full }
+
+    /// 有多少用量能折算费用；没有用量时算 `full`。
+    var priceCoverage: PriceCoverage {
+        unpricedTokens == 0 ? .full : unpricedTokens == tokens ? .none : .partial
+    }
+
     static func += (lhs: inout UsageTotals, rhs: UsageTotals) {
         lhs.input += rhs.input
         lhs.output += rhs.output
@@ -74,8 +81,11 @@ struct UsageSummary: Sendable {
     let cells: [Key: UsageTotals]
     /// 本次启动还没扫描完一轮时为 nil。
     let rates: UsageRates?
+    /// 按哪天、哪个时区分的天；还没统计过时为 nil。
+    let context: DayContext?
 
-    init(days: [Date], cells: [Key: UsageTotals], rates: UsageRates? = nil) {
+    init(days: [Date], cells: [Key: UsageTotals], rates: UsageRates? = nil, context: DayContext? = nil) {
+        self.context = context
         self.days = days
         self.cells = cells
         self.rates = rates
@@ -96,7 +106,7 @@ struct UsageSummary: Sendable {
             let day = starts.lastIndex { $0 <= event.ts }!
             cells[Key(day: day, source: source, model: event.model), default: UsageTotals()] += pricer.totals(of: event)
         }
-        self.init(days: days, cells: cells, rates: rates)
+        self.init(days: days, cells: cells, rates: rates, context: DayContext(now: now, calendar: calendar))
     }
 
     func daily(last count: Int) -> [UsageDay] {
@@ -154,8 +164,8 @@ actor UsageReader {
         store = try UsageStore(url: databaseURL)
     }
 
-    func load(_ sources: [UsageSource], scannedAt: Date?, now: Date) throws -> (UsageSummary, [String: UsageStore.SourceStatus]) {
-        (try UsageSummary(store: store, sources: sources, scannedAt: scannedAt, now: now, calendar: .current), try store.status())
+    func load(_ sources: [UsageSource], scannedAt: Date?, now: Date, calendar: Calendar) throws -> (UsageSummary, [String: UsageStore.SourceStatus]) {
+        (try UsageSummary(store: store, sources: sources, scannedAt: scannedAt, now: now, calendar: calendar), try store.status())
     }
 
     func totals(of spans: [UsageStore.Span], sources: Set<String>) throws -> [UsageTotals] { try store.totals(of: spans, sources: sources) }

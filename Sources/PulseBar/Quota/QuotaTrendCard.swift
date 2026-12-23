@@ -21,14 +21,15 @@ struct QuotaTrendCard: View {
 
     private static let axisWidth: CGFloat = 38
 
-    /// `range` 和 `hoveredTime` 是初始状态，截图时用来展示 30 天和悬停。
-    init(state: AppState, entry: QuotaStore.Entry, data: QuotaTrendData, now: Date, range: UsageRange = .sevenDays, hoveredTime: Date? = nil) {
+    /// 后三个是初始状态，截图时用来展示 30 天、悬停和费用图。
+    init(state: AppState, entry: QuotaStore.Entry, data: QuotaTrendData, now: Date, range: UsageRange = .sevenDays, hoveredTime: Date? = nil, showsCost: Bool = false) {
         self.state = state
         self.entry = entry
         self.data = data
         self.now = now
         _range = State(initialValue: range)
         _hoveredTime = State(initialValue: hoveredTime)
+        _pickedMetric = State(initialValue: showsCost ? .cost : nil)
     }
 
     private struct Bar: Identifiable {
@@ -50,6 +51,8 @@ struct QuotaTrendCard: View {
         var currency: String?
         var hasUsage = false
         var bars: [Bar] = []
+        /// 图上这几天的合计。
+        var total: UsageTotals { bars.reduce(into: UsageTotals()) { $0 += $1.usage } }
 
         var metrics: [Metric] {
             if currency != nil { return trend == nil ? [] : [.spend] }
@@ -66,7 +69,7 @@ struct QuotaTrendCard: View {
             content.currency = money?.currency ?? ""
             content.trend = money?.trend
         } else {
-            let windows = (entry.state.snapshot?.windows ?? []).filter { !QuotaHistoryStore.isShortWindow($0) }
+            let windows = UsageLink.trendWindows(entry.state.snapshot?.windows ?? [], providerID: entry.source.providerID)
             content.series = windows.map { ($0.id, $0.label.text) }
             // 默认看主周额度；没有就看第一个长周期窗口。
             content.window = windows.first { $0.id == pickedSeries }
@@ -74,10 +77,10 @@ struct QuotaTrendCard: View {
             content.selected = content.window?.id
             content.trend = content.window.flatMap { data.windows[$0.id] }
         }
-        let usage = state.dailyUsage(of: entry, windowID: content.window?.id)
+        let usage = data.usage[content.window?.id ?? ""] ?? [:]
         content.hasUsage = !usage.isEmpty
         let quota = Dictionary(uniqueKeysWithValues: (content.trend?.days ?? []).map { ($0.date, $0) })
-        content.bars = QuotaTrend.days(endingAt: now, count: range.dayCount, calendar: .current).map {
+        content.bars = data.days.suffix(range.dayCount).map {
             Bar(date: $0, quota: quota[$0], usage: usage[$0] ?? UsageTotals())
         }
         return content
@@ -86,12 +89,25 @@ struct QuotaTrendCard: View {
     private var accent: Color { ProviderBrands.brand(for: entry.descriptor.brandID).accent }
 
     var body: some View {
-        let content = content
+        // 刚过零点或刚换时区时，手上还是按旧零点分的天，等重新算好再画。
+        if data.context == DayContext(now: now, calendar: .current) {
+            card(content)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                titleRow
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 84)
+            }
+            .instrumentCard(padding: 12, cornerRadius: 12)
+        }
+    }
+
+    private func card(_ content: Content) -> some View {
         let hovered = hoveredTime.flatMap { time in content.bars.last { $0.date <= time } }
-        VStack(alignment: .leading, spacing: 10) {
+        let canLink = UsageLink.isSupported(entry.source.providerID) && state.linkedUsageSources(entry.id).isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
             titleRow
             if let error = data.error { problem(t("trend.loadFailed", ["reason": error])) }
-            if let error = state.quotaStore.sampleErrors[entry.id] { problem(t("trend.recordFailed", ["reason": error])) }
+            if let error = state.quotaStore.recordErrors[entry.id] { problem(t("trend.recordFailed", ["reason": error])) }
             if let metric = pickedMetric.flatMap({ content.metrics.contains($0) ? $0 : nil }) ?? content.metrics.first {
                 kpiRow(content)
                 captionRow(content, hovered: hovered)
@@ -108,17 +124,32 @@ struct QuotaTrendCard: View {
                 } else {
                     Text(t("trend.metric.\(metric.rawValue)")).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.textMuted)
                 }
-                dailyChart(content, metric: metric, hovered: hovered)
+                if metric == .cost, content.total.priceCoverage == .none {
+                    placeholder(t("trend.costUnpriced")).frame(maxWidth: .infinity, minHeight: 84)
+                } else {
+                    dailyChart(content, metric: metric, hovered: hovered)
+                }
                 notes(content, metric: metric)
-            } else {
-                Text(t("trend.empty")).font(.system(size: 10.5)).foregroundStyle(Theme.textMuted).fixedSize(horizontal: false, vertical: true)
+            } else if let message = Self.emptyMessage(hasLevel: content.window != nil || entry.descriptor.kind == .balance, canLink: canLink) {
+                placeholder(message.text)
             }
-            if UsageLink.isSupported(entry.source.providerID), state.linkedUsageSources(entry.id).isEmpty { linkHint }
+            if canLink { linkHint }
         }
         .instrumentCard(padding: 12, cornerRadius: 12)
     }
 
     // MARK: 文字部分
+
+    /// 什么都画不出来时的说明。`hasLevel`：有可以记录的额度或余额，只是还没记下第一次。
+    /// 没有额度可记、又没关联用量来源时，等多久都不会有数据，只显示关联提示。
+    static func emptyMessage(hasLevel: Bool, canLink: Bool) -> LocalizedMessage? {
+        if hasLevel { return LocalizedMessage("trend.empty") }
+        return canLink ? nil : LocalizedMessage("trend.noUsage")
+    }
+
+    private func placeholder(_ text: String) -> some View {
+        Text(text).font(.system(size: 10.5)).foregroundStyle(Theme.textMuted).fixedSize(horizontal: false, vertical: true)
+    }
 
     private var titleRow: some View {
         HStack(spacing: 6) {
@@ -171,25 +202,26 @@ struct QuotaTrendCard: View {
 
     @ViewBuilder
     private func kpiRow(_ content: Content) -> some View {
-        let today = content.bars.last!
+        let today = content.bars.last?.usage ?? UsageTotals()
         HStack(spacing: 6) {
-            if let currency = content.currency, let trend = content.trend {
-                balanceTiles(trend, today: today, currency: currency)
-            } else if let trend = content.trend, let window = content.window {
-                KPITile(title: t("trend.today"), value: Self.points(today.quota!.amount), number: today.quota!.amount,
-                        subtitle: today.quota!.includesOffline ? t("trend.includesOffline") : content.hasUsage ? MetricFormat.tokens(today.usage.tokens) : " ",
-                        tint: today.quota!.includesOffline ? Theme.amber : Theme.textSecondary)
-                if content.hasUsage {
-                    let estimate = data.perPoint[window.id]
-                    KPITile(title: t("trend.perPoint"), value: estimate.map { MetricFormat.tokens($0.tokens) } ?? "—", number: Double(estimate?.tokens ?? 0),
-                            subtitle: estimate.map(MetricFormat.cost) ?? t("trend.perPointPending", ["points": Int(QuotaTrendData.minimumGain)]), tint: Theme.cyan)
+            if let trend = content.trend, let day = trend.days.last {
+                if let currency = content.currency {
+                    balanceTiles(trend, today: day, currency: currency)
+                } else {
+                    KPITile(title: t("trend.today"), value: Self.points(day.amount), number: day.amount,
+                            subtitle: day.includesOffline ? t("trend.includesOffline") : content.hasUsage ? MetricFormat.tokens(today.tokens) : " ",
+                            tint: day.includesOffline ? Theme.amber : Theme.textSecondary)
+                    if content.hasUsage {
+                        let estimate = content.window.flatMap { data.perPoint[$0.id] }
+                        KPITile(title: t("trend.perPoint"), value: estimate.map { MetricFormat.tokens($0.tokens) } ?? "—", number: Double(estimate?.tokens ?? 0),
+                                subtitle: estimate.map(MetricFormat.cost) ?? t("trend.perPointPending", ["points": Int(QuotaTrendData.minimumGain)]), tint: Theme.cyan)
+                    }
+                    forecastTile(trend.forecast)
                 }
-                forecastTile(trend.forecast)
             } else {
-                let total = content.bars.reduce(into: UsageTotals()) { $0 += $1.usage }
-                usageTile(t("trend.today"), today.usage)
-                usageTile(t("trend.dailyAverage"), total.divided(by: Double(range.dayCount)))
-                usageTile(t("trend.total"), total)
+                usageTile(t("trend.today"), today)
+                usageTile(t("trend.dailyAverage"), content.total.divided(by: Double(range.dayCount)))
+                usageTile(t("trend.total"), content.total)
             }
         }
     }
@@ -205,15 +237,15 @@ struct QuotaTrendCard: View {
         case .idle: ("—", 0, t("trend.forecast.idle"), Theme.textMuted)
         case .full: (QuotaFormat.percent(100), 100, t("trend.forecast.full"), Theme.coral)
         case let .runsOut(date):
-            (QuotaFormat.shortReset(date, now: now)!, date.timeIntervalSince(now), t("trend.forecast.runsOut"), Theme.amber)
+            (QuotaFormat.shortReset(date, now: now) ?? "—", date.timeIntervalSince(now), t("trend.forecast.runsOut"), Theme.amber)
         case let .atReset(percent): (QuotaFormat.percent(percent), percent, t("trend.forecast.atReset"), Theme.emerald)
         }
         return KPITile(title: t("trend.forecast.title"), value: value, number: number, subtitle: subtitle, tint: tint)
     }
 
     @ViewBuilder
-    private func balanceTiles(_ trend: QuotaTrend, today: Bar, currency: String) -> some View {
-        let day = today.quota!, average = trend.dailySpend!
+    private func balanceTiles(_ trend: QuotaTrend, today day: QuotaTrend.Day, currency: String) -> some View {
+        let average = trend.dailySpend
         KPITile(title: t("trend.spentToday"), value: Self.money(day.amount, currency), number: day.amount,
                 subtitle: day.topUp > 0 ? t("trend.toppedUp", ["amount": Self.money(day.topUp, currency)]) : day.includesOffline ? t("trend.includesOffline") : " ",
                 tint: day.topUp > 0 ? Theme.emerald : Theme.amber)
@@ -245,6 +277,9 @@ struct QuotaTrendCard: View {
                         }
                     }
                 }
+            }
+            if metric == .cost, content.total.priceCoverage == .partial {
+                Text(t("trend.costPartial", ["tokens": MetricFormat.tokens(content.total.unpricedTokens)])).fixedSize(horizontal: false, vertical: true)
             }
             if hasEstimate { Text(t("trend.estimateNote")).fixedSize(horizontal: false, vertical: true) }
         }
@@ -325,7 +360,7 @@ struct QuotaTrendCard: View {
             case .cost: bar.usage.cost
             }
         }
-        let highest = content.bars.map(value).max()!
+        let highest = content.bars.map(value).max() ?? 0
         return Chart {
             if let hovered { highlight(hovered) }
             ForEach(content.bars) { bar in
@@ -355,7 +390,7 @@ struct QuotaTrendCard: View {
             yAxis { value in
                 switch metric {
                 case .quota: highest > 3 ? "\(Int(value))%" : String(format: "%g%%", value)
-                case .spend: Self.axisMoney(value, content.currency!)
+                case .spend: Self.axisMoney(value, content.currency ?? "")
                 case .tokens: MetricFormat.axisTokens(value)
                 case .cost: MetricFormat.axisUSD(value)
                 }

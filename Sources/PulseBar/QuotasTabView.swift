@@ -187,13 +187,12 @@ private struct QuotaDetailView: View {
         let id: UUID
         let quota, usage: Int
         let sources: Set<String>
-        let today: Date
-        let timeZone: String
+        let context: DayContext
     }
 
     private var trendKey: TrendKey {
         TrendKey(id: entry.id, quota: store.historyRevision, usage: state.usageRevision, sources: state.linkedUsageSources(entry.id),
-                 today: Calendar.current.startOfDay(for: now), timeZone: TimeZone.current.identifier)
+                 context: DayContext(now: now, calendar: .current))
     }
 
     private var index: Int? { siblings.firstIndex(of: entry.id) }

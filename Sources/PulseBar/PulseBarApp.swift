@@ -91,6 +91,8 @@ enum Snapshotter {
                 save(QuotaTrendCard(state: state, entry: entry, data: trend, now: now, range: .thirtyDays, hoveredTime: now.addingTimeInterval(-10 * 86400))
                         .padding(14).background(Theme.canvasTop),
                      to: outputDirectory.appendingPathComponent("quota_trend_\(entry.source.providerID)_30d.png"), size: NSSize(width: 408, height: 440))
+                save(QuotaTrendCard(state: state, entry: entry, data: trend, now: now, showsCost: true).padding(14).background(Theme.canvasTop),
+                     to: outputDirectory.appendingPathComponent("quota_trend_\(entry.source.providerID)_cost.png"), size: NSSize(width: 408, height: 440))
             }
         }
         save(QuotasTabView(state: state).background(Theme.canvasTop), to: outputDirectory.appendingPathComponent("quotas_full.png"),

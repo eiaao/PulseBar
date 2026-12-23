@@ -24,7 +24,7 @@ extension ProviderSnapshot {
     }
 }
 
-/// 一段没有变化的时间：`firstAt` 第一次看到这个值，`lastAt` 最后一次看到。
+/// 一段没有变化、也没有中断的时间：`firstAt` 第一次看到这个值，`lastAt` 最后一次看到。
 struct QuotaSample: Equatable, Sendable {
     let seriesID: String
     let unit: String
@@ -35,44 +35,51 @@ struct QuotaSample: Equatable, Sendable {
     var duration: TimeInterval?
 }
 
-/// `quota-history.sqlite` 里的 `quota_samples` 表：只存厂商返回的原值和 UTC 时间。
-/// 哪一天、每天多少都在查询时推算（见 `QuotaTrend`），换时区或改算法不用迁移。任何一步失败都抛错。
-actor QuotaSampleStore {
+/// `quota_samples` 表：只存厂商返回的原值和 UTC 时间。
+/// 哪一天、每天多少都在查询时推算（见 `QuotaTrend`），换时区或改算法不用迁移。
+/// 连接和事务归 `QuotaHistoryStore` 管，和周期表一起提交。
+struct QuotaSampleTable {
     /// 图上最多看 30 天，再往前多读一个月周期，保证那时的周期是完整的。
     static let lookback: TimeInterval = 70 * 86400
 
-    private let url: URL
-    private var opened: SQLiteConnection?
+    static let schema = """
+    CREATE TABLE IF NOT EXISTS quota_samples (
+        source_id TEXT NOT NULL, series_id TEXT NOT NULL, unit TEXT NOT NULL,
+        first_at INTEGER NOT NULL, last_at INTEGER NOT NULL,
+        value REAL NOT NULL, resets_at INTEGER, duration_s REAL,
+        PRIMARY KEY (source_id, series_id, first_at)
+    ) WITHOUT ROWID;
+    """
 
-    init(databaseURL: URL) { url = databaseURL }
+    let db: SQLiteConnection
 
-    /// 值没变且仍是同一周期，只更新最后看到的时间；否则新增一行。
+    /// 能并进上一行就只更新它，否则新增一行。调用前已确认 `now` 晚于上次记录。
     func record(_ readings: [QuotaReading], sourceID: UUID, at now: Date) throws {
-        guard !readings.isEmpty else { return }
-        let db = try connection()
-        try db.transaction("BEGIN IMMEDIATE") {
-            for reading in readings {
-                let isPercent = reading.unit == QuotaReading.percentUnit
-                let rows = try isPercent
-                    ? samples(sourceID, seriesID: reading.seriesID, since: now.addingTimeInterval(-Self.lookback))
-                    : samples(sourceID, seriesID: reading.seriesID, limit: 1)
-                if let last = rows.last {
-                    if now.timeIntervalSince(last.lastAt) < -300 { throw QuotaSampleError.clockBehind }
-                    if now <= last.lastAt { continue } // 校时造成的小幅回拨，下次刷新再记
-                    let isSameCycle = !isPercent || QuotaTrend.replay(rows).last!.progress
-                        .contains(used: reading.value, resetsAt: reading.resetsAt, duration: reading.duration, now: now)
-                    if last.value == reading.value, isSameCycle {
-                        try db.run("""
-                        UPDATE quota_samples SET last_at=?, resets_at=COALESCE(?, resets_at), duration_s=COALESCE(?, duration_s)
-                        WHERE source_id=? AND series_id=? AND first_at=?
-                        """, [.int(now.milliseconds), .int(reading.resetsAt?.milliseconds), .double(reading.duration),
-                              .text(sourceID.uuidString), .text(reading.seriesID), .int(last.firstAt.milliseconds)])
-                        continue
-                    }
+        // 每个币种上次记录的时间，要在写入之前读。
+        let units = Set(readings.map(\.unit)).subtracting([QuotaReading.percentUnit])
+        let balanceSeenAt = try Dictionary(uniqueKeysWithValues: units.compactMap { unit in try lastSeenAt(sourceID, unit: unit).map { (unit, $0) } })
+        for reading in readings {
+            let new = QuotaSample(seriesID: reading.seriesID, unit: reading.unit, firstAt: now, lastAt: now, value: reading.value,
+                                  resetsAt: reading.resetsAt, duration: reading.duration)
+            var merged: QuotaSample?
+            // 值变了一定是新的一行，不用读出整段历史。
+            if let last = try samples(sourceID, seriesID: reading.seriesID, limit: 1).last, last.value == new.value {
+                if reading.unit == QuotaReading.percentUnit {
+                    merged = QuotaTrend.merging(new, into: try samples(sourceID, seriesID: reading.seriesID, since: now.addingTimeInterval(-Self.lookback)))
+                } else if last.lastAt == balanceSeenAt[reading.unit] {
+                    // 上次刷新给的是另一种形式（总额或分项）时不能并，否则看不出中间换过。
+                    merged = QuotaTrend.merging(new, into: [last])
                 }
+            }
+            if let merged {
+                try db.run("""
+                UPDATE quota_samples SET last_at=?, resets_at=?, duration_s=? WHERE source_id=? AND series_id=? AND first_at=?
+                """, [.int(merged.lastAt.milliseconds), .int(merged.resetsAt?.milliseconds), .double(merged.duration),
+                      .text(sourceID.uuidString), .text(merged.seriesID), .int(merged.firstAt.milliseconds)])
+            } else {
                 try db.run("INSERT INTO quota_samples VALUES (?,?,?,?,?,?,?,?)", [
-                    .text(sourceID.uuidString), .text(reading.seriesID), .text(reading.unit), .int(now.milliseconds), .int(now.milliseconds),
-                    .double(reading.value), .int(reading.resetsAt?.milliseconds), .double(reading.duration),
+                    .text(sourceID.uuidString), .text(new.seriesID), .text(new.unit), .int(now.milliseconds), .int(now.milliseconds),
+                    .double(new.value), .int(new.resetsAt?.milliseconds), .double(new.duration),
                 ])
             }
         }
@@ -84,12 +91,20 @@ actor QuotaSampleStore {
     }
 
     func delete(_ sourceID: UUID) throws {
-        try connection().run("DELETE FROM quota_samples WHERE source_id=?", [.text(sourceID.uuidString)])
+        try db.run("DELETE FROM quota_samples WHERE source_id=?", [.text(sourceID.uuidString)])
+    }
+
+    private func lastSeenAt(_ sourceID: UUID, unit: String) throws -> Date? {
+        var last: Date?
+        try db.query("SELECT max(last_at) FROM quota_samples WHERE source_id=? AND unit=?", [.text(sourceID.uuidString), .text(unit)]) {
+            last = $0.optionalInt(0).map(Date.init(milliseconds:))
+        }
+        return last
     }
 
     private func samples(_ sourceID: UUID, seriesID: String? = nil, since: Date = .distantPast, limit: Int = -1) throws -> [QuotaSample] {
         var rows: [QuotaSample] = []
-        try connection().query("""
+        try db.query("""
         SELECT series_id, unit, first_at, last_at, value, resets_at, duration_s FROM quota_samples
         WHERE source_id=?1 AND (?2 IS NULL OR series_id=?2) AND last_at>=?3 ORDER BY first_at DESC LIMIT ?4
         """, [.text(sourceID.uuidString), .text(seriesID), .int(since.milliseconds), .int(Int64(limit))]) { row in
@@ -99,25 +114,6 @@ actor QuotaSampleStore {
             ))
         }
         return rows.reversed()
-    }
-
-    /// 第一次用到时才打开；打开失败下次再试。
-    private func connection() throws -> SQLiteConnection {
-        if let opened { return opened }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let db = try SQLiteConnection(uri: url.absoluteString, readOnly: false)
-        try db.execute("""
-        PRAGMA journal_mode=WAL;
-        PRAGMA synchronous=NORMAL;
-        CREATE TABLE IF NOT EXISTS quota_samples (
-            source_id TEXT NOT NULL, series_id TEXT NOT NULL, unit TEXT NOT NULL,
-            first_at INTEGER NOT NULL, last_at INTEGER NOT NULL,
-            value REAL NOT NULL, resets_at INTEGER, duration_s REAL,
-            PRIMARY KEY (source_id, series_id, first_at)
-        ) WITHOUT ROWID;
-        """)
-        opened = db
-        return db
     }
 }
 
