@@ -90,6 +90,7 @@ struct SettingsView: View {
         .frame(minWidth: 680, minHeight: 460)
         .background(LinearGradient(colors: [Theme.canvasTop, Theme.canvasBottom], startPoint: .top, endPoint: .bottom))
         .ignoresSafeArea()
+        .usesInterfaceTypesetting()
     }
 
     private var sidebar: some View {

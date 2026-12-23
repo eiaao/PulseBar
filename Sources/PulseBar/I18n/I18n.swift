@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import SwiftUI
 
 /// 当前界面语言。界面在 body 里读它（通过 `t` 或 `LocalizedMessage.text`），切换后立即重画，不用重启。
 @MainActor
@@ -82,7 +83,7 @@ final class I18n {
         return wanted.lazy.compactMap { match($0) }.first ?? Catalog.fallback
     }
 
-    /// 依次按完整代码、语言加文字（zh-Hans）、语言（zh）去对；都对不上为 nil。
+    /// 依次按完整代码、语言加文字（zh-Hant）、语言（pt）去对；都对不上为 nil。文字没写时按地区推断：zh-HK 是繁体。
     nonisolated static func match(_ tag: String, in languages: [String] = Catalog.languages) -> String? {
         func subtags(_ tag: String) -> (language: String, script: String) {
             let parts = Locale.Language(identifier: Locale.Language(identifier: tag).maximalIdentifier)
@@ -93,6 +94,11 @@ final class I18n {
             ?? languages.first { subtags($0) == wanted }
             ?? languages.first { subtags($0).language == wanted.language }
     }
+}
+
+extension View {
+    /// 汉字和标点用界面语言的字形。不指定时跟着系统语言走：英文系统上繁中和日文会显示成简体的字形。
+    @MainActor func usesInterfaceTypesetting() -> some View { typesettingLanguage(Locale.Language(identifier: I18n.shared.locale.identifier)) }
 }
 
 /// 当前语言的一条文字。

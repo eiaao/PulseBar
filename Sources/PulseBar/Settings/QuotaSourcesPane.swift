@@ -98,7 +98,7 @@ struct QuotaSourcesPane: View {
             let parts = [snapshot.tightestWindow.map { t("quotaSources.status", ["window": $0.label, "percent": QuotaFormat.percent($0.remainingPercent)]) },
                          snapshot.balances.first.map { t("quotaSources.balance", ["label": $0.label, "value": $0.value]) },
                          QuotaFormat.ago(snapshot.fetchedAt)].compactMap { $0 }
-            Text(parts.joined(separator: " · ")).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(2)
+            Text(parts.joined(separator: " · ")).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(3)
         } else {
             Text(t("quota.waitingFirstRefresh")).font(.system(size: 10.5)).foregroundStyle(Theme.textMuted)
         }
@@ -136,7 +136,7 @@ struct QuotaSourcesPane: View {
             HStack(spacing: 8) {
                 ProviderLogoBadge(providerID: d.brandID, size: 26)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(d.name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                    Text(d.name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1).minimumScaleFactor(0.8)
                     Text(isAPIKey(d) ? t("quotaSources.needsKey") : t("quotaSources.readsLocalLogin")).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
                 }
                 Spacer()

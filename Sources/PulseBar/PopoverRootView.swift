@@ -60,6 +60,7 @@ struct PopoverRootView: View {
         .frame(width: 408, height: 560)
         // 面板打开时系统会把焦点交给第一个可聚焦的控件并画蓝框；整个面板统一关掉，而不是逐个按钮关。
         .focusEffectDisabled()
+        .usesInterfaceTypesetting()
     }
 
     private var headerSection: some View {

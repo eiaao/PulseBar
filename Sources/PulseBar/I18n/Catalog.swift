@@ -9,7 +9,7 @@ struct Catalog: Sendable {
     /// 伪语言，由 en-US 在运行时生成，只用来检查漏翻和布局。
     static let pseudo = "qps-ploc"
     /// 正式语种，按设置页里的顺序。加语种：放一份 JSON，再在这里加一项。
-    static let languages = ["zh-CN", "en-US"]
+    static let languages = ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "es-ES", "fr-FR", "de-DE", "pt-BR", "ru-RU", "it-IT"]
 
     static let bundled = Catalog(tables: Dictionary(uniqueKeysWithValues: languages.map { ($0, load($0)) }))
 

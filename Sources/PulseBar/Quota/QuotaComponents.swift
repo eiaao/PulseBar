@@ -177,7 +177,7 @@ struct WindowBar: View {
                 if let pace, pace.deltaPercent > 8 {
                     HStack(spacing: 2) {
                         Image(systemName: "hare.fill").font(.system(size: 8))
-                        RollingText(t("quota.pace.over", ["points": Int(pace.deltaPercent.rounded())]), value: pace.deltaPercent).font(.system(size: 9.5, weight: .semibold))
+                        RollingText(t("quota.pace.over", ["points": Int(pace.deltaPercent.rounded())]), value: pace.deltaPercent).font(.system(size: 9.5, weight: .semibold)).lineLimit(1).fixedSize()
                     }
                     .foregroundStyle(Theme.amber)
                     .padding(.horizontal, 5).padding(.vertical, 1)
@@ -323,7 +323,7 @@ struct QuotaTile: View {
             } else if let error = entry.state.error {
                 HStack(spacing: 7) {
                     ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
-                    Text(error.text).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(3)
+                    Text(error.text).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(4).minimumScaleFactor(0.9)
                 }
             } else {
                 HStack(spacing: 7) {
@@ -552,11 +552,11 @@ struct QuotaTile: View {
         if resets > 0 || balance != nil {
             HStack(spacing: 6) {
                 if let balance {
-                    // 放不下时截名称，不截金额。
                     HStack(spacing: 3) {
-                        Text(balance.label.text).minimumScaleFactor(0.65)
-                        RollingText(balance: balance.value.text).fixedSize()
+                        Text(balance.label.text)
+                        RollingText(balance: balance.value.text)
                     }
+                    .minimumScaleFactor(0.65)
                     .font(.system(size: 9.5))
                     .foregroundStyle(Theme.textMuted)
                     .lineLimit(1)
@@ -876,6 +876,7 @@ struct QuotaCycleHistoryCard: View {
                 .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(Theme.textMuted)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
             RollingText(value, value: number)
                 .font(.system(size: 15, weight: .heavy, design: .monospaced))
                 .monospacedDigit()

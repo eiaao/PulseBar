@@ -39,8 +39,19 @@ import Testing
         }
     }
 
-    @Test func englishHasNoChineseLeft() {
-        for (key, template) in Self.tables["en-US"]! { #expect(!Self.hasHan(template), "\(key)") }
+    @Test func shipsElevenLanguages() {
+        #expect(Catalog.languages == ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "es-ES", "fr-FR", "de-DE", "pt-BR", "ru-RU", "it-IT"])
+        #expect(Set(Self.tables.keys) == Set(Catalog.languages + [Catalog.pseudo]))
+    }
+
+    /// 繁中和日文用各自的老编码查：那里没有简体字。
+    @Test(arguments: Catalog.languages.filter { $0 != Catalog.source }) func translationsUseTheirOwnScript(language: String) throws {
+        let encodings: [String: CFStringEncodings] = ["zh-TW": .big5, "ja-JP": .dosJapanese]
+        let encoding = encodings[language].map { String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding($0.rawValue))) }
+        for (key, template) in try #require(Self.tables[language]) {
+            let wrong = template.filter { Self.hasHan(String($0)) && !(encoding.map(String($0).canBeConverted) ?? false) }
+            #expect(wrong.isEmpty, "\(language) \(key): \(wrong)")
+        }
     }
 
     /// `LocalizedMessage.short` 和单数形式都靠后缀取词条。
@@ -52,10 +63,15 @@ import Testing
     // MARK: - 选语种
 
     @Test(arguments: [
-        (["zh-Hans-US", "en-US"], "zh-CN"), (["zh-Hant-TW"], "zh-CN"), (["zh"], "zh-CN"), (["zh_CN"], "zh-CN"),
+        (["zh-Hans-US", "en-US"], "zh-CN"), (["zh"], "zh-CN"), (["zh_CN"], "zh-CN"), (["zh-SG"], "zh-CN"), (["zh-Hans-HK"], "zh-CN"),
+        (["zh-Hant"], "zh-TW"), (["zh-Hant-TW"], "zh-TW"), (["zh-TW"], "zh-TW"), (["zh-HK"], "zh-TW"), (["zh-Hant-HK"], "zh-TW"), (["zh-MO"], "zh-TW"),
         (["en-GB"], "en-US"), (["en"], "en-US"), (["EN-us"], "en-US"),
-        (["fr-FR", "zh-Hans-CN"], "zh-CN"), // 第一种不支持就看下一种
-        (["fr-FR", "ja-JP"], "en-US"), ([], "en-US"),
+        (["ja"], "ja-JP"), (["ja-JP"], "ja-JP"), (["ko"], "ko-KR"), (["ko-KR"], "ko-KR"),
+        (["es"], "es-ES"), (["es-419"], "es-ES"), (["es-MX"], "es-ES"), (["fr-CA"], "fr-FR"), (["fr-CH"], "fr-FR"),
+        (["de-AT"], "de-DE"), (["de-CH"], "de-DE"), (["pt"], "pt-BR"), (["pt-PT"], "pt-BR"), (["pt-BR"], "pt-BR"),
+        (["ru-UA"], "ru-RU"), (["it-CH"], "it-IT"),
+        (["sv-SE", "zh-Hans-CN"], "zh-CN"), // 第一种不支持就看下一种
+        (["sv-SE", "ar-SA"], "en-US"), ([], "en-US"),
     ]) func systemLanguage(preferred: [String], expected: String) {
         #expect(I18n.resolve("auto", preferred: preferred) == expected)
     }
@@ -63,14 +79,7 @@ import Testing
     @Test func explicitChoiceIgnoresSystem() {
         #expect(I18n.resolve("zh-CN", preferred: ["en-US"]) == "zh-CN")
         #expect(I18n.resolve("en-US", preferred: ["zh-Hans"]) == "en-US")
-        #expect(I18n.resolve("ja-JP", preferred: ["zh-Hans"]) == "en-US")
-    }
-
-    /// 以后加了 zh-TW，繁体用户要落到它，而不是排在前面的 zh-CN。
-    @Test func scriptIsPreferredOverLanguage() {
-        let languages = ["zh-CN", "en-US", "zh-TW"]
-        #expect(I18n.match("zh-Hant-HK", in: languages) == "zh-TW")
-        #expect(I18n.match("zh-Hans-SG", in: languages) == "zh-CN")
+        #expect(I18n.resolve("sv-SE", preferred: ["zh-Hans"]) == "en-US")
     }
 
     @MainActor @Test func choiceIsPersistedAndUnknownOneIsKept() throws {
@@ -95,11 +104,11 @@ import Testing
         #expect(i18n.current == "qps-ploc")
         #expect(defaults.string(forKey: I18n.languageKey) == "en-US")
 
-        defaults.set("ja-JP", forKey: I18n.languageKey)
+        defaults.set("sv-SE", forKey: I18n.languageKey)
         let older = I18n(defaults: defaults, preferredLanguages: { ["zh-Hans-CN"] })
         #expect(older.current == "en-US")
-        #expect(older.language == "ja-JP")
-        #expect(defaults.string(forKey: I18n.languageKey) == "ja-JP")
+        #expect(older.language == "sv-SE")
+        #expect(defaults.string(forKey: I18n.languageKey) == "sv-SE")
     }
 
     /// 运行中改了系统语言：跟随系统时立即换，指定了语种时只更新“当前”是什么。
@@ -147,7 +156,9 @@ import Testing
     }
 
     @MainActor @Test func pseudoIsNotOffered() {
-        #expect(Catalog.languages.map(I18n.selfName) == ["简体中文", "English"])
+        #expect(Catalog.languages.map(I18n.selfName) == [
+            "简体中文", "繁體中文", "English", "日本語", "한국어", "Español", "Français", "Deutsch", "Português (Brasil)", "Русский", "Italiano",
+        ])
         #expect(!Catalog.languages.contains(Catalog.pseudo))
     }
 
@@ -199,6 +210,9 @@ import Testing
         #expect(logs(0, "en-US") == "0 logs")
         #expect(logs(21, "en-US") == "21 logs")
         #expect(logs(1, "zh-CN") == "1 份日志")
+        #expect(logs(1, "de-DE") == "1 Protokoll")
+        #expect(logs(2, "de-DE") == "2 Protokolle")
+        #expect([1, 3, 5, 21].map { logs($0, "ru-RU") } == ["Журналы: 1", "Журналы: 3", "Журналы: 5", "Журналы: 21"]) // 俄语换成不随数量变化的说法
     }
 
     @Test func codableRoundTripIsStable() throws {
@@ -380,7 +394,7 @@ import Testing
         }
         for message in messages {
             #expect(Self.source[message.key] != nil, "\(message.key)")
-            for language in Self.others { #expect(!Self.hasHan(message.text(in: language)), "\(language) \(message.key)") }
+            for language in [Catalog.fallback, Catalog.pseudo] { #expect(!Self.hasHan(message.text(in: language)), "\(language) \(message.key)") }
         }
     }
 
@@ -477,6 +491,13 @@ import Testing
                 }
             }
         }
+    }
+
+    /// 状态栏里名称写在数值下面，不能比数值还宽，否则会把状态栏撑开。
+    @Test(arguments: Catalog.languages) func statusStripStaysCompact(language: String) {
+        let name = LocalizedMessage("statusBar.today").text(in: language)
+        func width(_ name: String) -> CGFloat { StatusStrip.draw([.metric(value: "939.6M", name: name)], onDark: true).size.width }
+        #expect(width(name) == width(""), "\(language) \(name)")
     }
 
     @Test func statusStripFollowsLanguage() throws {

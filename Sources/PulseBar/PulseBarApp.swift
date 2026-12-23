@@ -173,7 +173,7 @@ enum Snapshotter {
         )
         window.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
         window.backgroundColor = .clear
-        let hosting = NSHostingView(rootView: view.environment(\.colorScheme, isDark ? .dark : .light))
+        let hosting = NSHostingView(rootView: view.usesInterfaceTypesetting().environment(\.colorScheme, isDark ? .dark : .light))
         hosting.frame = NSRect(origin: .zero, size: size)
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()

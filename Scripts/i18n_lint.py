@@ -5,6 +5,7 @@
 2. 代码里用到的词条 key 必须存在，模板要的 {placeholder} 必须都传了。
 3. 每条词条都要有代码在用。
 4. Catalog.languages 声明的语种都要有 JSON，key 和占位符与 zh-CN 一致，没有重复的 key。
+5. 译文的文字要对：繁中和日文里没有简体字，其他外语里没有中文。
 
 用法：python3 Scripts/i18n_lint.py [项目目录]；有问题时退出码为 1。自测：python3 Scripts/i18n_lint_test.py
 """
@@ -15,6 +16,8 @@ from collections import Counter
 from pathlib import Path
 
 SOURCE = "zh-CN"
+# 用汉字的外语各有一套老编码，正好只收本地的字形；简体字编不进去。
+HAN_ENCODINGS = {"zh-TW": "cp950", "ja-JP": "cp932"}
 HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef\U00020000-\U0003ffff]")
 ALLOW = re.compile(r"//\s*i18n:allow\b")
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
@@ -119,6 +122,14 @@ def key_pattern(literal):
     return re.compile(r"\w+".join(map(re.escape, re.split(r"\\\([^()]*(?:\([^()]*\)[^()]*)*\)", literal))))
 
 
+def foreign_characters(language, text):
+    """译文里不该出现的汉字和全角标点。"""
+    if language == SOURCE:
+        return ""
+    encoding = HAN_ENCODINGS.get(language)
+    return "".join(char for char in HAN.findall(text) if not (encoding and char.encode(encoding, "ignore")))
+
+
 def load_catalogs(root, problems):
     """读入 Catalog.swift 里声明的全部正式语种，并和源语言对齐。"""
     folder = root / "Resources/i18n"
@@ -164,6 +175,8 @@ def load_catalogs(root, problems):
         for key, text in table.items():
             if not text.strip():
                 problems.append(f"{name}: {key} 是空的")
+            if foreign := foreign_characters(language, text):
+                problems.append(f"{name}: {key} 里有不属于这种语言的字：{foreign}")
             if key in source and Counter(PLACEHOLDER.findall(text)) != Counter(PLACEHOLDER.findall(source[key])):
                 problems.append(f"{name}: {key} 的占位符和 {SOURCE} 不一致")
     return source

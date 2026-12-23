@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """i18n_lint.py 的自测：在临时目录里搭一个小项目，确认该拦的都拦得住。"""
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ TABLE = {
     "language.name": "名", "a.plain": "字", "a.count": "{count} 个", "a.outer": "{what}：{count}",
     "b.week.avg": "{count} 周 {x}", "b.month.avg": "{count} 月",
 }
+FOREIGN = {key: re.sub(r"[\u4e00-\u9fff：]", "x", text) for key, text in TABLE.items()}
 USES_ALL = '''
 let u1 = t("a.plain"); let u2 = t("a.count", ["count": 1]); let u3 = t("a.outer", ["what": "x", "count": 1])
 let u4 = t("b.\\(unit).avg", ["count": 1, "x": 2])
@@ -19,14 +21,14 @@ let u4 = t("b.\\(unit).avg", ["count": 1, "x": 2])
 
 
 class LintTest(unittest.TestCase):
-    def lint(self, code="", tables=None):
+    def lint(self, code="", tables=None, languages=("zh-CN", "en-US")):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "Resources/i18n").mkdir(parents=True)
             (root / "Sources/PulseBar/I18n").mkdir(parents=True)
-            (root / "Sources/PulseBar/I18n/Catalog.swift").write_text('static let languages = ["zh-CN", "en-US"]\n')
+            (root / "Sources/PulseBar/I18n/Catalog.swift").write_text(f"static let languages = {json.dumps(languages)}\n")
             (root / "Sources/PulseBar/Uses.swift").write_text(USES_ALL + code, encoding="utf-8")
-            for language, table in ({"zh-CN": TABLE, "en-US": TABLE} if tables is None else tables).items():
+            for language, table in ({"zh-CN": TABLE, "en-US": FOREIGN} if tables is None else tables).items():
                 text = table if isinstance(table, str) else json.dumps(table, ensure_ascii=False)
                 (root / f"Resources/i18n/{language}.json").write_text(text, encoding="utf-8")
             result = subprocess.run([sys.executable, str(LINT), str(root)], capture_output=True, text=True)
@@ -61,9 +63,9 @@ class LintTest(unittest.TestCase):
     def test_values_must_be_strings(self):
         for value, shown in ((None, "null"), (3, "3"), ({"x": "y"}, '{"x": "y"}'), (["x"], '["x"]')):
             for language in ("zh-CN", "en-US"):
-                tables = {"zh-CN": TABLE, "en-US": TABLE} | {language: TABLE | {"a.plain": value}}
+                tables = {"zh-CN": TABLE, "en-US": FOREIGN} | {language: (TABLE if language == "zh-CN" else FOREIGN) | {"a.plain": value}}
                 self.assertReports(f"{language}.json: a.plain 的值要是字符串，现在是 {shown}", tables=tables)
-        self.assertReports("en-US.json: a.plain 是空的", tables={"zh-CN": TABLE, "en-US": TABLE | {"a.plain": " "}})
+        self.assertReports("en-US.json: a.plain 是空的", tables={"zh-CN": TABLE, "en-US": FOREIGN | {"a.plain": " "}})
         self.assertReports("en-US.json: 最外层", tables={"zh-CN": TABLE, "en-US": "[]"})
 
     def test_allow_only_counts_in_comments(self):
@@ -91,19 +93,39 @@ class LintTest(unittest.TestCase):
     def test_unknown_and_unused_keys(self):
         self.assertReports("词条不存在：a.nope", 'let x = t("a.nope")\n')
         extra = TABLE | {"a.unused": "x"}
-        self.assertReports("没有代码在用 a.unused", tables={"zh-CN": extra, "en-US": extra})
+        self.assertReports("没有代码在用 a.unused", tables={"zh-CN": extra, "en-US": FOREIGN | {"a.unused": "x"}})
 
     def test_every_declared_language_is_required(self):
         self.assertReports("en-US.json: 缺少这个正式语种", tables={"zh-CN": TABLE})
-        self.assertReports("zh-CN.json: 缺少这个正式语种", tables={"en-US": TABLE})
+        self.assertReports("zh-CN.json: 缺少这个正式语种", tables={"en-US": FOREIGN})
         self.assertReports("en-US.json: 不是合法的 JSON", tables={"zh-CN": TABLE, "en-US": "{"})
-        self.assertReports("ja-JP.json: 没有在 Catalog.languages", tables={"zh-CN": TABLE, "en-US": TABLE, "ja-JP": TABLE})
+        self.assertReports("ja-JP.json: 没有在 Catalog.languages", tables={"zh-CN": TABLE, "en-US": FOREIGN, "ja-JP": FOREIGN})
 
     def test_languages_are_aligned(self):
-        fewer = {key: text for key, text in TABLE.items() if key != "a.plain"}
+        fewer = {key: text for key, text in FOREIGN.items() if key != "a.plain"}
         self.assertReports("缺少词条 a.plain", tables={"zh-CN": TABLE, "en-US": fewer})
-        self.assertReports("占位符", tables={"zh-CN": TABLE, "en-US": TABLE | {"a.count": "{count} {count}"}})
-        self.assertReports("重复的 key a.plain", tables={"zh-CN": TABLE, "en-US": json.dumps(TABLE)[:-1] + ', "a.plain": "x"}'})
+        self.assertReports("占位符", tables={"zh-CN": TABLE, "en-US": FOREIGN | {"a.count": "{count} {count}"}})
+        self.assertReports("重复的 key a.plain", tables={"zh-CN": TABLE, "en-US": json.dumps(FOREIGN)[:-1] + ', "a.plain": "x"}'})
+
+    def test_wrong_script(self):
+        def tables(language, text):
+            return {"zh-CN": TABLE, language: FOREIGN | {"a.plain": text}}
+
+        for language, good, bad in (
+            ("zh-TW", "額度與設定", "额度"), ("ja-JP", "利用枠の設定", "设置"), ("ko-KR", "한도 설정", "한도 設定"),
+            ("de-DE", "Größe", "Größe（neu）"), ("ru-RU", "Лимиты", "Лимиты 限"),
+        ):
+            self.assertClean(tables=tables(language, good), languages=("zh-CN", language))
+            self.assertReports(f"{language}.json: a.plain 里有不属于这种语言的字", tables=tables(language, bad), languages=("zh-CN", language))
+
+    def test_all_shipped_languages_are_checked(self):
+        root = LINT.parent.parent
+        shipped = sorted(path.stem for path in (root / "Resources/i18n").glob("*.json"))
+        self.assertEqual(shipped, sorted(
+            ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "es-ES", "fr-FR", "de-DE", "pt-BR", "ru-RU", "it-IT"]))
+        for missing in shipped:
+            tables = {language: TABLE if language == "zh-CN" else FOREIGN for language in shipped if language != missing}
+            self.assertReports(f"{missing}.json: 缺少这个正式语种", tables=tables, languages=shipped)
 
 
 if __name__ == "__main__":

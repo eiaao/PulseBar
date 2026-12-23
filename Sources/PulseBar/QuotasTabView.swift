@@ -85,7 +85,7 @@ struct QuotasTabView: View {
                 let status = QuotaStatus(remaining: window.remainingPercent)
                 Image(systemName: status.symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(status.color)
                 Text(t("quota.tightest")).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).fixedSize()
-                Text(t("quota.tightestWindow", ["source": first.title, "window": window.label])).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                Text(t("quota.tightestWindow", ["source": first.title, "window": window.label.short])).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1).minimumScaleFactor(0.8)
                 RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent).font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(Theme.textPrimary)
             } else {
                 Image(systemName: "hourglass").font(.system(size: 10.5)).foregroundStyle(Theme.textMuted)
@@ -302,6 +302,7 @@ private struct QuotaDetailView: View {
                 }
                 .padding(.top, 1)
             }
+            .fixedSize(horizontal: false, vertical: true) // 否则高度不够时会缩小文字，而不是把卡片撑高
             Spacer(minLength: 0)
         }
         .instrumentCard(padding: 14, cornerRadius: 14)
@@ -317,7 +318,7 @@ private struct QuotaDetailView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Spacer(minLength: 0)
-                    ForEach(layout.headings, id: \.self) { Text($0.text).frame(width: 48, alignment: .trailing) }
+                    ForEach(layout.headings, id: \.self) { Text($0.text).lineLimit(1).minimumScaleFactor(0.7).frame(width: 48, alignment: .trailing) }
                 }
                 .font(.system(size: 9, weight: .bold, design: .monospaced))
                 .foregroundStyle(Theme.textMuted)
@@ -402,7 +403,7 @@ private struct QuotaDetailView: View {
                 .font(.system(size: 9.5))
                 .foregroundStyle(Theme.textMuted)
                 .lineLimit(1)
-                .minimumScaleFactor(0.82)
+                .minimumScaleFactor(0.7)
         }
     }
 
