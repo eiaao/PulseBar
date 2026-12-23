@@ -47,6 +47,12 @@
    "site": "",
    "account": "sk-example",
    "key": "767b081ac0da227bca6e2572f818b0de6dcbcce7d595bcd27746949f57c63119"
+  },
+  {
+   "provider": "antigravity",
+   "site": "",
+   "account": "someone@example.com",
+   "key": "b0aac3f11e05a804f0318b0b4012a1ecb28711c9ceedf4c43b44d0bb8bfd5fe4"
   }
  ],
  "source": [

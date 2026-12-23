@@ -29,7 +29,9 @@ Mac 版和 Windows 版都按本文实现。`Tests/Fixtures/sync/` 里的样本�
 | `codex` | `chatgpt_user_id` + `/` + `account_id` | `auth.json`；前者在 `id_token` 的 `https://api.openai.com/auth` 里 |
 | `grokbot` | `sub` 按 `\|` 分开的最后一段 | 访问令牌的内容部分 |
 | `glm`、`kimi`、`minimax`、`deepseek` | 去掉首尾空白的 API key | 本机保存的 key |
-| `antigravity` | 没有 | — |
+| `antigravity` | 登录邮箱，转小写 | 查额度那次运行的日志，见下 |
+
+Antigravity 的 `agy usage --json` 不返回账号，但每次运行都会在日志里写一行 `OAuth: authenticated successfully as <邮箱>`。查额度时改用 `agy --log-file <临时文件> usage --json`（参数必须在 `usage` 前面），从这份日志里取邮箱，读完就删掉。这样邮箱和额度来自同一次查询，也不用翻用户的历史日志。邮箱只用来算账号标识，不保存、不显示、不传。这行日志不是官方承诺的格式，以后变了就读不到，标识为空，额度照常显示。2026-12-23 在 Mac 上用 agy 1.6.2 实测可行，Windows 待验证。
 
 任何一项读不到，账号标识就为空，不能用别的值代替。空标识的来源不自动合并。
 
