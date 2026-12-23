@@ -3,6 +3,7 @@ import SwiftUI
 
 struct QuotaSourcesPane: View {
     @Bindable var store: QuotaStore
+    let usage: UsageSourceConfig
     /// 从“去处理”进来时，直接打开这个来源的编辑框。
     @Binding var editing: UUID?
     @State private var sheet: EditorTarget?
@@ -27,8 +28,8 @@ struct QuotaSourcesPane: View {
         }
         .sheet(item: $sheet) { target in
             switch target {
-            case .add(let d): QuotaSourceEditor(store: store, descriptor: d, existing: nil)
-            case .edit(let s, let d): QuotaSourceEditor(store: store, descriptor: d, existing: s)
+            case .add(let d): QuotaSourceEditor(store: store, usage: usage, descriptor: d, existing: nil)
+            case .edit(let s, let d): QuotaSourceEditor(store: store, usage: usage, descriptor: d, existing: s)
             }
         }
         .confirmationDialog(t("quotaSources.removeTitle"), isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
@@ -169,6 +170,7 @@ struct QuotaSourcesPane: View {
 /// 验证失败可以重试、仍然添加或取消。编辑时直接保存，由刷新显示结果。
 struct QuotaSourceEditor: View {
     let store: QuotaStore
+    let usage: UsageSourceConfig
     let descriptor: ProviderDescriptor
     let existing: QuotaSource?
     @Environment(\.dismiss) private var dismiss
@@ -180,6 +182,7 @@ struct QuotaSourceEditor: View {
     @State private var key = ""
     @State private var useCustomInterval = false
     @State private var customRefreshMinutes = 2
+    @State private var usageSourceIDs: Set<String> = []
     @State private var phase = Phase.editing
 
     enum Phase: Equatable {
@@ -225,6 +228,7 @@ struct QuotaSourceEditor: View {
                                 .font(.system(size: 10)).foregroundStyle(.secondary)
                         }
                     }
+                    if UsageLink.isSupported(descriptor.id) { usageLinkField }
                     refreshIntervalField
                     field(t("quotaSources.editor.name")) {
                         TextField(descriptor.name, text: $nickname).textFieldStyle(.roundedBorder)
@@ -357,6 +361,42 @@ struct QuotaSourceEditor: View {
         }
     }
 
+    // MARK: 关联的用量来源
+
+    private var usageLinkField: some View {
+        field(t("quotaSources.editor.usage")) {
+            ForEach(usage.all()) { source in
+                let owner = owner(of: source.id)
+                Toggle(isOn: Binding(
+                    get: { usageSourceIDs.contains(source.id) },
+                    set: { if $0 { usageSourceIDs.insert(source.id) } else { usageSourceIDs.remove(source.id) } }
+                )) {
+                    HStack(spacing: 6) {
+                        ProviderLogoBadge(providerID: source.brandID, size: 16)
+                        Text(source.name).font(.system(size: 11.5))
+                        if let owner {
+                            Text(t("quotaSources.editor.usageTaken", ["source": owner])).font(.system(size: 10)).foregroundStyle(.secondary)
+                        } else if usage.disabled.contains(source.id) {
+                            Text(t("quotaSources.editor.usageDisabled")).font(.system(size: 10)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .toggleStyle(.checkbox)
+                .disabled(owner != nil)
+            }
+            Text(t("quotaSources.editor.usageHint", ["provider": descriptor.name]))
+                .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// 同一厂商下已经关联了这个用量来源的另一个订阅。
+    private func owner(of usageSourceID: String) -> String? {
+        let links = store.usageLinks
+        return store.entries.first {
+            $0.id != existing?.id && $0.source.providerID == descriptor.id && links[$0.id]?.contains(usageSourceID) == true
+        }?.title
+    }
+
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.system(size: 12, weight: .medium))
@@ -396,6 +436,13 @@ struct QuotaSourceEditor: View {
         toolPath = existing?.toolPath ?? ""
         useCustomInterval = existing?.refreshMinutes != nil
         customRefreshMinutes = QuotaSource.clampMinutes(existing?.refreshMinutes ?? store.defaultRefreshMinutes)
+        if let existing {
+            usageSourceIDs = Set(store.usageLinks[existing.id] ?? [])
+        } else {
+            // 按“已经添加在最后”算一遍，得到不和别的订阅重复的默认值。
+            let source = QuotaSource(id: UUID(), providerID: descriptor.id, options: [:], addedAt: Date())
+            usageSourceIDs = Set(UsageLink.resolve(store.sources + [source])[source.id] ?? [])
+        }
     }
 
     private func makeSource() -> QuotaSource {
@@ -409,6 +456,7 @@ struct QuotaSourceEditor: View {
             options: options,
             toolPath: path.isEmpty ? nil : path,
             refreshMinutes: useCustomInterval ? QuotaSource.clampMinutes(customRefreshMinutes) : nil,
+            usageSourceIDs: UsageLink.isSupported(descriptor.id) ? usageSourceIDs.sorted() : nil,
             addedAt: existing?.addedAt ?? Date(),
             consentedAt: isAPIKey ? nil : (existing?.consentedAt ?? Date())
         )

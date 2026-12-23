@@ -38,6 +38,9 @@ final class QuotaStore {
     /// 每次写入周期历史后递增，驱动详情页历史卡片实时重绘。
     private(set) var historyRevision: Int = 0
     let historyStore: QuotaHistoryStore
+    let sampleStore: QuotaSampleStore
+    /// 每日变化没记上的原因，显示在详情页的卡片上；下次记成功就清掉。
+    private(set) var sampleErrors: [UUID: LocalizedMessage] = [:]
     /// 全局默认的自动刷新间隔（1–15 分钟，默认 2 分钟）；单来源未自定义时使用它。
     var defaultRefreshMinutes: Int {
         didSet {
@@ -60,7 +63,9 @@ final class QuotaStore {
 
     init(defaults: UserDefaults = .standard, historyStore: QuotaHistoryStore? = nil) {
         self.defaults = defaults
-        self.historyStore = historyStore ?? QuotaHistoryStore()
+        let historyStore = historyStore ?? QuotaHistoryStore()
+        self.historyStore = historyStore
+        sampleStore = QuotaSampleStore(databaseURL: historyStore.dbURL)
         let savedRefresh = defaults.integer(forKey: Self.defaultRefreshKey)
         self.defaultRefreshMinutes = savedRefresh > 0
             ? QuotaSource.clampMinutes(savedRefresh)
@@ -77,7 +82,7 @@ final class QuotaStore {
         states = loadedStates
         for source in sources {
             if let snapshot = loadedStates[source.id]?.snapshot {
-                self.historyStore.seedIfEmpty(sourceID: source.id, providerID: source.providerID, snapshot: snapshot)
+                historyStore.seedIfEmpty(sourceID: source.id, providerID: source.providerID, snapshot: snapshot)
             }
         }
     }
@@ -123,6 +128,9 @@ final class QuotaStore {
         )
     }
 
+    /// 每个额度来源实际关联的用量来源 ID。
+    var usageLinks: [UUID: [String]] { UsageLink.resolve(sources) }
+
     // MARK: 增删改
 
     /// 先试拉一次，不保存。添加弹框里用来验证。
@@ -142,7 +150,7 @@ final class QuotaStore {
             state.snapshot = snapshot
             state.lastAttempt = snapshot.fetchedAt
             historyStore.record(sourceID: source.id, providerID: source.providerID, snapshot: snapshot)
-            historyRevision &+= 1
+            Task { await recordSamples(snapshot, for: source.id, at: snapshot.fetchedAt) }
         }
         states[source.id] = state
         persist()
@@ -177,6 +185,8 @@ final class QuotaStore {
         SecretStore.delete(id)
         historyStore.removeSource(id)
         historyRevision &+= 1
+        sampleErrors[id] = nil
+        Task { await deleteSamples(id) }
         persist()
         onChange?()
     }
@@ -237,11 +247,32 @@ final class QuotaStore {
         guard sources.contains(where: { $0.id == id }) else { return }
         if let snapshot = state.snapshot, state.error == nil {
             historyStore.record(sourceID: source.id, providerID: source.providerID, snapshot: snapshot, recordedAt: now)
-            historyRevision &+= 1
+            Task { await recordSamples(snapshot, for: id, at: now) }
         }
         states[id] = state
         persistCache()
         onChange?()
+    }
+
+    /// 记下这次读到的数值，记完才通知图表重读。
+    private func recordSamples(_ snapshot: ProviderSnapshot, for id: UUID, at now: Date) async {
+        do {
+            try await sampleStore.record(snapshot.readings, sourceID: id, at: now)
+            sampleErrors[id] = nil
+        } catch {
+            sampleErrors[id] = LocalizedMessage(error)
+        }
+        historyRevision &+= 1
+        // 写入期间来源可能被删掉了，别留下没有主人的记录。
+        if !sources.contains(where: { $0.id == id }) { await deleteSamples(id) }
+    }
+
+    private func deleteSamples(_ id: UUID) async {
+        do {
+            try await sampleStore.delete(id)
+        } catch {
+            NSLog("PulseBar: cannot delete quota samples of a removed source: \(LocalizedMessage(error).text)") // 来源已经不在界面上，没有地方显示
+        }
     }
 
     // MARK: 持久化

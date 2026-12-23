@@ -495,6 +495,21 @@ import Testing
         }
     }
 
+    @Test func trendCard() throws {
+        let provider = try #require(ProviderRegistry.provider("claude"))
+        let state = try makeState(), now = Date(), reset = now.addingTimeInterval(3 * 86400)
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 30, resetsAt: reset, duration: 7 * 86400)]
+        let entry = QuotaStore.Entry(source: QuotaSource(id: UUID(), providerID: "claude", options: [:], addedAt: now), provider: provider,
+                                     state: QuotaStore.SourceState(snapshot: snapshot), effectiveRefreshMinutes: 2)
+        // 用水平线：斜线的抗锯齿每次会差 1/255，逐像素比对过不了。
+        let sample = QuotaSample(seriesID: "weekly", unit: "percent", firstAt: now.addingTimeInterval(-30 * 3600), lastAt: now, value: 30,
+                                 resetsAt: reset, duration: 7 * 86400)
+        var data = QuotaTrendData(samples: ["weekly": [sample]], now: now, calendar: .current, usageAsOf: nil)
+        data.error = LocalizedMessage("error.quota.clockBehind")
+        try check(NSSize(width: 408, height: 460)) { QuotaTrendCard(state: state, entry: entry, data: data, now: now) }
+    }
+
     /// 磁贴底部放不下时先截余额名称，金额和币种要完整，磁贴也不能被撑宽。
     @Test(arguments: Catalog.languages) func tileKeepsWholeAmount(language: String) throws {
         defer { I18n.shared.preview(nil) }

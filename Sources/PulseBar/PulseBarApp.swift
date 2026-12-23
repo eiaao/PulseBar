@@ -72,6 +72,9 @@ enum Snapshotter {
         // 只更新本地用量：截图不能替用户读凭证、发请求。
         await state.refreshUsage()
 
+        // 截图时异步任务跑不起来，详情页要的数据先读好。
+        for entry in state.quotaStore.entries { await state.loadTrend(for: entry) }
+
         // 1. 额度页
         state.selectedTab = .quotas
         save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("quotas.png"))
@@ -82,14 +85,20 @@ enum Snapshotter {
         }
         for entry in state.quotaStore.entries {
             save(QuotasTabView(state: state, selectedID: entry.id).background(Theme.canvasTop),
-                 to: outputDirectory.appendingPathComponent("quota_detail_\(entry.source.providerID)_full.png"), size: NSSize(width: 408, height: 1000))
+                 to: outputDirectory.appendingPathComponent("quota_detail_\(entry.source.providerID)_full.png"), size: NSSize(width: 408, height: 1300))
+            if let trend = state.trends[entry.id] {
+                let now = Date()
+                save(QuotaTrendCard(state: state, entry: entry, data: trend, now: now, range: .thirtyDays, hoveredTime: now.addingTimeInterval(-10 * 86400))
+                        .padding(14).background(Theme.canvasTop),
+                     to: outputDirectory.appendingPathComponent("quota_trend_\(entry.source.providerID)_30d.png"), size: NSSize(width: 408, height: 440))
+            }
         }
         save(QuotasTabView(state: state).background(Theme.canvasTop), to: outputDirectory.appendingPathComponent("quotas_full.png"),
              size: NSSize(width: 408, height: 760))
         if let claude = ProviderRegistry.provider("claude"), let kimi = ProviderRegistry.provider("kimi") {
-            save(QuotaSourceEditor(store: state.quotaStore, descriptor: claude.descriptor, existing: nil),
+            save(QuotaSourceEditor(store: state.quotaStore, usage: state.usageSources, descriptor: claude.descriptor, existing: nil),
                  to: outputDirectory.appendingPathComponent("quota_add_claude.png"), size: NSSize(width: 480, height: 540))
-            save(QuotaSourceEditor(store: state.quotaStore, descriptor: kimi.descriptor, existing: nil),
+            save(QuotaSourceEditor(store: state.quotaStore, usage: state.usageSources, descriptor: kimi.descriptor, existing: nil),
                  to: outputDirectory.appendingPathComponent("quota_add_kimi.png"), size: NSSize(width: 480, height: 540))
         }
 

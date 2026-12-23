@@ -80,6 +80,12 @@ enum MetricFormat {
         return "\(count)"
     }
 
+    /// 刻度用，整数不带小数。
+    static func axisTokens(_ value: Double) -> String {
+        for (unit, name) in [(1e9, "B"), (1e6, "M"), (1e3, "K")] where value >= unit { return String(format: "%.3g", value / unit) + name }
+        return String(format: "%g", value)
+    }
+
     static func rpm(_ value: Double) -> String { String(format: "%.1f", value) }
     static func tpm(_ value: Double) -> String { tokens(Int(value.rounded())) }
 

@@ -44,11 +44,14 @@ struct DeepSeekProvider: QuotaProvider {
         guard let pick = sorted.first(where: { (Decimal(string: $0.total_balance) ?? 0) > 0 }) ?? sorted.first else {
             throw ProviderError.responseChanged(LocalizedMessage("provider.deepseek.noBalance"))
         }
-        guard let total = Decimal(string: pick.total_balance) else {
-            throw ProviderError.responseChanged(LocalizedMessage("provider.deepseek.notNumber", ["value": pick.total_balance]))
+        func number(_ raw: String) throws -> Decimal {
+            guard let value = Decimal(string: raw) else {
+                throw ProviderError.responseChanged(LocalizedMessage("provider.deepseek.notNumber", ["value": raw]))
+            }
+            return value
         }
-        func amount(_ raw: String?) -> String? { raw.flatMap { Decimal(string: $0) }.map { MoneyFormat.amount($0, currency: pick.currency) } }
-        let detail: LocalizedMessage? = switch (amount(pick.topped_up_balance), amount(pick.granted_balance)) {
+        func amount(_ raw: String?) throws -> String? { try raw.map { MoneyFormat.amount(try number($0), currency: pick.currency) } }
+        let detail: LocalizedMessage? = switch (try amount(pick.topped_up_balance), try amount(pick.granted_balance)) {
         case let (toppedUp?, granted?): LocalizedMessage("provider.deepseek.toppedUpAndGranted", ["toppedUp": toppedUp, "granted": granted])
         case let (toppedUp?, nil): LocalizedMessage("provider.deepseek.toppedUp", ["amount": toppedUp])
         case let (nil, granted?): LocalizedMessage("provider.deepseek.granted", ["amount": granted])
@@ -56,7 +59,15 @@ struct DeepSeekProvider: QuotaProvider {
         }
         var snapshot = ProviderSnapshot(fetchedAt: now)
         snapshot.balances = [Balance(label: LocalizedMessage("provider.deepseek.balance"),
-                                     value: .verbatim(MoneyFormat.amount(total, currency: pick.currency)), detail: detail)]
+                                     value: .verbatim(MoneyFormat.amount(try number(pick.total_balance), currency: pick.currency)), detail: detail)]
+        // 充值和赠送分开记；接口没拆开时只记总额。
+        snapshot.balanceAmounts = try sorted.flatMap { info -> [BalanceAmount] in
+            func entry(_ kind: BalanceAmount.Kind, _ raw: String) throws -> BalanceAmount {
+                BalanceAmount(currency: info.currency, kind: kind, value: NSDecimalNumber(decimal: try number(raw)).doubleValue)
+            }
+            guard let toppedUp = info.topped_up_balance, let granted = info.granted_balance else { return [try entry(.total, info.total_balance)] }
+            return [try entry(.toppedUp, toppedUp), try entry(.granted, granted)]
+        }
         if response.is_available == false {
             snapshot.notes.append(LocalizedMessage("provider.deepseek.unavailable"))
         }

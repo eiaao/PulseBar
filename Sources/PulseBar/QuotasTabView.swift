@@ -18,7 +18,7 @@ struct QuotasTabView: View {
                 if store.sources.isEmpty {
                     emptyState
                 } else if let id = selectedID, let entry = store.entries.first(where: { $0.id == id }) {
-                    QuotaDetailView(entry: entry, store: store, now: context.date,
+                    QuotaDetailView(state: state, entry: entry, now: context.date,
                                     siblings: navigationOrder.map(\.id),
                                     select: { next in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { selectedID = next } })
                         .transition(.asymmetric(insertion: .scale(scale: 0.92).combined(with: .opacity),
@@ -173,11 +173,28 @@ private struct BalanceRow: View {
 // MARK: - 详情
 
 private struct QuotaDetailView: View {
+    let state: AppState
     let entry: QuotaStore.Entry
-    let store: QuotaStore
     let now: Date
     let siblings: [UUID]
     let select: (UUID?) -> Void
+
+    private var store: QuotaStore { state.quotaStore }
+    private var trend: QuotaTrendData? { state.trends[entry.id] }
+
+    /// 这些变了就重算每日变化。
+    private struct TrendKey: Hashable {
+        let id: UUID
+        let quota, usage: Int
+        let sources: Set<String>
+        let today: Date
+        let timeZone: String
+    }
+
+    private var trendKey: TrendKey {
+        TrendKey(id: entry.id, quota: store.historyRevision, usage: state.usageRevision, sources: state.linkedUsageSources(entry.id),
+                 today: Calendar.current.startOfDay(for: now), timeZone: TimeZone.current.identifier)
+    }
 
     private var index: Int? { siblings.firstIndex(of: entry.id) }
 
@@ -197,16 +214,19 @@ private struct QuotaDetailView: View {
                             }
                             .instrumentCard(padding: 12, cornerRadius: 12)
                         }
+                        if entry.descriptor.kind == .subscription { trendCard }
                         if !history.summaries.isEmpty || !history.short.isEmpty {
                             QuotaCycleHistoryCard(
                                 summaries: history.summaries,
                                 short: history.short,
+                                roundUsage: trend?.rounds ?? [:],
                                 brandID: entry.descriptor.brandID,
                                 now: now
                             )
                         }
                         if !snapshot.resetCredits.isEmpty { resetCards(snapshot.resetCredits) }
                         if !snapshot.balances.isEmpty { balances(snapshot.balances) }
+                        if entry.descriptor.kind == .balance { trendCard }
                         ForEach(snapshot.notes, id: \.self) { note in
                             Label(note.text, systemImage: "info.circle").font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                         }
@@ -214,6 +234,7 @@ private struct QuotaDetailView: View {
                         QuotaCycleHistoryCard(
                             summaries: history.summaries,
                             short: history.short,
+                            roundUsage: trend?.rounds ?? [:],
                             brandID: entry.descriptor.brandID,
                             now: now
                         )
@@ -228,6 +249,15 @@ private struct QuotaDetailView: View {
             }
         }
         .background(KeyNavigation(onLeft: { step(-1) }, onRight: { step(1) }, onEscape: { select(nil) }))
+        .task(id: trendKey) { await state.loadTrend(for: entry) }
+    }
+
+    @ViewBuilder
+    private var trendCard: some View {
+        if let trend {
+            // 换来源时重置选择：窗口、币种各家不同。
+            QuotaTrendCard(state: state, entry: entry, data: trend, now: now).id(entry.id)
+        }
     }
 
     private func step(_ delta: Int) {

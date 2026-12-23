@@ -21,6 +21,20 @@ struct UsageTotals: Equatable, Sendable {
     }
 }
 
+/// 把请求换算成用量和费用，价格按模型名缓存。
+struct UsagePricer {
+    private var prices: [String: UsagePricing.Price?] = [:]
+
+    mutating func totals(of event: UsageEvent) -> UsageTotals {
+        var totals = UsageTotals(
+            input: event.input, output: event.output, cacheRead: event.cacheRead, cacheWrite: event.cacheWrite5m + event.cacheWrite1h
+        )
+        if let model = event.model, prices[model] == nil { prices[model] = .some(UsagePricing.price(for: model)) }
+        if let price = event.model.flatMap({ prices[$0] ?? nil }) { totals.cost = price.cost(of: event) } else { totals.unpricedTokens = totals.tokens }
+        return totals
+    }
+}
+
 struct UsageDay: Identifiable, Equatable, Sendable {
     let date: Date // 本地当天零点
     var totals = UsageTotals()
@@ -73,25 +87,14 @@ struct UsageSummary: Sendable {
         let starts = days.map { Int64($0.timeIntervalSince1970 * 1000) }
         var cells: [Key: UsageTotals] = [:]
         var rates = scannedAt.map(UsageRates.init(asOf:))
-        var prices: [String: UsagePricing.Price?] = [:]
+        var pricer = UsagePricer()
         let sources = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })
         try store.forEachEvent(since: starts[0]) { sourceID, event in
             guard let source = sources[sourceID] else { return } // 已关闭的来源
             rates?.add(event, source: source)
             // 按每天真实的零点划分，夏令时切换日的 23 或 25 小时也正确；时钟回拨等造成的“未来”记录归今天。
             let day = starts.lastIndex { $0 <= event.ts }!
-            var totals = UsageTotals(
-                input: event.input, output: event.output, cacheRead: event.cacheRead,
-                cacheWrite: event.cacheWrite5m + event.cacheWrite1h
-            )
-            let price = event.model.flatMap { model in
-                if let known = prices[model] { return known }
-                let found = UsagePricing.price(for: model)
-                prices[model] = .some(found)
-                return found
-            }
-            if let price { totals.cost = price.cost(of: event) } else { totals.unpricedTokens = totals.tokens }
-            cells[Key(day: day, source: source, model: event.model), default: UsageTotals()] += totals
+            cells[Key(day: day, source: source, model: event.model), default: UsageTotals()] += pricer.totals(of: event)
         }
         self.init(days: days, cells: cells, rates: rates)
     }
@@ -100,6 +103,15 @@ struct UsageSummary: Sendable {
         var result = days.map { UsageDay(date: $0) }
         for (key, totals) in cells { result[key.day].totals += totals }
         return Array(result.suffix(count))
+    }
+
+    /// 部分来源、部分模型的每日用量，键是当天零点；没有用量的日子不在里面。
+    func daily(sources: Set<String>, calendar: Calendar, includes: (String?) -> Bool) -> [Date: UsageTotals] {
+        var result: [Date: UsageTotals] = [:]
+        for (key, totals) in cells where sources.contains(key.source.id) && includes(key.model) {
+            result[calendar.startOfDay(for: days[key.day]), default: UsageTotals()] += totals
+        }
+        return result
     }
 
     /// 热力图：一列一周，从 `calendar` 的每周第一天排起；本周还没到的日子为 nil。
@@ -145,4 +157,6 @@ actor UsageReader {
     func load(_ sources: [UsageSource], scannedAt: Date?, now: Date) throws -> (UsageSummary, [String: UsageStore.SourceStatus]) {
         (try UsageSummary(store: store, sources: sources, scannedAt: scannedAt, now: now, calendar: .current), try store.status())
     }
+
+    func totals(of spans: [UsageStore.Span], sources: Set<String>) throws -> [UsageTotals] { try store.totals(of: spans, sources: sources) }
 }

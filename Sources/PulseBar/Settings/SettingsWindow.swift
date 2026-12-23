@@ -81,7 +81,7 @@ struct SettingsView: View {
             Group {
                 switch router.pane {
                 case .general: GeneralPane(state: state, openQuota: { router.pane = .quota })
-                case .quota: QuotaSourcesPane(store: state.quotaStore, editing: $router.editingQuota)
+                case .quota: QuotaSourcesPane(store: state.quotaStore, usage: state.usageSources, editing: $router.editingQuota)
                 case .usage: UsageSourcesPane(state: state)
                 }
             }

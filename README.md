@@ -19,6 +19,7 @@ A macOS menu bar app that shows how much quota you have left across your AI codi
 - **Menu bar at a glance**: remaining quota for 1–5 sources, with optional rotation if you have more, plus today's tokens, TPM and RPM. Turn each item on or off and drag to reorder.
 - **Quota overview**: every provider on one page, sorted with the lowest remaining percentage first.
 - **Quota details**: pace markers, estimated run-out time, history by cycle, and reset credits with their expiry dates.
+- **Daily trend**: a continuous quota curve and daily bars for each subscription, with tokens and estimated value from the usage sources you link; pay-as-you-go accounts show balance and daily spend. Quota is recorded from the first launch of this version onward.
 - **Local usage**: tokens and estimated API value for today, 7 days or 30 days, by source and model, with request rates and an 18-week heatmap.
 - **11 languages**: switch at any time without restarting.
 - **Global shortcut**: ⌃⌥P opens or closes the popover from any app. You can change or clear it.

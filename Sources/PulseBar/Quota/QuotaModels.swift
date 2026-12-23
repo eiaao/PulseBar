@@ -56,6 +56,17 @@ struct Balance: Codable, Equatable, Identifiable, Sendable {
     let detail: LocalizedMessage?
 }
 
+/// 按量付费账户里一笔余额的数值，用来记录每日花费。
+struct BalanceAmount: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        case toppedUp = "topped_up", granted, total
+    }
+
+    let currency: String
+    let kind: Kind
+    let value: Double
+}
+
 struct ProviderSnapshot: Codable, Equatable, Sendable {
     var plan: String?
     var windows: [QuotaWindow] = []
@@ -66,6 +77,8 @@ struct ProviderSnapshot: Codable, Equatable, Sendable {
     var fetchedAt: Date
     /// 最近一次实际向服务端查询重置卡的时间（Claude 用来单独限频 `?cedar_ember=1`，平时刷额度沿用缓存）。
     var resetsFetchedAt: Date? = nil
+    /// 只有按量付费的厂商给；旧缓存里没有这一项。
+    var balanceAmounts: [BalanceAmount]? = nil
 
     /// 剩余最少的窗口。
     var tightestWindow: QuotaWindow? {
@@ -306,6 +319,8 @@ struct QuotaSource: Codable, Equatable, Identifiable, Sendable {
     var toolPath: String?
     /// 单来源自定义自动刷新间隔（1–15 分钟）；nil 表示跟随配置页的全局后台同步周期。
     var refreshMinutes: Int? = nil
+    /// 关联的用量来源；nil 表示没改过，用 `UsageLink` 里的默认值。
+    var usageSourceIDs: [String]? = nil
     let addedAt: Date
     /// 读取本机凭据类：用户同意的时间。填 key 类为空。
     var consentedAt: Date?

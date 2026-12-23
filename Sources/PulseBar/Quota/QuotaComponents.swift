@@ -584,11 +584,96 @@ struct QuotaTile: View {
     }
 }
 
+// MARK: - 详情页卡片共用的小组件
+
+struct KPITile: View {
+    let title: String
+    let value: String
+    let number: Double
+    let subtitle: String
+    let tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2.5) {
+            Text(title)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(Theme.textMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            RollingText(value, value: number)
+                .font(.system(size: 15, weight: .heavy, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(subtitle)
+                .font(.system(size: 8.5, weight: .medium))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6.5)
+        .background(
+            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                .fill(Theme.well(0.26))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        .strokeBorder(Theme.hairline, lineWidth: 0.75)
+                )
+        )
+    }
+}
+
+/// 有多个额度池时选看哪一个。
+struct WindowMenu: View {
+    let windows: [(id: String, label: String)]
+    let selected: String
+    let select: (String) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(windows, id: \.id) { window in
+                Button {
+                    select(window.id)
+                } label: {
+                    if window.id == selected {
+                        Label(window.label, systemImage: "checkmark")
+                    } else {
+                        Text(window.label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(windows.first { $0.id == selected }?.label ?? "")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 7.5, weight: .bold))
+            }
+            .foregroundStyle(Theme.textSecondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(
+                Capsule()
+                    .fill(Theme.ink(0.05))
+                    .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 0.75))
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+}
+
 // MARK: - 详情页：周期消耗记录与周均卡片
 
 struct QuotaCycleHistoryCard: View {
     let summaries: [QuotaWindowHistorySummary]
     let short: [ShortWindowHistory]
+    /// 5 小时窗口每一轮的用量，键是轮的 ID；没有本机日志的窗口不在里面，照旧画百分比。
+    let roundUsage: [Int64: UsageTotals]
     let brandID: String
     let now: Date
 
@@ -628,7 +713,7 @@ struct QuotaCycleHistoryCard: View {
             if period == .short, let history = activeShort {
                 captionRow(
                     cycles: history.rounds, idle: t("history.short.caption", ["count": history.rounds.count]), selected: history.windowID,
-                    windows: short.map { ($0.windowID, $0.windowLabel.text) }, describe: Self.roundText
+                    windows: short.map { ($0.windowID, $0.windowLabel.text) }, describe: roundText
                 )
                 shortKPIRow(history)
                 shortBarStrip(history)
@@ -691,40 +776,13 @@ struct QuotaCycleHistoryCard: View {
                 .monospacedDigit()
                 .foregroundStyle(hovered == nil ? Theme.textMuted : Theme.cyan)
                 .lineLimit(1)
+                .minimumScaleFactor(0.7)
             Spacer(minLength: 4)
             if windows.count > 1 {
-                Menu {
-                    ForEach(windows, id: \.id) { window in
-                        Button {
-                            selectedWindowID = window.id
-                            hoveredCycleID = nil
-                        } label: {
-                            if window.id == selected {
-                                Label(window.label, systemImage: "checkmark")
-                            } else {
-                                Text(window.label)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Text(windows.first { $0.id == selected }?.label ?? "")
-                            .font(.system(size: 9.5, weight: .semibold))
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 7.5, weight: .bold))
-                    }
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        Capsule()
-                            .fill(Theme.ink(0.05))
-                            .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 0.75))
-                    )
+                WindowMenu(windows: windows, selected: selected) {
+                    selectedWindowID = $0
+                    hoveredCycleID = nil
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
             }
         }
         .frame(height: 18)
@@ -734,34 +792,47 @@ struct QuotaCycleHistoryCard: View {
 
     private func shortKPIRow(_ history: ShortWindowHistory) -> some View {
         HStack(spacing: 6) {
-            historyKPITile(
+            KPITile(
                 title: t("history.short.used"), value: t("history.short.usedValue", ["count": history.recentCount]), number: Double(history.recentCount),
                 subtitle: t("history.short.usedDetail"), tint: Theme.textSecondary
             )
-            historyKPITile(
-                title: t("history.short.average"), value: history.averageUsedPercent.map(QuotaFormat.percent) ?? "—", number: history.averageUsedPercent ?? 0,
-                subtitle: history.averageUsedPercent == nil ? t("history.short.averagePending") : t("history.short.averageDetail"), tint: Theme.cyan
-            )
-            historyKPITile(
+            averageTile(history)
+            KPITile(
                 title: t("history.short.maxedOut"), value: t("history.short.maxedOutValue", ["count": history.maxedOutCount]), number: Double(history.maxedOutCount),
                 subtitle: t("history.short.maxedOutDetail"), tint: history.maxedOutCount > 0 ? Theme.amber : Theme.textSecondary
             )
         }
     }
 
+    private func averageTile(_ history: ShortWindowHistory) -> some View {
+        let finished = history.recent.filter(\.isClosed).compactMap { roundUsage[$0.id]?.tokens }
+        let tokens = finished.isEmpty ? nil : finished.reduce(0, +) / finished.count
+        return KPITile(
+            title: t("history.short.average"),
+            value: tokens.map(MetricFormat.tokens) ?? history.averageUsedPercent.map(QuotaFormat.percent) ?? "—",
+            number: tokens.map(Double.init) ?? history.averageUsedPercent ?? 0,
+            subtitle: history.averageUsedPercent == nil ? t("history.short.averagePending") : t("history.short.averageDetail"), tint: Theme.cyan
+        )
+    }
+
     private func shortBarStrip(_ history: ShortWindowHistory) -> some View {
         let height: CGFloat = 68
+        // 有本机日志时画每轮 token：5 小时额度每轮都清零，百分比加不起来。
+        let usesTokens = history.rounds.contains { roundUsage[$0.id] != nil }
+        func value(_ round: QuotaCycleRecord) -> Double { usesTokens ? Double(roundUsage[round.id]?.tokens ?? 0) : round.totalUsedPercent }
+        let top = history.rounds.map(value).max() ?? 0
         // 用过重置卡的一轮可能超过 100%。
-        let scaleMax = max(100, (history.rounds.map(\.totalUsedPercent).max() ?? 100) * 1.08)
+        let scaleMax = (usesTokens ? max(1, top) : max(100, top)) * (usesTokens || top > 100 ? 1.08 : 1)
         let labels = Self.dayLabels(history.rounds)
         return ZStack(alignment: .bottom) {
-            referenceLine(percent: 100, scaleMax: scaleMax, areaHeight: height, label: "100%", color: Theme.ink(0.18))
+            referenceLine(percent: usesTokens ? top : 100, scaleMax: scaleMax, areaHeight: height,
+                          label: usesTokens ? MetricFormat.tokens(Int(top)) : "100%", color: Theme.ink(usesTokens ? 0.4 : 0.18))
             HStack(alignment: .bottom, spacing: 3) {
                 ForEach(0..<max(0, QuotaHistoryStore.shortChartLimit - history.rounds.count), id: \.self) { _ in
                     placeholderSlot(height: height)
                 }
                 ForEach(history.rounds) { round in
-                    cycleSlot(cycle: round, label: labels[round.id] ?? "", scaleMax: scaleMax, areaHeight: height)
+                    cycleSlot(cycle: round, value: value(round), label: labels[round.id] ?? "", scaleMax: scaleMax, areaHeight: height)
                 }
             }
         }
@@ -784,13 +855,14 @@ struct QuotaCycleHistoryCard: View {
         return labels
     }
 
-    private static func roundText(_ round: QuotaCycleRecord) -> String {
-        let start = round.cycleStartAt ?? round.firstSeenAt, end = round.cycleResetAt ?? round.lastSeenAt
+    private func roundText(_ round: QuotaCycleRecord) -> String {
         let kind = (round.isClosed ? "closed" : "open") + (round.resetCardUses > 0 ? "WithResets" : "")
-        return t("history.short.round.\(kind)", [
-            "range": "\(shortDateLabel(for: round)) \(hourMinute(start))–\(hourMinute(end))",
+        let summary = t("history.short.round.\(kind)", [
+            "range": "\(Self.shortDateLabel(for: round)) \(Self.hourMinute(round.startAt))–\(Self.hourMinute(round.endAt))",
             "percent": QuotaFormat.percent(round.totalUsedPercent), "resets": round.resetCardUses,
         ])
+        guard let usage = roundUsage[round.id] else { return summary }
+        return "\(summary) · \(MetricFormat.tokens(usage.tokens)) · \(MetricFormat.cost(usage))"
     }
 
     private static func hourMinute(_ date: Date) -> String { hourMinuteFormatter.string(from: date) }
@@ -808,7 +880,7 @@ struct QuotaCycleHistoryCard: View {
         return HStack(spacing: 6) {
             // 1. 周均 / 期均消耗
             if let avg = summary.averageUsedPercent {
-                historyKPITile(
+                KPITile(
                     title: t("history.\(unit).average"),
                     value: QuotaFormat.percent(avg),
                     number: avg,
@@ -816,7 +888,7 @@ struct QuotaCycleHistoryCard: View {
                     tint: Theme.cyan
                 )
             } else if let projected = summary.projectedCurrentPercent {
-                historyKPITile(
+                KPITile(
                     title: t("history.\(unit).average"),
                     value: "~\(QuotaFormat.percent(projected))",
                     number: projected,
@@ -824,7 +896,7 @@ struct QuotaCycleHistoryCard: View {
                     tint: Theme.amber
                 )
             } else {
-                historyKPITile(
+                KPITile(
                     title: t("history.\(unit).average"),
                     value: "—",
                     number: 0,
@@ -840,7 +912,7 @@ struct QuotaCycleHistoryCard: View {
                 if peak.resetCardUses > 0 { return t("history.includesResets", ["count": peak.resetCardUses]) }
                 return peak.isClosed ? Self.shortDateLabel(for: peak) : t("history.\(unit).peakIsCurrent")
             }()
-            historyKPITile(
+            KPITile(
                 title: t("history.\(unit).peak"),
                 value: QuotaFormat.percent(peakVal),
                 number: peakVal,
@@ -861,7 +933,7 @@ struct QuotaCycleHistoryCard: View {
                 }
                 return t("history.inProgress")
             }()
-            historyKPITile(
+            KPITile(
                 title: t("history.\(unit).current"),
                 value: QuotaFormat.percent(curVal),
                 number: curVal,
@@ -869,38 +941,6 @@ struct QuotaCycleHistoryCard: View {
                 tint: Theme.emerald
             )
         }
-    }
-
-    private func historyKPITile(title: String, value: String, number: Double, subtitle: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2.5) {
-            Text(title)
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(Theme.textMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            RollingText(value, value: number)
-                .font(.system(size: 15, weight: .heavy, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-            Text(subtitle)
-                .font(.system(size: 8.5, weight: .medium))
-                .foregroundStyle(tint)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6.5)
-        .background(
-            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                .fill(Theme.well(0.26))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                        .strokeBorder(Theme.hairline, lineWidth: 0.75)
-                )
-        )
     }
 
     // MARK: 近 8 期柱状轨迹图
@@ -942,6 +982,7 @@ struct QuotaCycleHistoryCard: View {
                     ForEach(cycles) { cycle in
                         cycleSlot(
                             cycle: cycle,
+                            value: cycle.totalUsedPercent,
                             label: cycle.isClosed ? Self.shortDateLabel(for: cycle) : t("history.\(Self.unit(of: summary)).axisCurrent"),
                             scaleMax: scaleMax,
                             areaHeight: barAreaHeight
@@ -998,12 +1039,13 @@ struct QuotaCycleHistoryCard: View {
 
     private func cycleSlot(
         cycle: QuotaCycleRecord,
+        value: Double,
         label: String,
         scaleMax: Double,
         areaHeight: CGFloat
     ) -> some View {
-        let ratio = min(max(cycle.totalUsedPercent / max(scaleMax, 1), 0), 1)
-        let filledHeight = cycle.totalUsedPercent > 0 ? max(4, areaHeight * CGFloat(ratio)) : 2
+        let ratio = min(max(value / max(scaleMax, 1), 0), 1)
+        let filledHeight = value > 0 ? max(4, areaHeight * CGFloat(ratio)) : 2
         let isHovered = hoveredCycleID == cycle.id
         let barColor = barColorFor(cycle)
 

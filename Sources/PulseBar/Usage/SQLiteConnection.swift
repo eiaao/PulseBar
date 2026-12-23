@@ -27,6 +27,7 @@ final class SQLiteConnection {
     enum Value {
         case text(String?)
         case int(Int64?)
+        case double(Double?)
     }
 
     struct Row {
@@ -34,6 +35,8 @@ final class SQLiteConnection {
 
         func int(_ column: Int32) -> Int { Int(sqlite3_column_int64(statement, column)) }
         func optionalInt(_ column: Int32) -> Int? { sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : int(column) }
+        func double(_ column: Int32) -> Double { sqlite3_column_double(statement, column) }
+        func optionalDouble(_ column: Int32) -> Double? { sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : double(column) }
         func string(_ column: Int32) -> String? { sqlite3_column_text(statement, column).map { String(cString: $0) } }
         func blob(_ column: Int32) -> Data {
             guard let bytes = sqlite3_column_blob(statement, column) else { return Data() }
@@ -61,7 +64,8 @@ final class SQLiteConnection {
             switch value {
             case let .text(text?): code = sqlite3_bind_text(statement, position, text, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
             case let .int(number?): code = sqlite3_bind_int64(statement, position, number)
-            case .text(nil), .int(nil): code = sqlite3_bind_null(statement, position)
+            case let .double(number?): code = sqlite3_bind_double(statement, position, number)
+            case .text(nil), .int(nil), .double(nil): code = sqlite3_bind_null(statement, position)
             }
             guard code == SQLITE_OK else { throw failure() }
         }
