@@ -182,7 +182,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
             if now >= reset { reset += week; used = 0 }
             if random(3) == 0 { used += Double(random(6)) }
             if random(60) == 0 { used = 0 }
-            reset += Double(random(5) - 2) * 3600 // 每次漂移不超过 2 小时
+            reset += Double(random(5) - 2) * (random(2) == 0 ? 3600 : 7) // 几小时的漂移和几秒的抖动都有
             let anchor = random(10) == 0 ? nil : reset
             try await box.see(used, at: now, resetsAt: anchor)
             raw.append(QuotaSample(seriesID: "weekly", unit: "percent", firstAt: now, lastAt: now, value: used, resetsAt: anchor, duration: week))
@@ -193,7 +193,10 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         #expect(a.last?.progress == b.last?.progress)
         #expect(a.filter { $0.kind == .newCycle }.map(\.sample.firstAt) == b.filter { $0.kind == .newCycle }.map(\.sample.firstAt))
         #expect(a.filter { $0.kind == .resetCard }.map(\.sample.firstAt) == b.filter { $0.kind == .resetCard }.map(\.sample.firstAt))
-        #expect(QuotaTrend.percent(raw, now: now, calendar: utc)!.days == QuotaTrend.percent(merged, now: now, calendar: utc)!.days)
+        #expect(a.compactMap(\.resetAt) == b.compactMap(\.resetAt))
+        #expect(a.compactMap(\.cycleStart) == b.compactMap(\.cycleStart))
+        let whole = QuotaTrend.percent(raw, now: now, calendar: utc, usageAsOf: now)!, stored = QuotaTrend.percent(merged, now: now, calendar: utc, usageAsOf: now)!
+        #expect((whole.days, whole.span) == (stored.days, stored.span))
         let cycles = box.store.records(sourceID: box.id, windowID: "weekly")
         #expect(cycles.count == a.filter { $0.kind == .newCycle }.count + 1)
         #expect(cycles.first { !$0.isClosed }?.totalUsedPercent == b.last?.progress.total)
@@ -471,22 +474,59 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         let entry: QuotaStore.Entry
     }
 
-    /// 一个 Claude 来源，本机日志里有 2026-12-20 23:30 UTC 和 2026-12-21 00:30 UTC 两次请求。
-    private func fixture(provider: String = "claude", window: QuotaWindow? = nil, model: String = "claude-opus-5-5", at now: Date) async throws -> Fixture {
+    private static func weekly(_ used: Double, resetsAt: Date) -> QuotaWindow {
+        QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: used, resetsAt: resetsAt, duration: week)
+    }
+
+    /// 两次请求：2026-12-20 23:30 UTC 和 2026-12-21 00:30 UTC。
+    private nonisolated static let twoRequests = UsageTests.claude("a", at: "2026-12-20T23:30:00.000Z") + UsageTests.claude("b", at: "2026-12-21T00:30:00.000Z")
+
+    /// 一个额度来源加一个沙箱里的日志目录。扫描器和 `AppState` 用同一份配置：内置来源全关，只留沙箱那个，
+    /// 不受外面 `usage-sources.json` 的影响，也不读真实日志。`earlier` 是之前几次刷新看到的窗口。
+    private func fixture(
+        provider: String = "claude", window: QuotaWindow? = nil, log: String = twoRequests, earlier: [(at: Date, window: QuotaWindow)] = [], at now: Date
+    ) async throws -> Fixture {
         let box = Box(), sandbox = try UsageTests.Sandbox()
-        try sandbox.write(UsageTests.claudeLog, (UsageTests.claude("a", at: "2026-12-20T23:30:00.000Z") + UsageTests.claude("b", at: "2026-12-21T00:30:00.000Z"))
-            .replacing("claude-opus-5-5", with: model))
-        let database = box.dir.appending(path: "usage.sqlite")
-        _ = try await UsageScanner(databaseURL: database).scan(sandbox.config.enabled(home: sandbox.home))
-        let quotaStore = QuotaStore(defaults: try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")), directory: box.dir, historyStore: box.store)
-        let state = AppState(defaults: try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")), quotaStore: quotaStore, usageDatabaseURL: database)
-        var snapshot = ProviderSnapshot(fetchedAt: now)
-        snapshot.windows = [window ?? QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 30, resetsAt: now.addingTimeInterval(week / 2), duration: week)]
-        let source = QuotaSource(id: box.id, providerID: provider, options: [:], usageSourceIDs: ["claude"], addedAt: now)
-        // 和界面加载用同一份记录，先确认写完。
-        try await box.store.record(sourceID: box.id, providerID: provider, snapshot: snapshot, at: now)
-        try quotaStore.add(source, secret: nil, snapshot: snapshot)
+        try sandbox.write(".demo/projects/p/a.jsonl", log)
+        try sandbox.add(".demo")
+        sandbox.config.disabled = ["claude", "codex", "agy"]
+        let usageSource = try #require(sandbox.config.custom.first)
+        func defaults() throws -> UserDefaults { try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")) }
+        let quotaStore = QuotaStore(defaults: try defaults(), directory: box.dir, historyStore: box.store)
+        let state = AppState(defaults: try defaults(), quotaStore: quotaStore, usageSources: sandbox.config, usageDatabaseURL: box.dir.appending(path: "usage.sqlite"))
+        await state.refreshUsage()
+        try #require(state.lastError == nil)
+
+        for (at, window) in earlier + [(now, window ?? Self.weekly(30, resetsAt: now.addingTimeInterval(week / 2)))] {
+            var snapshot = ProviderSnapshot(fetchedAt: at)
+            snapshot.windows = [window]
+            // 先确认写完，再当作已添加的来源；添加时同一时刻的那次会被跳过。
+            try await box.store.record(sourceID: box.id, providerID: provider, snapshot: snapshot, at: at)
+            guard at == now else { continue }
+            try quotaStore.add(QuotaSource(id: box.id, providerID: provider, options: [:], usageSourceIDs: [usageSource.id], addedAt: now), secret: nil, snapshot: snapshot)
+        }
         return Fixture(box: box, state: state, entry: try #require(quotaStore.entries.first))
+    }
+
+    /// 同一个值的重置时间漂了 30 秒：周期起点不能跟着动，否则 08:00 整的那次请求会被漏掉。
+    @Test func driftingAnchorKeepsTheEstimate() async throws {
+        let start = date("2026-12-21T08:00:00Z"), reset = start.addingTimeInterval(week)
+        let before = (at: start.addingTimeInterval(-300), window: Self.weekly(90, resetsAt: start))
+        let first = (at: start.addingTimeInterval(300), window: Self.weekly(60, resetsAt: reset))
+        let log = UsageTests.claude("edge", output: 10_127, at: "2026-12-21T08:00:00.000Z") // 共 10,259 token
+        func load(_ f: Fixture, _ now: Date) async throws -> (QuotaTrend.Span, UsageTotals) {
+            await f.state.loadTrend(for: f.entry, now: now, calendar: utc)
+            let data = try #require(f.state.trends[f.entry.id])
+            #expect(data.error == nil)
+            return (try #require(data.windows["weekly"]?.span), try #require(data.perPoint["weekly"]))
+        }
+        let single = try await load(fixture(window: first.window, log: log, earlier: [before], at: first.at), first.at)
+        let end = start.addingTimeInterval(600)
+        let drifted = try await load(fixture(window: Self.weekly(60, resetsAt: reset.addingTimeInterval(30)), log: log, earlier: [before, first], at: end), end)
+        #expect(single.0 == QuotaTrend.Span(start: start, end: first.at, gain: 60))
+        #expect(drifted.0 == QuotaTrend.Span(start: start, end: end, gain: 60))
+        #expect(drifted.1 == single.1)
+        #expect(single.1.tokens == 172) // 10,259 / 60，各项分别取整
     }
 
     /// 换时区、跨零点后，额度和用量都按新的零点分天，不等下一次扫描。
@@ -541,7 +581,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
     @Test func glmWithoutWeeklyQuotaShowsOnlyTokens() async throws {
         let now = date("2026-12-21T03:00:00Z")
         let mcp = QuotaWindow(id: "mcp", label: .verbatim("MCP"), usedPercent: 30, resetsAt: now.addingTimeInterval(week), duration: nil)
-        let f = try await fixture(provider: "glm", window: mcp, model: "glm-5.3", at: now)
+        let f = try await fixture(provider: "glm", window: mcp, log: Self.twoRequests.replacing("claude-opus-5-5", with: "glm-5.3"), at: now)
         await f.state.loadTrend(for: f.entry, now: now, calendar: utc)
         let data = try #require(f.state.trends[f.entry.id])
         #expect(data.usage.keys.sorted() == [""])
@@ -561,7 +601,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
     @Test func priceCoverageTellsUnpricedApart() async throws {
         let now = date("2026-12-21T03:00:00Z")
         let f = try await fixture(provider: "kimi", window: QuotaWindow(id: "plan", label: LocalizedMessage("window.weekly"), usedPercent: 1, resetsAt: nil, duration: week),
-                                  model: "kimi-for-coding", at: now)
+                                  log: Self.twoRequests.replacing("claude-opus-5-5", with: "kimi-for-coding"), at: now)
         await f.state.loadTrend(for: f.entry, now: now, calendar: utc)
         let unpriced = try #require(f.state.trends[f.entry.id]?.usage["plan"]).values.reduce(into: UsageTotals()) { $0 += $1 }
         #expect(unpriced.tokens == 274)

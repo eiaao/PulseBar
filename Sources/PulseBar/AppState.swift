@@ -18,7 +18,7 @@ final class AppState {
     private(set) var trends: [UUID: QuotaTrendData] = [:]
     /// 上一轮列不出目录的来源和原因。
     private(set) var usageUnreadable: [String: LocalizedMessage] = [:]
-    private(set) var usageSources = UsageSourceConfig.load()
+    private(set) var usageSources: UsageSourceConfig
     /// 非 nil 表示正在读取日志。
     var usageScan: UsageScanner.Progress?
 
@@ -93,8 +93,12 @@ final class AppState {
     var onMenuBarNeedsUpdate: (() -> Void)?
     var onAppearanceChange: (() -> Void)?
 
-    init(defaults: UserDefaults = .standard, quotaStore: QuotaStore? = nil, usageDatabaseURL: URL = UsageStore.defaultURL) {
+    init(
+        defaults: UserDefaults = .standard, quotaStore: QuotaStore? = nil,
+        usageSources: UsageSourceConfig = .load(), usageDatabaseURL: URL = UsageStore.defaultURL
+    ) {
         self.defaults = defaults
+        self.usageSources = usageSources
         let quotaStore = quotaStore ?? QuotaStore()
         self.quotaStore = quotaStore
         self.usageDatabaseURL = usageDatabaseURL

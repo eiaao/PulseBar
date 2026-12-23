@@ -134,10 +134,10 @@ struct QuotaTrend: Equatable, Sendable {
         merged.resetsAt = new.resetsAt ?? merged.resetsAt
         merged.duration = new.duration ?? merged.duration
         let replayed = step(after: steps.dropLast().last, merged)
-        guard replayed.kind == last.kind, replayed.increment == last.increment, replayed.progress == expected else { return nil }
-        // 周期起点几秒的抖动不影响结果，明显移动了就另记一行。
-        func isClose(_ a: Date?, _ b: Date?) -> Bool { a.flatMap { a in b.map { abs(a.timeIntervalSince($0)) <= 60 } } ?? (a == b) }
-        return isClose(replayed.resetAt, last.resetAt) && isClose(replayed.cycleStart, last.cycleStart) ? merged : nil
+        // 周期起点差几秒也不行：“1%”按它截取 token，恰好落在边上的请求会被漏掉。
+        guard replayed.kind == last.kind, replayed.increment == last.increment, replayed.progress == expected,
+              replayed.resetAt == last.resetAt, replayed.cycleStart == last.cycleStart else { return nil }
+        return merged
     }
 
     // MARK: - 额度

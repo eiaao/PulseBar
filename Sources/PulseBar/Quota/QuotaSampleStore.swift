@@ -55,12 +55,13 @@ struct QuotaSampleTable {
 
     /// 能并进上一行就只更新它，否则新增一行。调用前已确认 `now` 晚于上次记录。
     func record(_ readings: [QuotaReading], sourceID: UUID, at now: Date) throws {
+        let now = now.storedPrecision
         // 每个币种上次记录的时间，要在写入之前读。
         let units = Set(readings.map(\.unit)).subtracting([QuotaReading.percentUnit])
         let balanceSeenAt = try Dictionary(uniqueKeysWithValues: units.compactMap { unit in try lastSeenAt(sourceID, unit: unit).map { (unit, $0) } })
         for reading in readings {
             let new = QuotaSample(seriesID: reading.seriesID, unit: reading.unit, firstAt: now, lastAt: now, value: reading.value,
-                                  resetsAt: reading.resetsAt, duration: reading.duration)
+                                  resetsAt: reading.resetsAt?.storedPrecision, duration: reading.duration)
             var merged: QuotaSample?
             // 值变了一定是新的一行，不用读出整段历史。
             if let last = try samples(sourceID, seriesID: reading.seriesID, limit: 1).last, last.value == new.value {
@@ -127,5 +128,7 @@ enum QuotaSampleError: LocalizedMessageError {
 extension Date {
     /// UTC 毫秒。
     var milliseconds: Int64 { Int64((timeIntervalSince1970 * 1000).rounded()) }
+    /// 去掉存不下的部分，和读回来的值才能直接比较。
+    var storedPrecision: Date { Date(milliseconds: Int(milliseconds)) }
     init(milliseconds: Int) { self.init(timeIntervalSince1970: Double(milliseconds) / 1000) }
 }
