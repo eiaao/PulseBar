@@ -1,0 +1,102 @@
+namespace PulseBar;
+
+static class DemoData
+{
+    static readonly UsageSource claude = new("claude", LogKind.Claude, "Claude Code", "claude", ""), codex = new("codex", LogKind.Codex, "Codex", "codex", ""), wsl = claude with { Id = "wsl", Name = "Claude Code · WSL" };
+    public static List<UsageSource> Sources() => [claude, codex, wsl];
+
+    public static List<QuotaEntry> Entries()
+    {
+        var now = DateTimeOffset.Now;
+        QuotaWindow W(string id, string? name, double remaining, double hoursLeft, double hours) => QuotaWindow.ForDuration(id, name, 100 - remaining, now.AddHours(hoursLeft + 0.01), hours * 3600);
+        QuotaEntry E(string id, string? plan, List<QuotaWindow> windows, List<ResetCredit>? resets = null, List<Balance>? balances = null) =>
+            new(new() { Id = id, Provider = id, UsageSources = id is "claude" or "codex" ? [id] : [] }, new() { Snapshot = new(plan, now) { Windows = windows, Resets = resets ?? [], Balances = balances ?? [] } });
+        return
+        [
+            E("claude", "MAX",
+                [W("5h", null, 36, 1.39, 5), W("weekly", null, 12, 28, 168), new("model:fable", "model.weekly", "Fable", 71, now.AddHours(28), 7 * 86400)],
+                [new("Limit Reset", 2, now.AddHours(18 * 24 + 23.5), Msg.Of("provider.credit.refillsBoth")), new("Fable Reset", 1, now.AddHours(5 * 24 + 23.5), Msg.Of("provider.credit.refillsFable"))]),
+            E("antigravity", null, [W("gemini-5h", "Gemini", 72, 3, 5), W("gemini-weekly", "Gemini", 46, 64, 168), W("3p-5h", "Claude", 83, 3, 5), W("3p-weekly", "Claude", 61, 80, 168)]),
+            E("codex", "PRO", [W("primary", null, 59, 2.59, 5), W("secondary", null, 67, 103, 168)]),
+            E("kimi", null, [W("limit-18000", null, 78, 3.89, 5), W("plan", null, 69, 122, 168)]),
+            E("glm", "PRO", [W("5h", null, 91, 4.19, 5), W("weekly", null, 74, 115, 168)]),
+            E("minimax", null, [W("MiniMax-M3-5h", "MiniMax-M3", 94, 4.39, 5), W("MiniMax-M3-weekly", "MiniMax-M3", 82, 134, 168)]),
+            E("grokbot", null, [W("monthly", null, 88, 300, 720)]),
+            E("deepseek", null, [], balances: [new(Msg.Of("provider.deepseek.balance"), "¥86.40", Msg.Of("provider.deepseek.toppedUp", ("amount", "¥86.40")))]),
+        ];
+    }
+
+    static readonly Dictionary<string, QuotaDetails> details = [];
+
+    /// 造一段记录走真正的入库和推算，图和数字才前后一致。
+    public static QuotaDetails Details(QuotaEntry entry)
+    {
+        if (details.TryGetValue(entry.Source.Id, out var known)) return known;
+        var (source, now, random) = (entry.Source, DateTimeOffset.Now, new Random(11));
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"pulsebar-demo-{Guid.NewGuid():N}.sqlite");
+        var windows = entry.State.Snapshot!.Windows;
+        QuotaDetails d;
+        using (var history = new QuotaHistory(path))
+        {
+            var used = windows.Select(_ => 0.0).ToArray();
+            var ends = windows.Select(w => { var at = w.ResetsAt!.Value; while (at.AddSeconds(-w.DurationSeconds!.Value) > now.AddDays(-24)) at = at.AddSeconds(-w.DurationSeconds.Value); return at; }).ToArray();
+            var money = 180.0;
+            for (var at = now.AddDays(-24); at <= now; at = at.AddMinutes(25))
+            {
+                for (var i = 0; i < windows.Count; i++)
+                {
+                    if (at >= ends[i]) (ends[i], used[i]) = (ends[i].AddSeconds(windows[i].DurationSeconds!.Value), 0);
+                    // 最后一个周期正好走到现在显示的数值。
+                    var final = ends[i] >= windows[i].ResetsAt!.Value.AddMinutes(-1);
+                    var steps = (final ? now - ends[i].AddSeconds(-windows[i].DurationSeconds!.Value) : TimeSpan.FromSeconds(windows[i].DurationSeconds!.Value)).TotalMinutes / 25;
+                    var target = final ? windows[i].UsedPercent : 45 + 15 * (ends[i].Day % 4);
+                    if (at.LocalDateTime.Hour is >= 9 or < 1) used[i] = Math.Min(final ? windows[i].UsedPercent : 100, used[i] + target / Math.Max(1, steps) * (0.4 + 1.9 * random.NextDouble()));
+                    if (at.AddMinutes(25) > now) used[i] = windows[i].UsedPercent;
+                }
+                if (at.LocalDateTime.Hour is >= 9 and < 23) money -= random.NextDouble() * 0.23;
+                if (at.AddMinutes(25) > now) money = Math.Min(money, 86.4);
+                history.Record(source.Id, new(null, at) { Windows = [.. windows.Select((w, i) => w with { UsedPercent = used[i], ResetsAt = ends[i] })], Amounts = source.Info.IsBalance ? [new("CNY", "topped_up", money)] : [] }, at);
+            }
+            var (cycles, brief) = history.Overview(source.Id, windows, now);
+            d = new() { Days = QuotaTrend.DayStarts(now), Cycles = cycles, Short = brief };
+            d.Fill(history.Load(source.Id, now), now, now);
+        }
+        foreach (var suffix in new[] { "", "-wal", "-shm" }) System.IO.File.Delete(path + suffix);
+        if (source.UsageSources is [var link])
+        {
+            var usage = Usage();
+            foreach (var id in windows.Select(w => (string?)w.Id).Append(null))
+                if (usage.Daily(new HashSet<string> { link }, m => UsageLink.Includes(m, source.Provider, id)) is { Count: > 0 } daily) d.Usage[id ?? ""] = daily;
+            foreach (var (id, trend) in d.Windows) if (trend.Span is { Gain: > 5 }) d.PerPoint[id] = new(120_000, 38_000, 5_600_000, 70_000, 4.1, 0);
+            foreach (var round in d.Short.SelectMany(s => s.Rounds)) d.Rounds[round.Id] = new((long)(round.Total * 6e4), (long)(round.Total * 2e4), (long)(round.Total * 2.6e6), 0, round.Total * 1.7, 0);
+        }
+        return details[source.Id] = d;
+    }
+
+    public static UsageSummary Usage()
+    {
+        var random = new Random(7);
+        var days = Enumerable.Range(0, UsageSummary.DayCount).Select(i => DateTime.Today.AddDays(i - UsageSummary.DayCount + 1)).ToArray();
+        (UsageSource Source, string Model, double Share)[] models = [(claude, "claude-opus-5-6", 1), (claude, "claude-sonnet-5-6", 0.35), (claude, "claude-haiku-5-5", 0.12), (codex, "gpt-6.2-astra", 0.5), (codex, "gpt-6.1-terra", 0.4), (wsl, "glm-5.4", 0.25)];
+        Dictionary<(int, UsageSource, string?), UsageTotals> cells = [];
+        for (var d = 0; d < days.Length; d++)
+        {
+            var busy = random.NextDouble() < 0.06 ? 0 : (0.25 + 0.75 * d / days.Length) * (days[d].DayOfWeek is DayOfWeek.Sunday or DayOfWeek.Saturday ? 0.3 : 0.5 + random.NextDouble());
+            foreach (var (source, model, share) in models)
+            {
+                var k = busy * share * 1e6;
+                if (k > 0) cells[(d, source, model)] = UsagePricing.Totals(new("", 0, "", null, model, null, (long)(5.2 * k), (long)(1.6 * k), null, (long)(250 * k), (long)(3.2 * k), 0));
+            }
+        }
+        var now = DateTimeOffset.Now;
+        var rates = new UsageRates(now);
+        for (var minute = 0; minute < 24 * 60; minute++)
+            if (now.AddMinutes(-minute).LocalDateTime.Hour is >= 8 or < 1 && random.NextDouble() < 0.75)
+                for (var n = random.Next(1, 7); n > 0; n--)
+                {
+                    var (source, model, _) = models[random.Next(models.Length)];
+                    rates.Add(new("", now.AddMinutes(-minute).ToUnixTimeMilliseconds(), "", null, model, null, 6000, 3000, null, 240000, 0, 0), source);
+                }
+        return new(days, cells, rates);
+    }
+}

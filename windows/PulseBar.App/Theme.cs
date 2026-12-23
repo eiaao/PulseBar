@@ -1,0 +1,126 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+
+namespace PulseBar;
+
+/// 颜色和 macOS 版 Theme.swift 一致，每个都有浅、深两个值。
+static class Theme
+{
+    public static bool Dark { get; set; } = true;
+
+    static int Setting(string name) =>
+        Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", name, 1) as int? ?? 1;
+    public static bool AppsDark => Setting("AppsUseLightTheme") == 0;
+    /// 任务栏的深浅可以和应用不同。
+    public static bool TaskbarDark => Setting("SystemUsesLightTheme") == 0;
+
+    static Color Rgb(uint v) => Color.FromRgb((byte)(v >> 16), (byte)(v >> 8), (byte)v);
+    static Color Pair(uint light, uint dark) => Rgb(Dark ? dark : light);
+    static Color Alpha(double light, double dark) => Dark ? Fade(Colors.White, dark) : Fade(Colors.Black, light);
+    public static Color Fade(Color c, double opacity) => Color.FromArgb((byte)Math.Round(c.A * opacity), c.R, c.G, c.B);
+
+    // 深色的次要文字比 macOS 版亮一档：普通屏幕上细字更容易发暗。
+    public static Color CanvasTop => Pair(0xF6F7F9, 0x101217);
+    public static Color CanvasBottom => Pair(0xEEF0F4, 0x0C0D11);
+    public static Color CardFill => Pair(0xFFFFFF, 0x171A21);
+    public static Color CardElevated => Pair(0xFFFFFF, 0x1D212A);
+    public static Color BorderTop => Alpha(0.09, 0.13);
+    public static Color BorderBottom => Alpha(0.13, 0.035);
+    public static Color Hairline => Alpha(0.10, 0.075);
+    public static Color TextPrimary => Pair(0x171A21, 0xF1F4F9);
+    public static Color TextSecondary => Pair(0x4C5566, 0xA3ADBF);
+    public static Color TextMuted => Pair(0x5F697B, 0x7C869A);
+    public static Color Cyan => Pair(0x006C9E, 0x38C7F5);
+    public static Color Emerald => Pair(0x00734A, 0x29D494);
+    public static Color Amber => Pair(0x8F5200, 0xFAAE33);
+    public static Color Orange => Pair(0xB0440F, 0xEC835A);
+    public static Color Coral => Pair(0xC42434, 0xF75C66);
+    public static Color Indigo => Pair(0x5447D9, 0x7A70FA);
+    /// 贴边细条两种主题下都是深底。
+    public static readonly Color EdgeIdle = Rgb(0x38C7F5);
+    public static Color Ink(double opacity = 1) => Alpha(opacity, opacity);
+    public static Color Well(double dark) => Fade(Colors.Black, Dark ? dark : dark * 0.17);
+
+    public static Brush Brush(this Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+    public static Brush Gradient(Color from, Color to, Point start, Point end) { var b = new LinearGradientBrush(from, to, start, end); b.Freeze(); return b; }
+    public static Brush Vertical(Color top, Color bottom) => Gradient(top, bottom, new(0, 0), new(0, 1));
+
+    public static readonly FontFamily Sans = new("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
+    public static readonly FontFamily Mono = new("Cascadia Mono, Consolas, Microsoft YaHei UI");
+    public static readonly FontFamily Number = new("Segoe UI Variable Display, Segoe UI, Microsoft YaHei UI");
+    public static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+    /// 每家的品牌色；浅色里压暗，否则在白底上看不清。
+    public static Color Brand(string id, bool? dark = null)
+    {
+        var (r, g, b) = id switch
+        {
+            "claude" => (0.88, 0.50, 0.36), "codex" => (0.16, 0.82, 0.62), "antigravity" => (0.33, 0.62, 1.00), "deepseek" => (0.34, 0.52, 1.00),
+            "kimi" => (0.18, 0.84, 0.78), "minimax" => (0.98, 0.34, 0.46), "cursor" => (0.30, 0.78, 0.98), "zai" => (0.25, 0.72, 0.98), _ => (0.22, 0.78, 0.96),
+        };
+        var k = dark ?? Dark ? 255 : 255 * 0.7;
+        return Color.FromRgb((byte)(r * k), (byte)(g * k), (byte)(b * k));
+    }
+
+    static readonly Dictionary<(string, bool), ImageSource?> logos = [];
+
+    public static ImageSource? Logo(string id, bool? dark = null)
+    {
+        var key = (id, dark ?? Dark);
+        if (logos.TryGetValue(key, out var known)) return known;
+        var file = id switch { "codex" => "codex-knot", "kimi" => "kimi-dark", _ => id };
+        if (Application.GetResourceStream(new Uri($"/PulseBar;component/logos/{file}.png", UriKind.Relative)) is not { } resource) return null;
+        using var stream = resource.Stream;
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.DecodePixelWidth = 64; // 最大只显示到 40 左右，不用整张放进内存
+        image.StreamSource = stream;
+        image.EndInit();
+        return logos[key] = Adapt(image, key.Item2);
+    }
+
+    /// 黑色标放到深底、白色标放到浅底时，把其中的黑白灰反过来；彩色部分保留。
+    static ImageSource Adapt(BitmapSource image, bool dark)
+    {
+        var bgra = new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
+        var stride = bgra.PixelWidth * 4;
+        var p = new byte[stride * bgra.PixelHeight];
+        bgra.CopyPixels(p, stride, 0);
+        static double Level(byte[] p, int i) => (p[i] + p[i + 1] + p[i + 2]) / 765.0;
+        static double Saturation(byte[] p, int i) => (Math.Max(p[i], Math.Max(p[i + 1], p[i + 2])) - Math.Min(p[i], Math.Min(p[i + 1], p[i + 2]))) / 255.0;
+        var opaque = Enumerable.Range(0, p.Length / 4).Select(i => i * 4).Where(i => p[i + 3] > 64).ToList();
+        var level = opaque.Average(i => Level(p, i));
+        if (opaque.Average(i => Saturation(p, i)) < 0.18 && (dark ? level < 0.26 : level > 0.74))
+            for (var i = 0; i < p.Length; i += 4)
+                if (Saturation(p, i) < 0.25) for (var c = 0; c < 3; c++) p[i + c] = (byte)(255 - p[i + c]);
+        var result = BitmapSource.Create(bgra.PixelWidth, bgra.PixelHeight, 96, 96, PixelFormats.Bgra32, null, p, stride);
+        result.Freeze();
+        return result;
+    }
+}
+
+enum QuotaStatus { Good, Warn, Serious, Critical }
+
+static class QuotaStatusExtensions
+{
+    public static QuotaStatus Status(this QuotaWindow w) => w.Remaining >= 50 ? QuotaStatus.Good : w.Remaining >= 25 ? QuotaStatus.Warn : w.Remaining >= 10 ? QuotaStatus.Serious : QuotaStatus.Critical;
+    public static Color Color(this QuotaStatus s) => s switch { QuotaStatus.Good => Theme.Emerald, QuotaStatus.Warn => Theme.Amber, QuotaStatus.Serious => Theme.Orange, _ => Theme.Coral };
+    public static Color OnDark(this QuotaStatus s) => s switch { QuotaStatus.Good => Rgb(0x29D494), QuotaStatus.Warn => Rgb(0xFAAE33), QuotaStatus.Serious => Rgb(0xEC835A), _ => Rgb(0xF75C66) };
+    static Color Rgb(uint v) => System.Windows.Media.Color.FromRgb((byte)(v >> 16), (byte)(v >> 8), (byte)v);
+    public static string Label(this QuotaStatus s) => I18n.t("quota.status." + s.ToString().ToLowerInvariant());
+    public static string Icon(this QuotaStatus s) => s switch { QuotaStatus.Good => Icons.Good, QuotaStatus.Warn => Icons.Dot, QuotaStatus.Serious => Icons.Warning, _ => Icons.Error };
+}
+
+/// Segoe Fluent Icons 的字符。
+static class Icons
+{
+    public const string Good = "\uEC61", Pin = "\uE718", Pinned = "\uE840", Dot = "\uE91F", Warning = "\uE814", Error = "\uEB90", Refresh = "\uE72C", Settings = "\uE713", Power = "\uE7E8",
+        Pulse = "M1,8.5 L4,8.5 L6,3 L9.5,13.5 L11.5,8.5 L15,8.5", Gauge = "M8,1.2 A6.8,6.8 0 1 1 7.99,1.2 M8,9 L11,5.6 M4.2,9 L4.3,9 M8,4.4 L8,4.5",
+        Bars = "M2.5,15 L2.5,7 M6.5,15 L6.5,2 M10.5,15 L10.5,5 M14.5,15 L14.5,9", Back = "\uE76B", Previous = "M8,4 L4,8 L8,12 M12.5,4 L8.5,8 L12.5,12", Next = "M8,4 L12,8 L8,12 M3.5,4 L7.5,8 L3.5,12", Down = "\uE70D", Up = "\uE70E", Remove = "\uE74D", Right = "\uE76C",
+        Sliders = "\uE9E9", Ticket = "\uE8EC", Clock = "\uE823", Info = "\uE946", Grid = "\uE80A", Chip = "\uE950", Edit = "\uE70F", Close = "\uE711", Key = "\uE8D7", Globe = "\uE774", Command = "\uE756", Database = "\uE8F1", File = "\uE8A5", Link = "\uE71B",
+        Trend = "M1.5,1.5 L1.5,14.5 L15,14.5 M4,11 L7,7 L9.5,9 L14,3.5";
+}

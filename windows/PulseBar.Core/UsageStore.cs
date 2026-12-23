@@ -1,0 +1,146 @@
+using Microsoft.Data.Sqlite;
+
+namespace PulseBar;
+
+public sealed record SourceStatus(int Logs, int BadLines, int Failures, Msg? LastError, DateTimeOffset? Latest);
+
+/// `usage.sqlite`：每份日志各存各的结果，查询时按请求 ID 去重。表结构和 macOS 版相同，见 docs/local-usage.md。
+public sealed class UsageStore : IDisposable
+{
+    readonly SqliteConnection db;
+
+    public UsageStore(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        db = Sql.Open(path);
+        Execute("""
+            PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=NORMAL;
+            PRAGMA cache_size=-1024;
+            CREATE TABLE IF NOT EXISTS usage_events (
+                source TEXT NOT NULL, log_id TEXT NOT NULL, event_id TEXT NOT NULL,
+                ts INTEGER NOT NULL,
+                session_id TEXT NOT NULL, project TEXT, model TEXT, service_tier TEXT,
+                input INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER,
+                cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL,
+                PRIMARY KEY (source, log_id, event_id)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS usage_events_ts ON usage_events(ts);
+            CREATE TABLE IF NOT EXISTS scan_logs (
+                source TEXT NOT NULL, log_id TEXT NOT NULL, path TEXT NOT NULL,
+                signature TEXT, offset INTEGER NOT NULL, tail_hash TEXT, resume_state TEXT,
+                bad_lines INTEGER NOT NULL, parser_version INTEGER NOT NULL, last_error TEXT,
+                PRIMARY KEY (source, log_id)
+            ) WITHOUT ROWID;
+            """);
+    }
+
+    public void Dispose() => db.Dispose();
+
+    SqliteCommand Command(string sql, params object?[] args) => Sql.Command(db, sql, args);
+    void Execute(string sql, params object?[] args) => db.Run(sql, args);
+
+    /// 用量和进度在同一个事务里提交。
+    public void Commit(LogReadResult result, UsageLog log)
+    {
+        using var tx = db.BeginTransaction();
+        if (result.ReplacesAll) Execute("DELETE FROM usage_events WHERE source=?1 AND log_id=?2", log.Source.Id, log.Id);
+        if (result.Events.Count > 0)
+        {
+            // 同一份日志里同一请求有多行：用量以最后一行为准，时间以第一行为准。
+            using var insert = Command("""
+                INSERT INTO usage_events VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+                ON CONFLICT DO UPDATE SET session_id=excluded.session_id, project=excluded.project, model=excluded.model,
+                    service_tier=excluded.service_tier, input=excluded.input, output=excluded.output, reasoning=excluded.reasoning,
+                    cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h
+                """, new object?[14]);
+            foreach (var e in result.Events)
+            {
+                object?[] row = [log.Source.Id, log.Id, e.Id, e.Ts, e.SessionId, e.Project, e.Model, e.ServiceTier,
+                    e.Input, e.Output, e.Reasoning, e.CacheRead, e.CacheWrite5m, e.CacheWrite1h];
+                for (var i = 0; i < row.Length; i++) insert.Parameters[i].Value = row[i] ?? DBNull.Value;
+                insert.ExecuteNonQuery();
+            }
+        }
+        var p = result.Progress;
+        Execute("INSERT OR REPLACE INTO scan_logs VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,NULL)",
+            log.Source.Id, log.Id, p.Path, p.Signature?.Encoded, p.Offset, p.TailHash, p.ResumeState, p.BadLines, p.ParserVersion);
+        tx.Commit();
+    }
+
+    /// 只记错误，上次成功的进度和用量都不动。
+    public void RecordFailure(string message, UsageLog log) => Execute("""
+        INSERT INTO scan_logs VALUES (?1,?2,?3,NULL,0,NULL,NULL,0,?4,?5)
+        ON CONFLICT DO UPDATE SET last_error=excluded.last_error
+        """, log.Source.Id, log.Id, log.Path, UsageSource.ParserVersion, message);
+
+    /// 用户移除来源时，连同它的统计一起删。
+    public void Delete(string source)
+    {
+        using var tx = db.BeginTransaction();
+        Execute("DELETE FROM usage_events WHERE source=?1", source);
+        Execute("DELETE FROM scan_logs WHERE source=?1", source);
+        tx.Commit();
+    }
+
+    public Dictionary<string, (LogProgress Progress, bool Failed)> LogStates(UsageSource source)
+    {
+        Dictionary<string, (LogProgress, bool)> states = [];
+        using var c = Command("""
+            SELECT log_id, path, signature, offset, tail_hash, resume_state, bad_lines, parser_version, last_error IS NOT NULL
+            FROM scan_logs WHERE source=?1
+            """, source.Id);
+        using var r = c.ExecuteReader();
+        while (r.Read())
+            states[r.GetString(0)] = (new(r.GetString(1), FileSignature.Decode(Text(r, 2)), r.GetInt64(3), Text(r, 4), Text(r, 5), r.GetInt32(6), r.GetInt32(7)), r.GetInt64(8) != 0);
+        return states;
+    }
+
+    static string? Text(SqliteDataReader r, int i) => r.Text(i);
+
+    /// 去重后的请求：同一请求取 token 最多的一份，相同时按日志名取第一份。
+    public void ForEachEvent(long since, Action<string, UsageEvent> body, long until = long.MaxValue)
+    {
+        using var c = Command("""
+            SELECT source, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h
+            FROM (SELECT *, row_number() OVER (
+                      PARTITION BY source, event_id
+                      ORDER BY input + output + cache_read + cache_write_5m + cache_write_1h DESC, log_id) AS pick
+                  FROM usage_events WHERE ts >= ?1 AND ts < ?2)
+            WHERE pick = 1
+            """, since, until);
+        using var r = c.ExecuteReader();
+        // 来源和模型只有几种，共用同一个字符串，省掉几万次分配。
+        Dictionary<string, string> names = [];
+        string? Shared(int i)
+        {
+            if (Text(r, i) is not { } s) return null;
+            return names.TryGetValue(s, out var known) ? known : names[s] = s;
+        }
+        while (r.Read())
+            body(Shared(0)!, new("", r.GetInt64(1), "", null, Shared(2), null, r.GetInt64(3), r.GetInt64(4), null, r.GetInt64(5), r.GetInt64(6), r.GetInt64(7)));
+    }
+
+    /// 各时间段的合计，顺序和 `spans` 一致；各段可以重叠，起止是 UTC 毫秒。
+    public UsageTotals[] Totals(IReadOnlyList<(long From, long To, Func<string?, bool> Includes)> spans, IReadOnlySet<string> sources)
+    {
+        var result = new UsageTotals[spans.Count];
+        if (spans.Count == 0) return result;
+        ForEachEvent(spans.Min(s => s.From), (source, e) =>
+        {
+            if (!sources.Contains(source)) return;
+            UsageTotals? totals = null;
+            for (var i = 0; i < spans.Count; i++)
+                if (e.Ts >= spans[i].From && e.Ts < spans[i].To && spans[i].Includes(e.Model)) result[i] += totals ??= UsagePricing.Totals(e);
+        }, spans.Max(s => s.To));
+        return result;
+    }
+
+    public Dictionary<string, SourceStatus> Status()
+    {
+        var latest = db.Rows("SELECT source, max(ts) FROM usage_events GROUP BY source", r => (r.GetString(0), r.Time(1))).ToDictionary(x => x.Item1, x => x.Item2);
+        return db.Rows("SELECT source, count(*), sum(bad_lines), count(last_error), max(last_error) FROM scan_logs GROUP BY source",
+            r => (Id: r.GetString(0), Status: new SourceStatus(r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.Text(4) is { } e ? Msg.Decode(e) : null, latest.GetValueOrDefault(r.GetString(0)))))
+            .ToDictionary(x => x.Id, x => x.Status);
+    }
+}

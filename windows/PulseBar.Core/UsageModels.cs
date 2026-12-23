@@ -1,0 +1,78 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace PulseBar;
+
+public enum LogKind { Claude, Codex, Agy }
+
+/// 一个用量来源。`Distro` 不为空表示在 WSL 里，只在它已经运行时读。`Custom` 是用户自己添加的目录。
+public sealed record UsageSource(string Id, LogKind Kind, string Name, string BrandId, string Root, bool Custom = false)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public string? Distro { get; } = Wsl.DistroOf(Root);
+    public const int ParserVersion = 1;
+}
+
+/// 一次模型请求。各项 token 互不重叠，相加就是总量；Reasoning 是 Output 的一部分。
+public sealed record UsageEvent(
+    string Id, long Ts, string SessionId, string? Project, string? Model, string? ServiceTier,
+    long Input, long Output, long? Reasoning, long CacheRead, long CacheWrite5m, long CacheWrite1h)
+{
+    public long Tokens => Input + Output + CacheRead + CacheWrite5m + CacheWrite1h;
+}
+
+/// `Encoded` 用来判断要不要重读；`FileId` 用来确认续读的还是同一个文件，只有打开文件时才取。
+public sealed record FileSignature(long Size, long Mtime, ulong FileId = 0)
+{
+    public string Encoded => $"{Size}:{Mtime}:{FileId}";
+    public static FileSignature? Decode(string? text)
+    {
+        var p = text?.Split(':');
+        return p?.Length == 3 ? new(long.Parse(p[0]), long.Parse(p[1]), ulong.Parse(p[2])) : null;
+    }
+    public bool SameContent(FileSignature other) => Size == other.Size && Mtime == other.Mtime;
+}
+
+public sealed record UsageLog(UsageSource Source, string Id, string Path, FileSignature Signature);
+
+public sealed record LogProgress(string Path, FileSignature? Signature, long Offset, string? TailHash, string? ResumeState, int BadLines, int ParserVersion);
+
+public sealed record LogReadResult(bool ReplacesAll, List<UsageEvent> Events, LogProgress Progress);
+
+public record struct UsageTotals(long Input, long Output, long CacheRead, long CacheWrite, double Cost, long Unpriced)
+{
+    public readonly long Tokens => Input + Output + CacheRead + CacheWrite;
+    public static UsageTotals operator +(UsageTotals a, UsageTotals b) =>
+        new(a.Input + b.Input, a.Output + b.Output, a.CacheRead + b.CacheRead, a.CacheWrite + b.CacheWrite, a.Cost + b.Cost, a.Unpriced + b.Unpriced);
+    public readonly UsageTotals DividedBy(double n)
+    {
+        long Part(long v) => (long)Math.Round(v / n, MidpointRounding.AwayFromZero);
+        return new(Part(Input), Part(Output), Part(CacheRead), Part(CacheWrite), Cost / n, Part(Unpriced));
+    }
+}
+
+/// 标准 API 价（美元 / 百万 token）。pricing.json 由 tools/export_pricing.py 从 macOS 版导出。
+public static partial class UsagePricing
+{
+    sealed record Price(double input, double output, double read, double write5m, double write1h, double[]? @long, double[]? later);
+
+    static readonly Dictionary<string, Price> prices = Load();
+
+    static Dictionary<string, Price> Load()
+    {
+        using var stream = typeof(UsagePricing).Assembly.GetManifestResourceStream("pricing.json")!;
+        return JsonSerializer.Deserialize<Dictionary<string, Price>>(stream)!;
+    }
+
+    public static UsageTotals Totals(UsageEvent e)
+    {
+        var totals = new UsageTotals(e.Input, e.Output, e.CacheRead, e.CacheWrite5m + e.CacheWrite1h, 0, 0);
+        if (e.Model is null || !prices.TryGetValue(e.Model, out var p) && !prices.TryGetValue(Suffix().Replace(e.Model, ""), out p))
+            return totals with { Unpriced = totals.Tokens };
+        var (input, output, read) = p.later is { } l && e.Ts >= l[0] ? (l[1], l[2], l[3]) : (p.input, p.output, p.read);
+        var big = p.@long is { } g && totals.Tokens - e.Output > g[0] ? p.@long : null;
+        var side = e.Input * input + e.CacheRead * read + e.CacheWrite5m * p.write5m + e.CacheWrite1h * p.write1h;
+        return totals with { Cost = (side * (big?[1] ?? 1) + e.Output * output * (big?[2] ?? 1)) / 1e6 };
+    }
+
+    [GeneratedRegex(@"-(20\d{6}|(tiered-)?(low|medium|high|l|m|h))$")] private static partial Regex Suffix();
+}

@@ -1,0 +1,383 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using static PulseBar.I18n;
+
+namespace PulseBar;
+
+/// 详情页里两张卡片的选择。换来源时重置，数据刷新重搭界面时保留。
+sealed class DetailChoices
+{
+    /// 每日变化：天数、指标、窗口或币种。
+    public int Days = 7;
+    public string? Metric, Series;
+    /// 消耗记录：5 小时还是周/月、哪个窗口。
+    public bool? Short;
+    public string? Window;
+}
+
+/// 详情页“每日变化”：上图是额度或余额的连续曲线，下图是同一时间轴上的每日柱。
+static class TrendCard
+{
+    sealed record Bar(DateTime Date, QuotaTrend.Day? Quota, UsageTotals Usage);
+
+    static string Points(double v) => v > 0 && v < 10 ? v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "%" : Metric.Percent(v);
+    static string Money(double v, string currency) => PulseBar.Metric.Money(v, currency);
+    static string AxisMoney(double v, string currency) => (currency switch { "CNY" => "¥", "USD" => "$", _ => "" }) + Metric.AxisTokens(v);
+
+    public static FrameworkElement Build(AppState state, PopoverView view, QuotaEntry entry, QuotaDetails data)
+    {
+        var (source, choices) = (entry.Source, view.Choices);
+        var balance = source.Info.IsBalance;
+        List<(string Id, string Label)> series;
+        QuotaWindow? window = null;
+        QuotaTrend? trend;
+        string? selected, currency = null;
+        if (balance)
+        {
+            series = [.. data.Money.Select(m => (m.Currency, m.Currency))];
+            var money = data.Money.FirstOrDefault(m => m.Currency == choices.Series, data.Money.FirstOrDefault());
+            (selected, currency, trend) = (money.Currency, money.Currency ?? "", money.Trend);
+        }
+        else
+        {
+            var windows = UsageLink.TrendWindows(entry.State.Snapshot?.Windows ?? [], source.Provider);
+            series = [.. windows.Select(w => (w.Id, w.Label))];
+            // 默认看主周额度；没有就看第一个长周期窗口。
+            window = windows.FirstOrDefault(w => w.Id == choices.Series) ?? windows.FirstOrDefault(w => !w.Id.StartsWith("model:") && w.DurationSeconds is >= 6 * 86400 and <= 8 * 86400) ?? windows.FirstOrDefault();
+            (selected, trend) = (window?.Id, window is null ? null : data.Windows.GetValueOrDefault(window.Id));
+        }
+        var usage = data.Usage.GetValueOrDefault(window?.Id ?? "") ?? [];
+        var hasUsage = usage.Count > 0;
+        Bar[] bars = [.. data.Days.TakeLast(choices.Days).Select(d => new Bar(d, trend?.Days.FirstOrDefault(x => x.Date == d), usage.GetValueOrDefault(d)))];
+        var total = bars.Aggregate(new UsageTotals(), (sum, b) => sum + b.Usage);
+        string[] metrics = currency is not null ? trend is null ? [] : ["spend"] : [.. trend is null ? Array.Empty<string>() : ["quota"], .. hasUsage ? new[] { "tokens", "cost" } : []];
+        var canLink = UsageLink.Supported(source.Provider) && state.LinkedUsage(source).Count == 0;
+        var accent = Theme.Brand(source.BrandId);
+
+        var range = UI.Segmented([(t("usage.range.sevenDays"), null), (t("usage.range.thirtyDays"), null)], choices.Days == 7 ? 0 : 1, i => { choices.Days = i == 0 ? 7 : 30; view.Render(); }, 10);
+        range.Width = 124;
+        List<UIElement?> parts = [UI.Between(UI.H(6, UI.Icon(Icons.Trend, 11, accent), UI.Text(t("trend.title"), 11.5, Theme.TextPrimary, FontWeights.Bold)), range)];
+        if (data.Error is { } error) parts.Add(Problem(t("trend.loadFailed", ("reason", error))));
+        if (entry.State.RecordError is { } record) parts.Add(Problem(t("trend.recordFailed", ("reason", record))));
+
+        if (metrics.Length > 0)
+        {
+            var metric = metrics.Contains(choices.Metric) ? choices.Metric! : metrics[0];
+            parts.Add(UI.Columns(6, [.. Kpis(data, bars, trend, window, currency, hasUsage, total)]));
+
+            var idle = t(currency is not null ? "trend.level.balance" : trend is null ? "trend.daily" : "trend.level.quota");
+            var caption = UI.Text(idle, 9.5, Theme.TextMuted, FontWeights.SemiBold);
+            FrameworkElement menu = series.Count > 1 ? Controls.Menu([.. series.Select(s => s.Label)], series.FindIndex(s => s.Id == selected), i => { choices.Series = series[i].Id; view.Render(); }, t("trend.title"), 9.5) : new Border();
+            var captionRow = UI.Between(caption, menu);
+            captionRow.MinHeight = 20;
+            parts.Add(captionRow);
+
+            LevelChart? level = null;
+            BarChart? daily = null;
+            // 悬停的那天在两张图上一起标出来。
+            void Hover(int? i)
+            {
+                caption.Text = i is { } n ? Summary(bars[n], currency, hasUsage) : idle;
+                caption.Foreground = (i is null ? Theme.TextMuted : Theme.Cyan).Brush();
+                level?.Hover(i);
+                daily?.Hover(i);
+            }
+            if (trend is not null)
+                parts.Add(level = new(trend, [.. bars.Select(b => b.Date)], accent, currency is null ? 100 : 0, v => currency is null ? $"{v:0}%" : AxisMoney(v, currency), Hover) { Height = 84 });
+            if (metrics.Length > 1)
+            {
+                var pick = UI.Segmented([.. metrics.Select(m => (t("trend.metric." + m), (string?)null))], Array.IndexOf(metrics, metric), i => { choices.Metric = metrics[i]; view.Render(); }, 10);
+                pick.Width = metrics.Length * 70;
+                parts.Add(UI.Between(UI.Text(trend is null ? "" : t("trend.daily"), 9.5, Theme.TextMuted, FontWeights.SemiBold), pick));
+            }
+            else parts.Add(UI.Text(t("trend.metric." + metric), 9.5, Theme.TextMuted, FontWeights.SemiBold));
+
+            if (metric == "cost" && total.Cost == 0 && total.Unpriced > 0) parts.Add(new Border { MinHeight = 60, Child = Note(t("trend.costUnpriced")) });
+            else
+            {
+                var week = choices.Days == 7;
+                var labels = Enumerable.Range(0, bars.Length).Where(i => week || (bars.Length - 1 - i) % 5 == 1).ToDictionary(i => i, i => bars[i].Date.ToString("MM'/'dd"));
+                double[] values = [.. bars.Select(b => metric switch { "tokens" => b.Usage.Tokens, "cost" => b.Usage.Cost, _ => b.Quota?.Amount ?? 0 })];
+                Func<double, string> axis = metric switch { "quota" => v => $"{v:0.##}%", "spend" => v => AxisMoney(v, currency!), "tokens" => Metric.AxisTokens, _ => Metric.AxisUsd };
+                parts.Add(daily = new(values, labels, axis, Theme.Fade(metric switch { "tokens" => Theme.Cyan, "cost" => Theme.Emerald, _ => accent }, 0.85).Brush(), week ? 22 : 6, week ? 4 : 2, Hover)
+                { Height = 84, Band = true, Marks = metric is "quota" or "spend" ? [.. bars.Select(b => b.Quota?.Offline == true)] : [] });
+            }
+
+            var hasReset = trend?.Resets.Any(r => r.LocalDateTime >= bars[0].Date) == true;
+            var hasOffline = metric is "quota" or "spend" && bars.Any(b => b.Quota?.Offline == true);
+            List<UIElement?> notes = [];
+            if (hasReset || hasOffline)
+                notes.Add(UI.H(12, hasReset ? UI.H(4, new Border { Width = 1, Height = 9, Background = Theme.Ink(0.45).Brush() }, UI.Text(t("trend.reset"), 9, Theme.TextMuted)) : null,
+                    hasOffline ? UI.H(4, UI.Dot(Theme.Amber, 4.5), UI.Text(t("trend.includesOffline"), 9, Theme.TextMuted)) : null));
+            if (metric == "cost" && total.Cost > 0 && total.Unpriced > 0) notes.Add(Note(t("trend.costPartial", ("tokens", Metric.Tokens(total.Unpriced)))));
+            if (window is not null && data.PerPoint.ContainsKey(window.Id)) notes.Add(Note(t("trend.estimateNote")));
+            if (notes.Count > 0) parts.Add(UI.V(3, [.. notes]));
+        }
+        // 没有额度可记、又没关联用量来源时，等多久都不会有数据，只显示关联提示。
+        else if (window is not null || balance) parts.Add(Note(t("trend.empty")));
+        else if (!canLink) parts.Add(Note(t("trend.noUsage")));
+        if (canLink) parts.Add(UI.Button(UI.H(5, UI.Icon(Icons.Link, 10, Theme.TextSecondary), UI.Text(t("trend.linkHint"), 9.5, Theme.TextSecondary, FontWeights.Medium)), () => view.OpenSettings(SettingsPane.Quota, source), t("trend.linkHint")));
+        return UI.Card(UI.V(10, [.. parts]));
+    }
+
+    static TextBlock Note(string text) => Sheets.Wrap(text, 9.5, Theme.TextMuted);
+    static TextBlock Problem(string text) => Sheets.Wrap(text, 10, Theme.Amber);
+
+    static string Summary(Bar bar, string? currency, bool hasUsage)
+    {
+        List<string> parts = [bar.Date.ToString("MM'/'dd")];
+        if (bar.Quota is { } day)
+        {
+            parts.Add(currency is null ? t("trend.day.used", ("percent", Points(day.Amount))) : t("trend.day.spent", ("amount", Money(day.Amount, currency))));
+            if (currency is not null && day.TopUp > 0) parts.Add(t("trend.toppedUp", ("amount", Money(day.TopUp, currency))));
+        }
+        if (hasUsage) { parts.Add(Metric.Tokens(bar.Usage.Tokens)); parts.Add(Metric.Cost(bar.Usage)); }
+        if (bar.Quota?.Offline == true) parts.Add(t("trend.includesOffline"));
+        return string.Join(" · ", parts);
+    }
+
+    static IEnumerable<UIElement> Kpis(QuotaDetails data, Bar[] bars, QuotaTrend? trend, QuotaWindow? window, string? currency, bool hasUsage, UsageTotals total)
+    {
+        var today = bars[^1].Usage;
+        Border Usage(string title, UsageTotals x) => Controls.Kpi(title, Metric.Tokens(x.Tokens), Metric.Cost(x), Theme.Emerald);
+        if (trend is null)
+        {
+            yield return Usage(t("trend.today"), today);
+            yield return Usage(t("trend.dailyAverage"), total.DividedBy(bars.Length));
+            yield return Usage(t("trend.total"), total);
+            yield break;
+        }
+        var day = trend.Days[^1];
+        if (currency is not null)
+        {
+            yield return Controls.Kpi(t("trend.spentToday"), Money(day.Amount, currency), day.TopUp > 0 ? t("trend.toppedUp", ("amount", Money(day.TopUp, currency))) : day.Offline ? t("trend.includesOffline") : " ", day.TopUp > 0 ? Theme.Emerald : Theme.Amber);
+            yield return Controls.Kpi(t("trend.dailyAverage"), Money(trend.DailySpend, currency), t("trend.lastSevenDays"), Theme.TextSecondary);
+            var left = trend.DailySpend > 0 ? trend.Latest / trend.DailySpend : (double?)null;
+            yield return Controls.Kpi(t("trend.daysLeft"), left is null ? "—" : left > 999 ? "999+" : $"{Math.Floor(left.Value):0}", t(left is null ? "trend.noSpend" : "trend.daysLeftDetail"), Theme.Cyan);
+            yield break;
+        }
+        yield return Controls.Kpi(t("trend.today"), Points(day.Amount), day.Offline ? t("trend.includesOffline") : hasUsage ? Metric.Tokens(today.Tokens) : " ", day.Offline ? Theme.Amber : Theme.TextSecondary);
+        if (hasUsage)
+            yield return data.PerPoint.TryGetValue(window!.Id, out var per) ? Controls.Kpi(t("trend.perPoint"), Metric.Tokens(per.Tokens), Metric.Cost(per), Theme.Cyan)
+                : Controls.Kpi(t("trend.perPoint"), "—", t("trend.perPointPending", ("points", QuotaDetails.MinimumGain)), Theme.Cyan);
+        var (value, note, tint) = trend.Forecast.Kind switch
+        {
+            ForecastKind.Collecting => ("—", "trend.forecast.collecting", Theme.TextMuted), ForecastKind.Stale => ("—", "history.waiting", Theme.TextMuted), ForecastKind.Idle => ("—", "trend.forecast.idle", Theme.TextMuted),
+            ForecastKind.Full => ("100%", "trend.forecast.full", Theme.Coral), ForecastKind.RunsOut => (UI.Until(trend.Forecast.At, DateTimeOffset.Now, "compact") ?? "—", "trend.forecast.runsOut", Theme.Amber),
+            _ => (Metric.Percent(trend.Forecast.Percent), "trend.forecast.atReset", Theme.Emerald),
+        };
+        yield return Controls.Kpi(t("trend.forecast.title"), value, t(note), tint);
+    }
+}
+
+/// 连续曲线。记录断开的地方不连线；虚线是重置。`least` 是纵轴至少画到多少。
+sealed class LevelChart(QuotaTrend trend, DateTime[] days, Color accent, double least, Func<double, string> axis, Action<int?> hover) : Drawn
+{
+    int? hovered;
+    public void Hover(int? index) { if (hovered == index) return; hovered = index; InvalidateVisual(); }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        dc.DrawRectangle(Brushes.Transparent, null, new(RenderSize));
+        const double left = BarChart.Left, top = 5;
+        double width = ActualWidth - left, height = ActualHeight - top - 4, slot = width / days.Length;
+        var from = days[0];
+        double X(DateTimeOffset at) => left + (at.LocalDateTime - from).TotalDays * slot;
+        // 起点在图外的那一段从左边界画起。
+        var before = trend.Points.LastOrDefault(p => p.At.LocalDateTime < from);
+        var shown = trend.Points.Where(p => p.At.LocalDateTime >= from).ToList();
+        if (before != default && shown.Count > 0 && shown[0].Segment == before.Segment) shown.Insert(0, before with { At = new(from) });
+        var highest = shown.Select(p => p.Value).DefaultIfEmpty().Max();
+        var limit = least > 0 ? Math.Max(least, highest) : Math.Max(highest * 1.1, 0.01);
+        var step = least > 0 ? limit / 2 : BarChart.Step(limit);
+        double Y(double v) => top + height * (1 - v / limit);
+        if (hovered is { } on) dc.DrawRectangle(Theme.Ink(0.07).Brush(), null, new(left + on * slot, top, slot, height));
+        var dash = new Pen(Theme.Ink(0.07).Brush(), 0.6) { DashStyle = new([5, 5], 0) };
+        for (var v = 0.0; v <= limit + 1e-9; v += step)
+        {
+            dc.DrawLine(dash, new(left, Y(v)), new(ActualWidth, Y(v)));
+            Label(dc, axis(v), 9, Theme.TextMuted, new(left - 5, Y(v)), TextAlignment.Right);
+        }
+        var fill = Theme.Vertical(Theme.Fade(accent, 0.28), Theme.Fade(accent, 0.03));
+        var pen = Stroke(accent, 1.6, round: true);
+        foreach (var segment in shown.GroupBy(p => p.Segment))
+        {
+            var points = segment.Select(p => new Point(X(p.At), Y(p.Value))).ToList();
+            // 只有一个点的段画不出线，单独画点。
+            if (points.Count == 1) { dc.DrawEllipse(accent.Brush(), null, points[0], 2, 2); continue; }
+            StreamGeometry Path(bool closed)
+            {
+                var g = new StreamGeometry();
+                using (var x = g.Open())
+                {
+                    x.BeginFigure(closed ? new(points[0].X, top + height) : points[0], closed, closed);
+                    x.PolyLineTo(closed ? [.. points, new(points[^1].X, top + height)] : points, !closed, true);
+                }
+                g.Freeze();
+                return g;
+            }
+            dc.DrawGeometry(fill, null, Path(true));
+            dc.DrawGeometry(null, pen, Path(false));
+        }
+        var line = new Pen(Theme.Ink(0.45).Brush(), 1) { DashStyle = new([3, 2], 0) };
+        foreach (var reset in trend.Resets.Where(r => r.LocalDateTime >= from)) dc.DrawLine(line, new(X(reset), top), new(X(reset), top + height));
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        var x = e.GetPosition(this).X - BarChart.Left;
+        hover(x < 0 ? null : Math.Min(days.Length - 1, (int)(x / (ActualWidth - BarChart.Left) * days.Length)));
+    }
+    protected override void OnMouseLeave(MouseEventArgs e) => hover(null);
+}
+
+/// 详情页“额度消耗记录”：5 小时窗口的每一轮，或者周、月周期。
+static class HistoryCard
+{
+    public static FrameworkElement? Build(PopoverView view, QuotaEntry entry, QuotaDetails data)
+    {
+        if (data.Cycles.Count + data.Short.Count == 0) return null;
+        var (choices, accent) = (view.Choices, Theme.Brand(entry.Source.BrandId));
+        // 没选过时有周、月记录就先看它。
+        var brief = data.Cycles.Count == 0 || data.Short.Count > 0 && choices.Short == true;
+        var history = data.Short.FirstOrDefault(s => s.Window == choices.Window) ?? data.Short.FirstOrDefault();
+        var summary = data.Cycles.FirstOrDefault(s => s.Window == choices.Window) ?? data.Cycles.FirstOrDefault();
+
+        FrameworkElement tabs = new Border();
+        if (data.Short.Count > 0 && data.Cycles.Count > 0)
+        {
+            var duration = history!.Rounds[^1].Duration;
+            tabs = UI.Segmented([(QuotaWindow.TextOf(QuotaWindow.KindFor(duration ?? 5 * 3600, false), null, duration, false), null), (t(data.Cycles.All(c => c.Monthly) ? "window.monthly" : "window.weekly"), null)], brief ? 0 : 1,
+                i => { choices.Short = i == 0; view.Render(); }, 10);
+            tabs.Width = 124;
+        }
+        var title = UI.Between(UI.H(6, UI.Icon(Icons.Bars, 10, accent), UI.Text(t("history.title"), 11.5, Theme.TextPrimary, FontWeights.Bold)), tabs);
+        return UI.Card(UI.V(10, [title, .. brief ? Rounds(view, data, history!, accent) : Cycles(view, data, summary!, accent)]));
+    }
+
+    static string Date(DateTimeOffset d) => d.LocalDateTime.ToString("MM'/'dd");
+
+    /// 左边：悬停的那一期，没悬停时是概况；右边：有多个额度池时的选择菜单。
+    static (Grid Row, Action<int?> Hover) Caption(PopoverView view, string idle, List<(string Id, string Label)> windows, string selected, Func<int, string> describe)
+    {
+        var text = UI.Text(idle, 9.5, Theme.TextMuted, FontWeights.SemiBold);
+        FrameworkElement menu = windows.Count > 1 ? Controls.Menu([.. windows.Select(w => w.Label)], windows.FindIndex(w => w.Id == selected), i => { view.Choices.Window = windows[i].Id; view.Render(); }, t("history.title"), 9.5) : new Border();
+        var row = UI.Between(text, menu);
+        row.MinHeight = 20;
+        return (row, i => { text.Text = i is { } n ? describe(n) : idle; text.Foreground = (i is null ? Theme.TextMuted : Theme.Cyan).Brush(); });
+    }
+
+    static UIElement[] Rounds(PopoverView view, QuotaDetails data, ShortHistory h, Color accent)
+    {
+        string Describe(int i)
+        {
+            var r = h.Rounds[i];
+            var text = t("history.short.round." + (r.Closed ? "closed" : "open") + (r.ResetUses > 0 ? "WithResets" : ""),
+                ("range", $"{Date(r.Start)} {r.Start.LocalDateTime:HH:mm}–{r.End.LocalDateTime:HH:mm}"), ("percent", Metric.Percent(r.Total)), ("resets", r.ResetUses));
+            return data.Rounds.TryGetValue(r.Id, out var u) ? $"{text} · {Metric.Tokens(u.Tokens)} · {Metric.Cost(u)}" : text;
+        }
+        var (caption, hover) = Caption(view, t("history.short.caption", ("count", h.Rounds.Count)), [.. data.Short.Select(s => (s.Window, s.Label))], h.Window, Describe);
+        var finished = h.Recent.Where(r => r.Closed && data.Rounds.ContainsKey(r.Id)).Select(r => data.Rounds[r.Id].Tokens).ToList();
+        var average = finished.Count > 0 ? Metric.Tokens(finished.Average()) : h.Average is { } a ? Metric.Percent(a) : "—";
+
+        // 有本机日志时画每轮 token：5 小时额度每轮都清零，百分比加不起来。
+        var tokens = h.Rounds.Any(r => data.Rounds.ContainsKey(r.Id));
+        double Value(QuotaCycle r) => tokens ? data.Rounds.GetValueOrDefault(r.Id).Tokens : r.Total;
+        var top = h.Rounds.Max(Value);
+        List<CycleBars.Bar> bars = [];
+        // 每天的第一轮标日期；离上一个标签不到三根柱子就不标，免得叠在一起。
+        var (previous, labeled) = ("", -3);
+        for (var i = 0; i < h.Rounds.Count; i++)
+        {
+            var (round, day) = (h.Rounds[i], Date(h.Rounds[i].Start));
+            var show = day != previous && i - labeled >= 3;
+            if (show) labeled = i;
+            previous = day;
+            bars.Add(CycleBars.Of(round, Value(round), show ? day : "", accent));
+        }
+        return [caption, UI.Columns(6,
+                Controls.Kpi(t("history.short.used"), t("history.short.usedValue", ("count", h.Recent.Count)), t("history.short.usedDetail"), Theme.TextSecondary),
+                Controls.Kpi(t("history.short.average"), average, t(h.Average is null ? "history.short.averagePending" : "history.short.averageDetail"), Theme.Cyan),
+                Controls.Kpi(t("history.short.maxedOut"), t("history.short.maxedOutValue", ("count", h.MaxedOut)), t("history.short.maxedOutDetail"), h.MaxedOut > 0 ? Theme.Amber : Theme.TextSecondary)),
+            new CycleBars(bars, QuotaHistory.ShortChartLimit, 3, tokens ? Math.Max(1, top) * 1.08 : top > 100 ? top * 1.08 : 100,
+                [(tokens ? top : 100, tokens ? Metric.Tokens(top) : "100%", Theme.Ink(tokens ? 0.4 : 0.25))], hover)];
+    }
+
+    static UIElement[] Cycles(PopoverView view, QuotaDetails data, CycleSummary s, Color accent)
+    {
+        var unit = $"history.{(s.Monthly ? "month" : "week")}.";
+        string Describe(int i)
+        {
+            var c = s.Cycles[i];
+            var range = c.Closed ? $"{Date(c.Start)}–{Date(c.End)}" : c.CycleStart is { } start ? t(unit + "rangeSince", ("date", Date(start))) : t(unit + "rangeOpen");
+            var text = t(c.ResetUses > 0 ? "history.cycle.usedWithResets" : "history.cycle.used", ("range", range), ("percent", Metric.Percent(c.Total)), ("resets", c.ResetUses));
+            return c.Incomplete ? t("history.cycle.partial", ("summary", text)) : text;
+        }
+        var (caption, hover) = Caption(view, s.Completed > 0 ? t(unit + "archived", ("count", s.Completed)) : t(unit + "collecting"), [.. data.Cycles.Select(c => (c.Window, c.Label))], s.Window, Describe);
+        var average = s.Average is { } avg ? Controls.Kpi(t(unit + "average"), Metric.Percent(avg), t(unit + "averageDetail", ("count", s.Completed)), Theme.Cyan)
+            : s.Projected is { } p ? Controls.Kpi(t(unit + "average"), "~" + Metric.Percent(p), t(unit + "projected"), Theme.Amber) : Controls.Kpi(t(unit + "average"), "—", t("history.averagePending"), Theme.TextMuted);
+        var peak = Controls.Kpi(t(unit + "peak"), Metric.Percent(s.Peak.Total), s.Peak.ResetUses > 0 ? t("history.includesResets", ("count", s.Peak.ResetUses)) : s.Peak.Closed ? Date(s.Peak.Start) : t(unit + "peakIsCurrent"), s.Peak.Total >= 100 ? Theme.Amber : Theme.TextSecondary);
+        string Now()
+        {
+            if (s.Current is not { } c) return t("history.waiting");
+            if (c.ResetUses > 0) return t("history.includesResets", ("count", c.ResetUses));
+            if (s.Average is not { } a) return t("history.inProgress");
+            var delta = (int)Math.Round(c.Total - a);
+            return delta > 5 ? t(unit + "aboveAverage", ("points", delta)) : delta < -5 ? t(unit + "belowAverage", ("points", -delta)) : t(unit + "nearAverage");
+        }
+        var highest = s.Cycles.Max(c => c.Total);
+        List<(double, string, Color)> lines = [(100, "100%", Theme.Ink(0.25))];
+        if (s.Average is > 5 and var mean && Math.Abs(mean - 100) > 10) lines.Add((mean, t("history.referenceAverage"), Theme.Fade(Theme.Cyan, 0.6)));
+        return [caption, UI.Columns(6, average, peak, Controls.Kpi(t(unit + "current"), Metric.Percent(s.Current?.Total ?? 0), Now(), Theme.Emerald)),
+            new CycleBars([.. s.Cycles.Select(c => CycleBars.Of(c, c.Total, c.Closed ? Date(c.Start) : t(unit + "axisCurrent"), accent))], 8, 6, Math.Max(100, highest * 1.08), lines, hover)];
+    }
+}
+
+/// 每期一根柱子，右边是最近的；不满时左边用空格子占位。进行中的一期用虚线框。
+sealed class CycleBars(List<CycleBars.Bar> bars, int slots, double gap, double limit, List<(double Value, string Label, Color Color)> lines, Action<int?> hover) : Drawn
+{
+    public readonly record struct Bar(double Value, string Label, bool Closed, bool Reset, Color Color);
+    public static Bar Of(QuotaCycle c, double value, string label, Color accent) => new(value, label, c.Closed, c.ResetUses > 0, c.Total > 100 ? Theme.Amber : c.Total >= 90 ? Theme.Coral : accent);
+
+    const double Area = 68, Top = 6;
+    int? hovered;
+    int Empty => slots - bars.Count;
+    double Slot => (ActualWidth + gap) / slots;
+
+    protected override Size MeasureOverride(Size available) => new(0, Top + Area + 17);
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        dc.DrawRectangle(Brushes.Transparent, null, new(RenderSize));
+        var width = Slot - gap;
+        var radius = Math.Min(4, width / 3);
+        for (var i = 0; i < slots; i++)
+        {
+            var x = i * Slot;
+            var index = i - Empty;
+            dc.DrawRoundedRectangle(Theme.Ink(index < 0 ? 0.025 : 0.045).Brush(), index < 0 ? Stroke(Theme.Ink(0.04), 0.6) : null, new(x, Top, width, Area), radius, radius);
+            if (index < 0) continue;
+            var bar = bars[index];
+            var h = bar.Value > 0 ? Math.Max(4, Area * Math.Clamp(bar.Value / limit, 0, 1)) : 2;
+            var on = hovered == index;
+            var pen = new Pen((on ? Theme.Ink() : Theme.Fade(bar.Color, bar.Closed ? 0.35 : 0.85)).Brush(), on ? 1.2 : 0.9);
+            if (!bar.Closed) pen.DashStyle = new([3, 2], 0);
+            dc.DrawRoundedRectangle(Theme.Vertical(Theme.Fade(bar.Color, bar.Closed ? 1 : 0.55), Theme.Fade(bar.Color, bar.Closed ? 0.62 : 0.22)), pen, new(x, Top + Area - h, width, h), radius, radius);
+            if (bar.Reset) dc.DrawEllipse(Theme.Amber.Brush(), null, new(x + width / 2, Math.Max(3, Top + Area - h - 4)), 2.25, 2.25);
+        }
+        foreach (var (value, label, color) in lines)
+        {
+            var y = Top + Area * (1 - Math.Clamp(value / limit, 0, 1));
+            dc.DrawLine(new Pen(color.Brush(), 0.75) { DashStyle = new([4, 4], 0) }, new(0, y), new(ActualWidth, y));
+            if (Empty > 1 || slots <= 8) Label(dc, label, 7.5, color, new(1, y + 7));
+        }
+        for (var i = 0; i < bars.Count; i++)
+            if (bars[i].Label.Length > 0) Label(dc, bars[i].Label, 8.5, bars[i].Closed ? Theme.TextMuted : Theme.TextPrimary, new(Math.Clamp((i + Empty) * Slot + width / 2, 15, ActualWidth - 15), Top + Area + 10), TextAlignment.Center);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e) => Set((int)Math.Floor(e.GetPosition(this).X / Slot) - Empty is var i && i >= 0 && i < bars.Count ? i : null);
+    protected override void OnMouseLeave(MouseEventArgs e) => Set(null);
+    void Set(int? i) { if (hovered == i) return; hovered = i; hover(i); InvalidateVisual(); }
+}

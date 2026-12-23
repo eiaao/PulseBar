@@ -1,0 +1,174 @@
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace PulseBar;
+
+static partial class Native
+{
+    public const int CornerPreference = 33, CornerRound = 2;
+    [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    /// 标题栏颜色和窗口一致。Windows 10 不支持自定义颜色，只会变深或变浅。
+    public static void PaintCaption(IntPtr hwnd, Color back, Color text, bool dark)
+    {
+        static int Bgr(Color c) => c.R | c.G << 8 | c.B << 16;
+        SetWindowAttribute(hwnd, 20, dark ? 1 : 0);
+        SetWindowAttribute(hwnd, 35, Bgr(back));
+        SetWindowAttribute(hwnd, 36, Bgr(text));
+    }
+    public static void SetWindowAttribute(IntPtr hwnd, int attribute, int value) => DwmSetWindowAttribute(hwnd, attribute, ref value, 4);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct NotifyIconData
+    {
+        public int Size; public IntPtr Window; public int Id, Flags, CallbackMessage; public IntPtr Icon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Tip;
+        public int State, StateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string Info;
+        public int Version;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string InfoTitle;
+        public int InfoFlags; public Guid Guid; public IntPtr BalloonIcon;
+    }
+    [StructLayout(LayoutKind.Sequential)] public struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    [DllImport("shell32", CharSet = CharSet.Unicode)] public static extern bool Shell_NotifyIconW(int message, ref NotifyIconData data);
+    [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessageW(string name);
+    [DllImport("user32")] public static extern IntPtr CreateIconFromResourceEx(byte[] bits, int size, bool icon, int version, int width, int height, int flags);
+    [DllImport("user32")] public static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32")] public static extern int GetSystemMetrics(int index);
+    [DllImport("user32")] public static extern IntPtr CreatePopupMenu();
+    [DllImport("user32", CharSet = CharSet.Unicode)] public static extern bool AppendMenuW(IntPtr menu, int flags, IntPtr id, string? text);
+    [DllImport("user32")] public static extern int TrackPopupMenuEx(IntPtr menu, int flags, int x, int y, IntPtr hwnd, IntPtr p);
+    [DllImport("user32")] public static extern bool DestroyMenu(IntPtr menu);
+}
+
+/// 托盘图标。直接用系统接口，不为它加载整个 WinForms。
+sealed class Tray : IDisposable
+{
+    const int Callback = 0x8001, Add = 0, Modify = 1, Delete = 2, SetVersion = 4;
+    readonly HwndSource window = new(new HwndSourceParameters("PulseBar.Tray") { WindowStyle = 0, Width = 0, Height = 0 });
+    readonly int taskbarCreated = Native.RegisterWindowMessageW("TaskbarCreated");
+    readonly Action click;
+    readonly (string Key, Action Action)[] menu;
+    IntPtr icon;
+    (string, bool)? shown;
+    string tip = "PulseBar";
+
+    public Tray(Action click, params (string, Action)[] menu)
+    {
+        (this.click, this.menu) = (click, menu);
+        window.AddHook(Hook);
+        Draw(null, Colors.Transparent);
+        Register();
+    }
+
+    Native.NotifyIconData Data() => new()
+    { Size = Marshal.SizeOf<Native.NotifyIconData>(), Window = window.Handle, Id = 1, Flags = 1 | 2 | 4 | 0x80, CallbackMessage = Callback, Icon = icon, Tip = tip, Info = "", InfoTitle = "" };
+
+    void Register()
+    {
+        var data = Data();
+        Native.Shell_NotifyIconW(Add, ref data);
+        data.Version = 4;
+        Native.Shell_NotifyIconW(SetVersion, ref data);
+    }
+
+    /// 图标显示剩余最少的那个窗口；悬停文字列出全部。
+    public void Update(AppState state)
+    {
+        var tight = state.Entries.Select(e => e.State.Snapshot?.Tightest).OfType<QuotaWindow>().MinBy(w => w.Remaining);
+        List<string> lines = [.. state.Entries.Where(e => e.State.Snapshot?.Tightest is not null)
+            .Select(e => $"{e.Source.Title}  " + string.Join(" · ", QuotaLayout.Build(e.State.Snapshot!.Windows).Primary.Take(2).Select(w => $"{w.Short} {Metric.Percent(w.Remaining)}")))];
+        if (!state.Usage.IsEmpty)
+        {
+            var line = $"{I18n.t("statusBar.today")} {Metric.Tokens(state.Usage.Totals(1).Tokens)}";
+            if (state.Usage.Rates is { } r) line += $" · {Metric.Tokens(Math.Round(r.Current.Tpm))} TPM · {Metric.Rpm(r.Current.Rpm)} RPM";
+            // 系统最多显示 127 个字，用量固定留在最后一行。
+            while (lines.Count > 0 && string.Join("\n", lines).Length + line.Length + 1 > 127) lines.RemoveAt(lines.Count - 1);
+            lines.Add(line);
+        }
+        tip = lines.Count == 0 ? "PulseBar" : string.Join("\n", lines);
+        if (tip.Length > 127) tip = tip[..127];
+        Draw(tight is null ? null : $"{Math.Round(tight.Remaining)}", tight?.Status().Color() ?? Colors.Transparent);
+        var data = Data();
+        Native.Shell_NotifyIconW(Modify, ref data);
+    }
+
+    void Draw(string? number, Color color)
+    {
+        var dark = Theme.TaskbarDark;
+        var key = (number + color, dark);
+        if (shown == key) return;
+        shown = key;
+        var size = Math.Max(16, Native.GetSystemMetrics(49)); // 小图标尺寸，随缩放变化
+        var old = icon;
+        var png = Render(size, number, color, dark);
+        icon = Native.CreateIconFromResourceEx(png, png.Length, true, 0x30000, size, size, 0);
+        if (old != IntPtr.Zero) Native.DestroyIcon(old);
+    }
+
+    /// 上面是剩余百分比，下面是进度条；没有数据时画脉搏标志。
+    public static byte[] Render(int size, string? number, Color color, bool dark)
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            var ink = dark ? Colors.White : Colors.Black;
+            dc.PushTransform(new ScaleTransform(size / 16.0, size / 16.0));
+            if (number is null)
+            {
+                var g = Geometry.Parse("M0.5,8.5 L4,8.5 L6,3 L9.5,13.5 L11.5,8.5 L15.5,8.5");
+                dc.DrawGeometry(null, new Pen(Color.FromRgb(0x38, 0xC7, 0xF5).Brush(), 1.7) { LineJoin = PenLineJoin.Round }, g);
+            }
+            else
+            {
+                var text = new FormattedText(number, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Theme.Number, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), number.Length > 2 ? 9 : 12, ink.Brush(), size / 16.0);
+                dc.DrawText(text, new((16 - text.Width) / 2, 6 - text.Height / 2));
+                dc.DrawRoundedRectangle(Theme.Fade(ink, 0.25).Brush(), null, new(0, 13, 16, 3), 1.5, 1.5);
+                dc.DrawRoundedRectangle(color.Brush(), null, new(0, 13, Math.Max(2, 16 * double.Parse(number) / 100), 3), 1.5, 1.5);
+            }
+        }
+        var bitmap = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var encoder = new PngBitmapEncoder { Frames = { BitmapFrame.Create(bitmap) } };
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+
+    IntPtr Hook(IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled)
+    {
+        if (message == taskbarCreated) Register(); // 资源管理器重启后要重新添加
+        if (message != Callback) return IntPtr.Zero;
+        handled = true;
+        switch ((int)(l.ToInt64() & 0xFFFF))
+        {
+            case 0x400 or 0x401: click(); break; // 单击或键盘选中
+            case 0x7B: ShowMenu((short)(w.ToInt64() & 0xFFFF), (short)(w.ToInt64() >> 16 & 0xFFFF)); break;
+        }
+        return IntPtr.Zero;
+    }
+
+    void ShowMenu(int x, int y)
+    {
+        var handle = Native.CreatePopupMenu();
+        for (var i = 0; i < menu.Length; i++) Native.AppendMenuW(handle, 0, i + 1, I18n.t(menu[i].Key));
+        Native.SetForegroundWindow(window.Handle); // 否则点别处时菜单不消失
+        var chosen = Native.TrackPopupMenuEx(handle, 0x100 | 0x20, x, y, window.Handle, IntPtr.Zero);
+        Native.DestroyMenu(handle);
+        if (chosen > 0) menu[chosen - 1].Action();
+    }
+
+    public void Dispose()
+    {
+        var data = Data();
+        Native.Shell_NotifyIconW(Delete, ref data);
+        Native.DestroyIcon(icon);
+        window.Dispose();
+    }
+}

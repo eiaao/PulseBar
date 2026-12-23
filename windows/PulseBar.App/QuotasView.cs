@@ -1,0 +1,304 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using static PulseBar.I18n;
+
+namespace PulseBar;
+
+/// 额度页：总览磁贴，点进去是详情。
+static class QuotasView
+{
+    public static FrameworkElement Build(AppState state, PopoverView view)
+    {
+        var entries = state.Entries;
+        if (entries.Count == 0) return Empty(view);
+        return entries.FirstOrDefault(e => e.Source.Id == view.Detail) is { } entry ? BuildDetail(state, view, entry) : Overview(entries, view);
+    }
+
+    static FrameworkElement Overview(List<QuotaEntry> entries, PopoverView view)
+    {
+        var rows = entries.Where(e => !e.Source.Info.IsBalance).Chunk(2).Select(row => (UIElement)UI.Columns(8, row
+            .Select(e => (UIElement)UI.Button(Tile(e, view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title)).Concat(row.Length == 1 ? [new Border()] : []).ToArray()));
+        var balances = entries.Where(e => e.Source.Info.IsBalance).Select(e => (UIElement)UI.Button(BalanceRow(e), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title));
+        return UI.V(9, Summary(entries, view), UI.V(8, [.. rows, .. balances]), Link(t("quota.manageSources"), () => view.OpenSettings(SettingsPane.Quota)));
+    }
+
+    public static Button Link(string text, Action action)
+    {
+        var button = UI.Button(UI.H(5, UI.Icon(Icons.Sliders, 11, Theme.TextMuted), UI.Text(text, 10.5, Theme.TextMuted, FontWeights.Medium)), action, text);
+        (button.HorizontalAlignment, button.Margin) = (HorizontalAlignment.Center, new(0, 2, 0, 0));
+        return button;
+    }
+
+    /// 余额类来源（DeepSeek）：一行，不画环。
+    static Border BalanceRow(QuotaEntry entry)
+    {
+        var (source, s) = entry;
+        var balance = s.Snapshot?.Balances.FirstOrDefault();
+        var left = UI.H(9, UI.Badge(source.BrandId, 24), UI.V(1, UI.Text(source.Title, 12, Theme.TextPrimary, FontWeights.SemiBold),
+            UI.Text((s.Error ?? balance?.Detail)?.Text ?? t("quota.payAsYouGoBalance"), 9.5, s.Error is null ? Theme.TextMuted : Theme.Amber)));
+        return UI.Card(UI.Between(left, UI.H(6, s.Fetching ? UI.Icon(Icons.Refresh, 10, Theme.TextMuted) : null, balance is null ? null : UI.Text(balance.Value.Text, 16, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number))), 10);
+    }
+
+    static FrameworkElement Summary(List<QuotaEntry> entries, PopoverView view)
+    {
+        var errors = entries.Count(e => e.State.Error is not null);
+        UIElement left;
+        if (entries.FirstOrDefault(e => e.State.Snapshot?.Tightest is not null) is { } first)
+        {
+            var w = first.State.Snapshot!.Tightest!;
+            left = UI.H(7, UI.Icon(w.Status().Icon(), 11, w.Status().Color()), UI.Text(t("quota.tightest"), 10.5, Theme.TextSecondary),
+                UI.Text(t("quota.tightestWindow", ("source", first.Source.Title), ("window", w.Short)), 10.5, Theme.TextPrimary, FontWeights.SemiBold),
+                UI.Text(Metric.Percent(w.Remaining), 10.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number));
+        }
+        else left = UI.Text(entries.Any(e => e.State.Fetching) ? t("quota.fetching") : t("quota.noData"), 10.5, Theme.TextSecondary);
+        UIElement right = errors == 0 ? new Border() : UI.Button(UI.H(3, UI.Icon(Icons.Info, 10, Theme.Amber), UI.Text(t("common.needsAttention", ("count", errors)), 10, Theme.Amber, FontWeights.SemiBold)),
+            () => view.OpenSettings(SettingsPane.Quota), t("quota.handleError"));
+        return UI.Box(UI.Between(left, right), Theme.Ink(0.03), new(11, 6, 11, 6), 9, Theme.Hairline);
+    }
+
+    static FrameworkElement Empty(PopoverView view)
+    {
+        var gauge = new Grid { Height = 110 };
+        for (var i = 0; i < 3; i++)
+            gauge.Children.Add(new System.Windows.Shapes.Ellipse { Width = 56 + i * 22, Height = 56 + i * 22, Stroke = Theme.Fade(Theme.Cyan, 0.18 - i * 0.05).Brush(), StrokeThickness = 1 });
+        var icon = UI.Icon(Icons.Gauge, 24, Theme.Cyan);
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        gauge.Children.Add(icon);
+        var title = UI.Text(t("quota.empty.title"), 14, Theme.TextPrimary, FontWeights.SemiBold);
+        var detail = UI.Text(t("quota.empty.detail"), 11, Theme.TextSecondary);
+        (detail.TextAlignment, detail.LineHeight, detail.TextWrapping) = (TextAlignment.Center, 18, TextWrapping.Wrap);
+        var add = UI.Button(UI.Box(UI.Text("＋ " + t("quota.addSource"), 12, Theme.TextPrimary, FontWeights.SemiBold), Theme.Fade(Theme.Cyan, 0.18), new(14, 6, 14, 6), 15, Theme.Fade(Theme.Cyan, 0.5)),
+            () => view.OpenSettings(SettingsPane.Quota), t("quota.addSource"));
+        title.HorizontalAlignment = detail.HorizontalAlignment = add.HorizontalAlignment = HorizontalAlignment.Center;
+        var panel = UI.V(14, gauge, title, detail, add);
+        return new Border { Child = panel, Padding = new(0, 60, 0, 0) };
+    }
+
+    // MARK: 磁贴
+
+    static Border Tile(QuotaEntry entry, PopoverView view)
+    {
+        var now = DateTimeOffset.Now;
+        var (source, s) = entry;
+        var snapshot = s.Snapshot;
+        var status = snapshot?.Tightest?.Status();
+        FrameworkElement mark = s.Fetching ? UI.Icon(Icons.Refresh, 10, Theme.TextMuted) : s.Error is not null ? UI.Icon(Icons.Info, 11, Theme.Amber)
+            : status is { } st ? UI.H(3, UI.Icon(st.Icon(), st == QuotaStatus.Warn ? 7 : 9, st.Color()), UI.Text(st.Label(), 9.5, st.Color(), FontWeights.SemiBold)) : new Border();
+        var header = UI.Between(UI.H(5, UI.Text(source.Title, 12.5, Theme.TextPrimary, FontWeights.SemiBold), snapshot?.Plan is { } plan ? UI.Tag(plan) : null), mark, 3);
+
+        FrameworkElement body;
+        string? footnote = null;
+        if (snapshot is { Windows.Count: > 0 })
+        {
+            var layout = QuotaLayout.Build(snapshot.Windows);
+            var metrics = Metrics(layout, now);
+            metrics.VerticalAlignment = VerticalAlignment.Center;
+            var grid = new Grid { ColumnDefinitions = { new() { Width = new(56) }, new() } };
+            var rings = new Rings(layout.Rings, source.BrandId, 48, false, view.Animate) { HorizontalAlignment = HorizontalAlignment.Left };
+            Grid.SetColumn(metrics, 1);
+            grid.Children.Add(rings);
+            grid.Children.Add(metrics);
+            body = grid;
+            if (layout.Pairs.Count != 1 && snapshot.Windows.Count > 1)
+                footnote = t("quota.windowReset", ("window", snapshot.Tightest!.Short), ("reset", UI.Reset(snapshot.Tightest.ResetsAt, now)));
+        }
+        else
+        {
+            var text = UI.Text(s.Error?.Text ?? t("quota.waitingFirstRefresh"), 10, s.Error is null ? Theme.TextMuted : Theme.TextSecondary);
+            (text.TextWrapping, text.MaxHeight, text.Width) = (TextWrapping.Wrap, 56, 120);
+            body = UI.H(7, UI.Badge(source.BrandId, 28), text);
+        }
+        var content = new DockPanel { LastChildFill = true };
+        if (Extras(snapshot, view) is { } footer) { DockPanel.SetDock(footer, Dock.Bottom); footer.Margin = new(0, 8, 0, 0); content.Children.Add(footer); }
+        var main = UI.V(8, header, body, footnote is null ? null : UI.Text(footnote, 9.5, Theme.TextMuted));
+        main.VerticalAlignment = VerticalAlignment.Top;
+        content.Children.Add(main);
+        var alert = status is QuotaStatus.Serious or QuotaStatus.Critical ? status.Value.Color() : (Color?)null;
+        var card = UI.Card(content, 11, alert, alert is { } c ? Theme.Fade(c, 0.45) : null);
+        card.MinHeight = 100;
+        return card;
+    }
+
+    static FrameworkElement Metrics(QuotaLayout layout, DateTimeOffset now)
+    {
+        List<UIElement?> rows = [];
+        if (layout.Pairs.Count >= 2)
+        {
+            Grid Row(UIElement name, UIElement a, UIElement b)
+            {
+                var g = new Grid { ColumnDefinitions = { new(), new() { Width = new(33) }, new() { Width = new(33) } } };
+                Grid.SetColumn(a, 1); Grid.SetColumn(b, 2);
+                foreach (var e in new[] { name, a, b }) g.Children.Add(e);
+                return g;
+            }
+            TextBlock Right(TextBlock x) { x.HorizontalAlignment = HorizontalAlignment.Right; return x; }
+            TextBlock Cell(QuotaWindow w) => Right(UI.Text(Metric.Percent(w.Remaining), 10.5, w.Status() == QuotaStatus.Good ? Theme.TextPrimary : w.Status().Color(), FontWeights.Bold, font: Theme.Number));
+            TextBlock Head(string key) => Right(UI.Text(t(key), 8.5, Theme.TextMuted, FontWeights.Bold, mono: true));
+            rows.Add(Row(new Border(), Head("window.fiveHour.short"), Head("window.weekly.short")));
+            rows.AddRange(layout.Pairs.Take(3).Select(p => Row(UI.Text(p.Name ?? t("quota.mainPool"), 10, Theme.TextSecondary, FontWeights.Medium), Cell(p.Five), Cell(p.Week))));
+            var hidden = Math.Max(0, layout.Pairs.Count - 3) + layout.Extras.Count;
+            if (hidden > 0) rows.Add(UI.Text(t("quota.moreItems", ("count", hidden)), 9, Theme.TextMuted));
+            return UI.V(3, [.. rows]);
+        }
+        if (layout.Primary.Count == 1 && layout.Extras.Count == 0)
+        {
+            var only = layout.Primary[0];
+            return UI.V(1, UI.Text(Metric.Percent(only.Remaining), 21, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), UI.Text(only.Label, 10, Theme.TextSecondary, FontWeights.Medium),
+                UI.Text(UI.Reset(only.ResetsAt, now), 9, Theme.TextMuted));
+        }
+        var paired = layout.Pairs.Count == 1;
+        if (paired && layout.Pairs[0].Name is { } pool) rows.Add(UI.Text(pool, 8.5, Theme.TextMuted, FontWeights.SemiBold));
+        foreach (var w in layout.Primary)
+        {
+            var tag = UI.Text(paired ? t(w == layout.Pairs[0].Five ? "window.fiveHour.short" : "window.weekly.short") : w.Short, 10.5, Theme.TextSecondary, FontWeights.SemiBold);
+            tag.MinWidth = 17;
+            rows.Add(UI.Between(UI.H(4, UI.Dot(w.Status().Color()), tag, UI.Text(Metric.Percent(w.Remaining), 12.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number)),
+                UI.Text(w.ResetsAt is null || !paired ? "" : UI.Until(w.ResetsAt, now, "compact") ?? t("duration.compact.soon"), 9, Theme.TextMuted, FontWeights.Medium, mono: true), 2));
+        }
+        if (layout.Extras is [var extra, ..])
+        {
+            var color = extra.Status() == QuotaStatus.Good ? Theme.TextSecondary : extra.Status().Color();
+            var more = layout.Extras.Count - 1;
+            rows.Add(UI.Between(UI.H(4, UI.Dot(Theme.Fade(extra.Status().Color(), 0.85), 4.5), UI.Text(extra.Short, 9.5, Theme.TextMuted)),
+                UI.H(3, UI.Text(Metric.Percent(extra.Remaining), 10.5, color, FontWeights.Bold, font: Theme.Number), more > 0 ? UI.Text("+" + more, 8.5, Theme.TextMuted, mono: true) : null), 2));
+        }
+        return UI.V(3, [.. rows]);
+    }
+
+    static FrameworkElement? Extras(ProviderSnapshot? snapshot, PopoverView view)
+    {
+        var resets = snapshot?.Resets.Sum(r => r.Count) ?? 0;
+        var balance = snapshot?.Balances.FirstOrDefault();
+        if (resets == 0 && balance is null) return null;
+        UIElement left = balance is null ? new Border() : UI.Text($"{balance.Label} {balance.Value}", 9.5, Theme.TextMuted);
+        UIElement right = resets == 0 ? new Border() : new Border
+        {
+            CornerRadius = new(10), Padding = new(6, 1.5, 6, 1.5), BorderThickness = new(1), BorderBrush = Glow.Ring(1, view.Elapsed), Background = Glow.Flow(0.26, view.Elapsed),
+            Child = UI.H(3, UI.Icon(Icons.Ticket, 9.5, Theme.TextPrimary), UI.Text(t("quota.resetCreditsCount", ("count", resets)), 9.5, Theme.TextPrimary, FontWeights.Bold)),
+        };
+        return UI.Between(left, right, 4);
+    }
+
+    // MARK: 详情
+
+    static FrameworkElement BuildDetail(AppState state, PopoverView view, QuotaEntry entry)
+    {
+        var now = DateTimeOffset.Now;
+        var (source, s) = entry;
+        var snapshot = s.Snapshot;
+        List<UIElement?> parts = [];
+
+        if (s.Error is not null)
+        {
+            var text = UI.Text(s.Error.Text, 11, Theme.TextPrimary);
+            text.TextWrapping = TextWrapping.Wrap;
+            var handle = Controls.Push(t("quota.handleError"), () => view.OpenSettings(SettingsPane.Quota, source));
+            handle.HorizontalAlignment = HorizontalAlignment.Left;
+            parts.Add(UI.Box(UI.V(5, text, UI.Until(s.RetryAt, now) is { } wait ? UI.Text(t("quota.retryIn", ("duration", wait)), 10, Theme.TextMuted) : null, handle),
+                Theme.Fade(Theme.Amber, 0.08), new(11), 10, Theme.Fade(Theme.Amber, 0.35)));
+        }
+        if (snapshot is { Windows.Count: > 0 })
+        {
+            parts.Add(Hero(snapshot, source, view.Animate, now));
+            parts.Add(UI.Card(UI.V(12, [.. snapshot.Windows.Select(w => Bar(w, now))])));
+        }
+        var details = state.Details(entry);
+        var history = details is null ? null : HistoryCard.Build(view, entry, details);
+        if (snapshot is null && s.Error is null && history is null) parts.Add(UI.Text(t("quota.waitingFirstRefreshDetail"), 11, Theme.TextMuted));
+        var trend = details is null || snapshot is null ? null : TrendCard.Build(state, view, entry, details);
+        if (!source.Info.IsBalance) parts.Add(trend);
+        parts.Add(history);
+        if (snapshot is { Resets.Count: > 0 })
+        {
+            var cards = new WrapPanel { Margin = new(0, 0, -14, 0) };
+            var hue = 0;
+            foreach (var credit in snapshot.Resets) cards.Children.Add(ResetCard(credit, source.BrandId, new[] { 0.58, 0.78, 0.08, 0.45 }[hue++ % 4], now, view));
+            parts.Add(UI.V(7, UI.Text(t("quota.resetCredits"), 11, Theme.TextSecondary, FontWeights.SemiBold), cards));
+        }
+        if (snapshot is { Balances.Count: > 0 })
+            parts.Add(UI.Card(UI.V(8, [.. snapshot.Balances.Select(b => UI.Between(
+                UI.V(1, UI.Text(b.Label.Text, 11, Theme.TextSecondary), b.Detail is null ? null : UI.Text(b.Detail.Text, 9.5, Theme.TextMuted)),
+                UI.Text(b.Value.Text, 14, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number)))])));
+        if (source.Info.IsBalance) parts.Add(trend);
+        foreach (var note in snapshot?.Notes ?? []) parts.Add(UI.H(5, UI.Icon(Icons.Info, 10, Theme.TextMuted), new Border { MaxWidth = 340, Child = Sheets.Wrap(note.Text, 10, Theme.TextMuted) }));
+        return UI.V(12, [.. parts]);
+    }
+
+    static Border Hero(ProviderSnapshot snapshot, QuotaSource source, bool animate, DateTimeOffset now)
+    {
+        var layout = QuotaLayout.Build(snapshot.Windows);
+        var status = snapshot.Tightest!.Status();
+        var chip = UI.Box(UI.H(3, UI.Icon(status.Icon(), status == QuotaStatus.Warn ? 7 : 9.5, status.Color()), UI.Text(status.Label(), 10, status.Color(), FontWeights.SemiBold)), Theme.Fade(status.Color(), 0.13), new(6, 1.5, 6, 1.5), 9);
+        chip.HorizontalAlignment = HorizontalAlignment.Left;
+        FrameworkElement Column(QuotaWindow w) => UI.V(1, UI.H(4, UI.Dot(w.Status().Color()), UI.Text(w.Label, 10.5, Theme.TextSecondary, FontWeights.SemiBold)),
+            UI.H(2, UI.Text($"{Math.Round(w.Remaining)}", 27, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), Percent()), UI.Text(UI.Reset(w.ResetsAt, now), 9.5, Theme.TextMuted));
+        FrameworkElement body;
+        if (layout.Pairs.Count >= 2)
+        {
+            Grid Row(string name, params UIElement[] cells)
+            {
+                var g = new Grid { ColumnDefinitions = { new(), new() { Width = new(52) }, new() { Width = new(52) } } };
+                g.Children.Add(UI.Text(name, 11, Theme.TextSecondary, FontWeights.SemiBold));
+                for (var i = 0; i < 2; i++) { ((FrameworkElement)cells[i]).HorizontalAlignment = HorizontalAlignment.Right; Grid.SetColumn(cells[i], i + 1); g.Children.Add(cells[i]); }
+                return g;
+            }
+            UIElement Cell(QuotaWindow w) => UI.H(3, UI.Dot(w.Status().Color(), 4.5), UI.Text(Metric.Percent(w.Remaining), 13.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number));
+            body = UI.V(4, [Row("", UI.Text(t("window.fiveHour"), 9, Theme.TextMuted, FontWeights.Bold), UI.Text(t("window.weekly"), 9, Theme.TextMuted, FontWeights.Bold)),
+                .. layout.Pairs.Take(3).Select(p => Row(p.Name ?? t("quota.mainPool"), Cell(p.Five), Cell(p.Week)))]);
+        }
+        else body = UI.Columns(10, [.. layout.Primary.Select(Column)]);
+        var legendText = UI.Text(t("quota.paceLegend"), 9, Theme.TextMuted);
+        legendText.TextWrapping = TextWrapping.Wrap;
+        var legend = UI.Lead(4, new Border { Width = 2, Height = 9, CornerRadius = new(1), Background = Theme.Ink().Brush(), VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 2, 0, 0) }, legendText);
+        var info = UI.V(6, chip, body, legend);
+        info.VerticalAlignment = VerticalAlignment.Center;
+        var grid = new Grid { ColumnDefinitions = { new() { Width = new(126) }, new() } };
+        Grid.SetColumn(info, 1);
+        grid.Children.Add(new Rings(layout.Rings, source.BrandId, 112, true, animate) { HorizontalAlignment = HorizontalAlignment.Left });
+        grid.Children.Add(info);
+        return UI.Card(grid, 14);
+    }
+
+    static TextBlock Percent()
+    {
+        var p = UI.Text("%", 12, Theme.TextSecondary, FontWeights.SemiBold, font: Theme.Number);
+        (p.VerticalAlignment, p.Margin) = (VerticalAlignment.Bottom, new(0, 0, 0, 5));
+        return p;
+    }
+
+    static FrameworkElement Bar(QuotaWindow w, DateTimeOffset now)
+    {
+        var over = w.ExpectedUsed(now) is { } expected ? w.UsedPercent - expected : 0;
+        var name = UI.H(6, UI.Text(w.Label, 11.5, Theme.TextSecondary, FontWeights.Medium),
+            over > 8 ? UI.Box(UI.Text(t("quota.pace.over", ("points", Math.Round(over))), 9.5, Theme.Amber, FontWeights.SemiBold), Theme.Fade(Theme.Amber, 0.13), new(5, 0, 5, 1), 8) : null);
+        var exhaust = w.RunsOutIn(now) is { } left && UI.Until(now + left, now) is { } text
+            ? UI.Text(t("quota.pace.exhaustIn", ("duration", text)), 10, w.Status() == QuotaStatus.Good ? Theme.TextMuted : w.Status().Color()) : UI.Text("", 10, Theme.TextMuted);
+        return UI.V(3, UI.Between(name, UI.H(6, UI.Text(Metric.Percent(w.Remaining), 12.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), UI.Text(t("quota.remaining"), 9.5, Theme.TextMuted))),
+            new RemainingBar(w), UI.Between(exhaust, UI.Text(UI.Reset(w.ResetsAt, now), 10, Theme.TextMuted)));
+    }
+
+    static Border ResetCard(ResetCredit credit, string brand, double hue, DateTimeOffset now, PopoverView view)
+    {
+        var white = Colors.White;
+        var soon = credit.ExpiresAt is { } at && at - now < TimeSpan.FromDays(7);
+        var expiry = credit.ExpiresAt is null ? t("quota.credit.expiryUnknown") : UI.Until(credit.ExpiresAt, now) is { } left ? t("quota.credit.expiresIn", ("duration", left)) : t("quota.credit.expired");
+        var color = soon ? Color.FromRgb(0xFA, 0xAE, 0x33) : Theme.Fade(white, 0.6);
+        var bottom = UI.Between(UI.H(4, UI.Icon(soon ? Icons.Warning : Icons.Clock, 9.5, color), UI.Text(expiry, 9.5, color)), UI.Text("×" + credit.Count, 24, white, FontWeights.Bold, font: Theme.Number), 2);
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        var content = new DockPanel { LastChildFill = true, Children = { bottom, UI.V(1, UI.Between(UI.Badge(brand, 16), UI.Text(t("quota.resetBadge"), 8.5, Theme.Fade(white, 0.55), FontWeights.Bold)),
+            new Border { Height = 5 }, UI.Text(credit.Label.Text, 12.5, white, FontWeights.Bold), credit.Refills is null ? null : UI.Text(credit.Refills.Text, 9.5, Theme.Fade(white, 0.65))) } };
+        Border Layer(UIElement child, Brush fill) => new() { CornerRadius = new(12), Background = fill, Child = child };
+        var light = Layer(Layer(new Border { Padding = new(10, 9, 10, 5), Child = content }, Glow.Sheen(view.Elapsed)), Glow.Flow(0.26, view.Elapsed));
+        light.BorderThickness = new(1.25);
+        light.BorderBrush = Glow.Ring(0.75, view.Elapsed);
+        return new() { Width = 185, Height = 104, CornerRadius = new(12), Margin = new(0, 0, 10, 8), Child = light,
+            Background = Theme.Gradient(Hsb(0.92, 0.6, 0.42), Hsb(hue, 0.68, 0.45), new(0, 0), new(1, 1)) };
+    }
+
+    static Color Hsb(double h, double s, double b)
+    {
+        double F(double n) { var k = (n + h * 6) % 6; return b - b * s * Math.Max(0, Math.Min(Math.Min(k, 4 - k), 1)); }
+        return Color.FromRgb((byte)(F(5) * 255), (byte)(F(3) * 255), (byte)(F(1) * 255));
+    }
+}

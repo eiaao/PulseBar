@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>PulseBar</RootNamespace>
+    <AssemblyName>PulseBar</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- 常驻小工具：省内存优先 -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <!-- 打包时预编译：启动更快，少占即时编译的内存 -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+  </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+    <ProjectReference Include="../PulseBar.Core/PulseBar.Core.csproj" />
+    <Resource Include="../../Resources/logos/*.png" LogicalName="logos/%(Filename)%(Extension)" Link="logos/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

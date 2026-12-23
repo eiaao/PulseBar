@@ -1,0 +1,333 @@
+namespace PulseBar;
+
+/// 一个周期的累计。周期和重置卡怎么判断只写在这里，周期记录和每日变化共用。
+public readonly record struct CycleProgress(DateTimeOffset FirstSeenAt, DateTimeOffset? ResetsAt, double? Duration, double LastUsed, double SegmentPeak, double Base, int ResetUses)
+{
+    /// 同周期内回落这么多个百分点，算用了重置卡。
+    const double CardDrop = 10;
+
+    public double Total => Base + SegmentPeak;
+
+    public static CycleProgress Start(double used, DateTimeOffset? resetsAt, double? duration, DateTimeOffset at) => new(at, resetsAt, duration, used, used, 0, 0);
+
+    /// 加入同一周期的新读数。小幅回落是厂商抖动，不影响最高值。
+    public CycleProgress Add(double used, DateTimeOffset? resetsAt, double? duration)
+    {
+        var card = LastUsed - used >= CardDrop;
+        return this with
+        {
+            Base = card ? Base + Math.Max(SegmentPeak, LastUsed) : Base, SegmentPeak = card ? used : Math.Max(SegmentPeak, used), ResetUses = ResetUses + (card ? 1 : 0),
+            LastUsed = used, ResetsAt = resetsAt ?? ResetsAt, Duration = duration ?? Duration,
+        };
+    }
+
+    /// 新读数是否仍属于这个周期。
+    public bool Contains(double used, DateTimeOffset? newReset, double? newDuration, DateTimeOffset now)
+    {
+        var duration = newDuration ?? Duration;
+        var tolerance = duration is not > 0 ? TimeSpan.FromHours(6) : duration <= 12 * 3600 ? TimeSpan.FromMinutes(20) : duration <= 36 * 3600 ? TimeSpan.FromHours(2) : TimeSpan.FromHours(6);
+        var dropped = LastUsed - used >= CardDrop;
+        if (ResetsAt is { } old && newReset is { } reset)
+        {
+            var delta = reset - old;
+            if (delta.Duration() <= tolerance) return true;
+            if (delta > tolerance) return false; // 重置时间明显往后推，进入下一周期
+            // 明显更早（换了套餐或重置点提前）：没到新的重置点就当作同周期修正。
+            return now < reset && delta.Duration().TotalSeconds < (duration ?? 7 * 86400) * 0.5;
+        }
+        if (ResetsAt is { } known)
+            // 暂时没带重置时间：到点前后用量掉下来是正常重置，不是用了重置卡。
+            return !(now > known.AddMinutes(-2) && dropped) && now < known.AddMinutes(2);
+        if (newReset is { } filled)
+            return duration is > 0 and var d ? FirstSeenAt >= filled.AddSeconds(-d) - tolerance : filled > FirstSeenAt;
+        // 两边都没有重置时间：按窗口时长或用量骤降判断。
+        if (duration is > 0 and var length && (now - FirstSeenAt).TotalSeconds >= length) return false;
+        return !(dropped && now - FirstSeenAt >= TimeSpan.FromHours(24));
+    }
+}
+
+/// 一段没有变化、也没有中断的时间。`Unit` 是 percent 或币种代码。
+public sealed record QuotaSample(string Series, string Unit, DateTimeOffset FirstAt, DateTimeOffset LastAt, double Value, DateTimeOffset? ResetsAt, double? Duration)
+{
+    public const string Percent = "percent";
+}
+
+public enum ForecastKind { Collecting, Stale, Full, RunsOut, AtReset, Idle }
+public readonly record struct Forecast(ForecastKind Kind, DateTimeOffset At = default, double Percent = 0);
+
+/// 由原始变化点推算出的连续曲线和每日数值。分天用本机时区，换时区重算即可。
+public sealed class QuotaTrend
+{
+    /// 相邻两次记录隔得比这久，曲线断开；又跨过零点的，当天标“含离线期间”。
+    public static readonly TimeSpan OfflineGap = TimeSpan.FromMinutes(30);
+    public const int DayCount = 30;
+
+    /// 同一段内连线，不同段之间断开。
+    public readonly record struct Point(DateTimeOffset At, double Value, int Segment);
+    public sealed class Day { public DateTime Date; public double Amount, TopUp; public bool Offline; }
+    /// 当前周期里额度和 token 都有记录的那段时间，以及期间额度涨了多少。
+    public readonly record struct Range(DateTimeOffset Start, DateTimeOffset End, double Gain);
+
+    public List<Point> Points { get; } = [];
+    public List<DateTimeOffset> Resets { get; } = [];
+    public Day[] Days { get; }
+    /// 最近一次记录的值；余额是各部分之和。
+    public double Latest { get; private set; }
+    public Forecast Forecast { get; private set; }
+    public Range? Span { get; private set; }
+    /// 近 7 天平均每天花费；只有按量付费用。
+    public double DailySpend { get; private set; }
+
+    QuotaTrend(DateTimeOffset now) => Days = [.. DayStarts(now).Select(d => new Day { Date = d })];
+
+    public static DateTime[] DayStarts(DateTimeOffset now) => [.. Enumerable.Range(0, DayCount).Select(i => now.LocalDateTime.Date.AddDays(i - DayCount + 1))];
+
+    // MARK: 逐条重放
+
+    enum Kind { Baseline, Same, Card, New }
+    /// `ResetAt` 是重置线画在哪里；`CycleStart` 只在能确定新周期从何时开始时才有值。
+    sealed record Step(QuotaSample Sample, DateTimeOffset? PreviousAt, Kind Kind, double Increment, DateTimeOffset? ResetAt, DateTimeOffset? CycleStart, CycleProgress Progress);
+
+    static List<Step> Replay(IEnumerable<QuotaSample> samples)
+    {
+        List<Step> steps = [];
+        foreach (var s in samples) steps.Add(After(steps.LastOrDefault(), s));
+        return steps;
+    }
+
+    static Step After(Step? last, QuotaSample s)
+    {
+        var used = Math.Max(0, s.Value);
+        var fresh = CycleProgress.Start(used, s.ResetsAt, s.Duration, s.FirstAt);
+        // 第一条记录之前用掉的不知道是哪天的，不算进任何一天。
+        if (last is null) return new(s, null, Kind.Baseline, 0, null, null, fresh);
+        var previousAt = last.Sample.LastAt;
+        if (last.Progress.Contains(used, s.ResetsAt, s.Duration, s.FirstAt))
+        {
+            var progress = last.Progress.Add(used, s.ResetsAt, s.Duration);
+            var card = progress.ResetUses > last.Progress.ResetUses;
+            return new(s, previousAt, card ? Kind.Card : Kind.Same, progress.Total - last.Progress.Total, card ? s.FirstAt : null, null, progress);
+        }
+        // 起点按新周期自己的重置时间倒推：中间可能隔了好几个没看到的周期。
+        DateTimeOffset? start = s is { ResetsAt: { } r, Duration: { } d } ? r.AddSeconds(-d) : null;
+        var shown = start ?? s.FirstAt;
+        shown = shown < previousAt ? previousAt : shown;
+        return new(s, previousAt, Kind.New, fresh.Total, shown > s.FirstAt ? s.FirstAt : shown,
+            // 比上次看到旧周期还早，说明倒推不准（例如厂商提前重置）。
+            start >= previousAt && start <= s.FirstAt ? start : null, fresh);
+    }
+
+    /// 新读数能不能并进最后一行；能就返回并好的那一行。
+    /// 只在值没变、中间没断开，而且并完重放的结果和逐次记录一样时才并：厂商的重置时间会漂移，
+    /// 每次都在容差内，但只留最后一个的话，一步就可能超出容差，被当成换了周期。
+    public static QuotaSample? Merge(QuotaSample fresh, IReadOnlyList<QuotaSample> rows)
+    {
+        if (rows.Count == 0 || rows[^1].Value != fresh.Value || fresh.FirstAt - rows[^1].LastAt > OfflineGap) return null;
+        var steps = Replay(rows);
+        var last = steps[^1];
+        var used = Math.Max(0, fresh.Value);
+        if (!last.Progress.Contains(used, fresh.ResetsAt, fresh.Duration, fresh.FirstAt)) return null;
+        var merged = rows[^1] with { LastAt = fresh.FirstAt, ResetsAt = fresh.ResetsAt ?? rows[^1].ResetsAt, Duration = fresh.Duration ?? rows[^1].Duration };
+        var again = After(steps.Count > 1 ? steps[^2] : null, merged);
+        return again.Kind == last.Kind && again.Increment == last.Increment && again.Progress == last.Progress.Add(used, fresh.ResetsAt, fresh.Duration)
+            && again.ResetAt == last.ResetAt && again.CycleStart == last.CycleStart ? merged : null;
+    }
+
+    // MARK: 额度
+
+    /// `usageAsOf`：本机用量统计到什么时候，之后的 token 还没入库。
+    public static QuotaTrend? Quota(IReadOnlyList<QuotaSample> samples, DateTimeOffset now, DateTimeOffset? usageAsOf)
+    {
+        var steps = Replay(samples);
+        if (steps.Count == 0) return null;
+        var trend = new QuotaTrend(now) { Latest = steps[^1].Sample.Value };
+        var left = new DateTimeOffset(trend.Days[0].Date);
+        var segment = 0;
+        foreach (var step in steps)
+        {
+            var s = step.Sample;
+            if (step.ResetAt is not null || step.PreviousAt is { } p && s.FirstAt - p > OfflineGap) segment++;
+            if (s.LastAt >= left)
+            {
+                var from = s.FirstAt < left ? left : s.FirstAt;
+                trend.Append(new(from, s.Value, segment));
+                if (s.LastAt > from) trend.Append(new(s.LastAt, s.Value, segment));
+            }
+            if (step.ResetAt is { } reset) trend.Resets.Add(reset);
+            trend.AddToDay(s.FirstAt, step.PreviousAt, step.Increment > 0 || step.ResetAt is not null, d => d.Amount += step.Increment);
+        }
+        trend.Forecast = Predict(steps, now);
+        trend.Span = usageAsOf is { } asOf ? Current(steps, asOf) : null;
+        return trend;
+    }
+
+    /// 按近 3 天的速度推算；记录满 6 小时才给。
+    static Forecast Predict(List<Step> steps, DateTimeOffset now)
+    {
+        var (used, asOf, reset) = (steps[^1].Sample.Value, steps[^1].Sample.LastAt, steps[^1].Progress.ResetsAt);
+        if (reset <= now) return new(ForecastKind.Stale);
+        if (used >= 100) return new(ForecastKind.Full);
+        var since = asOf.AddDays(-3);
+        if (steps[0].Sample.FirstAt > since) since = steps[0].Sample.FirstAt;
+        var elapsed = (asOf - since).TotalSeconds;
+        if (elapsed < 6 * 3600) return new(ForecastKind.Collecting);
+        var rate = steps.Where(s => s.Sample.FirstAt > since).Sum(s => s.Increment) / elapsed;
+        if (rate > 0)
+        {
+            var seconds = (100 - used) / rate;
+            // 慢到几十年后才用满的，当作用不满。
+            if (seconds < 86400 * 3650 && asOf.AddSeconds(seconds) is var full && (reset is null || full < reset)) return new(ForecastKind.RunsOut, full);
+        }
+        return reset is { } at ? new(ForecastKind.AtReset, Percent: used + rate * (at - asOf).TotalSeconds) : new(ForecastKind.Idle);
+    }
+
+    /// 起点能确定时从周期开始算；不能确定时从第一次看到这个周期算起，那之前的消耗也不计。
+    static Range? Current(List<Step> steps, DateTimeOffset usageAsOf)
+    {
+        var first = Math.Max(0, steps.FindLastIndex(s => s.Kind == Kind.New));
+        var start = steps[first].CycleStart ?? steps[first].Sample.FirstAt;
+        var end = steps[^1].Sample.LastAt < usageAsOf ? steps[^1].Sample.LastAt : usageAsOf;
+        return start < end ? new(start, end, steps.Skip(steps[first].CycleStart is null ? first + 1 : first).Where(s => s.Sample.FirstAt <= end).Sum(s => s.Increment)) : null;
+    }
+
+    // MARK: 余额
+
+    /// 同一币种的余额，每个系列是其中一笔（充值、赠送或总额）。厂商有时给分项、有时只给总额，两种不能相加。
+    /// 下降算花费，上升算充值：相邻两次形式相同时各笔分开算；形式变了就只能比总额。
+    public static QuotaTrend? Balance(IReadOnlyList<List<QuotaSample>> series, DateTimeOffset now)
+    {
+        var times = series.SelectMany(s => s).SelectMany(s => new[] { s.FirstAt, s.LastAt }).Distinct().Order().ToList();
+        if (times.Count == 0) return null;
+        var trend = new QuotaTrend(now);
+        var left = new DateTimeOffset(trend.Days[0].Date);
+        var next = new int[series.Count];
+        var segment = 0;
+        (DateTimeOffset At, Dictionary<int, QuotaSample> Rows)? previous = null;
+        foreach (var at in times)
+        {
+            // 这一刻看到的各笔。行只在连续看到时才合并，没覆盖到这一刻的就是当时没给。
+            Dictionary<int, QuotaSample> rows = [];
+            for (var i = 0; i < series.Count; i++)
+            {
+                while (next[i] < series[i].Count && series[i][next[i]].LastAt < at) next[i]++;
+                if (next[i] < series[i].Count && series[i][next[i]].FirstAt <= at) rows[i] = series[i][next[i]];
+            }
+            var total = rows.Values.Sum(r => r.Value);
+            var same = previous is { } was && was.Rows.Count == rows.Count && rows.All(r => was.Rows.GetValueOrDefault(r.Key) == r.Value);
+            if (previous is { } p && !same)
+            {
+                double[] changes = p.Rows.Keys.ToHashSet().SetEquals(rows.Keys) ? [.. rows.Select(r => r.Value.Value - p.Rows[r.Key].Value)] : [total - p.Rows.Values.Sum(r => r.Value)];
+                trend.AddToDay(at, p.At, changes.Any(c => c != 0), d => { foreach (var c in changes) if (c < 0) d.Amount -= c; else d.TopUp += c; });
+                if (at - p.At > OfflineGap) segment++;
+            }
+            if (at >= left)
+            {
+                // 跨过图左边界的那一段从边界画起。
+                if (previous is { } q && q.At < left && same) trend.Append(new(left, total, segment));
+                if (trend.Points.Count == 0 || trend.Points[^1].At != at) trend.Append(new(at, total, segment));
+            }
+            trend.Latest = total;
+            previous = (at, rows);
+        }
+        var week = trend.Days[^7..];
+        var from = new DateTimeOffset(week[0].Date);
+        trend.DailySpend = week.Sum(d => d.Amount) / Math.Max(1, (now - (times[0] > from ? times[0] : from)).TotalDays);
+        return trend;
+    }
+
+    void AddToDay(DateTimeOffset at, DateTimeOffset? previousAt, bool changed, Action<Day> change)
+    {
+        var local = at.LocalDateTime;
+        if (Days.LastOrDefault(d => d.Date <= local) is not { } day) return; // 比图上最早一天还早
+        change(day);
+        if (changed && previousAt is { } p && at - p > OfflineGap && p.LocalDateTime.Date != local.Date) day.Offline = true;
+    }
+
+    /// 每次刷新都变的来源一个月有几万个点。同一段里 20 分钟内只留首尾，图上看不出差别。
+    void Append(Point p)
+    {
+        if (Points.Count >= 2 && Points[^2].Segment == p.Segment && Points[^1].Segment == p.Segment && p.At - Points[^2].At < TimeSpan.FromMinutes(20)) Points[^1] = p;
+        else Points.Add(p);
+    }
+}
+
+/// 详情页“每日变化”和“额度消耗记录”要的全部数据，在后台算好，界面直接用。
+public sealed class QuotaDetails
+{
+    /// “1%”至少要涨满这么多个百分点才估算，太少误差大。
+    public const double MinimumGain = 5;
+
+    /// 图上的每一天（零点），从旧到新。最后一天和今天不同时，这份数据不能用。
+    public required DateTime[] Days { get; init; }
+    /// 每日用量，键是窗口 ID（整个订阅是空文字），再按当天零点；没有本机日志的窗口不在里面。
+    public Dictionary<string, Dictionary<DateTime, UsageTotals>> Usage { get; } = [];
+    public Dictionary<string, QuotaTrend> Windows { get; } = [];
+    /// 当前周期里 1% 约等于多少用量。
+    public Dictionary<string, UsageTotals> PerPoint { get; } = [];
+    /// 有余额的币种在前。
+    public List<(string Currency, QuotaTrend Trend)> Money { get; private set; } = [];
+    /// 5 小时窗口每一轮的用量，键是 `QuotaCycle.Id`。
+    public Dictionary<long, UsageTotals> Rounds { get; } = [];
+    public List<CycleSummary> Cycles { get; init; } = [];
+    public List<ShortHistory> Short { get; init; } = [];
+    public Msg? Error { get; set; }
+
+    public void Fill(Dictionary<string, List<QuotaSample>> samples, DateTimeOffset now, DateTimeOffset? usageAsOf)
+    {
+        foreach (var (id, rows) in samples)
+            if (rows[0].Unit == QuotaSample.Percent && QuotaTrend.Quota(rows, now, usageAsOf) is { } trend) Windows[id] = trend;
+        Money = [.. samples.Values.Where(s => s[0].Unit != QuotaSample.Percent).GroupBy(s => s[0].Unit)
+            .Select(g => (Currency: g.Key, Trend: QuotaTrend.Balance([.. g], now)!)).OrderByDescending(m => m.Trend.Latest > 0).ThenBy(m => m.Currency, StringComparer.Ordinal)];
+    }
+}
+
+/// 本机用量怎么归到额度来源：关联的用量来源里，属于这家（或这个额度池）的模型。
+public static class UsageLink
+{
+    /// Grok Bot、DeepSeek 没有本机日志可关联，只看额度或余额。
+    public static bool Supported(string provider) => provider is not ("grokbot" or "deepseek");
+
+    /// 每个额度来源实际关联的用量来源。同一厂商下一个用量来源只归一个订阅，否则同一批 token 会算两次：
+    /// 用户选过的优先，其次按添加顺序给默认值（同一个目录里的日志）。
+    public static Dictionary<string, List<string>> Resolve(IReadOnlyList<QuotaSource> sources, IReadOnlyList<UsageSource> usage)
+    {
+        HashSet<(string, string)> taken = [];
+        Dictionary<string, List<string>> result = [];
+        foreach (var s in sources.Where(s => Supported(s.Provider)).OrderBy(s => s.UsageSources is null))
+            result[s.Id] = [.. (s.UsageSources ?? Defaults(s, usage)).Where(id => taken.Add((s.Provider, id)))];
+        return result;
+    }
+
+    static IEnumerable<string> Defaults(QuotaSource s, IReadOnlyList<UsageSource> usage) => s.Provider == "antigravity" ? ["agy"]
+        : s.Info.HasRoot ? usage.Where(u => u.BrandId == s.BrandId && string.Equals(u.Root, s.Directory, StringComparison.OrdinalIgnoreCase)).Select(u => u.Id).Take(1) : [];
+
+    /// 每日变化里可以看的长周期窗口。GLM 的 MCP 是工具调用额度，不是模型用量。
+    public static List<QuotaWindow> TrendWindows(IEnumerable<QuotaWindow> windows, string provider) => [.. windows.Where(w => !w.IsShort && !(provider == "glm" && w.Id == "mcp"))];
+
+    /// `window` 为空时看整个订阅。模型名未知的只有 Codex 能确定归属。
+    public static bool Includes(string? model, string provider, string? window)
+    {
+        window = window?.ToLowerInvariant() ?? "";
+        model = model?.ToLowerInvariant();
+        // Codex 主额度的窗口是 primary、secondary；附加额度是“名字-p”“名字-s”，名字对应模型名的一部分。
+        var pool = window.EndsWith("-p") || window.EndsWith("-s") ? window[..^2].Replace(' ', '-') : null;
+        if (model is null) return provider == "codex" && pool is null;
+        switch (provider)
+        {
+            case "claude": return model.StartsWith("claude-") && (!window.StartsWith("model:") || model.Contains(window[6..]));
+            case "codex": return pool is null || model.Contains(pool);
+            case "antigravity":
+                // 日志里没有模型名时用的是展示名，例如“Gemini 4 Neon”，所以不带连字符。
+                if (window.StartsWith("3p")) return !model.StartsWith("gemini");
+                return window.StartsWith("gemini-argon") ? model.StartsWith("gemini") && model.Contains("argon") : window == "" || model.StartsWith("gemini");
+            case "glm": return model.StartsWith("glm-") && window != "mcp";
+            case "kimi": return model.StartsWith("kimi") || model.Length > 1 && model[0] == 'k' && char.IsAsciiDigit(model[1]);
+            case "minimax":
+                if (!model.StartsWith("minimax-")) return false;
+                // 名字可能是具体模型、带星号的系列，或统称 general。
+                var name = window.EndsWith("-5h") ? window[..^3] : window.EndsWith("-weekly") ? window[..^7] : window;
+                return name is "" or "general" || (name.EndsWith('*') ? model.StartsWith(name[..^1]) : model == name || model.StartsWith(name + "-") || model.StartsWith(name + "["));
+            default: return false;
+        }
+    }
+}

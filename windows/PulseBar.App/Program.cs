@@ -1,0 +1,171 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace PulseBar;
+
+/// 参数：
+///   --data 目录        改用别的数据目录（测试时隔离真实数据）
+///   --demo             用演示数据，不读凭据和日志、不联网
+///   --snapshot 目录    用演示数据把各界面存成 PNG 后退出，可加 --light、--dpi 1.5（屏幕缩放）、--size Small|Large、--lang en-US
+///   --bench 文件       测内存和弹窗打开速度，写入文件后退出
+///   --scan 文件        只扫描本机日志，把各来源的合计写入文件后退出
+static class Program
+{
+    static string? Option(string[] args, string name) => Array.IndexOf(args, name) is >= 0 and var i && i + 1 < args.Length ? args[i + 1] : null;
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        var launched = Process.GetCurrentProcess().StartTime;
+        // 弹窗小、画面简单，用 CPU 画就够快，省下显卡驱动占的内存。
+        RenderOptions.ProcessRenderMode = args.Contains("--gpu") ? RenderMode.Default : RenderMode.SoftwareOnly;
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var data = Option(args, "--data") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulseBar");
+
+        if (Option(args, "--snapshot") is { } output) { Snapshot(Option(args, "--lang"), output, data, light: args.Contains("--light"), double.Parse(Option(args, "--dpi") ?? "1"), Enum.Parse<PanelSize>(Option(args, "--size") ?? "Normal")); return; }
+
+        using var single = new Mutex(true, "PulseBar.SingleInstance", out var first);
+        if (!first && Option(args, "--data") is null) return;
+
+        var state = args.Contains("--demo") ? AppState.CreateDemo(data) : new AppState(data);
+        if (Option(args, "--scan") is { } report)
+        {
+            app.Startup += async (_, _) => { var watch = Stopwatch.StartNew(); await state.RefreshUsage(); WriteScan(report, state, watch); app.Shutdown(); };
+            app.Run();
+            return;
+        }
+
+        var dock = new DockController(state);
+        // 演示和测试实例不占用快捷键。
+        using var hotKey = state.Demo || Option(args, "--data") is not null ? null : new HotKeyCenter(state, dock.Toggle);
+        var tray = new Tray(dock.Toggle, ("popover.refresh", () => state.Refresh(true)), ("popover.settings", () => dock.ShowSettings(null)), ("popover.quit", app.Shutdown));
+        state.Changed += () => tray.Update(state);
+        tray.Update(state);
+        app.Startup += (_, _) => { dock.Start(); if (!state.Demo) state.Start(); };
+        if (Option(args, "--bench") is { } bench) app.Startup += async (_, _) => { await Bench(bench, launched, state, dock); app.Shutdown(); };
+        app.Run();
+        dock.Dispose();
+        tray.Dispose();
+    }
+
+    static void WriteScan(string path, AppState state, Stopwatch watch)
+    {
+        var days = UsageSummary.DayCount;
+        File.WriteAllText(path, JsonSerializer.Serialize(new
+        {
+            seconds = watch.Elapsed.TotalSeconds, Error = state.Error?.Text, state.Unreadable,
+            status = state.UsageStatus.ToDictionary(s => s.Key, s => new { s.Value.Logs, s.Value.BadLines, s.Value.Failures, LastError = s.Value.LastError?.Text }),
+            sources = state.Usage.Groups(days).Select(g => new { g.Source.Id, g.Totals.Input, g.Totals.Output, g.Totals.CacheRead, g.Totals.CacheWrite, g.Totals.Cost, g.Totals.Unpriced }),
+        }, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    static async Task Bench(string path, DateTime launched, AppState state, DockController dock)
+    {
+        List<string> lines = [$"启动到托盘就绪 {(DateTime.Now - launched).TotalMilliseconds:0} ms"];
+        void Memory(string label)
+        {
+            using var p = Process.GetCurrentProcess();
+            lines.Add($"{label}：私有 {p.PrivateMemorySize64 / 1048576.0:0.0} MB，工作集 {p.WorkingSet64 / 1048576.0:0.0} MB，托管堆 {GC.GetTotalMemory(false) / 1048576.0:0.0} MB，CPU 累计 {p.TotalProcessorTime.TotalSeconds:0.00} s");
+        }
+        await Task.Delay(1000);
+        while (state.Scan is not null) await Task.Delay(500);
+        await Task.Delay(4000);
+        Memory("待机（还没开过弹窗）");
+        async Task<double> Open(PopoverView.Page page)
+        {
+            var watch = Stopwatch.StartNew();
+            dock.Open();
+            dock.View.Pinned = true; // 测的时候鼠标不在面板上，免得自己收回
+            if (page != PopoverView.Page.Quotas) dock.View.Show(page);
+            await dock.View.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle); // 布局和绘制都做完
+            return watch.Elapsed.TotalMilliseconds;
+        }
+        foreach (var page in new[] { PopoverView.Page.Quotas, PopoverView.Page.Usage })
+        {
+            List<double> times = [];
+            for (var i = 0; i < 4; i++)
+            {
+                times.Add(await Open(page));
+                await Task.Delay(900);
+                if (i == 3) Memory($"{page} 页打开时");
+                dock.Close();
+                await Task.Delay(300);
+            }
+            lines.Add($"{page} 页打开：首次 {times[0]:0} ms，之后 {times.Skip(1).Min():0}–{times.Skip(1).Max():0} ms");
+        }
+        await Task.Delay(6000);
+        Memory("收起弹窗 6 秒后");
+        using var process = Process.GetCurrentProcess();
+        var before = process.TotalProcessorTime;
+        var touched = false; // 鼠标碰到细条会打开面板，这时的数字不算待机
+        for (var i = 0; i < 100; i++) { await Task.Delay(100); touched |= dock.IsOpen; }
+        process.Refresh();
+        lines.Add($"待机 10 秒用掉 CPU {(process.TotalProcessorTime - before).TotalMilliseconds:0} ms{(touched ? "（期间面板被打开过，不算数）" : "")}");
+        Memory("待机 16 秒后");
+        File.WriteAllLines(path, lines);
+    }
+
+    static void Snapshot(string? language, string output, string data, bool light, double dpi, PanelSize size)
+    {
+        Directory.CreateDirectory(output);
+        Theme.Dark = !light;
+        var state = AppState.CreateDemo(data);
+        I18n.Use(language);
+        void Store(Visual visual, Size size, string name)
+        {
+            var bitmap = new RenderTargetBitmap((int)(size.Width * dpi), (int)(size.Height * dpi), 96 * dpi, 96 * dpi, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            using var file = File.Create(Path.Combine(output, name + ".png"));
+            new PngBitmapEncoder { Frames = { BitmapFrame.Create(bitmap) } }.Save(file);
+        }
+        void Save(string name, PopoverView.Page page, string? detail, bool full)
+        {
+            var view = new PopoverView(state) { FullHeight = full };
+            view.SetZoom(DockLayout.Zoom(size), dpi);
+            view.Show(page, detail);
+            if (!full) view.Height = DockLayout.PanelHeight;
+            view.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+            view.Arrange(new(view.DesiredSize));
+            view.UpdateLayout();
+            // 圆环动画的终点。
+            void Finish(DependencyObject o) { if (o is Rings r) r.BeginAnimation(Rings.ProgressProperty, null); for (var i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) Finish(VisualTreeHelper.GetChild(o, i)); }
+            Finish(view);
+            view.UpdateLayout();
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            Store(view, view.DesiredSize, name); // 按屏幕的实际像素存，不要另外放大，否则看不出小字糊
+        }
+        Save("quotas", PopoverView.Page.Quotas, null, false);
+        Save("quota-detail", PopoverView.Page.Quotas, "claude", true);
+        Save("quota-detail-pools", PopoverView.Page.Quotas, "antigravity", true);
+        Save("quota-detail-balance", PopoverView.Page.Quotas, "deepseek", true);
+        Save("usage", PopoverView.Page.Usage, null, true);
+        // 窗口放在屏幕外面，不抢焦点。
+        var window = new SettingsWindow(state) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Height = 1180, ShowActivated = false, ShowInTaskbar = false };
+        window.Show();
+        void Shot(string name, Action prepare)
+        {
+            prepare();
+            window.UpdateLayout();
+            window.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            var content = (FrameworkElement)window.Content;
+            var drawing = new DrawingVisual();
+            using (var dc = drawing.RenderOpen())
+            {
+                dc.DrawRectangle(window.Background, null, new(content.RenderSize));
+                dc.DrawRectangle(new VisualBrush(content), null, new(content.RenderSize));
+            }
+            Store(drawing, content.RenderSize, name);
+        }
+        foreach (var pane in Enum.GetValues<SettingsPane>()) Shot("settings-" + pane.ToString().ToLowerInvariant(), () => window.Go(pane));
+        foreach (var id in new[] { "claude", "glm", "antigravity", "grokbot" }) Shot("add-" + id, () => QuotaEditor.Open(window, state, ProviderInfo.All.First(p => p.Id == id), null));
+        Shot("add-usage", () => UsageEditor.Open(window, state, null));
+        window.Close();
+        File.WriteAllBytes(Path.Combine(output, "tray.png"), Tray.Render(64, "12", Theme.Orange, true));
+    }
+}

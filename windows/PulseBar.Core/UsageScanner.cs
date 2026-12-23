@@ -1,0 +1,116 @@
+using System.Diagnostics;
+using System.Text;
+
+namespace PulseBar;
+
+/// WSL 里的目录通过 \\wsl.localhost 只读访问。访问没在运行的发行版会把它启动，所以每次先查。
+public static class Wsl
+{
+    public static IReadOnlySet<string> Running()
+    {
+        try
+        {
+            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "wsl.exe"), "--list --running --quiet")
+            { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.Unicode };
+            using var process = Process.Start(start)!;
+            var text = process.StandardOutput.ReadToEndAsync();
+            if (!text.Wait(5000)) { process.Kill(); return new HashSet<string>(); }
+            return text.Result.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Where(d => !d.StartsWith("docker-desktop")).ToHashSet();
+        }
+        catch (System.ComponentModel.Win32Exception) { return new HashSet<string>(); } // 没装 WSL
+    }
+
+    /// `\\wsl.localhost\发行版\…` 里的发行版名字；不是 WSL 目录时为空。
+    public static string? DistroOf(string path) => path.Split('\\') is ["", "", var host, { Length: > 0 } distro, ..] && host.ToLowerInvariant() is "wsl.localhost" or "wsl$" ? distro : null;
+
+    public static IEnumerable<string> Homes(string distro)
+    {
+        try { return Directory.GetDirectories($@"\\wsl.localhost\{distro}\home"); }
+        catch (IOException) { return []; }
+        catch (UnauthorizedAccessException) { return []; }
+    }
+}
+
+/// 找出变化的日志，读取并写进 UsageStore。调用方保证同一时间只跑一轮。
+public sealed class UsageScanner(UsageStore store)
+{
+    /// 返回列不出目录的来源和原因；它们不影响其他来源。
+    public Dictionary<string, string> Scan(IEnumerable<UsageSource> sources, IReadOnlySet<string> runningDistros, Action<int, int>? onProgress = null, bool rereadAll = false)
+    {
+        List<(UsageLog Log, LogProgress? Previous)> jobs = [];
+        Dictionary<string, string> unreadable = [];
+        foreach (var source in sources)
+        {
+            if (source.Distro is { } distro && !runningDistros.Contains(distro)) continue; // 保留已有统计
+            List<UsageLog> logs;
+            try { logs = Logs(source); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { unreadable[source.Id] = e.Message; continue; }
+            var states = store.LogStates(source);
+            foreach (var log in logs)
+            {
+                var known = states.TryGetValue(log.Id, out var state);
+                if (!rereadAll && known && !state.Failed && state.Progress.ParserVersion == UsageSource.ParserVersion && state.Progress.Path == log.Path
+                    && state.Progress.Signature?.SameContent(log.Signature) == true) continue;
+                jobs.Add((log, known && !rereadAll ? state.Progress : null));
+            }
+        }
+        // 从最近的日志开始，首次建库时先看到今天和本周的数字。
+        jobs.Sort((a, b) => b.Log.Signature.Mtime.CompareTo(a.Log.Signature.Mtime));
+        var done = 0;
+        Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = 4 }, job =>
+        {
+            LogReadResult? result = null;
+            string? failure = null;
+            try { result = job.Log.Source.Kind switch { LogKind.Claude => ClaudeLogReader.Read(job.Log, job.Previous), LogKind.Codex => CodexLogReader.Read(job.Log, job.Previous), _ => AgyLogReader.Read(job.Log) }; }
+            catch (EndOfStreamException) { failure = Msg.Of("error.usage.incompleteZstd").Encoded; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ZstdSharp.ZstdException or Microsoft.Data.Sqlite.SqliteException) { failure = e.Message; }
+            lock (store)
+            {
+                if (result is not null) store.Commit(result, job.Log); else store.RecordFailure(failure!, job.Log);
+                onProgress?.Invoke(++done, jobs.Count);
+            }
+        });
+        return unreadable;
+    }
+
+    static List<UsageLog> Logs(UsageSource source)
+    {
+        if (source.Kind == LogKind.Claude)
+        {
+            var root = Path.Combine(source.Root, "projects");
+            return Files(source, root).Where(f => f.Name.EndsWith(".jsonl"))
+                .Select(f => new UsageLog(source, Path.GetRelativePath(root, f.FullName).Replace('\\', '/'), f.FullName, Signature(f))).ToList();
+        }
+        if (source.Kind == LogKind.Agy)
+            return Files(source, Path.Combine(source.Root, "conversations")).Where(f => f.Name.EndsWith(".db")).Select(f => new UsageLog(source, f.Name, f.FullName, Signature(f))).ToList();
+        // 压缩和归档只改后缀和目录，文件名不变。两份同时存在时以 .jsonl 为准。
+        Dictionary<string, UsageLog> byId = [];
+        foreach (var folder in new[] { "sessions", "archived_sessions" })
+            foreach (var f in Files(source, Path.Combine(source.Root, folder)))
+            {
+                var zst = f.Name.EndsWith(".jsonl.zst");
+                if (!zst && !f.Name.EndsWith(".jsonl")) continue;
+                var id = f.Name[..^(zst ? 10 : 6)];
+                if (zst && byId.ContainsKey(id)) continue;
+                byId[id] = new(source, id, f.FullName, Signature(f));
+            }
+        return [.. byId.Values];
+    }
+
+    /// 目录不存在表示没装这个工具，不算错误。
+    static IEnumerable<FileInfo> Files(UsageSource source, string root)
+    {
+        var directory = new DirectoryInfo(root);
+        if (!directory.Exists) yield break;
+        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (var file in directory.EnumerateFiles("*", options))
+        {
+            // NTFS 目录项里的大小在文件被别的程序开着写时可能是旧的，正在写的日志要单独再查一次。
+            if (source.Distro is null && file.Name.EndsWith(".jsonl")) file.Refresh();
+            if (file.Exists) yield return file; // 列目录期间文件被移走，下轮会在新位置看到
+        }
+    }
+
+    static FileSignature Signature(FileInfo f) => new(f.Length, f.LastWriteTimeUtc.Ticks);
+}
