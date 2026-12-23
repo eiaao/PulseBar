@@ -25,9 +25,9 @@ A macOS menu bar app that shows how much quota you have left across your AI codi
 - **Global shortcut**: ⌃⌥P opens or closes the popover from any app. You can change or clear it.
 - **Light, dark or system appearance** for the popover and settings window.
 
-| Quota details and history | Local usage |
+| Quota details and daily trend | Local usage |
 | :---: | :---: |
-| <img src="docs/screenshots/en/quota-detail.png" width="380" alt="Claude quota details with pace markers, weekly history and reset credits"> | <img src="docs/screenshots/en/usage.png" width="380" alt="Local usage with daily value, request rate, 18-week heatmap and model breakdown"> |
+| <img src="docs/screenshots/en/quota-detail.png" width="380" alt="Claude quota details with pace markers, daily trend charts, tokens per 5-hour session and reset credits"> | <img src="docs/screenshots/en/usage.png" width="380" alt="Local usage with daily value, request rate, 18-week heatmap and model breakdown"> |
 
 | General settings | Quota sources |
 | :---: | :---: |

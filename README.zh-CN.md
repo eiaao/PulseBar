@@ -25,9 +25,9 @@ macOS 菜单栏应用：查看各家 AI 编程工具还剩多少额度，以及�
 - **全局快捷键**：默认 ⌃⌥P，在任何应用里打开或关闭弹窗，可修改或清除。
 - **外观**：弹窗和配置窗口可选跟随系统、浅色、深色。
 
-| 额度详情与周期历史 | 本机用量 |
+| 额度详情与每日变化 | 本机用量 |
 | :---: | :---: |
-| <img src="docs/screenshots/zh-CN/quota-detail.png" width="380" alt="Claude 额度详情：时间进度、每周消耗记录和重置卡"> | <img src="docs/screenshots/zh-CN/usage.png" width="380" alt="本机用量：每日折算费用、速率曲线、18 周热力图和模型明细"> |
+| <img src="docs/screenshots/zh-CN/quota-detail.png" width="380" alt="Claude 额度详情：时间进度、每日变化、5 小时每轮 token 和重置卡"> | <img src="docs/screenshots/zh-CN/usage.png" width="380" alt="本机用量：每日折算费用、速率曲线、18 周热力图和模型明细"> |
 
 | 通用设置 | 额度来源 |
 | :---: | :---: |
