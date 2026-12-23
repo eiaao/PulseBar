@@ -6,13 +6,11 @@
     "device": "a",
     "ref": "1",
     "id": 1,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800576000000,
-    "lastUsed": 40,
-    "segment": 40,
-    "base": 0,
     "total": 40,
     "peak": 40,
     "resets": 0,
@@ -23,13 +21,11 @@
     "device": "a",
     "ref": "1",
     "id": 2,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1801209600000,
     "first": 1800612000000,
     "last": 1800720000000,
-    "lastUsed": 5,
-    "segment": 5,
-    "base": 0,
     "total": 5,
     "peak": 5,
     "resets": 0,
@@ -37,13 +33,10 @@
     "closed": false
    }
   ],
+  "replayed": [],
   "merged": [
    {
-    "identity": [
-     "a",
-     "1",
-     1
-    ],
+    "window": "weekly",
     "resetsAt": 1800604800000,
     "duration": 604800,
     "first": 1800000000000,
@@ -60,11 +53,7 @@
     ]
    },
    {
-    "identity": [
-     "a",
-     "1",
-     2
-    ],
+    "window": "weekly",
     "resetsAt": 1801209600000,
     "duration": 604800,
     "first": 1800612000000,
@@ -83,19 +72,17 @@
   ]
  },
  {
-  "name": "同一周期取累计最大的，不相加",
+  "name": "同一周期取大的，不相加",
   "rows": [
    {
     "device": "a",
     "ref": "1",
     "id": 1,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800072000000,
-    "lastUsed": 40,
-    "segment": 40,
-    "base": 0,
     "total": 40,
     "peak": 40,
     "resets": 0,
@@ -106,13 +93,11 @@
     "device": "b",
     "ref": "1",
     "id": 9,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1800604830000,
     "first": 1800018000000,
     "last": 1800324000000,
-    "lastUsed": 62,
-    "segment": 62,
-    "base": 0,
     "total": 62,
     "peak": 62,
     "resets": 0,
@@ -120,82 +105,17 @@
     "closed": false
    }
   ],
+  "replayed": [],
   "merged": [
    {
-    "identity": [
-     "b",
-     "1",
-     9
-    ],
-    "resetsAt": 1800604830000,
+    "window": "weekly",
+    "resetsAt": 1800604800000,
     "duration": 604800,
     "first": 1800000000000,
     "last": 1800324000000,
     "total": 62,
     "peak": 62,
     "resets": 0,
-    "samples": 20,
-    "closed": false,
-    "incomplete": false,
-    "tokens": [
-     1800000030000,
-     1800604830000
-    ]
-   }
-  ]
- },
- {
-  "name": "用重置卡后关机，另一台接着看到的消耗要算进去",
-  "rows": [
-   {
-    "device": "a",
-    "ref": "1",
-    "id": 1,
-    "duration": 604800,
-    "resetsAt": 1800604800000,
-    "first": 1800000000000,
-    "last": 1800180000000,
-    "lastUsed": 5,
-    "segment": 5,
-    "base": 85,
-    "total": 90,
-    "peak": 85,
-    "resets": 1,
-    "samples": 10,
-    "closed": false
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "id": 4,
-    "duration": 604800,
-    "resetsAt": 1800604800000,
-    "first": 1800216000000,
-    "last": 1800360000000,
-    "lastUsed": 35,
-    "segment": 35,
-    "base": 0,
-    "total": 35,
-    "peak": 35,
-    "resets": 0,
-    "samples": 10,
-    "closed": false
-   }
-  ],
-  "merged": [
-   {
-    "identity": [
-     "a",
-     "1",
-     1
-    ],
-    "resetsAt": 1800604800000,
-    "duration": 604800,
-    "first": 1800000000000,
-    "last": 1800360000000,
-    "total": 120,
-    "peak": 85,
-    "resets": 1,
     "samples": 20,
     "closed": false,
     "incomplete": false,
@@ -207,20 +127,18 @@
   ]
  },
  {
-  "name": "用重置卡前就关机的那台，不影响结果",
+  "name": "曲线重放出来的更大：用曲线的",
   "rows": [
    {
     "device": "a",
     "ref": "1",
     "id": 1,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800000000000,
-    "last": 1800360000000,
-    "lastUsed": 35,
-    "segment": 35,
-    "base": 85,
-    "total": 120,
+    "last": 1800180000000,
+    "total": 90,
     "peak": 85,
     "resets": 1,
     "samples": 10,
@@ -230,32 +148,33 @@
     "device": "b",
     "ref": "1",
     "id": 4,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1800604800000,
-    "first": 1800000000000,
-    "last": 1800144000000,
-    "lastUsed": 80,
-    "segment": 80,
-    "base": 0,
-    "total": 80,
-    "peak": 80,
-    "resets": 0,
+    "first": 1800216000000,
+    "last": 1800360000000,
+    "total": 52,
+    "peak": 50,
+    "resets": 1,
     "samples": 10,
     "closed": false
    }
   ],
+  "replayed": [
+   {
+    "window": "weekly",
+    "resetsAt": 1800604800000,
+    "total": 137
+   }
+  ],
   "merged": [
    {
-    "identity": [
-     "a",
-     "1",
-     1
-    ],
+    "window": "weekly",
     "resetsAt": 1800604800000,
     "duration": 604800,
     "first": 1800000000000,
     "last": 1800360000000,
-    "total": 120,
+    "total": 137,
     "peak": 85,
     "resets": 1,
     "samples": 20,
@@ -275,13 +194,11 @@
     "device": "a",
     "ref": "1",
     "id": 1,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800072000000,
-    "lastUsed": 40,
-    "segment": 40,
-    "base": 0,
     "total": 40,
     "peak": 40,
     "resets": 0,
@@ -292,13 +209,11 @@
     "device": "b",
     "ref": "1",
     "id": 1,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800576000000,
-    "lastUsed": 70,
-    "segment": 70,
-    "base": 0,
     "total": 70,
     "peak": 70,
     "resets": 0,
@@ -309,13 +224,11 @@
     "device": "b",
     "ref": "1",
     "id": 2,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1801209600000,
     "first": 1800612000000,
     "last": 1800648000000,
-    "lastUsed": 3,
-    "segment": 3,
-    "base": 0,
     "total": 3,
     "peak": 3,
     "resets": 0,
@@ -323,13 +236,10 @@
     "closed": false
    }
   ],
+  "replayed": [],
   "merged": [
    {
-    "identity": [
-     "b",
-     "1",
-     1
-    ],
+    "window": "weekly",
     "resetsAt": 1800604800000,
     "duration": 604800,
     "first": 1800000000000,
@@ -346,11 +256,7 @@
     ]
    },
    {
-    "identity": [
-     "b",
-     "1",
-     2
-    ],
+    "window": "weekly",
     "resetsAt": 1801209600000,
     "duration": 604800,
     "first": 1800612000000,
@@ -369,19 +275,17 @@
   ]
  },
  {
-  "name": "都没看到结尾：尾部缺失，不管有没有封账",
+  "name": "都没看到结尾：尾部缺失",
   "rows": [
    {
     "device": "a",
     "ref": "1",
     "id": 1,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800072000000,
-    "lastUsed": 40,
-    "segment": 40,
-    "base": 0,
     "total": 40,
     "peak": 40,
     "resets": 0,
@@ -392,13 +296,11 @@
     "device": "a",
     "ref": "1",
     "id": 2,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1801209600000,
     "first": 1800612000000,
     "last": 1800648000000,
-    "lastUsed": 3,
-    "segment": 3,
-    "base": 0,
     "total": 3,
     "peak": 3,
     "resets": 0,
@@ -409,13 +311,11 @@
     "device": "b",
     "ref": "1",
     "id": 1,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800324000000,
-    "lastUsed": 60,
-    "segment": 60,
-    "base": 0,
     "total": 60,
     "peak": 60,
     "resets": 0,
@@ -423,13 +323,10 @@
     "closed": false
    }
   ],
+  "replayed": [],
   "merged": [
    {
-    "identity": [
-     "b",
-     "1",
-     1
-    ],
+    "window": "weekly",
     "resetsAt": 1800604800000,
     "duration": 604800,
     "first": 1800000000000,
@@ -446,11 +343,7 @@
     ]
    },
    {
-    "identity": [
-     "a",
-     "1",
-     2
-    ],
+    "window": "weekly",
     "resetsAt": 1801209600000,
     "duration": 604800,
     "first": 1800612000000,
@@ -469,19 +362,57 @@
   ]
  },
  {
+  "name": "月窗口没有时长：也要判断尾部缺失",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "id": 1,
+    "window": "monthly",
+    "duration": null,
+    "resetsAt": 1800604800000,
+    "first": 1800000000000,
+    "last": 1800360000000,
+    "total": 50,
+    "peak": 50,
+    "resets": 0,
+    "samples": 10,
+    "closed": true
+   }
+  ],
+  "replayed": [],
+  "merged": [
+   {
+    "window": "monthly",
+    "resetsAt": 1800604800000,
+    "duration": null,
+    "first": 1800000000000,
+    "last": 1800360000000,
+    "total": 50,
+    "peak": 50,
+    "resets": 0,
+    "samples": 10,
+    "closed": true,
+    "incomplete": true,
+    "tokens": [
+     1800000000000,
+     1800604800000
+    ]
+   }
+  ]
+ },
+ {
   "name": "5 小时窗口相差超过 20 分钟是两轮，token 时间段不重叠",
   "rows": [
    {
     "device": "a",
     "ref": "1",
     "id": 1,
+    "window": "5h",
     "duration": 18000,
     "resetsAt": 1800018000000,
     "first": 1800000000000,
     "last": 1800007200000,
-    "lastUsed": 30,
-    "segment": 30,
-    "base": 0,
     "total": 30,
     "peak": 30,
     "resets": 0,
@@ -492,13 +423,11 @@
     "device": "b",
     "ref": "1",
     "id": 1,
+    "window": "5h",
     "duration": 18000,
     "resetsAt": 1800019260000,
     "first": 1800003600000,
     "last": 1800010800000,
-    "lastUsed": 30,
-    "segment": 30,
-    "base": 0,
     "total": 30,
     "peak": 30,
     "resets": 0,
@@ -506,13 +435,10 @@
     "closed": false
    }
   ],
+  "replayed": [],
   "merged": [
    {
-    "identity": [
-     "a",
-     "1",
-     1
-    ],
+    "window": "5h",
     "resetsAt": 1800018000000,
     "duration": 18000,
     "first": 1800000000000,
@@ -529,11 +455,7 @@
     ]
    },
    {
-    "identity": [
-     "b",
-     "1",
-     1
-    ],
+    "window": "5h",
     "resetsAt": 1800019260000,
     "duration": 18000,
     "first": 1800003600000,
@@ -552,19 +474,89 @@
   ]
  },
  {
-  "name": "同一台机器上的两个来源看到同一周期",
+  "name": "两个窗口重置时间相同：分开算",
   "rows": [
    {
     "device": "a",
     "ref": "1",
     "id": 1,
+    "window": "gemini-5h",
+    "duration": 18000,
+    "resetsAt": 1800018000000,
+    "first": 1800000000000,
+    "last": 1800007200000,
+    "total": 30,
+    "peak": 30,
+    "resets": 0,
+    "samples": 10,
+    "closed": false
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "id": 2,
+    "window": "3p-5h",
+    "duration": 18000,
+    "resetsAt": 1800018000000,
+    "first": 1800000000000,
+    "last": 1800007200000,
+    "total": 10,
+    "peak": 10,
+    "resets": 0,
+    "samples": 10,
+    "closed": false
+   }
+  ],
+  "replayed": [],
+  "merged": [
+   {
+    "window": "3p-5h",
+    "resetsAt": 1800018000000,
+    "duration": 18000,
+    "first": 1800000000000,
+    "last": 1800007200000,
+    "total": 10,
+    "peak": 10,
+    "resets": 0,
+    "samples": 10,
+    "closed": false,
+    "incomplete": false,
+    "tokens": [
+     1800000000000,
+     1800018000000
+    ]
+   },
+   {
+    "window": "gemini-5h",
+    "resetsAt": 1800018000000,
+    "duration": 18000,
+    "first": 1800000000000,
+    "last": 1800007200000,
+    "total": 30,
+    "peak": 30,
+    "resets": 0,
+    "samples": 10,
+    "closed": false,
+    "incomplete": false,
+    "tokens": [
+     1800000000000,
+     1800018000000
+    ]
+   }
+  ]
+ },
+ {
+  "name": "同一台机器上的两个来源",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "id": 1,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800072000000,
-    "lastUsed": 40,
-    "segment": 40,
-    "base": 0,
     "total": 40,
     "peak": 40,
     "resets": 0,
@@ -575,13 +567,11 @@
     "device": "a",
     "ref": "2",
     "id": 2,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800108000000,
-    "lastUsed": 44,
-    "segment": 44,
-    "base": 0,
     "total": 44,
     "peak": 44,
     "resets": 0,
@@ -589,13 +579,10 @@
     "closed": false
    }
   ],
+  "replayed": [],
   "merged": [
    {
-    "identity": [
-     "a",
-     "2",
-     2
-    ],
+    "window": "weekly",
     "resetsAt": 1800604800000,
     "duration": 604800,
     "first": 1800000000000,
@@ -614,19 +601,17 @@
   ]
  },
  {
-  "name": "只有一边有重置时间：看是否落在这个周期里",
+  "name": "没有重置时间的：落在已有周期里就不要，其余只用一个来源的",
   "rows": [
    {
     "device": "a",
     "ref": "1",
     "id": 1,
+    "window": "weekly",
     "duration": null,
     "resetsAt": null,
     "first": 1800036000000,
     "last": 1800072000000,
-    "lastUsed": 40,
-    "segment": 40,
-    "base": 0,
     "total": 40,
     "peak": 40,
     "resets": 0,
@@ -637,13 +622,11 @@
     "device": "b",
     "ref": "1",
     "id": 1,
+    "window": "weekly",
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800144000000,
     "last": 1800216000000,
-    "lastUsed": 45,
-    "segment": 45,
-    "base": 0,
     "total": 45,
     "peak": 45,
     "resets": 0,
@@ -654,35 +637,45 @@
     "device": "a",
     "ref": "1",
     "id": 2,
+    "window": "weekly",
     "duration": null,
     "resetsAt": null,
     "first": 1801440000000,
     "last": 1801512000000,
-    "lastUsed": 8,
-    "segment": 8,
-    "base": 0,
     "total": 8,
     "peak": 8,
     "resets": 0,
     "samples": 10,
     "closed": false
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "id": 2,
+    "window": "weekly",
+    "duration": null,
+    "resetsAt": null,
+    "first": 1801476000000,
+    "last": 1801548000000,
+    "total": 9,
+    "peak": 9,
+    "resets": 0,
+    "samples": 10,
+    "closed": false
    }
   ],
+  "replayed": [],
   "merged": [
    {
-    "identity": [
-     "b",
-     "1",
-     1
-    ],
+    "window": "weekly",
     "resetsAt": 1800604800000,
     "duration": 604800,
-    "first": 1800036000000,
+    "first": 1800144000000,
     "last": 1800216000000,
     "total": 45,
     "peak": 45,
     "resets": 0,
-    "samples": 20,
+    "samples": 10,
     "closed": true,
     "incomplete": true,
     "tokens": [
@@ -691,111 +684,7 @@
     ]
    },
    {
-    "identity": [
-     "a",
-     "1",
-     2
-    ],
-    "resetsAt": null,
-    "duration": null,
-    "first": 1801440000000,
-    "last": 1801512000000,
-    "total": 8,
-    "peak": 8,
-    "resets": 0,
-    "samples": 10,
-    "closed": false,
-    "incomplete": false,
-    "tokens": [
-     1801440000000,
-     1801512000000
-    ]
-   }
-  ]
- },
- {
-  "name": "都没有重置时间：看重叠",
-  "rows": [
-   {
-    "device": "a",
-    "ref": "1",
-    "id": 1,
-    "duration": null,
-    "resetsAt": null,
-    "first": 1800000000000,
-    "last": 1800072000000,
-    "lastUsed": 40,
-    "segment": 40,
-    "base": 0,
-    "total": 40,
-    "peak": 40,
-    "resets": 0,
-    "samples": 10,
-    "closed": false
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "id": 1,
-    "duration": null,
-    "resetsAt": null,
-    "first": 1800036000000,
-    "last": 1800108000000,
-    "lastUsed": 45,
-    "segment": 45,
-    "base": 0,
-    "total": 45,
-    "peak": 45,
-    "resets": 0,
-    "samples": 10,
-    "closed": false
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "id": 2,
-    "duration": null,
-    "resetsAt": null,
-    "first": 1801440000000,
-    "last": 1801512000000,
-    "lastUsed": 8,
-    "segment": 8,
-    "base": 0,
-    "total": 8,
-    "peak": 8,
-    "resets": 0,
-    "samples": 10,
-    "closed": false
-   }
-  ],
-  "merged": [
-   {
-    "identity": [
-     "b",
-     "1",
-     1
-    ],
-    "resetsAt": null,
-    "duration": null,
-    "first": 1800000000000,
-    "last": 1800108000000,
-    "total": 45,
-    "peak": 45,
-    "resets": 0,
-    "samples": 20,
-    "closed": true,
-    "incomplete": false,
-    "tokens": [
-     1800000000000,
-     1800108000000
-    ]
-   },
-   {
-    "identity": [
-     "b",
-     "1",
-     2
-    ],
+    "window": "weekly",
     "resetsAt": null,
     "duration": null,
     "first": 1801440000000,

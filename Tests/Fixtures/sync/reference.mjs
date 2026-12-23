@@ -19,8 +19,11 @@ const accountKey = (provider, site, account) => id('pulsebar-account-v1', provid
 const sourceRef = (device, local) => ['claude', 'codex', 'agy'].includes(local) ? local : id('pulsebar-source-v1', device, local).slice(0, 16)
 const groupTag = key => id('pulsebar-group-v1', hex(key)).slice(0, 16)
 
-// MARK: 三、四、加密通道和配对
-const pair = seed => { const e = crypto.createECDH('prime256v1'); e.setPrivateKey(sha(seed)); return e }
+// MARK: 三、同步码和加密通道
+const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const newCode = bytes => [...bytes].map(b => alphabet[b & 31]).join('') // 16 个随机字节
+const normalize = text => text.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1')
+const groupKey = code => Buffer.from(crypto.hkdfSync('sha256', Buffer.from(normalize(code)), 'pulsebar-sync-v1', 'group', 32))
 const hkdf = (ikm, salt, info) => { const k = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, info, 64)); return [k.subarray(0, 32), k.subarray(32)] }
 function frame(key, counter, json) {
   const plain = zlib.deflateRawSync(Buffer.from(JSON.stringify(json)))
@@ -52,72 +55,83 @@ function mergeUsage(devices, { device: only, links, until = Infinity } = {}) {
   return { requests, tokens: Object.values(share).reduce((a, b) => a + b, 0), share: Object.fromEntries(Object.entries(share).sort()) }
 }
 
-const offlineGap = 30 * 60_000, handover = 2 * 60_000
 const member = r => `${r.device} ${r.ref}`
+const hour = 3600_000, hold = 16 * 60_000
+const tolerance = d => !(d > 0) ? 6 * hour : d <= 12 * 3600 ? hour / 3 : d <= 36 * 3600 ? 2 * hour : 6 * hour
 const groupOf = r => r.series.startsWith('balance:') ? r.series.split(':').slice(0, 2).join(':') : r.series
+const strip = ({ device, ref, ...r }) => r
+
 function mergeSamples(rows) {
   const out = []
   for (const group of [...new Set(rows.map(groupOf))]) out.push(...mergeGroup(rows.filter(r => groupOf(r) === group)))
   return out.sort(by(r => r.series, r => r.first))
 }
 function mergeGroup(rows) {
-  const spans = []
-  for (const who of [...new Set(rows.map(member))].sort()) {
-    let span
-    for (const r of rows.filter(r => member(r) === who).sort(by(r => r.first, r => r.series))) {
-      if (!span || r.first - span.end > offlineGap) spans.push(span = { who, start: r.first, end: r.last, rows: [] })
-      span.end = Math.max(span.end, r.last)
-      span.rows.push(r)
-    }
+  const who = [...new Set(rows.map(member))].sort()
+  if (who.length < 2) return rows.map(strip)
+  // 每个来源的“看法”：从一次变化到下一次变化；停了以后再保留 16 分钟。余额的一个看法包含当时的全部系列。
+  const views = who.flatMap(w => {
+    const mine = rows.filter(r => member(r) === w), starts = [...new Set(mine.map(r => r.first))].sort((a, b) => a - b)
+    return starts.map((from, i) => {
+      const live = mine.filter(r => r.first <= from && r.last >= from), next = starts[i + 1] ?? Infinity
+      const seen = Math.min(Math.max(...live.map(r => r.last)), next - 1)
+      return { w, from, seen, until: Math.min(next, seen + hold), live, total: live.reduce((n, r) => n + r.value, 0), balance: live[0].series.startsWith('balance:') }
+    })
+  })
+  // 小于 0 表示 a 用得更多：先比是不是更新的周期，再比数值。0 表示一样。
+  const compare = (a, b) => {
+    const [x, y] = [a.live[0], b.live[0]]
+    if (!a.balance && x.resetsAt !== null && y.resetsAt !== null && Math.abs(x.resetsAt - y.resetsAt) > tolerance(x.duration ?? y.duration)) return y.resetsAt - x.resetsAt
+    return a.balance ? a.total - b.total : b.total - a.total
   }
-  const out = []
-  const use = (span, from) => { for (const { device, ref, ...r } of span.rows) if (r.last >= from) out.push({ ...r, first: Math.max(r.first, from) }) }
-  const extend = (end, to) => { for (const r of out) if (r.last === end) r.last = to }
-  let end = -Infinity
-  while (true) {
-    const next = spans.filter(s => s.start <= end && s.end > end).sort(by(s => -s.end, s => s.who))[0]
-    if (next) {
-      let at = end + handover
-      if (next.end < at) { extend(end, next.end); end = next.end; continue }
-      if (!next.rows.some(r => r.first <= at && r.last >= at)) at = Math.min(...next.rows.map(r => r.first).filter(first => first > at))
-      extend(end, at - 1); use(next, at); end = next.end
-    } else {
-      const later = spans.filter(s => s.start > end).sort(by(s => s.start, s => s.who))[0]
-      if (!later) return out
-      use(later, -Infinity); end = later.end
+  // 每个来源自己看到的回退（充值、用了重置卡）发生在什么时候。
+  const drops = views.filter((v, i) => i && views[i - 1].w === v.w && v.from - views[i - 1].seen <= hold && compare(v, views[i - 1]) > 0)
+  const edges = [...new Set(views.flatMap(v => [v.from, v.until, v.from + hold, v.until + hold]))].sort((a, b) => a - b), out = []
+  let open = [], shown, waiting
+  for (const [i, from] of edges.entries()) {
+    const valid = views.filter(v => v.from <= from && v.until > from)
+    if (!valid.length) { open = []; shown = waiting = undefined; continue }
+    let best = valid.reduce((a, b) => (compare(a, b) || (a.w < b.w ? -1 : 1)) < 0 ? a : b)
+    if (shown && compare(best, shown) > 0) {
+      waiting ??= from
+      const confirmed = valid.every(v => drops.some(d => d.w === v.w && d.from <= from && d.from > from - hold))
+      if (!confirmed && from < waiting + hold) best = shown; else waiting = undefined
+    } else waiting = undefined
+    const to = (edges[i + 1] ?? Infinity) - 1, seen = Math.min(to, Math.max(...valid.map(v => v.seen))), last = Math.max(from, seen)
+    // 没人再看到新的读数，只是保留期到了：内容一样就不输出。
+    const same = open.length === best.live.length && best.live.every(r => open.some(o => o.series === r.series && o.value === r.value))
+    if (best === shown || seen < from && same) { for (const r of open) r.last = Math.max(r.last, seen) } else {
+      open = best.live.map(r => ({ ...strip(r), first: from, last })); out.push(...open)
     }
+    shown = best
   }
+  return out
 }
 
-const hour = 3600_000
-const tolerance = d => !(d > 0) ? 6 * hour : d <= 12 * 3600 ? hour / 3 : d <= 36 * 3600 ? 2 * hour : 6 * hour
-function sameCycle(a, b) {
-  const slack = tolerance(a.duration ?? b.duration)
-  if (a.resetsAt !== null && b.resetsAt !== null) return Math.abs(a.resetsAt - b.resetsAt) <= slack
-  const known = [a, b].find(c => c.resetsAt !== null && c.duration > 0)
-  if (known) { const other = known === a ? b : a; return other.first >= known.resetsAt - known.duration * 1000 - slack && other.last <= known.resetsAt + slack }
-  const overlap = Math.min(a.last, b.last) - Math.max(a.first, b.first)
-  return overlap >= 0 && overlap * 2 >= Math.min(a.last - a.first, b.last - b.first)
-}
-function mergeCycles(rows) {
-  const groups = []
-  for (const c of [...rows].sort(by(c => c.resetsAt ?? c.last, member, c => c.id))) {
-    const g = groups.findLast(g => g.every(x => member(x) !== member(c)) && sameCycle(g[0], c))
-    if (g) g.push(c); else groups.push([c])
-  }
-  let previousEnd = -Infinity
-  return groups.map((g, i) => {
-    const lead = [...g].sort(by(c => -c.resets, c => -c.total, c => -c.last, member))[0]
-    const segment = Math.max(lead.segment, ...g.filter(c => c.last > lead.last).map(c => c.lastUsed))
-    const total = Math.max(lead.base + segment, ...g.map(c => c.total)), last = Math.max(...g.map(c => c.last)), first = Math.min(...g.map(c => c.first))
-    const { resetsAt, duration, resets } = lead, closed = i < groups.length - 1 || g.some(c => c.closed)
-    const start = resetsAt !== null && duration > 0 ? resetsAt - duration * 1000 : first, end = resetsAt ?? last
-    const from = Math.max(start, previousEnd)
-    previousEnd = end
-    return {
-      identity: [lead.device, lead.ref, lead.id], resetsAt, duration, first, last, total, peak: Math.max(...g.map(c => c.peak)), resets, samples: g.reduce((n, c) => n + c.samples, 0),
-      closed, incomplete: closed && !(duration > 0 && duration <= 86400) && total < 99 && resetsAt !== null && resetsAt - last > 36 * hour, tokens: [from, Math.max(from, end)],
+const isShort = c => c.duration > 0 && c.duration <= 86400 || c.window === '5h' || c.window.endsWith('-5h')
+// replayed：由合并后的变化点重放得到的每期累计，[{ window, resetsAt, total }]，没有就不传。
+function mergeCycles(rows, replayed = []) {
+  return [...new Set(rows.map(r => r.window))].sort().flatMap(window => {
+    const all = rows.filter(r => r.window === window), known = all.filter(c => c.resetsAt !== null).sort(by(c => c.resetsAt, member, c => c.id))
+    const groups = []
+    for (const c of known) {
+      const g = groups.at(-1)
+      if (g && c.resetsAt - g[0].resetsAt <= tolerance(g[0].duration ?? c.duration)) g.push(c); else groups.push([c])
     }
+    const spans = groups.map(g => { const duration = g.find(c => c.duration > 0)?.duration ?? null, end = g[0].resetsAt; return { g, end, duration, start: duration ? end - duration * 1000 : Math.min(...g.map(c => c.first)) } })
+    // 没有重置时间的记录对不上，只用一个来源的，而且不能落在已有的周期里。
+    const loose = all.filter(c => c.resetsAt === null), one = loose.map(member).sort()[0]
+    for (const c of loose.filter(c => member(c) === one && spans.every(s => c.last < s.start || c.first > s.end))) spans.push({ g: [c], start: c.first, end: c.last, duration: c.duration, loose: true })
+    spans.sort(by(s => s.end, s => s.start))
+    let reached = -Infinity
+    return spans.map(({ g, start, end, duration, loose }, i) => {
+      const max = k => Math.max(...g.map(c => c[k])), last = max('last'), resetsAt = loose ? null : end
+      const total = Math.max(max('total'), ...replayed.filter(r => r.window === window && resetsAt !== null && Math.abs(r.resetsAt - resetsAt) <= tolerance(duration)).map(r => r.total))
+      const closed = i < spans.length - 1 || g.some(c => c.closed), from = Math.max(start, reached)
+      reached = Math.max(reached, end)
+      return { window, resetsAt, duration, first: Math.min(...g.map(c => c.first)), last, total, peak: max('peak'), resets: max('resets'), samples: g.reduce((n, c) => n + c.samples, 0),
+        closed, incomplete: closed && !isShort({ window, duration }) && total < 99 && resetsAt !== null && resetsAt - last > 36 * hour, tokens: [from, Math.max(from, end)] }
+    })
   })
 }
 
@@ -154,9 +168,8 @@ files['identity.json'] = {
   source: ['claude', 'codex', 'agy', 'claude@Ubuntu/someone', '2B1F6C1E-0000-4000-8000-000000000001'].map(local => ({ device, local, ref: sourceRef(device, local) })),
 }
 
-const group = sha('fixture group key'), c = pair('fixture client'), s = pair('fixture server')
-const C = c.getPublicKey(), S = s.getPublicKey(), shared = c.computeSecret(S)
-const [up, down] = hkdf(shared, group, Buffer.concat([Buffer.from('pulsebar-sync-v1'), C, S]))
+const code = newCode(sha('fixture code').subarray(0, 16)), group = groupKey(code), C = sha('fixture client random'), S = sha('fixture server random')
+const [up, down] = hkdf(group, Buffer.concat([C, S]), 'pulsebar-session-v1')
 const messages = [
   { from: 'client', counter: 0, json: { hello: { v: 1, id: device, name: 'MacBook', os: 'macos', app: '0.1.0', now: 1800000000000 } } },
   { from: 'server', counter: 0, json: { hello: { v: 1, id: 'f'.repeat(32), name: '台式机', os: 'windows', app: '0.1.0', now: 1800000000123 } } },
@@ -164,18 +177,11 @@ const messages = [
 ]
 files['channel.json'] = {
   note: '压缩结果可以和样本不同；要求能解开这些帧，并且自己加密的帧能用同一套密钥解开。',
-  groupKey: hex(group), groupTag: groupTag(group), clientPrivate: hex(c.getPrivateKey()), clientPublic: hex(C), serverPrivate: hex(s.getPrivateKey()), serverPublic: hex(S),
-  shared: hex(shared), clientKey: hex(up), serverKey: hex(down),
+  code, accepted: [code.match(/.{4}/g).join('-'), ` ${code.toLowerCase()} `, code.replaceAll('0', 'o').replaceAll('1', 'l')], groupKey: hex(group), groupTag: groupTag(group),
+  clientRandom: hex(C), serverRandom: hex(S), clientKey: hex(up), serverKey: hex(down),
   frames: messages.map(m => ({ ...m, bytes: hex(frame(m.from === 'client' ? up : down, m.counter, m.json)) })),
 }
-
-const Na = sha('fixture nonce a'), Nb = sha('fixture nonce b')
-const digest = sha('pulsebar-pair-code-v1', C, S, Na, Nb), codeOf = d => (d.readBigUInt64BE(0) % 1000000n).toString().padStart(6, '0')
-const [pa, pb] = hkdf(shared, Buffer.concat([Na, Nb]), Buffer.concat([Buffer.from('pulsebar-pair-v1'), C, S]))
-files['pairing.json'] = {
-  aPrivate: hex(c.getPrivateKey()), aPublic: hex(C), bPrivate: hex(s.getPrivateKey()), bPublic: hex(S), aNonce: hex(Na), bNonce: hex(Nb),
-  commit: hex(sha('pulsebar-pair-commit-v1', C, Na)), digest: hex(digest), code: codeOf(digest), aKey: hex(pa), bKey: hex(pb),
-}
+if (files['channel.json'].accepted.some(c => normalize(c) !== code)) throw new Error('同步码的几种写法没有归一')
 
 const ev = (source, id, input, output = 0, cacheRead = 0, write5m = 0, write1h = 0, ts = 1000) => ({ source, id, ts, input, output, cacheRead, write5m, write1h })
 const copied = [{ device: 'b', events: [ev('claude', '1', 10), ev('claude', '2', 5)] }, { device: 'a', events: [ev('claude', '1', 10)] }]
@@ -195,41 +201,44 @@ files['usage-merge.json'] = usageCases.map(([name, devices, scope = {}]) => ({ n
 const T = 1800000000000, m = 60_000, week = 604800, R = T + 3 * 86400_000
 const row = (device, first, last, value, more = {}) => ({ device, ref: '1', series: 'weekly', first: T + first * m, last: T + last * m, value, resetsAt: R, duration: week, ...more })
 const money = (device, first, last, value, series = 'balance:CNY:total') => row(device, first, last, value, { series, resetsAt: null, duration: null })
+const total = (device, first, last, value) => money(device, first, last, value), part = (device, first, last, kind, value) => money(device, first, last, value, `balance:CNY:${kind}`)
 const sampleCases = [
   ['只有一个来源：原样', [row('a', 0, 10, 40), row('a', 12, 20, 41), row('a', 100, 120, 50)]],
-  ['一台一直在看：另一台的读数不插进来', [row('a', 0, 240, 40), row('b', 120, 120, 40)]],
-  ['一台关机，另一台当时也在看：无缝接上', [row('a', 0, 10, 40), row('a', 12, 20, 42), row('b', 5, 18, 41), row('b', 19, 60, 42), row('b', 61, 90, 45)]],
-  ['一台关机，很久以后另一台才开：中间断开', [row('a', 0, 10, 40), row('b', 100, 110, 55)]],
-  ['时钟差几秒：余额不能降了又升', [money('a', 0, 5, 9.5), money('a', 6, 20, 9.1), money('b', 0, 3, 9.5), money('b', 4, 19, 9.1)]],
-  ['大幅变化时读数先后颠倒：不能当成用了重置卡', [row('a', 0, 5, 40), row('a', 7, 30, 70), row('b', 0, 4, 40), row('b', 6, 29, 70)]],
-  ['关机又开机：回来以后继续由正在看的那台负责', [row('a', 0, 10, 40), row('a', 100, 200, 48), row('b', 5, 150, 40)]],
-  ['同时开始：取来源小的', [row('b', 0, 5, 43), row('a', 0, 5, 42)]],
+  ['两台看法一致：不断开', [row('a', 0, 240, 40), row('b', 100, 140, 40)]],
+  ['一台先看到上升：马上算', [row('a', 0, 10, 40), row('a', 12, 30, 44), row('b', 0, 13, 40), row('b', 15, 30, 44)]],
+  ['顺序排反：余额不能多出充值', [total('a', 0, 5, 9.5), total('a', 6, 20, 9.1), total('b', 0, 7, 9.5), total('b', 9, 20, 9.1)]],
+  ['顺序排反：额度不能多出重置卡', [row('a', 0, 5, 40), row('a', 6, 6, 70), row('b', 0, 6.1, 40), row('b', 8, 30, 70)]],
+  ['停下以后，另一台还有一次旧读数', [row('a', 0, 5, 40), row('a', 6, 20, 70), row('b', 20.2, 20.2, 40), row('b', 22, 40, 70)]],
+  ['真的充值：两台都看到才算', [total('a', 0, 10, 9), total('a', 12, 40, 59), total('b', 0, 14, 9), total('b', 16, 40, 59)]],
+  ['真的用了重置卡，另一台已经关机：保留 16 分钟后生效', [row('a', 0, 10, 70), row('b', 0, 12, 70), row('b', 14, 60, 3)]],
+  ['新的一周：以新周期为准，旧读数不能把它拉回去', [row('a', 0, 10, 95), row('a', 12, 30, 2, { resetsAt: R + 7 * 86400_000 }), row('b', 0, 13, 95), row('b', 15, 30, 2, { resetsAt: R + 7 * 86400_000 })]],
+  ['轮流开机：连起来', [row('a', 0, 60, 40), row('b', 50, 200, 40), row('b', 202, 300, 46), row('a', 290, 400, 46)]],
+  ['真的用了重置卡，有一台刷新慢：不能先掉到它的旧值', [row('a', 0, 8, 52), row('a', 10, 40, 1), row('b', 0, 9, 52), row('b', 11, 40, 1), row('c', 0, 0, 36), row('c', 15, 40, 1)]],
+  ['都关机：断开', [row('a', 0, 10, 40), row('b', 100, 110, 55)]],
+  ['余额分项各自变化：整组一起看，不能只加上一部分', [part('a', 0, 10, 'topped_up', 9), part('a', 0, 10, 'granted', 5), part('b', 5, 20, 'topped_up', 9), part('b', 5, 11, 'granted', 5), part('b', 13, 20, 'granted', 4)]],
+  ['一台给分项，一台给总额', [part('a', 0, 10, 'topped_up', 9), part('a', 0, 10, 'granted', 5), total('b', 5, 20, 14), total('b', 22, 40, 13)]],
+  ['几个窗口互不影响', [row('a', 0, 60, 20, { series: 'grokbot-weekly' }), row('b', 10, 30, 5, { series: 'monthly' }), row('b', 10, 30, 20, { series: 'grokbot-weekly' })]],
   ['同一台机器上的两个来源', [row('a', 0, 10, 40, { ref: '2' }), row('a', 8, 50, 41, { ref: '1' })]],
-  ['分项换成总额：不能同时有效', [money('a', 0, 10, 5, 'balance:CNY:granted'), money('a', 0, 10, 9, 'balance:CNY:topped_up'), money('b', 5, 20, 14), money('b', 22, 40, 13)]],
-  ['停下以后，另一台还有几秒旧读数：不能当成下降', [row('a', 0, 5, 40), row('a', 6, 20, 70), row('b', 3, 20.1, 40), row('b', 22, 40, 70), row('b', 42, 50, 71)]],
-  ['各窗口分别接手：只有另一台读到的窗口不能丢', [row('a', 0, 60, 20, { series: 'grokbot-weekly' }), row('b', 10, 30, 5, { series: 'monthly' }), row('b', 10, 30, 20, { series: 'grokbot-weekly' })]],
-  ['另一台只多看了一分钟：不换手', [row('a', 0, 10, 40), row('b', 5, 11, 39), row('b', 60, 70, 45)]],
-  ['换手时刻正好在两次读数之间', [row('a', 0, 10, 40), row('b', 5, 11, 40), row('b', 20, 40, 44)]],
 ]
 files['samples-merge.json'] = sampleCases.map(([name, rows]) => ({ name, rows, merged: mergeSamples(rows) }))
 
 const cyc = (device, id, resetsAt, first, last, total, more = {}) => ({
-  device, ref: '1', id, duration: week, resetsAt, first: T + first * hour, last: T + last * hour, lastUsed: total, segment: total, base: 0, total, peak: total, resets: 0, samples: 10, closed: false, ...more,
+  device, ref: '1', id, window: 'weekly', duration: week, resetsAt, first: T + first * hour, last: T + last * hour, total, peak: total, resets: 0, samples: 10, closed: false, ...more,
 })
-const five = { duration: 18000 }, day = 24 * hour, W = T + 7 * day
+const five = { window: '5h', duration: 18000 }, day = 24 * hour, W = T + 7 * day
 const cycleCases = [
   ['只有一个来源', [cyc('a', 1, W, 0, 160, 40, { closed: true }), cyc('a', 2, W + 7 * day, 170, 200, 5)]],
-  ['同一周期取累计最大的，不相加', [cyc('a', 1, W, 0, 20, 40), cyc('b', 9, W + 30_000, 5, 90, 62)]],
-  ['用重置卡后关机，另一台接着看到的消耗要算进去', [cyc('a', 1, W, 0, 50, 90, { base: 85, segment: 5, lastUsed: 5, peak: 85, resets: 1 }), cyc('b', 4, W, 60, 100, 35)]],
-  ['用重置卡前就关机的那台，不影响结果', [cyc('a', 1, W, 0, 100, 120, { base: 85, segment: 35, lastUsed: 35, peak: 85, resets: 1 }), cyc('b', 4, W, 0, 40, 80)]],
+  ['同一周期取大的，不相加', [cyc('a', 1, W, 0, 20, 40), cyc('b', 9, W + 30_000, 5, 90, 62)]],
+  ['曲线重放出来的更大：用曲线的', [cyc('a', 1, W, 0, 50, 90, { peak: 85, resets: 1 }), cyc('b', 4, W, 60, 100, 52, { peak: 50, resets: 1 })], [{ window: 'weekly', resetsAt: W, total: 137 }]],
   ['一台关机没看到新周期，仍要算已结束', [cyc('a', 1, W, 0, 20, 40), cyc('b', 1, W, 0, 160, 70, { closed: true }), cyc('b', 2, W + 7 * day, 170, 180, 3)]],
-  ['都没看到结尾：尾部缺失，不管有没有封账', [cyc('a', 1, W, 0, 20, 40, { closed: true }), cyc('a', 2, W + 7 * day, 170, 180, 3), cyc('b', 1, W, 0, 90, 60)]],
+  ['都没看到结尾：尾部缺失', [cyc('a', 1, W, 0, 20, 40, { closed: true }), cyc('a', 2, W + 7 * day, 170, 180, 3), cyc('b', 1, W, 0, 90, 60)]],
+  ['月窗口没有时长：也要判断尾部缺失', [cyc('a', 1, W, 0, 100, 50, { window: 'monthly', duration: null, closed: true })]],
   ['5 小时窗口相差超过 20 分钟是两轮，token 时间段不重叠', [cyc('a', 1, T + 5 * hour, 0, 2, 30, five), cyc('b', 1, T + 5 * hour + 21 * m, 1, 3, 30, five)]],
-  ['同一台机器上的两个来源看到同一周期', [cyc('a', 1, W, 0, 20, 40), cyc('a', 2, W, 0, 30, 44, { ref: '2' })]],
-  ['只有一边有重置时间：看是否落在这个周期里', [cyc('a', 1, null, 10, 20, 40, { duration: null }), cyc('b', 1, W, 40, 60, 45), cyc('a', 2, null, 400, 420, 8, { duration: null })]],
-  ['都没有重置时间：看重叠', [cyc('a', 1, null, 0, 20, 40, { duration: null }), cyc('b', 1, null, 10, 30, 45, { duration: null }), cyc('b', 2, null, 400, 420, 8, { duration: null })]],
+  ['两个窗口重置时间相同：分开算', [cyc('a', 1, T + 5 * hour, 0, 2, 30, { window: 'gemini-5h', duration: 18000 }), cyc('a', 2, T + 5 * hour, 0, 2, 10, { window: '3p-5h', duration: 18000 })]],
+  ['同一台机器上的两个来源', [cyc('a', 1, W, 0, 20, 40), cyc('a', 2, W, 0, 30, 44, { ref: '2' })]],
+  ['没有重置时间的：落在已有周期里就不要，其余只用一个来源的', [cyc('a', 1, null, 10, 20, 40, { duration: null }), cyc('b', 1, W, 40, 60, 45), cyc('a', 2, null, 400, 420, 8, { duration: null }), cyc('b', 2, null, 410, 430, 9, { duration: null })]],
 ]
-files['cycles-merge.json'] = cycleCases.map(([name, rows]) => ({ name, rows, merged: mergeCycles(rows) }))
+files['cycles-merge.json'] = cycleCases.map(([name, rows, replayed = []]) => ({ name, rows, replayed, merged: mergeCycles(rows, replayed) }))
 
 const src = (device, ref, account, at, title = null, links = [], resetsAt = null) => ({ device, ref, provider: 'claude', account, at, resetsAt, title, links })
 const accountCases = [

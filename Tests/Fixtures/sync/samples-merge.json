@@ -61,7 +61,7 @@
   ]
  },
  {
-  "name": "一台一直在看：另一台的读数不插进来",
+  "name": "两台看法一致：不断开",
   "rows": [
    {
     "device": "a",
@@ -77,8 +77,8 @@
     "device": "b",
     "ref": "1",
     "series": "weekly",
-    "first": 1800007200000,
-    "last": 1800007200000,
+    "first": 1800006000000,
+    "last": 1800008400000,
     "value": 40,
     "resetsAt": 1800259200000,
     "duration": 604800
@@ -96,7 +96,7 @@
   ]
  },
  {
-  "name": "一台关机，另一台当时也在看：无缝接上",
+  "name": "一台先看到上升：马上算",
   "rows": [
    {
     "device": "a",
@@ -113,203 +113,8 @@
     "ref": "1",
     "series": "weekly",
     "first": 1800000720000,
-    "last": 1800001200000,
-    "value": 42,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000300000,
-    "last": 1800001080000,
-    "value": 41,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800001140000,
-    "last": 1800003600000,
-    "value": 42,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800003660000,
-    "last": 1800005400000,
-    "value": 45,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ],
-  "merged": [
-   {
-    "series": "weekly",
-    "first": 1800000000000,
-    "last": 1800000600000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "series": "weekly",
-    "first": 1800000720000,
-    "last": 1800001319999,
-    "value": 42,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "series": "weekly",
-    "first": 1800001320000,
-    "last": 1800003600000,
-    "value": 42,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "series": "weekly",
-    "first": 1800003660000,
-    "last": 1800005400000,
-    "value": 45,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ]
- },
- {
-  "name": "一台关机，很久以后另一台才开：中间断开",
-  "rows": [
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000000000,
-    "last": 1800000600000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800006000000,
-    "last": 1800006600000,
-    "value": 55,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ],
-  "merged": [
-   {
-    "series": "weekly",
-    "first": 1800000000000,
-    "last": 1800000600000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "series": "weekly",
-    "first": 1800006000000,
-    "last": 1800006600000,
-    "value": 55,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ]
- },
- {
-  "name": "时钟差几秒：余额不能降了又升",
-  "rows": [
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "balance:CNY:total",
-    "first": 1800000000000,
-    "last": 1800000300000,
-    "value": 9.5,
-    "resetsAt": null,
-    "duration": null
-   },
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "balance:CNY:total",
-    "first": 1800000360000,
-    "last": 1800001200000,
-    "value": 9.1,
-    "resetsAt": null,
-    "duration": null
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "balance:CNY:total",
-    "first": 1800000000000,
-    "last": 1800000180000,
-    "value": 9.5,
-    "resetsAt": null,
-    "duration": null
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "balance:CNY:total",
-    "first": 1800000240000,
-    "last": 1800001140000,
-    "value": 9.1,
-    "resetsAt": null,
-    "duration": null
-   }
-  ],
-  "merged": [
-   {
-    "series": "balance:CNY:total",
-    "first": 1800000000000,
-    "last": 1800000300000,
-    "value": 9.5,
-    "resetsAt": null,
-    "duration": null
-   },
-   {
-    "series": "balance:CNY:total",
-    "first": 1800000360000,
-    "last": 1800001200000,
-    "value": 9.1,
-    "resetsAt": null,
-    "duration": null
-   }
-  ]
- },
- {
-  "name": "大幅变化时读数先后颠倒：不能当成用了重置卡",
-  "rows": [
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000000000,
-    "last": 1800000300000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000420000,
     "last": 1800001800000,
-    "value": 70,
+    "value": 44,
     "resetsAt": 1800259200000,
     "duration": 604800
    },
@@ -318,7 +123,7 @@
     "ref": "1",
     "series": "weekly",
     "first": 1800000000000,
-    "last": 1800000240000,
+    "last": 1800000780000,
     "value": 40,
     "resetsAt": 1800259200000,
     "duration": 604800
@@ -327,62 +132,9 @@
     "device": "b",
     "ref": "1",
     "series": "weekly",
-    "first": 1800000360000,
-    "last": 1800001740000,
-    "value": 70,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ],
-  "merged": [
-   {
-    "series": "weekly",
-    "first": 1800000000000,
-    "last": 1800000300000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "series": "weekly",
-    "first": 1800000420000,
+    "first": 1800000900000,
     "last": 1800001800000,
-    "value": 70,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ]
- },
- {
-  "name": "关机又开机：回来以后继续由正在看的那台负责",
-  "rows": [
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000000000,
-    "last": 1800000600000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800006000000,
-    "last": 1800012000000,
-    "value": 48,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000300000,
-    "last": 1800009000000,
-    "value": 40,
+    "value": 44,
     "resetsAt": 1800259200000,
     "duration": 604800
    }
@@ -399,31 +151,86 @@
    {
     "series": "weekly",
     "first": 1800000720000,
-    "last": 1800009119999,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "series": "weekly",
-    "first": 1800009120000,
-    "last": 1800012000000,
-    "value": 48,
+    "last": 1800001800000,
+    "value": 44,
     "resetsAt": 1800259200000,
     "duration": 604800
    }
   ]
  },
  {
-  "name": "同时开始：取来源小的",
+  "name": "顺序排反：余额不能多出充值",
   "rows": [
    {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:total",
+    "first": 1800000000000,
+    "last": 1800000300000,
+    "value": 9.5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:total",
+    "first": 1800000360000,
+    "last": 1800001200000,
+    "value": 9.1,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
     "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:total",
+    "first": 1800000000000,
+    "last": 1800000420000,
+    "value": 9.5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:total",
+    "first": 1800000540000,
+    "last": 1800001200000,
+    "value": 9.1,
+    "resetsAt": null,
+    "duration": null
+   }
+  ],
+  "merged": [
+   {
+    "series": "balance:CNY:total",
+    "first": 1800000000000,
+    "last": 1800000359999,
+    "value": 9.5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:total",
+    "first": 1800000360000,
+    "last": 1800001200000,
+    "value": 9.1,
+    "resetsAt": null,
+    "duration": null
+   }
+  ]
+ },
+ {
+  "name": "顺序排反：额度不能多出重置卡",
+  "rows": [
+   {
+    "device": "a",
     "ref": "1",
     "series": "weekly",
     "first": 1800000000000,
     "last": 1800000300000,
-    "value": 43,
+    "value": 40,
     "resetsAt": 1800259200000,
     "duration": 604800
    },
@@ -431,9 +238,100 @@
     "device": "a",
     "ref": "1",
     "series": "weekly",
+    "first": 1800000360000,
+    "last": 1800000360000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000366000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000480000,
+    "last": 1800001800000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ],
+  "merged": [
+   {
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000359999,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800000360000,
+    "last": 1800001319999,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800001320000,
+    "last": 1800001800000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ]
+ },
+ {
+  "name": "停下以后，另一台还有一次旧读数",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
     "first": 1800000000000,
     "last": 1800000300000,
-    "value": 42,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000360000,
+    "last": 1800001200000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800001212000,
+    "last": 1800001212000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800001320000,
+    "last": 1800002400000,
+    "value": 70,
     "resetsAt": 1800259200000,
     "duration": 604800
    }
@@ -443,7 +341,636 @@
     "series": "weekly",
     "first": 1800000000000,
     "last": 1800000300000,
-    "value": 42,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800000360000,
+    "last": 1800002159999,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800002160000,
+    "last": 1800002400000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ]
+ },
+ {
+  "name": "真的充值：两台都看到才算",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:total",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:total",
+    "first": 1800000720000,
+    "last": 1800002400000,
+    "value": 59,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:total",
+    "first": 1800000000000,
+    "last": 1800000840000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:total",
+    "first": 1800000960000,
+    "last": 1800002400000,
+    "value": 59,
+    "resetsAt": null,
+    "duration": null
+   }
+  ],
+  "merged": [
+   {
+    "series": "balance:CNY:total",
+    "first": 1800000000000,
+    "last": 1800000719999,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:total",
+    "first": 1800000720000,
+    "last": 1800000959999,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:total",
+    "first": 1800000960000,
+    "last": 1800002400000,
+    "value": 59,
+    "resetsAt": null,
+    "duration": null
+   }
+  ]
+ },
+ {
+  "name": "真的用了重置卡，另一台已经关机：保留 16 分钟后生效",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000720000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000840000,
+    "last": 1800003600000,
+    "value": 3,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ],
+  "merged": [
+   {
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800001559999,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800001560000,
+    "last": 1800003600000,
+    "value": 3,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ]
+ },
+ {
+  "name": "新的一周：以新周期为准，旧读数不能把它拉回去",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 95,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000720000,
+    "last": 1800001800000,
+    "value": 2,
+    "resetsAt": 1800864000000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000780000,
+    "value": 95,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000900000,
+    "last": 1800001800000,
+    "value": 2,
+    "resetsAt": 1800864000000,
+    "duration": 604800
+   }
+  ],
+  "merged": [
+   {
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000719999,
+    "value": 95,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800000720000,
+    "last": 1800001800000,
+    "value": 2,
+    "resetsAt": 1800864000000,
+    "duration": 604800
+   }
+  ]
+ },
+ {
+  "name": "轮流开机：连起来",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800003600000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800003000000,
+    "last": 1800012000000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800012120000,
+    "last": 1800018000000,
+    "value": 46,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800017400000,
+    "last": 1800024000000,
+    "value": 46,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ],
+  "merged": [
+   {
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800004559999,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800004560000,
+    "last": 1800012000000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800012120000,
+    "last": 1800017399999,
+    "value": 46,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800017400000,
+    "last": 1800024000000,
+    "value": 46,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ]
+ },
+ {
+  "name": "真的用了重置卡，有一台刷新慢：不能先掉到它的旧值",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000480000,
+    "value": 52,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000600000,
+    "last": 1800002400000,
+    "value": 1,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000540000,
+    "value": 52,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000660000,
+    "last": 1800002400000,
+    "value": 1,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "c",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000000000,
+    "value": 36,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "c",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000900000,
+    "last": 1800002400000,
+    "value": 1,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ],
+  "merged": [
+   {
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000540000,
+    "value": 52,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800000600000,
+    "last": 1800000899999,
+    "value": 52,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800000900000,
+    "last": 1800002400000,
+    "value": 1,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ]
+ },
+ {
+  "name": "都关机：断开",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800006000000,
+    "last": 1800006600000,
+    "value": 55,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ],
+  "merged": [
+   {
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800006000000,
+    "last": 1800006600000,
+    "value": 55,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ]
+ },
+ {
+  "name": "余额分项各自变化：整组一起看，不能只加上一部分",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:topped_up",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:topped_up",
+    "first": 1800000300000,
+    "last": 1800001200000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000300000,
+    "last": 1800000660000,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000780000,
+    "last": 1800001200000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   }
+  ],
+  "merged": [
+   {
+    "series": "balance:CNY:granted",
+    "first": 1800000000000,
+    "last": 1800000779999,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:granted",
+    "first": 1800000780000,
+    "last": 1800001200000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:topped_up",
+    "first": 1800000000000,
+    "last": 1800000779999,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:topped_up",
+    "first": 1800000780000,
+    "last": 1800001200000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   }
+  ]
+ },
+ {
+  "name": "一台给分项，一台给总额",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:topped_up",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:total",
+    "first": 1800000300000,
+    "last": 1800001200000,
+    "value": 14,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:total",
+    "first": 1800001320000,
+    "last": 1800002400000,
+    "value": 13,
+    "resetsAt": null,
+    "duration": null
+   }
+  ],
+  "merged": [
+   {
+    "series": "balance:CNY:granted",
+    "first": 1800000000000,
+    "last": 1800001200000,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:topped_up",
+    "first": 1800000000000,
+    "last": 1800001200000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:total",
+    "first": 1800001320000,
+    "last": 1800002400000,
+    "value": 13,
+    "resetsAt": null,
+    "duration": null
+   }
+  ]
+ },
+ {
+  "name": "几个窗口互不影响",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "grokbot-weekly",
+    "first": 1800000000000,
+    "last": 1800003600000,
+    "value": 20,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "monthly",
+    "first": 1800000600000,
+    "last": 1800001800000,
+    "value": 5,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "grokbot-weekly",
+    "first": 1800000600000,
+    "last": 1800001800000,
+    "value": 20,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ],
+  "merged": [
+   {
+    "series": "grokbot-weekly",
+    "first": 1800000000000,
+    "last": 1800003600000,
+    "value": 20,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "monthly",
+    "first": 1800000600000,
+    "last": 1800001800000,
+    "value": 5,
     "resetsAt": 1800259200000,
     "duration": 604800
    }
@@ -477,343 +1004,16 @@
    {
     "series": "weekly",
     "first": 1800000000000,
-    "last": 1800000719999,
+    "last": 1800000479999,
     "value": 40,
     "resetsAt": 1800259200000,
     "duration": 604800
    },
    {
     "series": "weekly",
-    "first": 1800000720000,
+    "first": 1800000480000,
     "last": 1800003000000,
     "value": 41,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ]
- },
- {
-  "name": "分项换成总额：不能同时有效",
-  "rows": [
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "balance:CNY:granted",
-    "first": 1800000000000,
-    "last": 1800000600000,
-    "value": 5,
-    "resetsAt": null,
-    "duration": null
-   },
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "balance:CNY:topped_up",
-    "first": 1800000000000,
-    "last": 1800000600000,
-    "value": 9,
-    "resetsAt": null,
-    "duration": null
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "balance:CNY:total",
-    "first": 1800000300000,
-    "last": 1800001200000,
-    "value": 14,
-    "resetsAt": null,
-    "duration": null
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "balance:CNY:total",
-    "first": 1800001320000,
-    "last": 1800002400000,
-    "value": 13,
-    "resetsAt": null,
-    "duration": null
-   }
-  ],
-  "merged": [
-   {
-    "series": "balance:CNY:granted",
-    "first": 1800000000000,
-    "last": 1800000719999,
-    "value": 5,
-    "resetsAt": null,
-    "duration": null
-   },
-   {
-    "series": "balance:CNY:topped_up",
-    "first": 1800000000000,
-    "last": 1800000719999,
-    "value": 9,
-    "resetsAt": null,
-    "duration": null
-   },
-   {
-    "series": "balance:CNY:total",
-    "first": 1800000720000,
-    "last": 1800001200000,
-    "value": 14,
-    "resetsAt": null,
-    "duration": null
-   },
-   {
-    "series": "balance:CNY:total",
-    "first": 1800001320000,
-    "last": 1800002400000,
-    "value": 13,
-    "resetsAt": null,
-    "duration": null
-   }
-  ]
- },
- {
-  "name": "停下以后，另一台还有几秒旧读数：不能当成下降",
-  "rows": [
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000000000,
-    "last": 1800000300000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000360000,
-    "last": 1800001200000,
-    "value": 70,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000180000,
-    "last": 1800001206000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800001320000,
-    "last": 1800002400000,
-    "value": 70,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800002520000,
-    "last": 1800003000000,
-    "value": 71,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ],
-  "merged": [
-   {
-    "series": "weekly",
-    "first": 1800000000000,
-    "last": 1800000300000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "series": "weekly",
-    "first": 1800000360000,
-    "last": 1800001319999,
-    "value": 70,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "series": "weekly",
-    "first": 1800001320000,
-    "last": 1800002400000,
-    "value": 70,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "series": "weekly",
-    "first": 1800002520000,
-    "last": 1800003000000,
-    "value": 71,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ]
- },
- {
-  "name": "各窗口分别接手：只有另一台读到的窗口不能丢",
-  "rows": [
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "grokbot-weekly",
-    "first": 1800000000000,
-    "last": 1800003600000,
-    "value": 20,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "monthly",
-    "first": 1800000600000,
-    "last": 1800001800000,
-    "value": 5,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "grokbot-weekly",
-    "first": 1800000600000,
-    "last": 1800001800000,
-    "value": 20,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ],
-  "merged": [
-   {
-    "series": "grokbot-weekly",
-    "first": 1800000000000,
-    "last": 1800003600000,
-    "value": 20,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "series": "monthly",
-    "first": 1800000600000,
-    "last": 1800001800000,
-    "value": 5,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ]
- },
- {
-  "name": "另一台只多看了一分钟：不换手",
-  "rows": [
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000000000,
-    "last": 1800000600000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000300000,
-    "last": 1800000660000,
-    "value": 39,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800003600000,
-    "last": 1800004200000,
-    "value": 45,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ],
-  "merged": [
-   {
-    "series": "weekly",
-    "first": 1800000000000,
-    "last": 1800000660000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "series": "weekly",
-    "first": 1800003600000,
-    "last": 1800004200000,
-    "value": 45,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ]
- },
- {
-  "name": "换手时刻正好在两次读数之间",
-  "rows": [
-   {
-    "device": "a",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000000000,
-    "last": 1800000600000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800000300000,
-    "last": 1800000660000,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "device": "b",
-    "ref": "1",
-    "series": "weekly",
-    "first": 1800001200000,
-    "last": 1800002400000,
-    "value": 44,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   }
-  ],
-  "merged": [
-   {
-    "series": "weekly",
-    "first": 1800000000000,
-    "last": 1800001199999,
-    "value": 40,
-    "resetsAt": 1800259200000,
-    "duration": 604800
-   },
-   {
-    "series": "weekly",
-    "first": 1800001200000,
-    "last": 1800002400000,
-    "value": 44,
     "resetsAt": 1800259200000,
     "duration": 604800
    }
