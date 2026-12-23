@@ -34,7 +34,7 @@ sealed class Settings
     public List<string> DisabledUsage { get; set; } = [];
     public List<WslHome> WslHomes { get; set; } = [];
     public DockPlace Dock { get; set; } = new();
-    public Appearance Appearance { get; set; }
+    public Appearance Appearance { get; set; } = Appearance.System;
     public PanelSize PanelSize { get; set; } = PanelSize.Normal;
     public StripSettings Strip { get; set; } = new();
     public int RefreshMinutes { get; set; } = 2;
@@ -60,6 +60,7 @@ sealed class AppState
     int historyRevision, usageRevision;
 
     public event Action? Changed;
+    public void Redraw() => Changed?.Invoke();
     public UsageSummary Usage { get; private set; } = UsageSummary.Empty;
     public (int Done, int Total)? Scan { get; private set; }
     public Dictionary<string, Msg> Unreadable { get; private set; } = [];

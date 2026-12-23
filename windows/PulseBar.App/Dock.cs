@@ -429,6 +429,7 @@ sealed class DockController
             tab.Dispatcher.InvokeAsync(async () => { await Task.Delay(200); Suspend(on && Native.ForegroundCovers(Monitor().Bounds)); });
         }
         else if (message is 0x7E or 0x2E0 || message == 0x1A && w == 0x2F) tab.Dispatcher.InvokeAsync(Replace); // 分辨率、缩放、工作区变了
+        else if (message == 0x1A && state.Appearance == Appearance.System && Theme.Dark != Theme.AppsDark) tab.Dispatcher.InvokeAsync(state.Redraw); // 系统换了深浅色
         return IntPtr.Zero;
     }
 
