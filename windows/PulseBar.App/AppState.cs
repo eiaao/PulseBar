@@ -267,7 +267,10 @@ sealed class AppState
     public void Edit(QuotaSource source, string? secret)
     {
         if (secret is not null) SecretStore.Save(source.Id, secret);
-        settings.Quotas[settings.Quotas.FindIndex(q => q.Id == source.Id)] = source;
+        var index = settings.Quotas.FindIndex(q => q.Id == source.Id);
+        // 换了目录多半是换了账号，旧账号的额度和重置卡不能留着。
+        if (settings.Quotas[index].Root != source.Root) { states.Remove(source.Id); SaveCache(); }
+        settings.Quotas[index] = source;
         State(source).RetryAt = null;
         Save();
         Changed?.Invoke();
@@ -327,7 +330,8 @@ sealed class AppState
         catch (ProviderException e) { (state.Error, state.RetryAt) = (e.Msg, e.RetryAt); } // 保留上一次的快照
         state.LastAttempt = DateTimeOffset.Now;
         state.Fetching = false;
-        if (settings.Quotas.All(q => q.Id != source.Id)) return; // 请求期间被移除了
+        // 请求期间被移除了，或者换了目录：旧账号的结果不能记到新账号名下。
+        if (!settings.Quotas.Any(q => q.Id == source.Id && q.Root == source.Root)) return;
         SaveCache();
         Changed?.Invoke();
         if (fresh is not null) await Record(entry, fresh);

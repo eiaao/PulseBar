@@ -22,8 +22,18 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
     public ProviderRegion[] Regions { get; init; } = [];
     public Func<string, Disclosure[]> Disclosures { get; init; } = _ => [];
     public string[] Tools { get; init; } = [];
+    /// 搜索用的别名：公司名、产品名，和名称不同但用户会输入的。
+    public string[] Keywords { get; init; } = [];
     public bool HasRoot => Id is "claude" or "codex";
     public string Summary => I18n.t($"provider.{Id}.summary");
+
+    /// 按空格拆成几个词，每个词都要在名称、别名、站点或 `extra` 里出现；不分大小写和全半角。没输入时都算匹配。
+    public bool Matches(string query, params string[] extra)
+    {
+        const CompareOptions loose = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreWidth;
+        string[] texts = [Name, .. Keywords, .. Regions.Select(r => r.Name.Text), .. extra];
+        return query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).All(word => texts.Any(x => CultureInfo.InvariantCulture.CompareInfo.IndexOf(x, word, loose) >= 0));
+    }
 
     static string Profile => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     static string AppData(string name) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), name);
@@ -33,9 +43,12 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
     public static string DefaultRoot(string provider) => provider switch
     {
         "claude" => Path.Combine(Profile, ".claude"),
-        "codex" => Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } custom ? custom : Path.Combine(Profile, ".codex"),
+        "codex" => CodexRoot(Environment.GetEnvironmentVariable("CODEX_HOME")),
         _ => "",
     };
+
+    /// 额度和用量日志都从这里读：设置了 `CODEX_HOME` 就用它。写法统一，才能按目录对上用量来源。
+    internal static string CodexRoot(string? custom) => string.IsNullOrEmpty(custom) ? Path.Combine(Profile, ".codex") : Path.TrimEndingDirectorySeparator(Path.GetFullPath(custom));
 
     static Disclosure D(DisclosureKind kind, Msg title, string detail) => new(kind, title, Msg.Of(detail));
     static ProviderRegion China(string host, string shown, string key = "provider.regionChina") => new("china", Msg.Of(key, ("host", shown)), host);
@@ -43,32 +56,32 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
 
     public static readonly ProviderInfo[] All =
     [
-        new("claude", "Claude", "claude", ClaudeProvider.Fetch) { Disclosures = root => [
-            D(DisclosureKind.File, Msg.Of("win.readFile", ("path", Path.Combine(root, ".credentials.json"))), "provider.claude.file.detail"),
+        new("claude", "Claude", "claude", ClaudeProvider.Fetch) { Keywords = ["Anthropic"], Disclosures = root => [
+            D(DisclosureKind.File, Msg.Of("provider.claude.file.title", ("path", Path.Combine(root, ".credentials.json"))), "provider.claude.file.detail"),
             D(DisclosureKind.File, Msg.Of("provider.claude.version.title"), "provider.claude.version.detail"),
             D(DisclosureKind.Network, Msg.Of("provider.claude.network.title"), "provider.claude.network.detail")] },
-        new("codex", "Codex", "codex", CodexProvider.Fetch) { Disclosures = root => [
-            D(DisclosureKind.File, Msg.Of("win.readFile", ("path", Path.Combine(root, "auth.json"))), "provider.codex.file.detail"),
+        new("codex", "Codex", "codex", CodexProvider.Fetch) { Keywords = ["OpenAI", "ChatGPT"], Disclosures = root => [
+            D(DisclosureKind.File, Msg.Of("provider.codex.file.title", ("path", Path.Combine(root, "auth.json"))), "provider.codex.file.detail"),
             D(DisclosureKind.Network, Msg.Of("provider.codex.usage.title"), "provider.codex.usage.detail"),
             D(DisclosureKind.Network, Msg.Of("provider.codex.resets.title"), "provider.codex.resets.detail")] },
         new("antigravity", "Antigravity", "antigravity", AntigravityProvider.Fetch)
         {
-            Tools = [@"%LOCALAPPDATA%\agy\bin\agy.exe", @"%USERPROFILE%\.local\bin\agy.exe"],
+            Keywords = ["Google", "Gemini", "agy"], Tools = [@"%LOCALAPPDATA%\agy\bin\agy.exe", @"%USERPROFILE%\.local\bin\agy.exe"],
             Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.antigravity.command.title"), "provider.antigravity.command.detail")],
         },
-        new("grokbot", "Grok Bot / Cursor", "cursor", GrokBotProvider.Fetch) { Disclosures = _ => [
+        new("grokbot", "Grok Bot / Cursor", "cursor", GrokBotProvider.Fetch) { Keywords = ["xAI"], Disclosures = _ => [
             D(DisclosureKind.File, Msg.Of("win.readFile", ("path", Path.Combine(GrokBotHome, "sand-secrets.json"))), "provider.grokbot.file.detail"),
             D(DisclosureKind.Key, Msg.Of("provider.grokbot.keychain.title"), "provider.grokbot.keychain.detail"),
             D(DisclosureKind.Database, Msg.Of("provider.grokbot.database.title"), "provider.grokbot.database.detail"),
             D(DisclosureKind.Network, Msg.Of("provider.grokbot.network.title"), "provider.grokbot.network.detail")] },
         new("kimi", "Kimi", "kimi", KeyProviders.Kimi)
-        { Key = ("Kimi Code API key", "sk-…", "https://www.kimi.com/code/console"), Regions = [China("api.kimi.com", "kimi.com", "provider.kimi.regionChina"), International("api.kimi.ai", "kimi.ai")] },
+        { Keywords = ["Moonshot", "月之暗面"], Key = ("Kimi Code API key", "sk-…", "https://www.kimi.com/code/console"), Regions = [China("api.kimi.com", "kimi.com", "provider.kimi.regionChina"), International("api.kimi.ai", "kimi.ai")] },
         new("glm", "GLM", "zai", KeyProviders.Glm)
-        { Key = ("GLM Coding Plan API key", "xxxxxxxx.xxxxxxxx", "https://open.bigmodel.cn/usercenter/apikeys"), Regions = [China("open.bigmodel.cn", "open.bigmodel.cn"), International(KeyProviders.ZaiHost, KeyProviders.ZaiHost)] },
+        { Keywords = ["Z.ai", "Zhipu", "智谱"], Key = ("GLM Coding Plan API key", "xxxxxxxx.xxxxxxxx", "https://open.bigmodel.cn/usercenter/apikeys"), Regions = [China("open.bigmodel.cn", "open.bigmodel.cn"), International(KeyProviders.ZaiHost, KeyProviders.ZaiHost)] },
         new("minimax", "MiniMax", "minimax", KeyProviders.MiniMax)
-        { Key = (Msg.Of("provider.minimax.keyLabel"), "eyJ…", "https://platform.minimaxi.com/user-center/payment/token-plan"), Regions = [China("api.minimaxi.com", "minimaxi.com"), International("api.minimax.io", "minimax.io")] },
+        { Keywords = ["稀宇"], Key = (Msg.Of("provider.minimax.keyLabel"), "eyJ…", "https://platform.minimaxi.com/user-center/payment/token-plan"), Regions = [China("api.minimaxi.com", "minimaxi.com"), International("api.minimax.io", "minimax.io")] },
         new("deepseek", "DeepSeek", "deepseek", KeyProviders.DeepSeek)
-        { IsBalance = true, Key = ("DeepSeek API key", "sk-…", "https://platform.deepseek.com/api_keys") },
+        { IsBalance = true, Keywords = ["深度求索"], Key = ("DeepSeek API key", "sk-…", "https://platform.deepseek.com/api_keys") },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。
@@ -166,7 +179,8 @@ static partial class ClaudeProvider
     {
         var root = c.Source.Directory;
         var path = Path.Combine(root, ".credentials.json");
-        if (!File.Exists(path)) throw new ProviderException(Msg.Of("provider.claude.notFound"));
+        // WSL 里的 .claude 也是默认目录，不用设 CLAUDE_CONFIG_DIR。
+        if (!File.Exists(path)) throw new ProviderException(c.Source.Root is null || c.Source.Distro is not null && Path.GetFileName(root) == ".claude" ? Msg.Of("provider.claude.notFound") : Msg.Of("provider.claude.notFoundIn", ("path", root)));
         string token; string? plan;
         using (var file = JsonDocument.Parse(ProviderInfo.ReadFile(path)))
         {

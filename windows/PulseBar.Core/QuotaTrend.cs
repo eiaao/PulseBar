@@ -299,7 +299,7 @@ public static class UsageLink
     }
 
     static IEnumerable<string> Defaults(QuotaSource s, IReadOnlyList<UsageSource> usage) => s.Provider == "antigravity" ? ["agy"]
-        : s.Info.HasRoot ? usage.Where(u => u.BrandId == s.BrandId && string.Equals(u.Root, s.Directory, StringComparison.OrdinalIgnoreCase)).Select(u => u.Id).Take(1) : [];
+        : s.Info.HasRoot ? usage.Where(u => u.Kind == (s.Provider == "claude" ? LogKind.Claude : LogKind.Codex) && string.Equals(u.Root, s.Directory, StringComparison.OrdinalIgnoreCase)).Select(u => u.Id) : [];
 
     /// 每日变化里可以看的长周期窗口。GLM 的 MCP 是工具调用额度，不是模型用量。
     public static List<QuotaWindow> TrendWindows(IEnumerable<QuotaWindow> windows, string provider) => [.. windows.Where(w => !w.IsShort && !(provider == "glm" && w.Id == "mcp"))];

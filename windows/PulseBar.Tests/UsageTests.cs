@@ -70,6 +70,15 @@ public sealed class UsageTests : ChineseTests
         }
     }
 
+    /// 另选了目录的订阅，默认只关联那个目录里的日志，不会拿走默认目录的。按日志种类对，和用户选的图标无关。
+    [Fact] public void DefaultLinkFollowsTheLoginDirectory()
+    {
+        UsageSource[] usage = [new("claude", LogKind.Claude, "C", "claude", ProviderInfo.DefaultRoot("claude")), new("agy", LogKind.Agy, "A", "antigravity", @"C:\a"), new("work", LogKind.Claude, "W", "zai", @"D:\work\.claude", Custom: true)];
+        QuotaSource S(string id, string provider, string? root = null) => new() { Id = id, Provider = provider, Root = root };
+        var links = UsageLink.Resolve([S("second", "claude", @"D:\Work\.claude"), S("main", "claude"), S("agy", "antigravity"), S("codex", "codex", @"D:\work\.codex")], usage);
+        Eq("关联", links.OrderBy(l => l.Key, StringComparer.Ordinal).Select(l => $"{l.Key}={string.Join("+", l.Value)}"), new[] { "agy=agy", "codex=", "main=claude", "second=work" });
+    }
+
     [Fact] public void LinksAndModels()
     {
         UsageSource[] usage = [new("claude", LogKind.Claude, "C", "claude", ProviderInfo.DefaultRoot("claude")), new("custom", LogKind.Claude, "X", "claude", @"C:\x", Custom: true)];

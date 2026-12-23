@@ -8,8 +8,6 @@
   "win.readFile": ["读取 {path}", "讀取 {path}", "Read {path}", "{path} を読み取る", "{path} 읽기", "Leer {path}", "Lire {path}", "{path} lesen", "Ler {path}", "Чтение {path}", "Leggere {path}"],
   "win.wslStopped": ["WSL（{distro}）没有运行，启动后再刷新", "WSL（{distro}）沒有執行，啟動後再重新整理", "WSL ({distro}) isn’t running. Start it, then refresh.", "WSL（{distro}）が起動していません。起動してから更新してください。", "WSL({distro})이 실행 중이 아닙니다. 시작한 뒤 새로 고치세요.", "WSL ({distro}) no está en ejecución. Inícialo y actualiza.", "WSL ({distro}) n’est pas lancé. Démarrez-le, puis actualisez.", "WSL ({distro}) läuft nicht. Starte es und aktualisiere dann.", "O WSL ({distro}) não está em execução. Inicie-o e atualize.", "WSL ({distro}) не запущен. Запустите его и обновите.", "WSL ({distro}) non è in esecuzione. Avvialo e aggiorna."],
   "win.testing": ["正在验证…", "正在驗證…", "Checking…", "確認中…", "확인 중…", "Comprobando…", "Vérification…", "Wird geprüft…", "Verificando…", "Проверка…", "Verifica…"],
-  "win.loginDirectory": ["登录所在目录", "登入所在目錄", "Sign-in folder", "サインイン情報のフォルダー", "로그인 폴더", "Carpeta de la sesión", "Dossier de connexion", "Anmeldeordner", "Pasta do login", "Папка с данными входа", "Cartella dell’accesso"],
-  "win.otherDirectory": ["其他目录…", "其他目錄…", "Other folder…", "別のフォルダー…", "다른 폴더…", "Otra carpeta…", "Autre dossier…", "Anderer Ordner…", "Outra pasta…", "Другая папка…", "Altra cartella…"],
   "win.on": ["已打开", "已開啟", "On", "オン", "켜짐", "Activado", "Activé", "Ein", "Ativado", "Вкл.", "Attivo"],
   "win.off": ["已关闭", "已關閉", "Off", "オフ", "꺼짐", "Desactivado", "Désactivé", "Aus", "Desativado", "Выкл.", "Disattivo"],
   "win.pin": ["固定", "固定", "Pin", "固定", "고정", "Fijar", "Épingler", "Anheften", "Fixar", "Закрепить", "Fissa"],

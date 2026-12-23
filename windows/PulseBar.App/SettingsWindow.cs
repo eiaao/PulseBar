@@ -29,6 +29,9 @@ sealed class SettingsWindow : Window
     Border? preview;
     /// 拖动排序时先不重搭界面，否则手里的那行会消失。
     bool dragging;
+    /// 额度来源页的搜索内容；换页就清空。
+    string query = "";
+    TextBox? search;
 
     /// `edit` 不为空时直接打开这个来源的编辑框（从“去处理”进来）。
     public static void Open(AppState state, SettingsPane? pane, QuotaSource? edit = null)
@@ -66,7 +69,9 @@ sealed class SettingsWindow : Window
         {
             if (recording) { Record(e); return; }
             if (e.Key != Key.Escape || dragging) return;
-            if (sheet.IsVisible) CloseSheet(); else Close();
+            if (sheet.IsVisible) CloseSheet();
+            else if (query.Length > 0 && search?.IsKeyboardFocused == true) search.Clear();
+            else Close();
         };
         Deactivated += (_, _) => StopRecording();
         Closed += async (_, _) =>
@@ -80,9 +85,9 @@ sealed class SettingsWindow : Window
         };
     }
 
-    public void Go(SettingsPane to)
+    public void Go(SettingsPane to, string find = "")
     {
-        pane = to;
+        (pane, query) = (to, find);
         scroll.ScrollToTop();
         Render();
     }
@@ -132,15 +137,15 @@ sealed class SettingsWindow : Window
         Background = Theme.Vertical(Theme.CanvasTop, Theme.CanvasBottom);
         Title = t("settings.windowTitle");
         preview = null;
+        int? caret = search?.IsKeyboardFocused == true ? search.CaretIndex : null; // 刷新会重搭界面，正在输入时要接着能打字
+        search = null;
         var (subtitle, pinned, actions, groups) = pane switch { SettingsPane.Quota => QuotaPane(), SettingsPane.Usage => UsagePane(), _ => GeneralPane() };
 
         var note = Wrap(UI.Text(subtitle, 11.5, Theme.TextSecondary));
         var head = UI.V(14, UI.V(5, UI.Between(UI.Text(t("settings.pane." + pane.ToString().ToLowerInvariant()), 19, Theme.TextPrimary, FontWeights.Bold), actions ?? new Border()), note), pinned);
         head.Margin = new(24, 14, 24, 14);
-        var body = UI.V(20, [.. groups]);
-        body.Margin = new(24, 0, 24, 24);
         if (scroll.Parent is DockPanel old) old.Children.Remove(scroll);
-        scroll.Content = body;
+        Fill(groups);
         DockPanel.SetDock(head, Dock.Top);
         var right = new DockPanel { Children = { head, scroll } };
 
@@ -148,6 +153,14 @@ sealed class SettingsWindow : Window
         DockPanel.SetDock(sidebar, Dock.Left);
         page.Children.Clear();
         page.Children.Add(new Border { BorderBrush = Theme.Hairline.Brush(), BorderThickness = new(0, 1, 0, 0), Child = new DockPanel { Children = { sidebar, right } } });
+        if (caret is { } at && search is not null) { search.Focus(); search.CaretIndex = at; }
+    }
+
+    void Fill(List<UIElement?> groups)
+    {
+        var body = UI.V(20, [.. groups]);
+        body.Margin = new(24, 0, 24, 24);
+        scroll.Content = body;
     }
 
     UIElement Tab(SettingsPane p)
@@ -344,12 +357,33 @@ sealed class SettingsWindow : Window
 
     (string, FrameworkElement?, FrameworkElement?, List<UIElement?>) QuotaPane()
     {
-        var added = state.Added.ToList();
-        return (t("quotaSources.subtitle"), null, null,
+        var (view, box) = Controls.Search(query, t("quotaSources.search"), t("quotaSources.clearSearch"));
+        // 输入时只换下面的列表，输入框不动。
+        box.TextChanged += (_, _) => { query = box.Text; scroll.ScrollToTop(); Scaled(() => Fill(QuotaGroups())); };
+        search = box;
+        return (t("quotaSources.subtitle"), view, null, QuotaGroups());
+    }
+
+    /// 搜索同时过滤已添加的来源和可添加的厂商。
+    List<UIElement?> QuotaGroups()
+    {
+        var all = state.Added.ToList();
+        var added = all.Where(e => e.Source.Info.Matches(query, e.Source.Title)).ToList();
+        var catalog = ProviderInfo.All.Where(p => p.Matches(query)).ToList();
+        var word = query.Trim();
+        if (added.Count == 0 && catalog.Count == 0)
+        {
+            var none = Wrap(UI.Text(t("quotaSources.noMatch", ("query", word)), 12, Theme.TextSecondary));
+            (none.HorizontalAlignment, none.Margin) = (HorizontalAlignment.Center, new(0, 40, 0, 40));
+            return [none];
+        }
+        // 只剩一张卡片时也占半行。
+        UIElement Cards(ProviderInfo[] pair) => UI.Columns(10, [.. pair.Select(p => Offer(p, all.Count(e => e.Source.Provider == p.Id))), .. pair.Length == 1 ? [new Border()] : Array.Empty<UIElement>()]);
+        return
         [
-            added.Count == 0 ? Card(UI.Text(t("quotaSources.empty"), 12, Theme.TextSecondary), 14) : Group(t("quotaSources.added"), [.. added.Select(Added)]),
-            UI.V(8, Caption(t("quotaSources.catalog")), UI.V(10, [.. ProviderInfo.All.Chunk(2).Select(pair => (UIElement)UI.Columns(10, [.. pair.Select(p => Offer(p, added.Count(e => e.Source.Provider == p.Id)))]))])),
-        ]);
+            all.Count == 0 && word.Length == 0 ? Card(UI.Text(t("quotaSources.empty"), 12, Theme.TextSecondary), 14) : added.Count > 0 ? Group(t("quotaSources.added"), [.. added.Select(Added)]) : null,
+            catalog.Count > 0 ? UI.V(8, Caption(t("quotaSources.catalog")), UI.V(10, [.. catalog.Chunk(2).Select(Cards)])) : null,
+        ];
     }
 
     FrameworkElement Added(QuotaEntry entry)
@@ -364,7 +398,7 @@ sealed class SettingsWindow : Window
         var refresh = UI.RoundButton(Icons.Refresh, () => _ = state.RefreshQuota(entry, true), t("common.refresh"));
         if (s.Fetching) (refresh.IsEnabled, refresh.Opacity) = (false, 0.4);
         var interval = Controls.Minutes(source.RefreshMinutes, m => state.SetMinutes(source, m), t("quotaSources.intervalHint", ("count", state.RefreshMinutes)), t("quotaSources.followGeneral"), 11);
-        return Source(source.BrandId, source.Title, source.Site?.Name.Text, status, UI.H(6, interval, refresh, UI.RoundButton(Icons.Edit, () => QuotaEditor.Open(this, state, source.Info, source), t("common.edit")),
+        return Source(source.BrandId, source.Title, source.Site?.Name.Text ?? source.Root, status, UI.H(6, interval, refresh, UI.RoundButton(Icons.Edit, () => QuotaEditor.Open(this, state, source.Info, source), t("common.edit")),
             UI.RoundButton(Icons.Remove, () => Sheets.Confirm(this, t("quotaSources.removeTitle"), t(source.Info.Key is null ? "quotaSources.removeLocalDetail" : "quotaSources.removeKeyDetail"), t("quotaSources.removeAction", ("source", source.Title)), () => state.Remove(source)), t("common.remove"))));
     }
 
@@ -442,7 +476,10 @@ sealed class SettingsWindow : Window
     static FrameworkElement Source(string brand, string title, string? path, UIElement status, FrameworkElement control)
     {
         control.VerticalAlignment = VerticalAlignment.Center;
-        var text = UI.V(2, UI.H(7, UI.Text(title, 13, Theme.TextPrimary, FontWeights.SemiBold), path is null ? null : UI.Text(path, 10, Theme.TextMuted, mono: true)), status);
+        var name = UI.Text(title, 13, Theme.TextPrimary, FontWeights.SemiBold);
+        var place = path is null ? null : UI.Text(path, 10, Theme.TextMuted, mono: true);
+        if (place is not null) place.ToolTip = path; // 太长时会省略
+        var text = UI.V(2, place is null ? name : UI.Lead(7, name, place), status);
         var badge = UI.Badge(brand, 28);
         badge.Margin = new(0, 0, 10, 0);
         DockPanel.SetDock(badge, Dock.Left);

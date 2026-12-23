@@ -42,6 +42,7 @@ dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:De
 ## 和 macOS 版不同的地方
 
 - API key 存在 Windows 凭据管理器里，目标名是 `PulseBar/<来源编号>`。
+- Claude 另设了登录目录时，只读那个目录里的 `.credentials.json`；macOS 版还会查对应的钥匙串条目。
 - WSL 里的 Claude Code、Codex、Antigravity CLI 作为独立来源，经 `\\wsl.localhost` 只读访问，只在 WSL 已经运行时读。正在使用的 agy 库隔着网络共享没法安全读，跳过并提示。
 - Antigravity 额度只支持装在 Windows 上的 `agy`，不支持 WSL 里的。
 - 全局快捷键默认是 Ctrl+Alt+P。`--data` 和 `--demo` 启动的不注册快捷键。

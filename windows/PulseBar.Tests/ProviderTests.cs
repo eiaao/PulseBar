@@ -112,6 +112,36 @@ public sealed class ProviderTests : ChineseTests
         Eq("名字跟着语言变", m.Windows[1].Label.Text, I18n.t("window.scoped.weekly", ("name", I18n.t("provider.minimax.modelName"))));
     }
 
+    [Theory, InlineData("", 8), InlineData("  ", 8), InlineData("claude", 1), InlineData("CLAUDE", 1), InlineData("ｃｌａｕｄｅ", 1), InlineData("anthropic", 1), InlineData("chatgpt", 1), InlineData("gemini", 1), InlineData("cursor", 1),
+     InlineData("智谱", 1), InlineData("z.ai", 1), InlineData("grok cursor", 1), InlineData("claude openai", 0), InlineData("nothing", 0)]
+    public void SearchByNameAndAlias(string query, int count) => Assert.Equal(count, ProviderInfo.All.Count(p => p.Matches(query)));
+
+    [Fact] public void AddedSourcesAlsoMatchTheirNickname()
+    {
+        var claude = ProviderInfo.All.First(p => p.Id == "claude");
+        Assert.True(claude.Matches("work anthropic", "Work"));
+        Assert.False(claude.Matches("work"));
+    }
+
+    /// 授权说明里写的就是实际要读的位置。
+    [Theory, InlineData("claude", @"D:\work\.claude\.credentials.json"), InlineData("codex", @"D:\work\.claude\auth.json")]
+    public void ConsentNamesTheChosenDirectory(string id, string path) => Assert.Equal("读取 " + path, ProviderInfo.All.First(p => p.Id == id).Disclosures(@"D:\work\.claude")[0].Title.Text);
+
+    [Fact] public void CodexHomeIsNormalised()
+    {
+        var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+        Eq("目录", new[] { null, "", @"D:\data\codex\", "D:/data/codex" }.Select(ProviderInfo.CodexRoot), new[] { home, home, @"D:\data\codex", @"D:\data\codex" });
+    }
+
+    /// 另选的目录里没有登录时，要说是哪个目录。
+    [Fact] public async Task MissingLoginNamesTheDirectory()
+    {
+        var root = Temp();
+        var source = new QuotaSource { Id = "a", Provider = "claude", Root = root };
+        var error = await Assert.ThrowsAsync<ProviderException>(() => ProviderInfo.Load(new(source, null, null, false, root)));
+        Assert.Contains(root, error.Msg.Text);
+    }
+
     [Fact] public void Layouts()
     {
         var l = QuotaLayout.Build(KeyProviders.ReadGlm(J("""{"success":true,"data":{"limits":[{"type":"TIME_LIMIT","percentage":12},{"type":"TOKENS_LIMIT","unit":3,"percentage":38},{"type":"TOKENS_LIMIT","unit":6,"percentage":71},{"type":"CREDIT_LIMIT","unit":7,"percentage":90}]}}"""), now).Windows);

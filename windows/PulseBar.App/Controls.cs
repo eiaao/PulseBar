@@ -41,6 +41,25 @@ static class Controls
         return (new Grid { Children = { box, ghost } }, box);
     }
 
+    /// 左边带放大镜的搜索框，有内容时右边出现清空按钮。
+    public static (FrameworkElement View, TextBox Box) Search(string value, string hint, string clear)
+    {
+        var (view, box) = Text(hint, value, hint);
+        (box.Height, box.Padding) = (30, new(25, 0, 25, 0));
+        var grid = (Grid)view;
+        ((FrameworkElement)grid.Children[1]).Margin = new(28, 0, 28, 0);
+        var icon = UI.Icon(Icons.Search, 11.5, Theme.TextMuted);
+        (icon.HorizontalAlignment, icon.Margin, icon.IsHitTestVisible) = (HorizontalAlignment.Left, new(10, 0, 0, 0), false);
+        var button = UI.RoundButton(Icons.Clear, () => { box.Clear(); box.Focus(); }, clear);
+        (button.HorizontalAlignment, button.VerticalAlignment, button.Margin) = (HorizontalAlignment.Right, VerticalAlignment.Center, new(0, 0, 4, 0));
+        void Update() => button.Visibility = box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        box.TextChanged += (_, _) => Update();
+        Update();
+        grid.Children.Add(icon);
+        grid.Children.Add(button);
+        return (view, box);
+    }
+
     public static (FrameworkElement View, PasswordBox Box) Secret(string name, string hint)
     {
         var box = Style(new PasswordBox { CaretBrush = Theme.TextPrimary.Brush() }, name);

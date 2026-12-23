@@ -79,12 +79,17 @@ sealed class QuotaEditor
     /// 只看文件在不在，不读内容。WSL 目录不去碰：访问没运行的发行版会把它启动。
     bool HasLogin(string root) => Wsl.DistroOf(root) is null && File.Exists(Path.Combine(root, info.Id == "claude" ? ".credentials.json" : "auth.json"));
 
+    /// 为空表示默认目录。
+    string? CustomRoot => root is null || string.Equals(root, ProviderInfo.DefaultRoot(info.Id), StringComparison.OrdinalIgnoreCase) ? null : root;
+
     QuotaSource Make() => new()
     {
         Id = id, Provider = info.Id, Nickname = name.Box?.Text.Trim() is { Length: > 0 } n ? n : null, Region = info.Regions.Length == 0 ? null : region,
-        Root = root is null || string.Equals(root, ProviderInfo.DefaultRoot(info.Id), StringComparison.OrdinalIgnoreCase) ? null : root,
+        Root = CustomRoot,
         ReadResets = resets, ToolPath = tool.Box?.Text.Trim() is { Length: > 0 } p ? p : null, RefreshMinutes = minutes,
-        UsageSources = linksTouched ? links : null, ConsentedAt = info.Key is null ? existing?.ConsentedAt ?? DateTimeOffset.Now : null,
+        UsageSources = linksTouched ? links : null,
+        // 换了目录就是同意读另一个地方，重新记时间。
+        ConsentedAt = info.Key is not null ? null : (existing?.Root == CustomRoot ? existing?.ConsentedAt : null) ?? DateTimeOffset.Now,
     };
 
     /// 按“已经添加在最后”算一遍，得到不和别的订阅重复的默认值。
@@ -138,9 +143,9 @@ sealed class QuotaEditor
         var roots = state.Roots(info.Id);
         if (!roots.Contains(root!, StringComparer.OrdinalIgnoreCase)) roots.Add(root!);
         List<UIElement?> rows = [.. roots.Select(r => Controls.Choice(UI.Text(r, 11.5, Theme.TextPrimary, mono: true), string.Equals(r, root, StringComparison.OrdinalIgnoreCase), true, () => Pick(r), r))];
-        var other = Controls.Push(t("win.otherDirectory"), () => { if (window.ChooseDirectory(root!) is { } chosen) Pick(chosen); });
+        var other = Controls.Push(t("quotaSources.editor.otherRoot"), () => { if (window.ChooseDirectory(root!) is { } chosen) Pick(chosen); });
         other.HorizontalAlignment = HorizontalAlignment.Left;
-        return Sheets.Field(t("win.loginDirectory"), [.. rows, other]);
+        return Sheets.Field(t("quotaSources.editor.root"), [.. rows, other]);
         void Pick(string r) => Change(() => { root = r; failure = null; if (!linksTouched) links = DefaultLinks(); });
     }
 
