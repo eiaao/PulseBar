@@ -1,106 +1,167 @@
 # PulseBar
 
-macOS 菜单栏应用，用于实时查看各家 AI 编程工具（Codex、Claude、Antigravity 等）的配额与用量。
+**English** | [简体中文](README.zh-CN.md)
 
-## 功能
+A macOS menu bar app that shows how much quota you have left across your AI coding tools, and how many tokens you have used on this Mac.
 
-- **菜单栏常驻**：显示各工具的剩余配额（1–5 个，来源更多时可自动轮换）、今日 token、TPM、RPM；每项可单独开关、拖动排序。点击展开 Popover。
-- **额度页**：一屏看各家剩余额度，点开看详情、消耗记录和重置卡。
-- **用量页**：今天、7 天、30 天的 token 和折算费用，以及速率和近 18 周热力图。
-- **本机用量**：读取 Claude Code、Codex、Antigravity CLI（agy）的本机日志，按天、按来源和模型统计 token 和折算费用，不联网。
-- **外观**：弹窗和配置窗口可选跟随系统、浅色、深色，默认跟随系统；状态栏的深浅由 macOS 按壁纸决定。
-- **语言**：简体中文、繁體中文、English、日本語、한국어、Español、Français、Deutsch、Português (Brasil)、Русский、Italiano，默认跟随系统；在“配置 → 通用”里切换，立即生效。
-- **快捷键**：默认 ⌃⌥P，在任何应用里打开或关闭弹窗；可在“配置 → 通用”里修改或清除。
-- **配置窗口**：点弹窗右上角的齿轮或按 ⌘, 打开，分通用、额度来源、用量来源三页。
+<p align="center">
+  <img src="docs/screenshots/en/menubar.png" width="314" alt="PulseBar menu bar strip with quota rings, tokens today, TPM and RPM">
+</p>
 
-### 额度说明
+<p align="center">
+  <img src="docs/screenshots/en/quotas.png" width="408" alt="Quota overview with a tile for each provider and a reset credit badge">
+</p>
 
-- 支持 Claude、Codex、Antigravity、Grok Bot / Cursor、Kimi、GLM、MiniMax、DeepSeek；添加了哪家才读取和请求哪家。
-- 登录凭据只读，不刷新、不写回：刷新一次就可能让官方客户端掉登录。过期时提示回官方客户端重新登录。
-- 除 DeepSeek 余额接口和 `agy usage` 外，都是官方客户端自用的接口，随时可能变。获取失败时保留上次的数据并显示原因。
-- 每家的接口和字段见 `Sources/PulseBar/Quota/Providers/` 里对应的文件。
+<sub>All screenshots use synthetic demo data. Pages that scroll in the app are shown at full length.</sub>
 
-### 本机用量说明
+## Features
 
-- 首次启动会在后台读完现存的全部日志，之后只读变化的部分；结果存在 `~/Library/Application Support/PulseBar/usage.sqlite`。
-- 按厂商的请求 ID 去重，继续、分叉、压缩或归档历史会话都不会重复计算；日志被清理后，已统计的用量保留。
-- 按本机时区分天。费用按标准 API 价折算，不是账单；没有价格的模型显示“未定价”。
-- “配置 → 用量来源”显示每家的日志数、读取失败和无法识别的行数，可手动重新扫描。
-- 用 `CLAUDE_CONFIG_DIR` 另设的 Claude Code 目录，可在“配置 → 用量来源 → 添加来源”里加上，作为独立来源统计；每个来源都能单独开关。
-- 用量页的“速率”按 10 分钟窗口统计 RPM 和 TPM，显示当前值、近 24 小时走势和峰值；只含成功的请求，不能用来判断离限流还有多远。
-- 设计与取舍见 [docs/local-usage.md](docs/local-usage.md)。
+- **Menu bar at a glance**: remaining quota for 1–5 sources (rotating if you have more), plus today's tokens, TPM and RPM. Turn each item on or off and drag to reorder.
+- **Quota overview**: every provider on one page, with the tightest window called out first.
+- **Quota details**: pace markers, estimated run-out time, history by cycle, and reset credits with their expiry dates.
+- **Local usage**: tokens and estimated API value for today, 7 days or 30 days, by source and model, with request rates and an 18-week heatmap.
+- **11 languages**: switch at any time without restarting.
+- **Global shortcut**: ⌃⌥P opens or closes the popover from any app. You can change or clear it.
+- **Light, dark or system appearance** for the popover and settings window.
 
-用本机真实日志核对（样本目录需含 `.claude`、`.codex`、`.gemini` 的副本）：
+| Quota details and history | Local usage |
+| :---: | :---: |
+| <img src="docs/screenshots/en/quota-detail.png" width="380" alt="Claude quota details with pace markers, weekly history and reset credits"> | <img src="docs/screenshots/en/usage.png" width="380" alt="Local usage with daily value, request rate, 18-week heatmap and model breakdown"> |
+
+| General settings | Quota sources |
+| :---: | :---: |
+| <img src="docs/screenshots/en/settings-general.png" width="400" alt="General settings with language, appearance, menu bar items and shortcut"> | <img src="docs/screenshots/en/settings-quota-sources.png" width="400" alt="Quota source settings listing all eight providers"> |
+
+## Quota sources
+
+PulseBar only reads and queries the sources you add.
+
+| Provider | What it shows | Access |
+| --- | --- | --- |
+| Claude | 5-hour, weekly and per-model quotas, extra usage, reset credits | Local sign-in |
+| Codex | Short-window, weekly and extra quotas, credits, reset credits | Local sign-in |
+| Antigravity | 5-hour and weekly quotas for the Gemini and Claude pools | Local `agy` CLI |
+| Grok Bot / Cursor | Grok Bot weekly and Cursor monthly quotas | Local sign-in |
+| Kimi | 5-hour and plan quotas | API key |
+| GLM | 5-hour, weekly, monthly and MCP quotas; reset credits on the international site | API key |
+| MiniMax | Short-window and weekly quotas for each model | API key |
+| DeepSeek | Account balance | API key |
+
+You can add the same provider more than once and give each source its own refresh interval.
+
+### Privacy and credentials
+
+- **Existing sign-ins are read-only.** PulseBar asks before reading them and never refreshes or rewrites them, because a refresh could sign you out of the official client. If a sign-in expires, sign in again there.
+- **API keys you enter** are stored in the macOS Keychain.
+- **Quota requests go to the provider.** Local logs and usage statistics are never uploaded.
+- **Endpoints can change.** Apart from the DeepSeek balance API and `agy usage`, these are endpoints the official clients use internally. If a request fails, PulseBar keeps the last result and shows the reason.
+
+## Local usage
+
+PulseBar reads the local logs of **Claude Code**, **Codex** and **Antigravity CLI (`agy`)**. This part works entirely offline.
+
+- **Incremental**: the first launch reads all existing logs in the background. After that, only changes are read. Results are kept in `~/Library/Application Support/PulseBar/usage.sqlite`, even after the original logs are cleaned up.
+- **No double counting**: requests are deduplicated by provider request ID within each source, so resumed, forked, compressed and archived sessions count once.
+- **Heatmap**: the last 18 weeks of activity, using your local time zone.
+- **Rates**: RPM and TPM over 10-minute windows, with the current value, a 24-hour chart and the peak. Only successful requests are counted, so this does not show how close you are to a rate limit.
+- **Estimated value**: calculated from standard API prices. It is not a bill. Models without a known price are marked as unpriced.
+- **Custom directories**: if you use `CLAUDE_CONFIG_DIR`, add that directory under **Settings → Usage sources → Add source**. It is counted as a separate source, and every source can be turned off.
+
+See [docs/local-usage.md](docs/local-usage.md) (in Chinese) for the design and known limitations.
+
+## Languages
+
+简体中文 · 繁體中文 · English · 日本語 · 한국어 · Español · Français · Deutsch · Português (Brasil) · Русский · Italiano
+
+PulseBar follows the system language by default. Change it under **Settings → General**; the popover, settings window and menu bar update immediately. To add or edit a translation, see [docs/i18n.md](docs/i18n.md) (in Chinese).
+
+## Requirements
+
+- macOS 15 or later
+- Swift 6.0 toolchain or later, to build from source
+
+## Build
 
 ```bash
-PB_SAMPLE_HOME=<样本目录> PB_SAMPLE_DB=<输出库> swift test --filter SampleScan
-```
-
-## 环境要求
-
-- macOS 15+
-- Swift 6.0 工具链（SwiftPM）
-
-## 构建
-
-```bash
-# 命令行构建
+# Build the executable with SwiftPM
 swift build -c release --product PulseBar
 
-# 打包成 .app（含签名与资源捆绑）
+# Or build, bundle and sign dist/PulseBar.app
 ./Scripts/build_app.sh
+open dist/PulseBar.app
 ```
 
-`build_app.sh` 会产出 `dist/PulseBar.app`：捆绑 provider logo 和界面词条，并自动用 Apple Development 证书签名（无证书时退化为 ad-hoc 签名）。
+Use the `.app` for everyday use: it includes the provider logos and translations. `build_app.sh` signs with your Apple Development certificate if you have one, and falls back to ad-hoc signing. Set `SIGN_ID` to choose another identity.
 
-## 截图模式
+## Development
 
 ```bash
-PulseBar --snapshot <输出目录>            # 深色
-PulseBar --snapshot <输出目录> --light    # 浅色
-PulseBar --snapshot <输出目录> --lang en-US   # 指定语言，或检查布局用的伪语言 qps-ploc
+swift test
+python3 Scripts/i18n_lint.py
 ```
 
-把各界面渲染成 PNG，用来检查界面改动。会读取本机日志统计用量，但不发额度请求。设置环境变量 `PULSEBAR_SUPPORT_DIR` 指向一个空目录，就不会用到正式的配置和数据库；偏好设置和本机日志不受它影响，隔离方法见 [docs/i18n.md](docs/i18n.md#隔离真实数据)。
+To check the local log parsers against copies of real logs, point `PB_SAMPLE_HOME` at a directory containing copies of `.claude`, `.codex` and `.gemini`:
 
-## 目录结构
+```bash
+PB_SAMPLE_HOME=<sample-home> PB_SAMPLE_DB=<output-db> swift test --filter SampleScan
+```
+
+### Snapshot mode
+
+`--snapshot` renders the interface to PNG files for checking UI changes. It never requests quotas, but it does read local logs, so isolate it from your real data:
+
+```bash
+mkdir -p /tmp/pulsebar/{home,support}
+
+HOME=/tmp/pulsebar/home \
+CFFIXED_USER_HOME=/tmp/pulsebar/home \
+PULSEBAR_SUPPORT_DIR=/tmp/pulsebar/support \
+dist/PulseBar.app/Contents/MacOS/PulseBar --snapshot /tmp/pulsebar/out --lang en-US
+```
+
+- `PULSEBAR_SUPPORT_DIR` isolates source settings, the quota cache and databases.
+- `CFFIXED_USER_HOME` changes where local logs are read from.
+- **Preferences are not isolated** by these variables. A packaged app shares `com.local.pulsebar` with your installed copy; use a test bundle with a different bundle identifier if that matters.
+- Always pass `--snapshot`. Without it the app starts normally, and may read the Keychain and request quotas.
+- Add `--light` for the light appearance. `--lang` accepts any supported language, or `qps-ploc`, a pseudo-language for finding layout problems.
+
+More in [docs/i18n.md](docs/i18n.md#隔离真实数据).
+
+## Project structure
 
 ```
 PulseBar/
-├── Package.swift          # SwiftPM 清单（macOS 15+，executable）
-├── Sources/PulseBar/      # 源码
-│   ├── PulseBarApp.swift      # 入口、--snapshot 模式
-│   ├── AppState.swift         # 全局状态与数据刷新
-│   ├── MenuBarController.swift# 菜单栏图标与状态条
-│   ├── HotKey.swift           # 全局快捷键
-│   ├── Appearance.swift       # 浅色、深色、跟随系统
-│   ├── StatusStrip.swift      # 状态栏显示哪些项、怎么画
-│   ├── PopoverRootView.swift  # 弹窗根视图
-│   ├── QuotasTabView.swift    # 配额页
-│   ├── UsageTabView.swift     # 用量页
-│   ├── I18n/                  # 界面语言：词条、切换、可重译的消息
-│   ├── Settings/              # 配置窗口：通用、额度来源、用量来源
-│   ├── Quota/                 # 额度来源
-│   ├── Usage/                 # 本机用量：读取、存储、价格、汇总
-│   ├── Models.swift           # 数据模型
-│   └── Theme.swift            # 主题样式
-├── Resources/logos/       # 官方 provider logo
-├── Resources/i18n/        # 界面文字，规范见 docs/i18n.md
-├── Scripts/build_app.sh   # 打包脚本，产物在 dist/
-├── Scripts/i18n_lint.py   # 检查硬编码的中文和词条（自测：i18n_lint_test.py）
-├── Tests/                 # 测试
-└── docs/                  # 设计说明
+├── Package.swift          # SwiftPM manifest
+├── Sources/PulseBar/
+│   ├── PulseBarApp.swift  # Entry point and --snapshot mode
+│   ├── AppState.swift     # App state and refresh
+│   ├── *.swift            # Menu bar, popover, quota and usage pages, theme
+│   ├── Quota/             # Quota providers, scheduling and history
+│   ├── Usage/             # Log readers, storage, pricing and rates
+│   ├── Settings/          # Settings window
+│   └── I18n/              # Translation loading and live switching
+├── Resources/
+│   ├── i18n/              # Translations, one JSON file per language
+│   └── logos/             # Provider logos
+├── Scripts/               # App packaging and translation checks
+├── Tests/
+└── docs/                  # Design documents and screenshots
 ```
 
-## 致谢
+Design documents (in Chinese):
 
-各家额度接口的格式和处理规则参考了这些开源项目：
+- [Local usage](docs/local-usage.md): log formats, storage, deduplication and rates
+- [Internationalization](docs/i18n.md): language selection, writing translations and layout checks
 
-- [ClaudeBar](https://github.com/tddworks/ClaudeBar)（Apache-2.0）
-- [CodexBar](https://github.com/steipete/CodexBar)（MIT）
-- [openusage](https://github.com/robinebers/openusage)（MIT）
-- [codeburn](https://github.com/getagentseal/codeburn)（MIT）
+## Acknowledgements
 
-模型价格以各家官方价格页为准，官方已不列的旧型号取自 [LiteLLM](https://github.com/BerriAI/litellm) 的公开价格表。解压 Codex 日志使用 [zstd](https://github.com/facebook/zstd)。
+Quota endpoint formats and handling rules were informed by these open source projects:
 
-各家的名称和 logo 归其所有者所有，这里只用来标识对应的服务。PulseBar 与这些公司没有关联。
+- [ClaudeBar](https://github.com/tddworks/ClaudeBar) (Apache-2.0)
+- [CodexBar](https://github.com/steipete/CodexBar) (MIT)
+- [openusage](https://github.com/robinebers/openusage) (MIT)
+- [codeburn](https://github.com/getagentseal/codeburn) (MIT)
+
+Model prices come from each provider's official pricing page. Prices for older models no longer listed there come from [LiteLLM](https://github.com/BerriAI/litellm). Codex logs are decompressed with [zstd](https://github.com/facebook/zstd).
+
+Provider names and logos belong to their respective owners and are used only to identify their services. PulseBar is not affiliated with these companies.

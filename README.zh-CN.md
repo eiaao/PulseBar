@@ -1,0 +1,167 @@
+# PulseBar
+
+[English](README.md) | **简体中文**
+
+macOS 菜单栏应用：查看各家 AI 编程工具还剩多少额度，以及这台 Mac 上用掉了多少 token。
+
+<p align="center">
+  <img src="docs/screenshots/zh-CN/menubar.png" width="314" alt="PulseBar 状态条：额度环、今日 token、TPM 和 RPM">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/zh-CN/quotas.png" width="408" alt="额度总览：各家磁贴和重置卡标签">
+</p>
+
+<sub>截图全部使用合成的演示数据；应用里需要滚动的页面按完整长度展示。</sub>
+
+## 功能
+
+- **菜单栏常驻**：显示 1–5 个来源的剩余额度（来源更多时可自动轮换），以及今日 token、TPM、RPM。每项可单独开关、拖动排序。
+- **额度总览**：一页看完各家额度，最先见底的排在最前。
+- **额度详情**：时间进度刻度、预计用完时间、各周期的消耗记录，以及重置卡和到期时间。
+- **本机用量**：今天、7 天、30 天的 token 和折算费用，按来源和模型细分，另有速率曲线和近 18 周热力图。
+- **11 种语言**：随时切换，不用重启。
+- **全局快捷键**：默认 ⌃⌥P，在任何应用里打开或关闭弹窗，可修改或清除。
+- **外观**：弹窗和配置窗口可选跟随系统、浅色、深色。
+
+| 额度详情与周期历史 | 本机用量 |
+| :---: | :---: |
+| <img src="docs/screenshots/zh-CN/quota-detail.png" width="380" alt="Claude 额度详情：时间进度、每周消耗记录和重置卡"> | <img src="docs/screenshots/zh-CN/usage.png" width="380" alt="本机用量：每日折算费用、速率曲线、18 周热力图和模型明细"> |
+
+| 通用设置 | 额度来源 |
+| :---: | :---: |
+| <img src="docs/screenshots/zh-CN/settings-general.png" width="400" alt="通用设置：语言、外观、状态栏内容和快捷键"> | <img src="docs/screenshots/zh-CN/settings-quota-sources.png" width="400" alt="额度来源设置：八家厂商"> |
+
+## 额度来源
+
+添加了哪家，才读取和请求哪家。
+
+| 厂商 | 显示内容 | 接入方式 |
+| --- | --- | --- |
+| Claude | 5 小时、每周、模型周额度，Extra usage，重置卡 | 本机登录 |
+| Codex | 短时段、每周、额外额度，Credits，重置卡 | 本机登录 |
+| Antigravity | Gemini 池与 Claude 池的 5 小时、每周额度 | 本机 `agy` CLI |
+| Grok Bot / Cursor | Grok Bot 每周额度、Cursor 本月额度 | 本机登录 |
+| Kimi | 5 小时与套餐额度 | API key |
+| GLM | 5 小时、每周、每月、MCP 额度；国际站含重置卡 | API key |
+| MiniMax | 每个模型的短时段与每周额度 | API key |
+| DeepSeek | 账户余额 | API key |
+
+同一家可以添加多次，每个来源可单独设置刷新间隔。
+
+### 隐私与凭据
+
+- **已有的登录凭据只读。** 读取前先征得同意，不刷新、不写回：刷新一次就可能让官方客户端掉登录。过期后请回官方客户端重新登录。
+- **你填写的 API key** 存在 macOS 钥匙串里。
+- **额度请求只发给对应厂商。** 本机日志和用量统计不会上传。
+- **接口可能变化。** 除 DeepSeek 余额接口和 `agy usage` 外，用的都是官方客户端自用的接口。获取失败时保留上次的数据，并显示原因。
+
+## 本机用量
+
+读取 **Claude Code**、**Codex**、**Antigravity CLI（`agy`）** 的本机日志，全程不联网。
+
+- **增量读取**：首次启动在后台读完现存的全部日志，之后只读变化的部分。结果存在 `~/Library/Application Support/PulseBar/usage.sqlite`，原日志被清理后统计仍然保留。
+- **不重复计算**：同一来源内按厂商的请求 ID 去重，继续、分叉、压缩或归档的会话只算一次。
+- **热力图**：近 18 周的活跃情况，按本机时区分天。
+- **速率**：按 10 分钟窗口统计 RPM 和 TPM，显示当前值、近 24 小时走势和峰值。只含成功的请求，不能用来判断离限流还有多远。
+- **折算费用**：按标准 API 价计算，不是账单；没有价格的模型显示“未定价”。
+- **自定义目录**：用 `CLAUDE_CONFIG_DIR` 另设的目录，可在“配置 → 用量来源 → 添加来源”里加上，作为独立来源统计。每个来源都能单独关闭。
+
+设计取舍和已知局限见 [docs/local-usage.md](docs/local-usage.md)。
+
+## 界面语言
+
+简体中文 · 繁體中文 · English · 日本語 · 한국어 · Español · Français · Deutsch · Português (Brasil) · Русский · Italiano
+
+默认跟随系统，可在“配置 → 通用”里切换，弹窗、配置窗口和状态栏立即更新。增加语言或修改翻译见 [docs/i18n.md](docs/i18n.md)。
+
+## 系统要求
+
+- macOS 15 或更高版本
+- 从源码构建需要 Swift 6.0 或更高版本的工具链
+
+## 构建
+
+```bash
+# 用 SwiftPM 构建可执行文件
+swift build -c release --product PulseBar
+
+# 或者构建、打包并签名，产物是 dist/PulseBar.app
+./Scripts/build_app.sh
+open dist/PulseBar.app
+```
+
+日常使用请用 `.app`，里面带有厂商 logo 和界面词条。`build_app.sh` 优先用本机的 Apple Development 证书签名，没有证书时改用 ad-hoc 签名；也可以用 `SIGN_ID` 指定证书。
+
+## 开发
+
+```bash
+swift test
+python3 Scripts/i18n_lint.py
+```
+
+用真实日志的副本核对解析结果时，让 `PB_SAMPLE_HOME` 指向一个含有 `.claude`、`.codex`、`.gemini` 副本的目录：
+
+```bash
+PB_SAMPLE_HOME=<样本目录> PB_SAMPLE_DB=<输出库> swift test --filter SampleScan
+```
+
+### 截图模式
+
+`--snapshot` 把各界面渲染成 PNG，用来检查界面改动。它不请求额度，但会读取本机日志，运行时请与真实数据隔离：
+
+```bash
+mkdir -p /tmp/pulsebar/{home,support}
+
+HOME=/tmp/pulsebar/home \
+CFFIXED_USER_HOME=/tmp/pulsebar/home \
+PULSEBAR_SUPPORT_DIR=/tmp/pulsebar/support \
+dist/PulseBar.app/Contents/MacOS/PulseBar --snapshot /tmp/pulsebar/out --lang zh-CN
+```
+
+- `PULSEBAR_SUPPORT_DIR` 隔离来源配置、额度缓存和数据库。
+- `CFFIXED_USER_HOME` 改变读取本机日志的位置。
+- **偏好设置不受这些变量隔离。** 打包的应用和已安装的版本共用 `com.local.pulsebar`；需要隔离时，换一个 bundle identifier 打测试包。
+- 一定要带 `--snapshot`。不带就是正常启动，可能读取钥匙串并请求额度。
+- 加 `--light` 渲染浅色。`--lang` 可选任一正式语种，或检查布局用的伪语言 `qps-ploc`。
+
+详见 [docs/i18n.md](docs/i18n.md#隔离真实数据)。
+
+## 目录结构
+
+```
+PulseBar/
+├── Package.swift          # SwiftPM 清单
+├── Sources/PulseBar/
+│   ├── PulseBarApp.swift  # 入口、--snapshot 模式
+│   ├── AppState.swift     # 全局状态与刷新
+│   ├── *.swift            # 状态栏、弹窗、额度页、用量页、主题
+│   ├── Quota/             # 额度来源、调度与历史
+│   ├── Usage/             # 日志读取、存储、价格与速率
+│   ├── Settings/          # 配置窗口
+│   └── I18n/              # 词条加载与热切换
+├── Resources/
+│   ├── i18n/              # 界面词条，每种语言一份 JSON
+│   └── logos/             # 厂商 logo
+├── Scripts/               # 打包与词条检查
+├── Tests/
+└── docs/                  # 设计文档与截图
+```
+
+设计文档：
+
+- [本机用量](docs/local-usage.md)：日志格式、存储、去重与速率
+- [国际化](docs/i18n.md)：语种选择、词条写法与布局检查
+
+## 致谢
+
+各家额度接口的格式和处理规则参考了这些开源项目：
+
+- [ClaudeBar](https://github.com/tddworks/ClaudeBar)（Apache-2.0）
+- [CodexBar](https://github.com/steipete/CodexBar)（MIT）
+- [openusage](https://github.com/robinebers/openusage)（MIT）
+- [codeburn](https://github.com/getagentseal/codeburn)（MIT）
+
+模型价格以各家官方价格页为准，官方已不列的旧型号取自 [LiteLLM](https://github.com/BerriAI/litellm)。解压 Codex 日志使用 [zstd](https://github.com/facebook/zstd)。
+
+各家的名称和 logo 归其所有者所有，这里只用来标识对应的服务。PulseBar 与这些公司没有关联。
