@@ -1,6 +1,6 @@
 [
  {
-  "name": "只有一台：原样",
+  "name": "只有一个来源",
   "rows": [
    {
     "device": "a",
@@ -9,14 +9,15 @@
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800000000000,
-    "last": 1800072000000,
-    "total": 40,
+    "last": 1800576000000,
+    "lastUsed": 40,
+    "segment": 40,
     "base": 0,
+    "total": 40,
     "peak": 40,
     "resets": 0,
     "samples": 10,
-    "closed": true,
-    "incomplete": false
+    "closed": true
    },
    {
     "device": "a",
@@ -26,41 +27,58 @@
     "resetsAt": 1801209600000,
     "first": 1800612000000,
     "last": 1800720000000,
-    "total": 5,
+    "lastUsed": 5,
+    "segment": 5,
     "base": 0,
+    "total": 5,
     "peak": 5,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    }
   ],
   "merged": [
    {
-    "duration": 604800,
+    "identity": [
+     "a",
+     "1",
+     1
+    ],
     "resetsAt": 1800604800000,
+    "duration": 604800,
     "first": 1800000000000,
-    "last": 1800072000000,
+    "last": 1800576000000,
     "total": 40,
-    "base": 0,
     "peak": 40,
     "resets": 0,
     "samples": 10,
     "closed": true,
-    "incomplete": false
+    "incomplete": false,
+    "tokens": [
+     1800000000000,
+     1800604800000
+    ]
    },
    {
-    "duration": 604800,
+    "identity": [
+     "a",
+     "1",
+     2
+    ],
     "resetsAt": 1801209600000,
+    "duration": 604800,
     "first": 1800612000000,
     "last": 1800720000000,
     "total": 5,
-    "base": 0,
     "peak": 5,
     "resets": 0,
     "samples": 10,
     "closed": false,
-    "incomplete": false
+    "incomplete": false,
+    "tokens": [
+     1800604800000,
+     1801209600000
+    ]
    }
   ]
  },
@@ -75,13 +93,14 @@
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800072000000,
-    "total": 40,
+    "lastUsed": 40,
+    "segment": 40,
     "base": 0,
+    "total": 40,
     "peak": 40,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    },
    {
     "device": "b",
@@ -91,33 +110,42 @@
     "resetsAt": 1800604830000,
     "first": 1800018000000,
     "last": 1800324000000,
-    "total": 62,
+    "lastUsed": 62,
+    "segment": 62,
     "base": 0,
+    "total": 62,
     "peak": 62,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    }
   ],
   "merged": [
    {
-    "duration": 604800,
+    "identity": [
+     "b",
+     "1",
+     9
+    ],
     "resetsAt": 1800604830000,
+    "duration": 604800,
     "first": 1800000000000,
     "last": 1800324000000,
     "total": 62,
-    "base": 0,
     "peak": 62,
     "resets": 0,
     "samples": 20,
     "closed": false,
-    "incomplete": false
+    "incomplete": false,
+    "tokens": [
+     1800000030000,
+     1800604830000
+    ]
    }
   ]
  },
  {
-  "name": "一台用重置卡时另一台没看到",
+  "name": "用重置卡后关机，另一台接着看到的消耗要算进去",
   "rows": [
    {
     "device": "a",
@@ -126,14 +154,15 @@
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800000000000,
-    "last": 1800324000000,
-    "total": 120,
+    "last": 1800180000000,
+    "lastUsed": 5,
+    "segment": 5,
     "base": 85,
+    "total": 90,
     "peak": 85,
     "resets": 1,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    },
    {
     "device": "b",
@@ -143,28 +172,99 @@
     "resetsAt": 1800604800000,
     "first": 1800216000000,
     "last": 1800360000000,
-    "total": 35,
+    "lastUsed": 35,
+    "segment": 35,
     "base": 0,
+    "total": 35,
     "peak": 35,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    }
   ],
   "merged": [
    {
-    "duration": 604800,
+    "identity": [
+     "a",
+     "1",
+     1
+    ],
     "resetsAt": 1800604800000,
+    "duration": 604800,
     "first": 1800000000000,
     "last": 1800360000000,
     "total": 120,
-    "base": 85,
     "peak": 85,
     "resets": 1,
     "samples": 20,
     "closed": false,
-    "incomplete": false
+    "incomplete": false,
+    "tokens": [
+     1800000000000,
+     1800604800000
+    ]
+   }
+  ]
+ },
+ {
+  "name": "用重置卡前就关机的那台，不影响结果",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "id": 1,
+    "duration": 604800,
+    "resetsAt": 1800604800000,
+    "first": 1800000000000,
+    "last": 1800360000000,
+    "lastUsed": 35,
+    "segment": 35,
+    "base": 85,
+    "total": 120,
+    "peak": 85,
+    "resets": 1,
+    "samples": 10,
+    "closed": false
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "id": 4,
+    "duration": 604800,
+    "resetsAt": 1800604800000,
+    "first": 1800000000000,
+    "last": 1800144000000,
+    "lastUsed": 80,
+    "segment": 80,
+    "base": 0,
+    "total": 80,
+    "peak": 80,
+    "resets": 0,
+    "samples": 10,
+    "closed": false
+   }
+  ],
+  "merged": [
+   {
+    "identity": [
+     "a",
+     "1",
+     1
+    ],
+    "resetsAt": 1800604800000,
+    "duration": 604800,
+    "first": 1800000000000,
+    "last": 1800360000000,
+    "total": 120,
+    "peak": 85,
+    "resets": 1,
+    "samples": 20,
+    "closed": false,
+    "incomplete": false,
+    "tokens": [
+     1800000000000,
+     1800604800000
+    ]
    }
   ]
  },
@@ -179,13 +279,14 @@
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800072000000,
-    "total": 40,
+    "lastUsed": 40,
+    "segment": 40,
     "base": 0,
+    "total": 40,
     "peak": 40,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    },
    {
     "device": "b",
@@ -195,13 +296,14 @@
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800576000000,
-    "total": 70,
+    "lastUsed": 70,
+    "segment": 70,
     "base": 0,
+    "total": 70,
     "peak": 70,
     "resets": 0,
     "samples": 10,
-    "closed": true,
-    "incomplete": false
+    "closed": true
    },
    {
     "device": "b",
@@ -211,46 +313,63 @@
     "resetsAt": 1801209600000,
     "first": 1800612000000,
     "last": 1800648000000,
-    "total": 3,
+    "lastUsed": 3,
+    "segment": 3,
     "base": 0,
+    "total": 3,
     "peak": 3,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    }
   ],
   "merged": [
    {
-    "duration": 604800,
+    "identity": [
+     "b",
+     "1",
+     1
+    ],
     "resetsAt": 1800604800000,
+    "duration": 604800,
     "first": 1800000000000,
     "last": 1800576000000,
     "total": 70,
-    "base": 0,
     "peak": 70,
     "resets": 0,
     "samples": 20,
     "closed": true,
-    "incomplete": false
+    "incomplete": false,
+    "tokens": [
+     1800000000000,
+     1800604800000
+    ]
    },
    {
-    "duration": 604800,
+    "identity": [
+     "b",
+     "1",
+     2
+    ],
     "resetsAt": 1801209600000,
+    "duration": 604800,
     "first": 1800612000000,
     "last": 1800648000000,
     "total": 3,
-    "base": 0,
     "peak": 3,
     "resets": 0,
     "samples": 10,
     "closed": false,
-    "incomplete": false
+    "incomplete": false,
+    "tokens": [
+     1800604800000,
+     1801209600000
+    ]
    }
   ]
  },
  {
-  "name": "有一台看到了结尾，就不算尾部缺失",
+  "name": "都没看到结尾：尾部缺失，不管有没有封账",
   "rows": [
    {
     "device": "a",
@@ -260,13 +379,31 @@
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800072000000,
-    "total": 40,
+    "lastUsed": 40,
+    "segment": 40,
     "base": 0,
+    "total": 40,
     "peak": 40,
     "resets": 0,
     "samples": 10,
-    "closed": true,
-    "incomplete": true
+    "closed": true
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "id": 2,
+    "duration": 604800,
+    "resetsAt": 1801209600000,
+    "first": 1800612000000,
+    "last": 1800648000000,
+    "lastUsed": 3,
+    "segment": 3,
+    "base": 0,
+    "total": 3,
+    "peak": 3,
+    "resets": 0,
+    "samples": 10,
+    "closed": false
    },
    {
     "device": "b",
@@ -275,34 +412,64 @@
     "duration": 604800,
     "resetsAt": 1800604800000,
     "first": 1800000000000,
-    "last": 1800601200000,
-    "total": 70,
+    "last": 1800324000000,
+    "lastUsed": 60,
+    "segment": 60,
     "base": 0,
-    "peak": 70,
+    "total": 60,
+    "peak": 60,
     "resets": 0,
     "samples": 10,
-    "closed": true,
-    "incomplete": false
+    "closed": false
    }
   ],
   "merged": [
    {
-    "duration": 604800,
+    "identity": [
+     "b",
+     "1",
+     1
+    ],
     "resetsAt": 1800604800000,
+    "duration": 604800,
     "first": 1800000000000,
-    "last": 1800601200000,
-    "total": 70,
-    "base": 0,
-    "peak": 70,
+    "last": 1800324000000,
+    "total": 60,
+    "peak": 60,
     "resets": 0,
     "samples": 20,
     "closed": true,
-    "incomplete": false
+    "incomplete": true,
+    "tokens": [
+     1800000000000,
+     1800604800000
+    ]
+   },
+   {
+    "identity": [
+     "a",
+     "1",
+     2
+    ],
+    "resetsAt": 1801209600000,
+    "duration": 604800,
+    "first": 1800612000000,
+    "last": 1800648000000,
+    "total": 3,
+    "peak": 3,
+    "resets": 0,
+    "samples": 10,
+    "closed": false,
+    "incomplete": false,
+    "tokens": [
+     1800604800000,
+     1801209600000
+    ]
    }
   ]
  },
  {
-  "name": "5 小时窗口相差超过 20 分钟是两个周期",
+  "name": "5 小时窗口相差超过 20 分钟是两轮，token 时间段不重叠",
   "rows": [
    {
     "device": "a",
@@ -312,13 +479,14 @@
     "resetsAt": 1800018000000,
     "first": 1800000000000,
     "last": 1800007200000,
-    "total": 30,
+    "lastUsed": 30,
+    "segment": 30,
     "base": 0,
+    "total": 30,
     "peak": 30,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    },
    {
     "device": "b",
@@ -328,41 +496,58 @@
     "resetsAt": 1800019260000,
     "first": 1800003600000,
     "last": 1800010800000,
-    "total": 30,
+    "lastUsed": 30,
+    "segment": 30,
     "base": 0,
+    "total": 30,
     "peak": 30,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    }
   ],
   "merged": [
    {
-    "duration": 18000,
+    "identity": [
+     "a",
+     "1",
+     1
+    ],
     "resetsAt": 1800018000000,
+    "duration": 18000,
     "first": 1800000000000,
     "last": 1800007200000,
     "total": 30,
-    "base": 0,
     "peak": 30,
     "resets": 0,
     "samples": 10,
     "closed": true,
-    "incomplete": false
+    "incomplete": false,
+    "tokens": [
+     1800000000000,
+     1800018000000
+    ]
    },
    {
-    "duration": 18000,
+    "identity": [
+     "b",
+     "1",
+     1
+    ],
     "resetsAt": 1800019260000,
+    "duration": 18000,
     "first": 1800003600000,
     "last": 1800010800000,
     "total": 30,
-    "base": 0,
     "peak": 30,
     "resets": 0,
     "samples": 10,
     "closed": false,
-    "incomplete": false
+    "incomplete": false,
+    "tokens": [
+     1800018000000,
+     1800019260000
+    ]
    }
   ]
  },
@@ -377,13 +562,14 @@
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800072000000,
-    "total": 40,
+    "lastUsed": 40,
+    "segment": 40,
     "base": 0,
+    "total": 40,
     "peak": 40,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    },
    {
     "device": "a",
@@ -393,33 +579,142 @@
     "resetsAt": 1800604800000,
     "first": 1800000000000,
     "last": 1800108000000,
-    "total": 44,
+    "lastUsed": 44,
+    "segment": 44,
     "base": 0,
+    "total": 44,
     "peak": 44,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    }
   ],
   "merged": [
    {
-    "duration": 604800,
+    "identity": [
+     "a",
+     "2",
+     2
+    ],
     "resetsAt": 1800604800000,
+    "duration": 604800,
     "first": 1800000000000,
     "last": 1800108000000,
     "total": 44,
-    "base": 0,
     "peak": 44,
     "resets": 0,
     "samples": 20,
     "closed": false,
-    "incomplete": false
+    "incomplete": false,
+    "tokens": [
+     1800000000000,
+     1800604800000
+    ]
    }
   ]
  },
  {
-  "name": "有一边没有重置时间：看重叠",
+  "name": "只有一边有重置时间：看是否落在这个周期里",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "id": 1,
+    "duration": null,
+    "resetsAt": null,
+    "first": 1800036000000,
+    "last": 1800072000000,
+    "lastUsed": 40,
+    "segment": 40,
+    "base": 0,
+    "total": 40,
+    "peak": 40,
+    "resets": 0,
+    "samples": 10,
+    "closed": false
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "id": 1,
+    "duration": 604800,
+    "resetsAt": 1800604800000,
+    "first": 1800144000000,
+    "last": 1800216000000,
+    "lastUsed": 45,
+    "segment": 45,
+    "base": 0,
+    "total": 45,
+    "peak": 45,
+    "resets": 0,
+    "samples": 10,
+    "closed": false
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "id": 2,
+    "duration": null,
+    "resetsAt": null,
+    "first": 1801440000000,
+    "last": 1801512000000,
+    "lastUsed": 8,
+    "segment": 8,
+    "base": 0,
+    "total": 8,
+    "peak": 8,
+    "resets": 0,
+    "samples": 10,
+    "closed": false
+   }
+  ],
+  "merged": [
+   {
+    "identity": [
+     "b",
+     "1",
+     1
+    ],
+    "resetsAt": 1800604800000,
+    "duration": 604800,
+    "first": 1800036000000,
+    "last": 1800216000000,
+    "total": 45,
+    "peak": 45,
+    "resets": 0,
+    "samples": 20,
+    "closed": true,
+    "incomplete": true,
+    "tokens": [
+     1800000000000,
+     1800604800000
+    ]
+   },
+   {
+    "identity": [
+     "a",
+     "1",
+     2
+    ],
+    "resetsAt": null,
+    "duration": null,
+    "first": 1801440000000,
+    "last": 1801512000000,
+    "total": 8,
+    "peak": 8,
+    "resets": 0,
+    "samples": 10,
+    "closed": false,
+    "incomplete": false,
+    "tokens": [
+     1801440000000,
+     1801512000000
+    ]
+   }
+  ]
+ },
+ {
+  "name": "都没有重置时间：看重叠",
   "rows": [
    {
     "device": "a",
@@ -429,29 +724,31 @@
     "resetsAt": null,
     "first": 1800000000000,
     "last": 1800072000000,
-    "total": 40,
+    "lastUsed": 40,
+    "segment": 40,
     "base": 0,
+    "total": 40,
     "peak": 40,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    },
    {
     "device": "b",
     "ref": "1",
     "id": 1,
-    "duration": 604800,
-    "resetsAt": 1800604800000,
+    "duration": null,
+    "resetsAt": null,
     "first": 1800036000000,
     "last": 1800108000000,
-    "total": 45,
+    "lastUsed": 45,
+    "segment": 45,
     "base": 0,
+    "total": 45,
     "peak": 45,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    },
    {
     "device": "b",
@@ -461,41 +758,58 @@
     "resetsAt": null,
     "first": 1801440000000,
     "last": 1801512000000,
-    "total": 8,
+    "lastUsed": 8,
+    "segment": 8,
     "base": 0,
+    "total": 8,
     "peak": 8,
     "resets": 0,
     "samples": 10,
-    "closed": false,
-    "incomplete": false
+    "closed": false
    }
   ],
   "merged": [
    {
-    "duration": 604800,
-    "resetsAt": 1800604800000,
+    "identity": [
+     "b",
+     "1",
+     1
+    ],
+    "resetsAt": null,
+    "duration": null,
     "first": 1800000000000,
     "last": 1800108000000,
     "total": 45,
-    "base": 0,
     "peak": 45,
     "resets": 0,
     "samples": 20,
     "closed": true,
-    "incomplete": false
+    "incomplete": false,
+    "tokens": [
+     1800000000000,
+     1800108000000
+    ]
    },
    {
-    "duration": null,
+    "identity": [
+     "b",
+     "1",
+     2
+    ],
     "resetsAt": null,
+    "duration": null,
     "first": 1801440000000,
     "last": 1801512000000,
     "total": 8,
-    "base": 0,
     "peak": 8,
     "resets": 0,
     "samples": 10,
     "closed": false,
-    "incomplete": false
+    "incomplete": false,
+    "tokens": [
+     1801440000000,
+     1801512000000
+    ]
    }
   ]
  }

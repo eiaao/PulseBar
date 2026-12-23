@@ -34,67 +34,89 @@ function frame(key, counter, json) {
 const tokens = e => e.input + e.output + e.cacheRead + e.write5m + e.write1h
 const builtIn = ['claude', 'codex', 'agy']
 
-function mergeUsage(devices) {
-  const kept = new Map(), alone = {}
-  for (const { device, events } of devices) {
-    alone[device] = events.reduce((n, e) => n + tokens(e), 0)
+// scope：{ device } 看某一台，{ links: ['设备 来源'] } 看某张卡，都没有就是全部；until 只算这之前的请求。
+function mergeUsage(devices, { device: only, links, until = Infinity } = {}) {
+  const kept = new Map()
+  for (const { device, disabled = [], events } of devices) {
+    if (only && device !== only) continue
     for (const e of events) {
+      if (disabled.includes(e.source) || links && !links.includes(`${device} ${e.source}`)) continue
       const key = JSON.stringify(builtIn.includes(e.source) ? [e.source, e.id] : [e.source, e.id, device])
       const old = kept.get(key)
       if (!old || tokens(e) > tokens(old.e) || tokens(e) === tokens(old.e) && device < old.device) kept.set(key, { device, e })
     }
   }
-  const share = Object.fromEntries(devices.map(d => [d.device, 0]))
-  for (const { device, e } of kept.values()) share[device] += tokens(e)
-  return { requests: kept.size, tokens: Object.values(share).reduce((a, b) => a + b, 0), share, alone }
+  const share = {}
+  let requests = 0
+  for (const { device, e } of kept.values()) if (e.ts < until) { requests++; share[device] = (share[device] ?? 0) + tokens(e) }
+  return { requests, tokens: Object.values(share).reduce((a, b) => a + b, 0), share: Object.fromEntries(Object.entries(share).sort()) }
 }
 
-const offlineGap = 30 * 60_000
+const offlineGap = 30 * 60_000, handover = 2 * 60_000
 const member = r => `${r.device} ${r.ref}`
+const groupOf = r => r.series.startsWith('balance:') ? r.series.split(':').slice(0, 2).join(':') : r.series
 function mergeSamples(rows) {
+  const out = []
+  for (const group of [...new Set(rows.map(groupOf))]) out.push(...mergeGroup(rows.filter(r => groupOf(r) === group)))
+  return out.sort(by(r => r.series, r => r.first))
+}
+function mergeGroup(rows) {
   const spans = []
   for (const who of [...new Set(rows.map(member))].sort()) {
     let span
-    for (const r of rows.filter(r => member(r) === who).sort(by(r => r.first))) {
+    for (const r of rows.filter(r => member(r) === who).sort(by(r => r.first, r => r.series))) {
       if (!span || r.first - span.end > offlineGap) spans.push(span = { who, start: r.first, end: r.last, rows: [] })
       span.end = Math.max(span.end, r.last)
       span.rows.push(r)
     }
   }
   const out = []
+  const use = (span, from) => { for (const { device, ref, ...r } of span.rows) if (r.last >= from) out.push({ ...r, first: Math.max(r.first, from) }) }
+  const extend = (end, to) => { for (const r of out) if (r.last === end) r.last = to }
   let end = -Infinity
   while (true) {
-    const later = spans.filter(s => s.end > end)
-    const span = later.filter(s => s.start <= end).sort(by(s => -s.end, s => s.who))[0] ?? later.sort(by(s => s.start, s => s.who))[0]
-    if (!span) break
-    for (const { device, ref, ...r } of span.rows) if (r.last > end) out.push({ ...r, first: Math.max(r.first, end) })
-    end = span.end
+    const next = spans.filter(s => s.start <= end && s.end > end).sort(by(s => -s.end, s => s.who))[0]
+    if (next) {
+      let at = end + handover
+      if (next.end < at) { extend(end, next.end); end = next.end; continue }
+      if (!next.rows.some(r => r.first <= at && r.last >= at)) at = Math.min(...next.rows.map(r => r.first).filter(first => first > at))
+      extend(end, at - 1); use(next, at); end = next.end
+    } else {
+      const later = spans.filter(s => s.start > end).sort(by(s => s.start, s => s.who))[0]
+      if (!later) return out
+      use(later, -Infinity); end = later.end
+    }
   }
-  return out.sort(by(r => r.series, r => r.first))
 }
 
 const hour = 3600_000
 const tolerance = d => !(d > 0) ? 6 * hour : d <= 12 * 3600 ? hour / 3 : d <= 36 * 3600 ? 2 * hour : 6 * hour
 function sameCycle(a, b) {
-  if (a.resetsAt !== null && b.resetsAt !== null) return Math.abs(a.resetsAt - b.resetsAt) <= tolerance(a.duration ?? b.duration)
+  const slack = tolerance(a.duration ?? b.duration)
+  if (a.resetsAt !== null && b.resetsAt !== null) return Math.abs(a.resetsAt - b.resetsAt) <= slack
+  const known = [a, b].find(c => c.resetsAt !== null && c.duration > 0)
+  if (known) { const other = known === a ? b : a; return other.first >= known.resetsAt - known.duration * 1000 - slack && other.last <= known.resetsAt + slack }
   const overlap = Math.min(a.last, b.last) - Math.max(a.first, b.first)
   return overlap >= 0 && overlap * 2 >= Math.min(a.last - a.first, b.last - b.first)
 }
 function mergeCycles(rows) {
-  const end = c => c.resetsAt ?? c.last
-  const sorted = [...rows].sort(by(end, member, c => c.id))
-  const plain = ({ device, ref, id, ...c }) => c
-  if (new Set(rows.map(member)).size < 2) return sorted.map(plain)
   const groups = []
-  for (const c of sorted) {
+  for (const c of [...rows].sort(by(c => c.resetsAt ?? c.last, member, c => c.id))) {
     const g = groups.findLast(g => g.every(x => member(x) !== member(c)) && sameCycle(g[0], c))
     if (g) g.push(c); else groups.push([c])
   }
+  let previousEnd = -Infinity
   return groups.map((g, i) => {
-    const best = [...g].sort(by(c => -c.total, c => -c.last, member))[0]
+    const lead = [...g].sort(by(c => -c.resets, c => -c.total, c => -c.last, member))[0]
+    const segment = Math.max(lead.segment, ...g.filter(c => c.last > lead.last).map(c => c.lastUsed))
+    const total = Math.max(lead.base + segment, ...g.map(c => c.total)), last = Math.max(...g.map(c => c.last)), first = Math.min(...g.map(c => c.first))
+    const { resetsAt, duration, resets } = lead, closed = i < groups.length - 1 || g.some(c => c.closed)
+    const start = resetsAt !== null && duration > 0 ? resetsAt - duration * 1000 : first, end = resetsAt ?? last
+    const from = Math.max(start, previousEnd)
+    previousEnd = end
     return {
-      ...plain(best), first: Math.min(...g.map(c => c.first)), last: Math.max(...g.map(c => c.last)), peak: Math.max(...g.map(c => c.peak)),
-      samples: g.reduce((n, c) => n + c.samples, 0), closed: i < groups.length - 1 || g.some(c => c.closed), incomplete: g.every(c => c.incomplete),
+      identity: [lead.device, lead.ref, lead.id], resetsAt, duration, first, last, total, peak: Math.max(...g.map(c => c.peak)), resets, samples: g.reduce((n, c) => n + c.samples, 0),
+      closed, incomplete: closed && !(duration > 0 && duration <= 86400) && total < 99 && resetsAt !== null && resetsAt - last > 36 * hour, tokens: [from, Math.max(from, end)],
     }
   })
 }
@@ -108,8 +130,9 @@ function mergeAccounts(local, sources) {
   return [...groups.values()].map(g => {
     const mine = [...g].sort(by(s => s.device !== local, s => s.device, s => s.ref))
     const best = [...mine].sort((a, b) => (b.at ?? -1) - (a.at ?? -1))[0]
+    const cards = [...mine].sort((a, b) => (b.resetsAt ?? -1) - (a.resetsAt ?? -1))[0]
     return {
-      members: mine.map(s => [s.device, s.ref]), result: best.at === null ? null : [best.device, best.ref],
+      members: mine.map(s => [s.device, s.ref]), result: best.at === null ? null : [best.device, best.ref], resets: cards.resetsAt === null ? null : [cards.device, cards.ref],
       title: mine.find(s => s.device === local && s.title)?.title ?? best.title,
       links: [...new Set(g.flatMap(s => s.links.map(l => `${s.device} ${l}`)))].sort(),
     }
@@ -154,16 +177,20 @@ files['pairing.json'] = {
   commit: hex(sha('pulsebar-pair-commit-v1', C, Na)), digest: hex(digest), code: codeOf(digest), aKey: hex(pa), bKey: hex(pb),
 }
 
-const ev = (source, id, input, output = 0, cacheRead = 0, write5m = 0, write1h = 0) => ({ source, id, input, output, cacheRead, write5m, write1h })
+const ev = (source, id, input, output = 0, cacheRead = 0, write5m = 0, write1h = 0, ts = 1000) => ({ source, id, ts, input, output, cacheRead, write5m, write1h })
+const copied = [{ device: 'b', events: [ev('claude', '1', 10), ev('claude', '2', 5)] }, { device: 'a', events: [ev('claude', '1', 10)] }]
 const usageCases = [
   ['两台各用各的', [{ device: 'a', events: [ev('claude', '1', 10, 1)] }, { device: 'b', events: [ev('claude', '2', 20, 2, 3, 4, 5)] }]],
-  ['日志被拷贝过，同一请求只算一次，归设备 ID 小的', [{ device: 'b', events: [ev('claude', '1', 10), ev('claude', '2', 5)] }, { device: 'a', events: [ev('claude', '1', 10)] }]],
+  ['日志被拷贝过，同一请求只算一次，归设备 ID 小的', copied],
+  ['单看一台：不和别的机器去重', copied, { device: 'b' }],
+  ['看某张卡：先定范围再去重，不能因为归了另一台就丢掉', copied, { links: ['b claude'] }],
+  ['关掉的来源不参加去重', [{ device: 'a', disabled: ['claude'], events: [ev('claude', '1', 10)] }, { device: 'b', events: [ev('claude', '1', 10)] }]],
   ['同一请求取 token 多的一份', [{ device: 'a', events: [ev('codex', '1', 10)] }, { device: 'b', events: [ev('codex', '1', 10, 7)] }]],
+  ['先去重再按时间筛', [{ device: 'a', events: [ev('codex', '1', 10, 0, 0, 0, 0, 900)] }, { device: 'b', events: [ev('codex', '1', 12, 0, 0, 0, 0, 1100)] }], { until: 1000 }],
   ['来源不同，请求 ID 相同也不是同一个', [{ device: 'a', events: [ev('claude', '1', 10)] }, { device: 'b', events: [ev('codex', '1', 10)] }]],
   ['自定义来源不跨机器去重', [{ device: 'a', events: [ev('0123456789abcdef', '1', 10)] }, { device: 'b', events: [ev('0123456789abcdef', '1', 10)] }]],
-  ['有一台没有用量', [{ device: 'a', events: [ev('agy', '1', 3)] }, { device: 'b', events: [] }]],
 ]
-files['usage-merge.json'] = usageCases.map(([name, devices]) => ({ name, devices, merged: mergeUsage(devices) }))
+files['usage-merge.json'] = usageCases.map(([name, devices, scope = {}]) => ({ name, devices, scope, merged: mergeUsage(devices, scope) }))
 
 const T = 1800000000000, m = 60_000, week = 604800, R = T + 3 * 86400_000
 const row = (device, first, last, value, more = {}) => ({ device, ref: '1', series: 'weekly', first: T + first * m, last: T + last * m, value, resetsAt: R, duration: week, ...more })
@@ -178,32 +205,39 @@ const sampleCases = [
   ['关机又开机：回来以后继续由正在看的那台负责', [row('a', 0, 10, 40), row('a', 100, 200, 48), row('b', 5, 150, 40)]],
   ['同时开始：取来源小的', [row('b', 0, 5, 43), row('a', 0, 5, 42)]],
   ['同一台机器上的两个来源', [row('a', 0, 10, 40, { ref: '2' }), row('a', 8, 50, 41, { ref: '1' })]],
-  ['几个系列一起换', [money('a', 0, 10, 5, 'balance:CNY:granted'), money('a', 0, 10, 9, 'balance:CNY:topped_up'), money('b', 9, 40, 14)]],
+  ['分项换成总额：不能同时有效', [money('a', 0, 10, 5, 'balance:CNY:granted'), money('a', 0, 10, 9, 'balance:CNY:topped_up'), money('b', 5, 20, 14), money('b', 22, 40, 13)]],
+  ['停下以后，另一台还有几秒旧读数：不能当成下降', [row('a', 0, 5, 40), row('a', 6, 20, 70), row('b', 3, 20.1, 40), row('b', 22, 40, 70), row('b', 42, 50, 71)]],
+  ['各窗口分别接手：只有另一台读到的窗口不能丢', [row('a', 0, 60, 20, { series: 'grokbot-weekly' }), row('b', 10, 30, 5, { series: 'monthly' }), row('b', 10, 30, 20, { series: 'grokbot-weekly' })]],
+  ['另一台只多看了一分钟：不换手', [row('a', 0, 10, 40), row('b', 5, 11, 39), row('b', 60, 70, 45)]],
+  ['换手时刻正好在两次读数之间', [row('a', 0, 10, 40), row('b', 5, 11, 40), row('b', 20, 40, 44)]],
 ]
 files['samples-merge.json'] = sampleCases.map(([name, rows]) => ({ name, rows, merged: mergeSamples(rows) }))
 
 const cyc = (device, id, resetsAt, first, last, total, more = {}) => ({
-  device, ref: '1', id, duration: week, resetsAt, first: T + first * hour, last: T + last * hour, total, base: 0, peak: total, resets: 0, samples: 10, closed: false, incomplete: false, ...more,
+  device, ref: '1', id, duration: week, resetsAt, first: T + first * hour, last: T + last * hour, lastUsed: total, segment: total, base: 0, total, peak: total, resets: 0, samples: 10, closed: false, ...more,
 })
-const day = 24 * hour, W = T + 7 * day
+const five = { duration: 18000 }, day = 24 * hour, W = T + 7 * day
 const cycleCases = [
-  ['只有一台：原样', [cyc('a', 1, W, 0, 20, 40, { closed: true }), cyc('a', 2, W + 7 * day, 170, 200, 5)]],
+  ['只有一个来源', [cyc('a', 1, W, 0, 160, 40, { closed: true }), cyc('a', 2, W + 7 * day, 170, 200, 5)]],
   ['同一周期取累计最大的，不相加', [cyc('a', 1, W, 0, 20, 40), cyc('b', 9, W + 30_000, 5, 90, 62)]],
-  ['一台用重置卡时另一台没看到', [cyc('a', 1, W, 0, 90, 120, { base: 85, peak: 85, resets: 1 }), cyc('b', 4, W, 60, 100, 35)]],
+  ['用重置卡后关机，另一台接着看到的消耗要算进去', [cyc('a', 1, W, 0, 50, 90, { base: 85, segment: 5, lastUsed: 5, peak: 85, resets: 1 }), cyc('b', 4, W, 60, 100, 35)]],
+  ['用重置卡前就关机的那台，不影响结果', [cyc('a', 1, W, 0, 100, 120, { base: 85, segment: 35, lastUsed: 35, peak: 85, resets: 1 }), cyc('b', 4, W, 0, 40, 80)]],
   ['一台关机没看到新周期，仍要算已结束', [cyc('a', 1, W, 0, 20, 40), cyc('b', 1, W, 0, 160, 70, { closed: true }), cyc('b', 2, W + 7 * day, 170, 180, 3)]],
-  ['有一台看到了结尾，就不算尾部缺失', [cyc('a', 1, W, 0, 20, 40, { closed: true, incomplete: true }), cyc('b', 1, W, 0, 167, 70, { closed: true })]],
-  ['5 小时窗口相差超过 20 分钟是两个周期', [cyc('a', 1, T + 5 * hour, 0, 2, 30, { duration: 18000 }), cyc('b', 1, T + 5 * hour + 21 * m, 1, 3, 30, { duration: 18000 })]],
+  ['都没看到结尾：尾部缺失，不管有没有封账', [cyc('a', 1, W, 0, 20, 40, { closed: true }), cyc('a', 2, W + 7 * day, 170, 180, 3), cyc('b', 1, W, 0, 90, 60)]],
+  ['5 小时窗口相差超过 20 分钟是两轮，token 时间段不重叠', [cyc('a', 1, T + 5 * hour, 0, 2, 30, five), cyc('b', 1, T + 5 * hour + 21 * m, 1, 3, 30, five)]],
   ['同一台机器上的两个来源看到同一周期', [cyc('a', 1, W, 0, 20, 40), cyc('a', 2, W, 0, 30, 44, { ref: '2' })]],
-  ['有一边没有重置时间：看重叠', [cyc('a', 1, null, 0, 20, 40, { duration: null }), cyc('b', 1, W, 10, 30, 45), cyc('b', 2, null, 400, 420, 8, { duration: null })]],
+  ['只有一边有重置时间：看是否落在这个周期里', [cyc('a', 1, null, 10, 20, 40, { duration: null }), cyc('b', 1, W, 40, 60, 45), cyc('a', 2, null, 400, 420, 8, { duration: null })]],
+  ['都没有重置时间：看重叠', [cyc('a', 1, null, 0, 20, 40, { duration: null }), cyc('b', 1, null, 10, 30, 45, { duration: null }), cyc('b', 2, null, 400, 420, 8, { duration: null })]],
 ]
 files['cycles-merge.json'] = cycleCases.map(([name, rows]) => ({ name, rows, merged: mergeCycles(rows) }))
 
-const src = (device, ref, account, at, title = null, links = []) => ({ device, ref, provider: 'claude', account, at, title, links })
+const src = (device, ref, account, at, title = null, links = [], resetsAt = null) => ({ device, ref, provider: 'claude', account, at, resetsAt, title, links })
 const accountCases = [
   ['同一账号合成一张，取较新的结果', 'b', [src('a', '1', 'x', 200, '甲', ['claude']), src('b', '2', 'x', 100, null, ['claude'])]],
   ['本机起的名字优先', 'b', [src('a', '1', 'x', 200, '甲'), src('b', '2', 'x', 100, '乙')]],
   ['同时取得时本机优先', 'b', [src('a', '1', 'x', 100), src('b', '2', 'x', 100)]],
   ['同一台机器上的两个来源也合并', 'a', [src('a', '1', 'x', 100, null, ['claude']), src('a', '2', 'x', 300, null, ['0123456789abcdef'])]],
+  ['重置卡取最近读到的，不跟着额度走', 'b', [src('a', '1', 'x', 200, null, [], 150), src('b', '2', 'x', 300, null, [], 100)]],
   ['认不出账号的不合并', 'a', [src('a', '1', null, 100), src('b', '1', null, 200), src('b', '2', 'y', null)]],
 ]
 files['accounts-merge.json'] = accountCases.map(([name, local, sources]) => ({ name, local, sources, cards: mergeAccounts(local, sources) }))

@@ -8,6 +8,7 @@
      {
       "source": "claude",
       "id": "1",
+      "ts": 1000,
       "input": 10,
       "output": 1,
       "cacheRead": 0,
@@ -22,6 +23,7 @@
      {
       "source": "claude",
       "id": "2",
+      "ts": 1000,
       "input": 20,
       "output": 2,
       "cacheRead": 3,
@@ -31,14 +33,11 @@
     ]
    }
   ],
+  "scope": {},
   "merged": {
    "requests": 2,
    "tokens": 45,
    "share": {
-    "a": 11,
-    "b": 34
-   },
-   "alone": {
     "a": 11,
     "b": 34
    }
@@ -53,6 +52,7 @@
      {
       "source": "claude",
       "id": "1",
+      "ts": 1000,
       "input": 10,
       "output": 0,
       "cacheRead": 0,
@@ -62,6 +62,7 @@
      {
       "source": "claude",
       "id": "2",
+      "ts": 1000,
       "input": 5,
       "output": 0,
       "cacheRead": 0,
@@ -76,6 +77,7 @@
      {
       "source": "claude",
       "id": "1",
+      "ts": 1000,
       "input": 10,
       "output": 0,
       "cacheRead": 0,
@@ -85,16 +87,171 @@
     ]
    }
   ],
+  "scope": {},
   "merged": {
    "requests": 2,
    "tokens": 15,
    "share": {
-    "b": 5,
-    "a": 10
+    "a": 10,
+    "b": 5
+   }
+  }
+ },
+ {
+  "name": "单看一台：不和别的机器去重",
+  "devices": [
+   {
+    "device": "b",
+    "events": [
+     {
+      "source": "claude",
+      "id": "1",
+      "ts": 1000,
+      "input": 10,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     },
+     {
+      "source": "claude",
+      "id": "2",
+      "ts": 1000,
+      "input": 5,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     }
+    ]
    },
-   "alone": {
-    "b": 15,
-    "a": 10
+   {
+    "device": "a",
+    "events": [
+     {
+      "source": "claude",
+      "id": "1",
+      "ts": 1000,
+      "input": 10,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     }
+    ]
+   }
+  ],
+  "scope": {
+   "device": "b"
+  },
+  "merged": {
+   "requests": 2,
+   "tokens": 15,
+   "share": {
+    "b": 15
+   }
+  }
+ },
+ {
+  "name": "看某张卡：先定范围再去重，不能因为归了另一台就丢掉",
+  "devices": [
+   {
+    "device": "b",
+    "events": [
+     {
+      "source": "claude",
+      "id": "1",
+      "ts": 1000,
+      "input": 10,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     },
+     {
+      "source": "claude",
+      "id": "2",
+      "ts": 1000,
+      "input": 5,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     }
+    ]
+   },
+   {
+    "device": "a",
+    "events": [
+     {
+      "source": "claude",
+      "id": "1",
+      "ts": 1000,
+      "input": 10,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     }
+    ]
+   }
+  ],
+  "scope": {
+   "links": [
+    "b claude"
+   ]
+  },
+  "merged": {
+   "requests": 2,
+   "tokens": 15,
+   "share": {
+    "b": 15
+   }
+  }
+ },
+ {
+  "name": "关掉的来源不参加去重",
+  "devices": [
+   {
+    "device": "a",
+    "disabled": [
+     "claude"
+    ],
+    "events": [
+     {
+      "source": "claude",
+      "id": "1",
+      "ts": 1000,
+      "input": 10,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     }
+    ]
+   },
+   {
+    "device": "b",
+    "events": [
+     {
+      "source": "claude",
+      "id": "1",
+      "ts": 1000,
+      "input": 10,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     }
+    ]
+   }
+  ],
+  "scope": {},
+  "merged": {
+   "requests": 1,
+   "tokens": 10,
+   "share": {
+    "b": 10
    }
   }
  },
@@ -107,6 +264,7 @@
      {
       "source": "codex",
       "id": "1",
+      "ts": 1000,
       "input": 10,
       "output": 0,
       "cacheRead": 0,
@@ -121,6 +279,7 @@
      {
       "source": "codex",
       "id": "1",
+      "ts": 1000,
       "input": 10,
       "output": 7,
       "cacheRead": 0,
@@ -130,17 +289,56 @@
     ]
    }
   ],
+  "scope": {},
   "merged": {
    "requests": 1,
    "tokens": 17,
    "share": {
-    "a": 0,
-    "b": 17
-   },
-   "alone": {
-    "a": 10,
     "b": 17
    }
+  }
+ },
+ {
+  "name": "先去重再按时间筛",
+  "devices": [
+   {
+    "device": "a",
+    "events": [
+     {
+      "source": "codex",
+      "id": "1",
+      "ts": 900,
+      "input": 10,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     }
+    ]
+   },
+   {
+    "device": "b",
+    "events": [
+     {
+      "source": "codex",
+      "id": "1",
+      "ts": 1100,
+      "input": 12,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     }
+    ]
+   }
+  ],
+  "scope": {
+   "until": 1000
+  },
+  "merged": {
+   "requests": 0,
+   "tokens": 0,
+   "share": {}
   }
  },
  {
@@ -152,6 +350,7 @@
      {
       "source": "claude",
       "id": "1",
+      "ts": 1000,
       "input": 10,
       "output": 0,
       "cacheRead": 0,
@@ -166,6 +365,7 @@
      {
       "source": "codex",
       "id": "1",
+      "ts": 1000,
       "input": 10,
       "output": 0,
       "cacheRead": 0,
@@ -175,14 +375,11 @@
     ]
    }
   ],
+  "scope": {},
   "merged": {
    "requests": 2,
    "tokens": 20,
    "share": {
-    "a": 10,
-    "b": 10
-   },
-   "alone": {
     "a": 10,
     "b": 10
    }
@@ -197,6 +394,7 @@
      {
       "source": "0123456789abcdef",
       "id": "1",
+      "ts": 1000,
       "input": 10,
       "output": 0,
       "cacheRead": 0,
@@ -211,6 +409,7 @@
      {
       "source": "0123456789abcdef",
       "id": "1",
+      "ts": 1000,
       "input": 10,
       "output": 0,
       "cacheRead": 0,
@@ -220,51 +419,13 @@
     ]
    }
   ],
+  "scope": {},
   "merged": {
    "requests": 2,
    "tokens": 20,
    "share": {
     "a": 10,
     "b": 10
-   },
-   "alone": {
-    "a": 10,
-    "b": 10
-   }
-  }
- },
- {
-  "name": "有一台没有用量",
-  "devices": [
-   {
-    "device": "a",
-    "events": [
-     {
-      "source": "agy",
-      "id": "1",
-      "input": 3,
-      "output": 0,
-      "cacheRead": 0,
-      "write5m": 0,
-      "write1h": 0
-     }
-    ]
-   },
-   {
-    "device": "b",
-    "events": []
-   }
-  ],
-  "merged": {
-   "requests": 1,
-   "tokens": 3,
-   "share": {
-    "a": 3,
-    "b": 0
-   },
-   "alone": {
-    "a": 3,
-    "b": 0
    }
   }
  }
