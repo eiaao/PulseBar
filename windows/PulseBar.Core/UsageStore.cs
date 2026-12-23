@@ -69,10 +69,10 @@ public sealed class UsageStore : IDisposable
     }
 
     /// 只记错误，上次成功的进度和用量都不动。
-    public void RecordFailure(string message, UsageLog log) => Execute("""
+    public void RecordFailure(Msg message, UsageLog log) => Execute("""
         INSERT INTO scan_logs VALUES (?1,?2,?3,NULL,0,NULL,NULL,0,?4,?5)
         ON CONFLICT DO UPDATE SET last_error=excluded.last_error
-        """, log.Source.Id, log.Id, log.Path, UsageSource.ParserVersion, message);
+        """, log.Source.Id, log.Id, log.Path, UsageSource.ParserVersion, message.Encoded);
 
     /// 用户移除来源时，连同它的统计一起删。
     public void Delete(string source)

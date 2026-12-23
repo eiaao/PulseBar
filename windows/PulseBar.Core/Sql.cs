@@ -37,6 +37,10 @@ static class Sql
     public static double? Real(this SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetDouble(i);
     /// UTC 毫秒。
     public static DateTimeOffset? Time(this SqliteDataReader r, int i) => r.IsDBNull(i) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(i));
+    /// UTC 秒，小数到毫秒。
+    public static DateTimeOffset? Seconds(this SqliteDataReader r, int i) => r.IsDBNull(i) ? null : DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Round(r.GetDouble(i) * 1000));
+    public static double? Seconds(this DateTimeOffset? d) => d?.Ms() / 1000.0;
+    public static double Seconds(this DateTimeOffset d) => d.Ms() / 1000.0;
     public static long? Ms(this DateTimeOffset? d) => d?.ToUnixTimeMilliseconds();
     public static long Ms(this DateTimeOffset d) => d.ToUnixTimeMilliseconds();
     /// 去掉存不下的部分，和读回来的值才能直接比较。

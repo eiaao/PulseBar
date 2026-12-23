@@ -43,7 +43,7 @@ static class TrendCard
         else
         {
             var windows = UsageLink.TrendWindows(entry.State.Snapshot?.Windows ?? [], source.Provider);
-            series = [.. windows.Select(w => (w.Id, w.Label))];
+            series = [.. windows.Select(w => (w.Id, w.Label.Text))];
             // 默认看主周额度；没有就看第一个长周期窗口。
             window = windows.FirstOrDefault(w => w.Id == choices.Series) ?? windows.FirstOrDefault(w => !w.Id.StartsWith("model:") && w.DurationSeconds is >= 6 * 86400 and <= 8 * 86400) ?? windows.FirstOrDefault();
             (selected, trend) = (window?.Id, window is null ? null : data.Windows.GetValueOrDefault(window.Id));
@@ -249,7 +249,7 @@ static class HistoryCard
         if (data.Short.Count > 0 && data.Cycles.Count > 0)
         {
             var duration = history!.Rounds[^1].Duration;
-            tabs = UI.Segmented([(QuotaWindow.TextOf(QuotaWindow.KindFor(duration ?? 5 * 3600, false), null, duration, false), null), (t(data.Cycles.All(c => c.Monthly) ? "window.monthly" : "window.weekly"), null)], brief ? 0 : 1,
+            tabs = UI.Segmented([(QuotaWindow.LabelFor(duration ?? 5 * 3600).Text, null), (t(data.Cycles.All(c => c.Monthly) ? "window.monthly" : "window.weekly"), null)], brief ? 0 : 1,
                 i => { choices.Short = i == 0; view.Render(); }, 10);
             tabs.Width = 124;
         }
@@ -278,7 +278,7 @@ static class HistoryCard
                 ("range", $"{Date(r.Start)} {r.Start.LocalDateTime:HH:mm}–{r.End.LocalDateTime:HH:mm}"), ("percent", Metric.Percent(r.Total)), ("resets", r.ResetUses));
             return data.Rounds.TryGetValue(r.Id, out var u) ? $"{text} · {Metric.Tokens(u.Tokens)} · {Metric.Cost(u)}" : text;
         }
-        var (caption, hover) = Caption(view, t("history.short.caption", ("count", h.Rounds.Count)), [.. data.Short.Select(s => (s.Window, s.Label))], h.Window, Describe);
+        var (caption, hover) = Caption(view, t("history.short.caption", ("count", h.Rounds.Count)), [.. data.Short.Select(s => (s.Window, s.Label.Text))], h.Window, Describe);
         var finished = h.Recent.Where(r => r.Closed && data.Rounds.ContainsKey(r.Id)).Select(r => data.Rounds[r.Id].Tokens).ToList();
         var average = finished.Count > 0 ? Metric.Tokens(finished.Average()) : h.Average is { } a ? Metric.Percent(a) : "—";
 
@@ -315,7 +315,7 @@ static class HistoryCard
             var text = t(c.ResetUses > 0 ? "history.cycle.usedWithResets" : "history.cycle.used", ("range", range), ("percent", Metric.Percent(c.Total)), ("resets", c.ResetUses));
             return c.Incomplete ? t("history.cycle.partial", ("summary", text)) : text;
         }
-        var (caption, hover) = Caption(view, s.Completed > 0 ? t(unit + "archived", ("count", s.Completed)) : t(unit + "collecting"), [.. data.Cycles.Select(c => (c.Window, c.Label))], s.Window, Describe);
+        var (caption, hover) = Caption(view, s.Completed > 0 ? t(unit + "archived", ("count", s.Completed)) : t(unit + "collecting"), [.. data.Cycles.Select(c => (c.Window, c.Label.Text))], s.Window, Describe);
         var average = s.Average is { } avg ? Controls.Kpi(t(unit + "average"), Metric.Percent(avg), t(unit + "averageDetail", ("count", s.Completed)), Theme.Cyan)
             : s.Projected is { } p ? Controls.Kpi(t(unit + "average"), "~" + Metric.Percent(p), t(unit + "projected"), Theme.Amber) : Controls.Kpi(t(unit + "average"), "—", t("history.averagePending"), Theme.TextMuted);
         var peak = Controls.Kpi(t(unit + "peak"), Metric.Percent(s.Peak.Total), s.Peak.ResetUses > 0 ? t("history.includesResets", ("count", s.Peak.ResetUses)) : s.Peak.Closed ? Date(s.Peak.Start) : t(unit + "peakIsCurrent"), s.Peak.Total >= 100 ? Theme.Amber : Theme.TextSecondary);

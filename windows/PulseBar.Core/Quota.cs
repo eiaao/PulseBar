@@ -1,25 +1,28 @@
 namespace PulseBar;
 
-/// 一个额度窗口。`Kind` 是词条 window.* 的后半段，"verbatim" 时直接显示 Name；`Name` 是它属于哪个额度池，主额度为空，以 @ 开头的是词条。
+/// 一个额度窗口。`Label` 里的 `name` 参数是它属于哪个额度池，主额度没有这个参数。
 /// `DurationSeconds` 厂商没给就留空，不猜。
-public sealed record QuotaWindow(string Id, string Kind, string? Name, double UsedPercent, DateTimeOffset? ResetsAt, double? DurationSeconds)
+public sealed record QuotaWindow(string Id, Msg Label, double UsedPercent, DateTimeOffset? ResetsAt, double? DurationSeconds)
 {
-    public double Remaining => Math.Clamp(100 - UsedPercent, 0, 100);
-    public string Label => TextOf(Kind, Name, DurationSeconds, false);
-    public string Short => TextOf(Kind, Name, DurationSeconds, true);
+    [System.Text.Json.Serialization.JsonIgnore] public double Remaining => Math.Clamp(100 - UsedPercent, 0, 100);
     /// 5 小时一类的短窗口：每天清零几次，不记每日变化。
-    public bool IsShort => DurationSeconds is > 0 and var d ? d <= 24 * 3600 : Id == "5h" || Id.EndsWith("-5h");
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsShort => ShortWindow(Id, DurationSeconds);
+    public static bool ShortWindow(string id, double? seconds) => seconds is > 0 and <= 24 * 3600 || id == "5h" || id.EndsWith("-5h");
 
-    /// 窗口名字按种类和额度池现拼，历史记录里也只存这两项，切换语言后跟着变。
-    public static string TextOf(string kind, string? name, double? seconds, bool brief)
+    /// 接口给的起止时间可能差几分钟，按四舍五入到小时算。
+    public static bool IsFiveHours(double seconds) => Math.Round(seconds / 3600, MidpointRounding.AwayFromZero) == 5;
+
+    /// 按时长起名。`pool` 不为空时，这个窗口属于那个额度池。
+    public static Msg LabelFor(double? seconds, Msg? pool = null)
     {
-        var shown = name is null ? "" : brief ? PoolName(name) : Resolve(name);
-        return kind == "verbatim" ? shown : I18n.t($"window.{kind}{(brief ? ".short" : "")}", ("name", shown), ("unit", shown), ("hours", Math.Round((seconds ?? 0) / 3600)));
+        var hours = (seconds ?? 0) / 3600;
+        var period = hours <= 0 ? "generic" : hours >= 24 * 27 ? "monthly" : hours >= 24 * 6 ? "weekly" : hours >= 23 ? "daily" : IsFiveHours(hours * 3600) ? "fiveHour" : "hours";
+        var rounded = (int)Math.Round(hours, MidpointRounding.AwayFromZero);
+        return pool is null ? Msg.Of("window." + period, ("hours", rounded)) : Msg.Of("window.scoped." + period, ("hours", rounded), ("name", pool));
     }
 
-    static string Resolve(string name) => name.StartsWith('@') ? I18n.t(name[1..]) : name;
-    /// “MiniMax-M3”缩成“M3”，窄的地方才放得下。
-    public static string PoolName(string name) => Resolve(name) is var n && n.StartsWith("minimax-", StringComparison.OrdinalIgnoreCase) && n.Length > 8 ? n[8..] : n;
+    /// 所属的额度池，用短名称；主额度为空。
+    [System.Text.Json.Serialization.JsonIgnore] public Msg? Pool => Label.Args.FirstOrDefault(a => a.Name == "name").Value is not { } name ? null : name.IsVerbatim ? Msg.ShortPool(name.Text) : name;
 
     /// 按时间进度应该用掉的百分比；重置时间不明时为空。
     public double? ExpectedUsed(DateTimeOffset now)
@@ -37,15 +40,6 @@ public sealed record QuotaWindow(string Id, string Kind, string? Name, double Us
         var seconds = Remaining / (UsedPercent / Math.Max(1, DurationSeconds!.Value - left));
         return seconds < left ? TimeSpan.FromSeconds(seconds) : null;
     }
-
-    public static string KindFor(double? seconds, bool scoped)
-    {
-        var hours = (seconds ?? 0) / 3600;
-        var period = hours <= 0 ? "generic" : hours >= 24 * 27 ? "monthly" : hours >= 24 * 6 ? "weekly" : hours >= 23 ? "daily" : Math.Round(hours) == 5 ? "fiveHour" : "hours";
-        return scoped ? "scoped." + period : period;
-    }
-
-    public static QuotaWindow ForDuration(string id, string? name, double used, DateTimeOffset? resetsAt, double? seconds) => new(id, KindFor(seconds, name is not null), name, used, resetsAt, seconds);
 }
 
 public sealed record ResetCredit(Msg Label, int Count, DateTimeOffset? ExpiresAt, Msg? Refills);
@@ -67,19 +61,19 @@ public sealed record ProviderSnapshot(string? Plan, DateTimeOffset FetchedAt)
 }
 
 /// 把窗口整理成“5h + 周”的对照。成对的池至少两个时用矩阵，正好一个时突出它，否则按原顺序列。
-public sealed record QuotaLayout(List<(string? Name, QuotaWindow Five, QuotaWindow Week)> Pairs, List<QuotaWindow> Primary, List<QuotaWindow> Extras, List<QuotaWindow> Rings)
+public sealed record QuotaLayout(List<(Msg? Name, QuotaWindow Five, QuotaWindow Week)> Pairs, List<QuotaWindow> Primary, List<QuotaWindow> Extras, List<QuotaWindow> Rings)
 {
     public static QuotaLayout Build(List<QuotaWindow> windows)
     {
-        static bool Five(QuotaWindow w) => !w.Id.StartsWith("model:") && (w.DurationSeconds is { } d ? Math.Round(d / 3600) == 5 : w.Id == "5h" || w.Id.EndsWith("-5h"));
+        static bool Five(QuotaWindow w) => !w.Id.StartsWith("model:") && (w.DurationSeconds is { } d ? QuotaWindow.IsFiveHours(d) : w.Id == "5h" || w.Id.EndsWith("-5h"));
         static bool Week(QuotaWindow w) => !w.Id.StartsWith("model:") && (w.DurationSeconds is >= 6 * 86400 and <= 8 * 86400 || w.Id == "weekly" || w.Id.EndsWith("-weekly"));
-        var pairs = windows.Where(w => Five(w) || Week(w)).GroupBy(w => w.Name)
-            .Select(g => (g.Key, Five: g.FirstOrDefault(Five), Week: g.FirstOrDefault(Week)))
-            .Where(p => p.Five is not null && p.Week is not null).Select(p => (Name: p.Key is null ? null : QuotaWindow.PoolName(p.Key), Five: p.Five!, Week: p.Week!)).ToList();
+        var pairs = windows.Where(w => Five(w) || Week(w)).GroupBy(w => w.Pool?.Encoded)
+            .Select(g => (Name: g.First().Pool, Five: g.FirstOrDefault(Five), Week: g.FirstOrDefault(Week)))
+            .Where(p => p.Five is not null && p.Week is not null).Select(p => (p.Name, Five: p.Five!, Week: p.Week!)).ToList();
         var primary = pairs.Count > 0 ? pairs.SelectMany(p => new[] { p.Five, p.Week }).ToList() : windows.Take(2).ToList();
         var extras = windows.Except(primary).OrderBy(w => w.Remaining).ToList();
         var rings = pairs.Count == 1 ? [.. primary, .. extras.Take(1)] : TightestThree([.. primary, .. extras]);
-        return new(pairs!, primary, extras, rings);
+        return new(pairs, primary, extras, rings);
     }
 
     static List<QuotaWindow> TightestThree(List<QuotaWindow> all)

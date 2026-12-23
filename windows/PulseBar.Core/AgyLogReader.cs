@@ -10,7 +10,7 @@ static class AgyLogReader
     {
         bool wal = File.Exists(log.Path + "-wal"), shm = File.Exists(log.Path + "-shm");
         // 只有 -wal 时，普通只读会在 agy 目录里新建 -shm；WSL 里正在用的库隔着网络共享没法安全读。
-        if (wal && (!shm || log.Source.Distro is not null)) throw new IOException(Msg.Of("error.usage.walWithoutShm").Encoded);
+        if (wal && (!shm || log.Source.Distro is not null)) throw new MsgException(Msg.Of("error.usage.walWithoutShm"));
         var before = Signature(log.Path);
         var uri = "file:" + (log.Path.StartsWith(@"\\") ? "//" : "/") + string.Join('/', log.Path.Replace('\\', '/').Split('/').Select(Escape)) + (wal ? "" : "?immutable=1");
         List<UsageEvent> events;
@@ -18,7 +18,7 @@ static class AgyLogReader
         using (var db = Sql.Open(uri, readOnly: true))
         using (db.BeginTransaction(deferred: true)) (events, bad) = Events(db, log.Id);
         // immutable 不加锁，读完要确认期间没有人写过。
-        if (!wal && (File.Exists(log.Path + "-wal") || Signature(log.Path) != before)) throw new IOException(Msg.Of("error.usage.changedWhileReading").Encoded);
+        if (!wal && (File.Exists(log.Path + "-wal") || Signature(log.Path) != before)) throw new MsgException(Msg.Of("error.usage.changedWhileReading"));
         // 正在使用的库，主文件的状态不能代表已提交的内容，所以每轮都重读。
         return new(true, events, new(log.Path, wal ? null : before, 0, null, null, bad, UsageSource.ParserVersion));
     }

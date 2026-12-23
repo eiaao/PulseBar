@@ -9,6 +9,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" />
     <PackageReference Include="SQLitePCLRaw.bundle_winsqlite3" Version="2.1.11" />
     <PackageReference Include="ZstdSharp.Port" Version="0.8.6" />
+    <InternalsVisibleTo Include="PulseBar.Tests" />
     <EmbeddedResource Include="pricing.json" LogicalName="pricing.json" />
     <EmbeddedResource Include="strings.json" LogicalName="strings.json" />
     <EmbeddedResource Include="../../Resources/i18n/*.json" LogicalName="i18n/%(Filename)%(Extension)" />

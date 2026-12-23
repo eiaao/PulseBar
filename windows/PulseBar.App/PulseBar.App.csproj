@@ -12,7 +12,6 @@
     <TieredPGO>false</TieredPGO>
     <!-- 打包时预编译：启动更快，少占即时编译的内存 -->
     <PublishReadyToRun>true</PublishReadyToRun>
-    <UseSystemResourceKeys>true</UseSystemResourceKeys>
   </PropertyGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />

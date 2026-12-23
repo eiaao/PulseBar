@@ -77,8 +77,17 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
         var name = context.Source.Info.Name;
         try { return await context.Source.Info.Fetch(context); }
         catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException)
-        { throw Changed(Msg.Of("error.payload", ("what", Msg.Of("provider.payload.usage", ("provider", name))), ("problem", e is JsonException ? Msg.Of("error.decode.notJSON") : e is FormatException ? Msg.Of("error.decode.missingField", ("field", e.Message)) : Msg.Of("error.decode.unknown")))); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ProviderException(e.Message); }
+        { throw Changed(Msg.Of("error.payload", ("what", Msg.Of("provider.payload.usage", ("provider", name))), ("problem", Problem(e)))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ProviderException(Msg.From(e)); }
+    }
+
+    internal static Msg Problem(Exception e) => e is JsonException ? Msg.Of("error.decode.notJSON") : e is FormatException ? Msg.Of("error.decode.missingField", ("field", e.Message)) : Msg.Of("error.decode.unknown");
+
+    /// 读凭据一类的小文件，读不了时说清楚是哪个。
+    internal static byte[] ReadFile(string path)
+    {
+        try { return File.ReadAllBytes(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ProviderException(Msg.Of("error.file.unreadable", ("path", path), ("reason", Msg.Reason(e)))); }
     }
 
     internal static ProviderException Changed(Msg what) => new(Msg.Of("error.responseChanged", ("what", what)));
@@ -159,7 +168,7 @@ static partial class ClaudeProvider
         var path = Path.Combine(root, ".credentials.json");
         if (!File.Exists(path)) throw new ProviderException(Msg.Of("provider.claude.notFound"));
         string token; string? plan;
-        using (var file = JsonDocument.Parse(await File.ReadAllBytesAsync(path)))
+        using (var file = JsonDocument.Parse(ProviderInfo.ReadFile(path)))
         {
             var oauth = file.RootElement.Get("claudeAiOauth") ?? throw new ProviderException(Msg.Of("provider.claude.noSubscription"));
             if (Parse.Millis(oauth.Num("expiresAt")) < DateTimeOffset.Now) throw new ProviderException(Msg.Of("provider.claude.tokenExpired"));
@@ -233,14 +242,14 @@ static partial class ClaudeProvider
         var week = usage.Get("seven_day");
         var weekReset = Parse.Iso(week?.Str("resets_at"));
         // Ultra 没有 5 小时窗口，这是正常情况。
-        if (usage.Get("five_hour") is { } five && five.Num("utilization") is { } used5) snapshot.Windows.Add(new("5h", "fiveHour", null, used5, Parse.Iso(five.Str("resets_at")), 5 * 3600));
-        if (week?.Num("utilization") is { } used7) snapshot.Windows.Add(new("weekly", "weekly", null, used7, weekReset, 7 * 86400));
+        if (usage.Get("five_hour") is { } five && five.Num("utilization") is { } used5) snapshot.Windows.Add(new("5h", Msg.Of("window.fiveHour"), used5, Parse.Iso(five.Str("resets_at")), 5 * 3600));
+        if (week?.Num("utilization") is { } used7) snapshot.Windows.Add(new("weekly", Msg.Of("window.weekly"), used7, weekReset, 7 * 86400));
         foreach (var limit in usage.Items("limits"))
         {
             var name = limit.Get("scope")?.Get("model")?.Str("display_name")?.Split(' ')[0];
             if (limit.Str("kind") != "weekly_scoped" || limit.Num("percent") is not { } percent || string.IsNullOrEmpty(name)) continue;
             var id = "model:" + name.ToLowerInvariant();
-            if (snapshot.Windows.All(w => w.Id != id)) snapshot.Windows.Add(new(id, "model.weekly", name, percent, Parse.Iso(limit.Str("resets_at")) ?? weekReset, 7 * 86400));
+            if (snapshot.Windows.All(w => w.Id != id)) snapshot.Windows.Add(new(id, Msg.Of("window.model.weekly", ("name", name)), percent, Parse.Iso(limit.Str("resets_at")) ?? weekReset, 7 * 86400));
         }
         if (snapshot.Windows.Count == 0) throw ProviderInfo.Changed(Msg.Of("provider.claude.noWindows"));
 
@@ -264,7 +273,7 @@ static class CodexProvider
         var path = Path.Combine(c.Source.Directory, "auth.json");
         if (!File.Exists(path)) throw new ProviderException(Msg.Of("provider.codex.notFound", ("path", path)));
         List<(string, string)> headers;
-        using (var file = JsonDocument.Parse(await File.ReadAllBytesAsync(path)))
+        using (var file = JsonDocument.Parse(ProviderInfo.ReadFile(path)))
         {
             var tokens = file.RootElement.Get("tokens") ?? throw new ProviderException(Msg.Of("provider.codex.noSubscription"));
             headers = [("Authorization", "Bearer " + tokens.Need("access_token"))];
@@ -293,11 +302,12 @@ static class CodexProvider
         var plan = usage.Str("plan_type");
         var now = DateTimeOffset.Now;
         var snapshot = new ProviderSnapshot(plan?.ToUpperInvariant(), now);
-        void Add(JsonElement? window, string id, string? name, double fallback)
+        void Add(JsonElement? window, string id, Msg? pool, double fallback)
         {
             if (window is not { } w || w.Num("used_percent") is not { } used) return;
             var reset = Parse.Epoch(w.Num("reset_at")) ?? (w.Num("reset_after_seconds") is { } s ? now.AddSeconds(s) : null);
-            snapshot.Windows.Add(QuotaWindow.ForDuration(id, name, used, reset, w.Num("limit_window_seconds") ?? fallback));
+            var duration = w.Num("limit_window_seconds") ?? fallback;
+            snapshot.Windows.Add(new(id, QuotaWindow.LabelFor(duration, pool), used, reset, duration));
         }
         // 主窗口通常是 5 小时，但 Pro 的主窗口就是每周，按接口给的长度命名。
         var main = usage.Get("rate_limit");
@@ -307,8 +317,10 @@ static class CodexProvider
         {
             var name = extra.Str("limit_name")?.Replace('_', ' ');
             if (name?.Contains("spark", StringComparison.OrdinalIgnoreCase) == true) name = "Spark";
-            Add(extra.Get("rate_limit")?.Get("primary_window"), (name ?? "extra") + "-p", name ?? "@provider.codex.extraName", 5 * 3600);
-            Add(extra.Get("rate_limit")?.Get("secondary_window"), (name ?? "extra") + "-s", name ?? "@provider.codex.extraName", 7 * 86400);
+            // 没有名字时的“额外”是窗口 id 的一部分，和 Mac 版一致，不能跟着语言变。
+            var (id, pool) = (name ?? "额外", name is null ? Msg.Of("provider.codex.extraName") : Msg.Quoted(name));
+            Add(extra.Get("rate_limit")?.Get("primary_window"), id + "-p", pool, 5 * 3600);
+            Add(extra.Get("rate_limit")?.Get("secondary_window"), id + "-s", pool, 7 * 86400);
         }
         if (snapshot.Windows.Count == 0 && plan?.ToLowerInvariant() != "free") throw ProviderInfo.Changed(Msg.Of("provider.codex.noWindows"));
         if (usage.Get("credits") is { } credits)
@@ -374,10 +386,10 @@ static partial class AntigravityProvider
         var groups = root.Get("command")?.Get("data") is { } data && data.Get("groups") is not null ? data.Items("groups") : root.Items("groups");
         var buckets = groups.SelectMany(g => g.Items("buckets")).Where(b => b.Bool("disabled") != true).ToList();
         var snapshot = new ProviderSnapshot(null, now);
-        foreach (var (id, kind, name, seconds) in known)
+        foreach (var (id, label, name, seconds) in known)
             // 没有剩余比例的直接丢掉，不当作 0%。
             if (buckets.FirstOrDefault(b => (b.Str("bucketId") ?? b.Str("id")) == id) is { ValueKind: JsonValueKind.Object } b && (b.Num("remainingFraction") ?? b.Num("remaining_fraction")) is { } left)
-                snapshot.Windows.Add(new(id, kind, name, (1 - left) * 100, Parse.Iso(b.Str("resetTime") ?? b.Str("reset_time")), seconds));
+                snapshot.Windows.Add(new(id, Msg.Of("window." + label, ("name", name)), (1 - left) * 100, Parse.Iso(b.Str("resetTime") ?? b.Str("reset_time")), seconds));
         return snapshot.Windows.Count > 0 ? snapshot : throw ProviderInfo.Changed(Msg.Of("provider.antigravity.noKnownQuota"));
     }
 
@@ -398,7 +410,7 @@ static class GrokBotProvider
         {
             try { return (await work, null); }
             catch (ProviderException e) { return (null, e); }
-            catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException) { return (null, ProviderInfo.Changed(e.Message)); }
+            catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException) { return (null, ProviderInfo.Changed(ProviderInfo.Problem(e))); }
         }
         Task<(ProviderSnapshot?, ProviderException?)> w = Try(Weekly(token, app)), m = Try(Monthly(token, payload, app));
         var ((week, weekError), (month, monthError)) = (await w, await m);
@@ -426,7 +438,7 @@ static class GrokBotProvider
         // 时间可能是 ISO 文字，也可能是写成文字的毫秒数。
         var reset = usage.Num("nextResetTimestampUtc") is { } n ? (n > 1e11 ? Parse.Millis(n) : Parse.Epoch(n)) : Parse.Iso(usage.Str("nextResetTimestampUtc"));
         var plan = usage.Str("grokPlanLabel")?.Trim();
-        return new(string.IsNullOrEmpty(plan) ? null : plan.ToUpperInvariant(), now) { Windows = [new("grokbot-weekly", "grokBot.weekly", null, Math.Min(percent, 100), reset, 7 * 86400)] };
+        return new(string.IsNullOrEmpty(plan) ? null : plan.ToUpperInvariant(), now) { Windows = [new("grokbot-weekly", Msg.Of("window.grokBot.weekly"), Math.Min(percent, 100), reset, 7 * 86400)] };
     }
 
     static async Task<ProviderSnapshot> Monthly(string token, JsonElement? payload, string app)
@@ -441,16 +453,16 @@ static class GrokBotProvider
         var snapshot = new ProviderSnapshot(summary.Str("membershipType")?.ToUpperInvariant(), now);
         DateTimeOffset? start = Parse.Iso(summary.Str("billingCycleStart")), end = Parse.Iso(summary.Str("billingCycleEnd"));
         double? duration = end > start ? (end - start)!.Value.TotalSeconds : null;
-        void Add(string id, string kind, string? name, double? used) { if (used is >= 0 and var u) snapshot.Windows.Add(new(id, kind, name, u, end, duration)); }
+        void Add(string id, Msg label, double? used) { if (used is >= 0 and var u) snapshot.Windows.Add(new(id, label, u, end, duration)); }
         static double? Ratio(JsonElement e) => e.Num("used") is { } used && e.Num("limit") is > 0 and var limit ? used / limit * 100 : null;
         var own = summary.Get("individualUsage");
         if (own?.Get("plan") is { } plan)
         {
-            Add("monthly", "monthlyTotal", null, plan.Num("totalPercentUsed") ?? Ratio(plan));
-            Add("auto", "verbatim", "Auto", plan.Num("autoPercentUsed"));
-            Add("api", "verbatim", "API", plan.Num("apiPercentUsed"));
+            Add("monthly", Msg.Of("window.monthlyTotal"), plan.Num("totalPercentUsed") ?? Ratio(plan));
+            Add("auto", "Auto", plan.Num("autoPercentUsed"));
+            Add("api", "API", plan.Num("apiPercentUsed"));
         }
-        else if (own?.Get("overall") is { } overall && overall.Bool("enabled") == true) Add("monthly", "monthlySpend", null, Ratio(overall)); // 企业席位只有以美分计的花费和上限
+        else if (own?.Get("overall") is { } overall && overall.Bool("enabled") == true) Add("monthly", Msg.Of("window.monthlySpend"), Ratio(overall)); // 企业席位只有以美分计的花费和上限
         if (own?.Get("onDemand") is { } extra && extra.Bool("enabled") == true && extra.Num("used") is { } spent)
             snapshot.Balances.Add(new(Msg.Of("provider.grokbot.onDemandUsed"), Parse.Money((decimal)spent / 100, "USD"), extra.Num("limit") is { } cap ? Msg.Of("provider.grokbot.onDemandLimit", ("amount", Parse.Money((decimal)cap / 100, "USD"))) : null));
         if (snapshot.Windows.Count == 0 && summary.Bool("isUnlimited") != true) throw ProviderInfo.Changed(Msg.Of("provider.grokbot.noMonthlyQuota"));
@@ -460,7 +472,7 @@ static class GrokBotProvider
     static (string Token, string App) LoadToken()
     {
         var secrets = Path.Combine(ProviderInfo.GrokBotHome, "sand-secrets.json");
-        if (File.Exists(secrets)) return (SafeStorage.Decrypt(SealedToken(File.ReadAllBytes(secrets)), ProviderInfo.GrokBotHome, "Grok Bot"), "Grok Bot");
+        if (File.Exists(secrets)) return (SafeStorage.Decrypt(SealedToken(ProviderInfo.ReadFile(secrets)), ProviderInfo.GrokBotHome, "Grok Bot"), "Grok Bot");
         var database = Path.Combine(ProviderInfo.CursorHome, "User", "globalStorage", "state.vscdb");
         if (!File.Exists(database)) throw new ProviderException(Msg.Of("provider.grokbot.notFound"));
         string? value;
@@ -470,7 +482,7 @@ static class GrokBotProvider
             using var command = Sql.Command(db, "SELECT value FROM ItemTable WHERE key = ?1", "cursorAuth/accessToken");
             value = (command.ExecuteScalar() switch { string s => s, byte[] b => Encoding.UTF8.GetString(b), _ => null })?.Trim('"', ' ', '\n');
         }
-        catch (Microsoft.Data.Sqlite.SqliteException e) { throw new ProviderException(Msg.Of("error.database.cannotOpen", ("path", database), ("reason", e.Message))); }
+        catch (Microsoft.Data.Sqlite.SqliteException e) { throw new ProviderException(Msg.Of("error.database.cannotOpen", ("path", database), ("reason", Msg.Reason(e)))); }
         if (string.IsNullOrEmpty(value)) throw new ProviderException(Msg.Of("provider.grokbot.signedOut", ("app", "Cursor")));
         return (value.StartsWith(SealedPrefix) ? SafeStorage.Decrypt(value[SealedPrefix.Length..], ProviderInfo.CursorHome, "Cursor") : value, "Cursor");
     }
@@ -525,14 +537,14 @@ static class KeyProviders
         {
             if (Used(limit.Get("detail")) is not { } used) continue;
             var seconds = Seconds(limit.Get("window"));
-            windows.Add(QuotaWindow.ForDuration($"limit-{(long)(seconds ?? 0)}", null, used, Parse.Iso(limit.Get("detail")!.Value.Str("resetTime")), seconds));
+            windows.Add(new($"limit-{(long)(seconds ?? 0)}", QuotaWindow.LabelFor(seconds), used, Parse.Iso(limit.Get("detail")!.Value.Str("resetTime")), seconds));
         }
         string? plan = null;
         if (root.Get("usage") is { } whole && Used(whole) is { } total)
         {
             // 这三档按 limit 推断是每周套餐；其他套餐不确定周期，不编造窗口长度。
             plan = whole.Num("limit") switch { 1024 => "Andante", 2048 => "Moderato", 7168 => "Allegretto", _ => null };
-            windows.Add(new("plan", plan is null ? "plan" : "weekly", null, total, Parse.Iso(whole.Str("resetTime")), plan is null ? null : 7 * 86400));
+            windows.Add(new("plan", Msg.Of(plan is null ? "window.plan" : "window.weekly"), total, Parse.Iso(whole.Str("resetTime")), plan is null ? null : 7 * 86400));
         }
         return windows.Count > 0 ? new(plan, now) { Windows = windows } : throw ProviderInfo.Changed(Msg.Of("provider.kimi.noQuota"));
     }
@@ -563,16 +575,16 @@ static class KeyProviders
         {
             if (limit.Num("percentage") is not { } percent) continue;
             var reset = Parse.Millis(limit.Num("nextResetTime"));
-            void Add(string id, string kind, string? name, double? seconds) => snapshot.Windows.Add(new(id, kind, name, Math.Clamp(percent, 0, 100), reset, seconds));
-            if (limit.Str("type") == "TIME_LIMIT") Add("mcp", "verbatim", "MCP", null);
+            void Add(string id, Msg label, double? seconds) => snapshot.Windows.Add(new(id, label, Math.Clamp(percent, 0, 100), reset, seconds));
+            if (limit.Str("type") == "TIME_LIMIT") Add("mcp", "MCP", null);
             else if (limit.Str("type") is "TOKENS_LIMIT" or "CREDIT_LIMIT")
                 // 3 是 5 小时，6 是每周，7 是每月；没有 unit 的老返回按 5 小时算。
                 switch (limit.Int("unit"))
                 {
-                    case 3 or null: Add("5h", "fiveHour", null, 5 * 3600); break;
-                    case 6: Add("weekly", "weekly", null, 7 * 86400); break;
-                    case 7: Add("monthly", "monthly", null, null); break;
-                    case { } other: Add($"unit{other}", "unit", $"{other}", null); break;
+                    case 3 or null: Add("5h", Msg.Of("window.fiveHour"), 5 * 3600); break;
+                    case 6: Add("weekly", Msg.Of("window.weekly"), 7 * 86400); break;
+                    case 7: Add("monthly", Msg.Of("window.monthly"), null); break;
+                    case { } other: Add($"unit{other}", Msg.Of("window.unit", ("unit", other)), null); break;
                 }
         }
         return snapshot.Windows.Count > 0 ? snapshot : throw ProviderInfo.Changed(Msg.Of("provider.glm.unknownTypes"));
@@ -610,15 +622,17 @@ static class KeyProviders
         var snapshot = new ProviderSnapshot(null, now);
         foreach (var model in root.Items("model_remains"))
         {
-            var name = model.Str("model_name");
+            // 没有名字时的“模型”是窗口 id 的一部分，和 Mac 版一致，不能跟着语言变。
+            var name = model.Str("model_name") ?? "模型";
             double? Span(string from, string to) => model.Num(from) is > 0 and var a && model.Num(to) is { } b && b > a ? (b - a) / 1000 : null;
             double? used = model.Num("current_interval_remaining_percent") is { } left ? 100 - left
                 // 旧版计数：名字叫 usage_count，实际是“剩余”次数。
                 : model.Num("current_interval_total_count") is > 0 and var total && model.Num("current_interval_usage_count") is { } rest ? (total - Math.Clamp(rest, 0, total)) / total * 100 : null;
-            var shown = name ?? "@provider.minimax.modelName";
-            if (used is { } u) snapshot.Windows.Add(QuotaWindow.ForDuration($"{name ?? "model"}-5h", shown, u, Parse.Millis(model.Num("end_time")), Span("start_time", "end_time") ?? 5 * 3600));
+            var pool = model.Str("model_name") is null ? Msg.Of("provider.minimax.modelName") : Msg.Quoted(name);
+            var length = Span("start_time", "end_time") ?? 5 * 3600;
+            if (used is { } u) snapshot.Windows.Add(new($"{name}-5h", QuotaWindow.LabelFor(length, pool), u, Parse.Millis(model.Num("end_time")), length));
             if (model.Num("current_weekly_remaining_percent") is { } week)
-                snapshot.Windows.Add(new($"{name ?? "model"}-weekly", "scoped.weekly", shown, 100 - week, Parse.Millis(model.Num("weekly_end_time")), Span("weekly_start_time", "weekly_end_time") ?? 7 * 86400));
+                snapshot.Windows.Add(new($"{name}-weekly", Msg.Of("window.scoped.weekly", ("name", pool)), 100 - week, Parse.Millis(model.Num("weekly_end_time")), Span("weekly_start_time", "weekly_end_time") ?? 7 * 86400));
         }
         return snapshot.Windows.Count > 0 ? snapshot : throw ProviderInfo.Changed(Msg.Of("provider.minimax.noModels"));
     }

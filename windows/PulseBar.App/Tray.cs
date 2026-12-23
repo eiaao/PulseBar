@@ -83,7 +83,7 @@ sealed class Tray : IDisposable
     {
         var tight = state.Entries.Select(e => e.State.Snapshot?.Tightest).OfType<QuotaWindow>().MinBy(w => w.Remaining);
         List<string> lines = [.. state.Entries.Where(e => e.State.Snapshot?.Tightest is not null)
-            .Select(e => $"{e.Source.Title}  " + string.Join(" · ", QuotaLayout.Build(e.State.Snapshot!.Windows).Primary.Take(2).Select(w => $"{w.Short} {Metric.Percent(w.Remaining)}")))];
+            .Select(e => $"{e.Source.Title}  " + string.Join(" · ", QuotaLayout.Build(e.State.Snapshot!.Windows).Primary.Take(2).Select(w => $"{w.Label.Short} {Metric.Percent(w.Remaining)}")))];
         if (!state.Usage.IsEmpty)
         {
             var line = $"{I18n.t("statusBar.today")} {Metric.Tokens(state.Usage.Totals(1).Tokens)}";

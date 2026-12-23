@@ -36,16 +36,16 @@ public static class Wsl
 public sealed class UsageScanner(UsageStore store)
 {
     /// 返回列不出目录的来源和原因；它们不影响其他来源。
-    public Dictionary<string, string> Scan(IEnumerable<UsageSource> sources, IReadOnlySet<string> runningDistros, Action<int, int>? onProgress = null, bool rereadAll = false)
+    public Dictionary<string, Msg> Scan(IEnumerable<UsageSource> sources, IReadOnlySet<string> runningDistros, Action<int, int>? onProgress = null, bool rereadAll = false)
     {
         List<(UsageLog Log, LogProgress? Previous)> jobs = [];
-        Dictionary<string, string> unreadable = [];
+        Dictionary<string, Msg> unreadable = [];
         foreach (var source in sources)
         {
             if (source.Distro is { } distro && !runningDistros.Contains(distro)) continue; // 保留已有统计
             List<UsageLog> logs;
             try { logs = Logs(source); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { unreadable[source.Id] = e.Message; continue; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { unreadable[source.Id] = Msg.Of("error.usage.readDirectory", ("path", source.Root), ("reason", Msg.Reason(e))); continue; }
             var states = store.LogStates(source);
             foreach (var log in logs)
             {
@@ -61,10 +61,12 @@ public sealed class UsageScanner(UsageStore store)
         Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = 4 }, job =>
         {
             LogReadResult? result = null;
-            string? failure = null;
+            Msg? failure = null;
             try { result = job.Log.Source.Kind switch { LogKind.Claude => ClaudeLogReader.Read(job.Log, job.Previous), LogKind.Codex => CodexLogReader.Read(job.Log, job.Previous), _ => AgyLogReader.Read(job.Log) }; }
-            catch (EndOfStreamException) { failure = Msg.Of("error.usage.incompleteZstd").Encoded; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ZstdSharp.ZstdException or Microsoft.Data.Sqlite.SqliteException) { failure = e.Message; }
+            catch (EndOfStreamException) { failure = Msg.Of(job.Log.Path.EndsWith(".zst") ? "error.usage.incompleteZstd" : "error.usage.changedWhileReading"); }
+            catch (ZstdSharp.ZstdException e) { failure = Msg.Of("error.usage.zstd", ("reason", e.Message)); }
+            catch (Exception e) when (e is MsgException or Microsoft.Data.Sqlite.SqliteException) { failure = Msg.From(e); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { failure = Msg.Of("error.usage.readLog", ("reason", Msg.Reason(e))); }
             lock (store)
             {
                 if (result is not null) store.Commit(result, job.Log); else store.RecordFailure(failure!, job.Log);

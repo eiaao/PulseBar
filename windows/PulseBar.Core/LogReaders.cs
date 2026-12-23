@@ -14,7 +14,8 @@ sealed class OpenLog : IDisposable
 
     public OpenLog(string path)
     {
-        file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0, FileOptions.SequentialScan);
+        try { file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0, FileOptions.SequentialScan); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new MsgException(Msg.Of("error.usage.openLog", ("reason", Msg.Reason(e)))); }
         Signature = new(file.Length, File.GetLastWriteTimeUtc(file.SafeFileHandle).Ticks, FileId(file.SafeFileHandle));
     }
 

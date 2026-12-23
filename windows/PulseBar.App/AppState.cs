@@ -62,7 +62,7 @@ sealed class AppState
     public event Action? Changed;
     public UsageSummary Usage { get; private set; } = UsageSummary.Empty;
     public (int Done, int Total)? Scan { get; private set; }
-    public Dictionary<string, string> Unreadable { get; private set; } = [];
+    public Dictionary<string, Msg> Unreadable { get; private set; } = [];
     public Dictionary<string, SourceStatus> UsageStatus { get; private set; } = [];
     public Msg? Error { get; set; }
     public DateTimeOffset? LastUpdated { get; private set; }
@@ -339,7 +339,8 @@ sealed class AppState
     async Task<T> WithHistory<T>(Func<QuotaHistory, T> body)
     {
         await historyGate.WaitAsync();
-        try { return await Task.Run(() => { using var history = new QuotaHistory(HistoryPath); return body(history); }); }
+        var providers = settings.Quotas.ToDictionary(q => q.Id, q => q.Provider);
+        try { return await Task.Run(() => { using var history = new QuotaHistory(HistoryPath, providers); return body(history); }); }
         finally { historyGate.Release(); }
     }
 
@@ -348,7 +349,7 @@ sealed class AppState
         var (source, state) = entry;
         try
         {
-            await WithHistory(h => { h.Record(source.Id, snapshot, snapshot.FetchedAt); return true; });
+            await WithHistory(h => { h.Record(source.Id, source.Provider, snapshot, snapshot.FetchedAt); return true; });
             state.RecordError = null;
             // 写入期间来源可能被移除了，别留下没有主人的记录。
             if (settings.Quotas.All(q => q.Id != source.Id)) await WithHistory(h => { h.Delete(source.Id); return true; });
@@ -458,14 +459,14 @@ sealed class AppState
             Error = null;
         }
         catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
-        { Error = Msg.Of("usage.updateFailed", ("reason", e.Message)); usageAt = DateTimeOffset.Now; }
+        { Error = Msg.Of("usage.updateFailed", ("reason", Msg.From(e))); usageAt = DateTimeOffset.Now; }
         scanning = false;
         Scan = null;
         Changed?.Invoke();
     }
 
     /// 返回的时间是这轮开始的时刻：那之前的请求都已入库。
-    (UsageSummary, Dictionary<string, string>, Dictionary<string, SourceStatus>, DateTimeOffset?) ScanOnce(List<UsageSource> sources, List<string> deletions, IReadOnlySet<string> running, IProgress<(int, int)> progress, bool all)
+    (UsageSummary, Dictionary<string, Msg>, Dictionary<string, SourceStatus>, DateTimeOffset?) ScanOnce(List<UsageSource> sources, List<string> deletions, IReadOnlySet<string> running, IProgress<(int, int)> progress, bool all)
     {
         using var store = new UsageStore(UsagePath);
         foreach (var id in deletions) store.Delete(id);

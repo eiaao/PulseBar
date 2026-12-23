@@ -89,7 +89,7 @@ public static class SafeStorage
         if (!File.Exists(state)) throw new ProviderException(Msg.Of("provider.grokbot.noKeychainItem", ("item", state)));
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllBytes(state));
+            using var doc = JsonDocument.Parse(ProviderInfo.ReadFile(state));
             var wrapped = Convert.FromBase64String((doc.RootElement.Get("os_crypt") ?? throw new FormatException("os_crypt")).Need("encrypted_key"));
             return Open(data, Unprotect(wrapped[5..])); // 前 5 个字节是 "DPAPI"
         }

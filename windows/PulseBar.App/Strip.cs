@@ -19,7 +19,7 @@ sealed class StripSettings
     public bool Thin { get; set; }
     public List<Item> Items { get; set; } = Standard();
     public int Count { get; set; } = 3;
-    public bool Rotates { get; set; } = true;
+    public bool Rotates { get; set; }
     public int Seconds { get; set; } = 6;
 
     static List<Item> Standard() => [.. Enum.GetValues<StripKind>().Select(k => new Item(k))];

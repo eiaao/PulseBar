@@ -118,11 +118,11 @@ public sealed class UsageSummary
         .Select(g => new UsageGroup(g.Key, [.. g], g.Aggregate(new UsageTotals(), (sum, m) => sum + m.Totals)))
         .OrderByDescending(g => g.Totals.Cost).ThenByDescending(g => g.Totals.Tokens).ToList();
 
-    /// 热力图：一列一周，周日开头；本周还没到的日子为 null。
-    public UsageDay?[][] Weeks()
+    /// 热力图：一列一周，从 `first` 排起；本周还没到的日子为 null。
+    public UsageDay?[][] Weeks(DayOfWeek first)
     {
         if (IsEmpty) return [];
-        var into = (int)days[^1].DayOfWeek + 1;
+        var into = (days[^1].DayOfWeek - first + 7) % 7 + 1;
         UsageDay?[] shown = [.. Daily((WeekCount - 1) * 7 + into), .. new UsageDay?[7 - into]];
         return shown.Chunk(7).ToArray();
     }

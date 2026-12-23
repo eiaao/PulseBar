@@ -8,13 +8,13 @@ static class DemoData
     public static List<QuotaEntry> Entries()
     {
         var now = DateTimeOffset.Now;
-        QuotaWindow W(string id, string? name, double remaining, double hoursLeft, double hours) => QuotaWindow.ForDuration(id, name, 100 - remaining, now.AddHours(hoursLeft + 0.01), hours * 3600);
+        QuotaWindow W(string id, string? name, double remaining, double hoursLeft, double hours) => new(id, QuotaWindow.LabelFor(hours * 3600, name is null ? null : Msg.Quoted(name)), 100 - remaining, now.AddHours(hoursLeft + 0.01), hours * 3600);
         QuotaEntry E(string id, string? plan, List<QuotaWindow> windows, List<ResetCredit>? resets = null, List<Balance>? balances = null) =>
             new(new() { Id = id, Provider = id, UsageSources = id is "claude" or "codex" ? [id] : [] }, new() { Snapshot = new(plan, now) { Windows = windows, Resets = resets ?? [], Balances = balances ?? [] } });
         return
         [
             E("claude", "MAX",
-                [W("5h", null, 36, 1.39, 5), W("weekly", null, 12, 28, 168), new("model:fable", "model.weekly", "Fable", 71, now.AddHours(28), 7 * 86400)],
+                [W("5h", null, 36, 1.39, 5), W("weekly", null, 12, 28, 168), new("model:fable", Msg.Of("window.model.weekly", ("name", "Fable")), 71, now.AddHours(28), 7 * 86400)],
                 [new("Limit Reset", 2, now.AddHours(18 * 24 + 23.5), Msg.Of("provider.credit.refillsBoth")), new("Fable Reset", 1, now.AddHours(5 * 24 + 23.5), Msg.Of("provider.credit.refillsFable"))]),
             E("antigravity", null, [W("gemini-5h", "Gemini", 72, 3, 5), W("gemini-weekly", "Gemini", 46, 64, 168), W("3p-5h", "Claude", 83, 3, 5), W("3p-weekly", "Claude", 61, 80, 168)]),
             E("codex", "PRO", [W("primary", null, 59, 2.59, 5), W("secondary", null, 67, 103, 168)]),
@@ -55,7 +55,7 @@ static class DemoData
                 }
                 if (at.LocalDateTime.Hour is >= 9 and < 23) money -= random.NextDouble() * 0.23;
                 if (at.AddMinutes(25) > now) money = Math.Min(money, 86.4);
-                history.Record(source.Id, new(null, at) { Windows = [.. windows.Select((w, i) => w with { UsedPercent = used[i], ResetsAt = ends[i] })], Amounts = source.Info.IsBalance ? [new("CNY", "topped_up", money)] : [] }, at);
+                history.Record(source.Id, source.Provider, new(null, at) { Windows = [.. windows.Select((w, i) => w with { UsedPercent = used[i], ResetsAt = ends[i] })], Amounts = source.Info.IsBalance ? [new("CNY", "topped_up", money)] : [] }, at);
             }
             var (cycles, brief) = history.Overview(source.Id, windows, now);
             d = new() { Days = QuotaTrend.DayStarts(now), Cycles = cycles, Short = brief };

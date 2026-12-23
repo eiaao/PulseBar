@@ -1,0 +1,143 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using static PulseBar.TestTools;
+
+namespace PulseBar;
+
+/// 日志读取、入库、来源归属和凭据。
+public sealed class UsageTests : ChineseTests
+{
+    static string Line(string id, string model = "claude-opus-5-5", string time = "2027-01-15T07:00:00.000Z") => $$$$"""{"type":"assistant","timestamp":"{{{{time}}}}","sessionId":"s1","requestId":"r{{{{id}}}}","message":{"id":"m{{{{id}}}}","model":"{{{{model}}}}","usage":{"input_tokens":10,"output_tokens":7,"cache_read_input_tokens":90,"cache_creation_input_tokens":30}}}""" + "\n";
+    static readonly HashSet<string> noDistros = [];
+
+    /// 一个 Claude 目录和它的库。
+    sealed class Folder : IDisposable
+    {
+        public readonly string Root = Temp();
+        public readonly UsageStore Store = new(Path.Combine(Temp(), "u.sqlite"));
+        public readonly UsageSource Source;
+        public string Log => Path.Combine(Root, "projects", "p", "a.jsonl");
+        public Folder() { Source = new("x", LogKind.Claude, "X", "claude", Root, Custom: true); Directory.CreateDirectory(Path.GetDirectoryName(Log)!); }
+        public Dictionary<string, Msg> Scan(bool again = false) => new UsageScanner(Store).Scan([Source], noDistros, rereadAll: again);
+        public long Tokens { get { long sum = 0; Store.ForEachEvent(0, (_, e) => sum += e.Tokens); return sum; } }
+        public string? Error => Store.Status().GetValueOrDefault("x")?.LastError?.Text;
+        public void Dispose() => Store.Dispose();
+    }
+
+    [Fact] public void ClaudeCountsEachRequestOnce()
+    {
+        using var f = new Folder();
+        File.WriteAllText(f.Log, Line("1") + Line("1") + Line("2", "glm-5.3") + Line("9")[..^20] + "\n" + Line("3").TrimEnd('\n')[..^5]);
+        f.Scan();
+        Eq("两次请求，半行不算", $"{f.Tokens} {f.Store.Status()["x"].BadLines}", "274 1");
+        File.WriteAllText(f.Log, Line("1") + Line("1") + Line("2", "glm-5.3") + Line("9")[..^20] + "\n" + Line("3"));
+        f.Scan();
+        Eq("补完再读", f.Tokens, 411L);
+        f.Scan(again: true);
+        Eq("重新扫描不变", f.Tokens, 411L);
+    }
+
+    /// 报错要是当前语言的句子，不能是系统的英文或内部代号。
+    [Fact] public void LockedLogIsExplainedThenRecovers()
+    {
+        using var f = new Folder();
+        File.WriteAllText(f.Log, Line("1"));
+        using (new FileStream(f.Log, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) f.Scan();
+        Eq("被占用", f.Error, I18n.t("error.usage.openLog", ("reason", I18n.t("win.error.inUse"))));
+        I18n.Use("de-DE");
+        Eq("跟着语言变", f.Error, I18n.t("error.usage.openLog", ("reason", I18n.t("win.error.inUse"))));
+        f.Scan();
+        Eq("下轮恢复", $"{f.Error} {f.Tokens}", " 137");
+    }
+
+    /// 今天是固定的，换着起始日试，等于试遍一周里的每一天。
+    [Fact] public void HeatmapStartsOnTheGivenDay()
+    {
+        using var store = new UsageStore(Path.Combine(Temp(), "u.sqlite"));
+        var summary = UsageSummary.Load(store, [], null);
+        foreach (var first in Enum.GetValues<DayOfWeek>())
+        {
+            var weeks = summary.Weeks(first);
+            Assert.Equal(UsageSummary.WeekCount, weeks.Length);
+            foreach (var week in weeks)
+                for (var row = 0; row < 7; row++)
+                    if (week[row] is { } day) Assert.Equal((DayOfWeek)(((int)first + row) % 7), day.Date.DayOfWeek);
+            Assert.Equal(summary.Today, weeks.SelectMany(w => w).Last(d => d is not null)!.Date);
+            Assert.DoesNotContain(null, weeks[..^1].SelectMany(w => w));
+        }
+    }
+
+    [Fact] public void LinksAndModels()
+    {
+        UsageSource[] usage = [new("claude", LogKind.Claude, "C", "claude", ProviderInfo.DefaultRoot("claude")), new("custom", LogKind.Claude, "X", "claude", @"C:\x", Custom: true)];
+        QuotaSource S(string id, string p, params string[] l) => new() { Id = id, Provider = p, UsageSources = l.Length > 0 ? [.. l] : null };
+        string R(params QuotaSource[] q) => string.Join(" ", UsageLink.Resolve(q, usage).OrderBy(x => x.Key).Select(x => $"{x.Key}={string.Join("+", x.Value)}"));
+        Eq("归属", R(S("1", "claude"), S("2", "claude"), S("3", "glm", "claude"), S("4", "deepseek")), "1=claude 2= 3=claude");
+        Eq("用户选的优先", R(S("1", "claude"), S("2", "claude", "claude", "custom")), "1= 2=claude+custom");
+        foreach (var (p, w, yes, no) in new (string, string, string, string)[] {
+            ("claude", "weekly", "claude-opus-5-5", "glm-5.3,gpt-6-sol"), ("claude", "model:opus", "claude-opus-5-5", "claude-sonnet-5-5"), ("codex", "secondary", "gpt-6-sol,anything", ""), ("codex", "Spark-s", "gpt-5.3-codex-spark", "gpt-5.3-codex"),
+            ("antigravity", "gemini-weekly", "gemini-4-neon-h,Gemini 4 Neon", "claude-opus-5-5,gpt-oss-120b"), ("antigravity", "3p-weekly", "claude-opus-5-5,gpt-oss-120b", "gemini-4-neon"), ("antigravity", "gemini-argon-wtu-weekly", "gemini-4-argon", "gemini-4-neon"),
+            ("glm", "weekly", "glm-5.4,GLM-4.6", "claude-opus-5-5"), ("kimi", "plan", "kimi-for-coding,k3.1-pro", "claude-opus-5-5,kling-1"), ("minimax", "MiniMax-M3-weekly", "MiniMax-M3,MiniMax-M3[1m]", "MiniMax-M3.1-Flash,MiniMax-M4"),
+            ("minimax", "MiniMax-M*-weekly", "MiniMax-M3,MiniMax-M4", "glm-5.4"), ("minimax", "general-weekly", "MiniMax-M4", "glm-5.4"), ("minimax", "speech-hd-weekly", "", "MiniMax-M4"), ("deepseek", "", "", "deepseek-chat"), ("glm", "mcp", "", "glm-5.3") })
+        {
+            foreach (var x in yes.Split(',', StringSplitOptions.RemoveEmptyEntries)) Eq($"{p} {w} {x}", UsageLink.Includes(x, p, w), true);
+            foreach (var x in no.Split(',', StringSplitOptions.RemoveEmptyEntries)) Eq($"{p} {w} 不含 {x}", UsageLink.Includes(x, p, w), false);
+            Eq($"{p} {w} 未知", UsageLink.Includes(null, p, w), w == "secondary");
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct B { public int Size; public IntPtr Data; }
+    [DllImport("crypt32", SetLastError = true)] static extern bool CryptProtectData(ref B input, string? d, IntPtr e, IntPtr r, IntPtr p, int flags, out B output);
+
+    [Fact] public void SecretsAndSafeStorage()
+    {
+        var id = "check-" + Guid.NewGuid();
+        try { Eq("没存过", SecretStore.Read(id), null); SecretStore.Save(id, "sk-测试"); SecretStore.Save(id, "sk-测试2"); Eq("存取", SecretStore.Read(id), "sk-测试2"); }
+        finally { SecretStore.Delete(id); }
+        Eq("删了", SecretStore.Read(id), null);
+        // 按 Electron 在 Windows 上的格式造一份：DPAPI 包住钥匙，AES-GCM 加密令牌。
+        var home = Temp(); var key = RandomNumberGenerator.GetBytes(32); var pin = GCHandle.Alloc(key, GCHandleType.Pinned); var input = new B { Size = 32, Data = pin.AddrOfPinnedObject() };
+        CryptProtectData(ref input, null, 0, 0, 0, 1, out var o); var wrapped = new byte[o.Size]; Marshal.Copy(o.Data, wrapped, 0, o.Size); pin.Free();
+        File.WriteAllText(Path.Combine(home, "Local State"), JsonSerializer.Serialize(new { os_crypt = new { encrypted_key = Convert.ToBase64String([.. "DPAPI"u8, .. wrapped]) } }));
+        byte[] nonce = RandomNumberGenerator.GetBytes(12), plain = "eyJ.token.x"u8.ToArray(), c = new byte[plain.Length], tag = new byte[16]; using (var aes = new AesGcm(key, 16)) aes.Encrypt(nonce, plain, c, tag);
+        byte[] data = [.. "v10"u8, .. nonce, .. c, .. tag];
+        Eq("safeStorage", SafeStorage.Decrypt(Convert.ToBase64String(data), home, "t"), "eyJ.token.x"); data[^1] ^= 1;
+        Throws("解不开", () => SafeStorage.Decrypt(Convert.ToBase64String(data), home, "t"));
+        Throws("格式不认识", () => SafeStorage.Decrypt("AAAA", home, "t"));
+    }
+
+    static byte[] V(long v) { List<byte> o = []; do { o.Add((byte)(v & 0x7F | (v > 0x7F ? 0x80L : 0))); v >>= 7; } while (v > 0); return [.. o]; }
+    static byte[] F(int n, long v) => [.. V(n << 3), .. V(v)];
+    static byte[] F(int n, byte[] v) => [.. V((uint)n << 3 | 2), .. V(v.Length), .. v];
+    static byte[] F(int n, string v) => F(n, Encoding.UTF8.GetBytes(v));
+    static byte[] U(string id) => [.. F(2, 10), .. F(3, 7), .. F(5, 90), .. F(9, 3), .. F(11, id)];
+    static SqliteConnection MakeAgy(string path)
+    {
+        var db = Sql.Open(path); byte[] step = [.. F(1, F(1, 1_797_760_800)), .. F(9, U("g1")), .. F(28, F(2, U("retry")))], gen = F(1, [.. F(4, U("g1")), .. F(19, "gemini-4-neon-h"), .. F(20, [.. F(1, "last_step_index"), .. F(2, "3")])]);
+        db.Run($"PRAGMA journal_mode=WAL; CREATE TABLE steps (idx integer PRIMARY KEY, metadata blob); CREATE TABLE gen_metadata (idx integer PRIMARY KEY, data blob); INSERT INTO steps VALUES (3, x'{Convert.ToHexString(step)}'); INSERT INTO gen_metadata VALUES (0, x'{Convert.ToHexString(gen)}');");
+        return db;
+    }
+
+    [Fact] public void Agy()
+    {
+        var root = Path.Combine(Temp(), "空格 #中文"); var dir = Path.Combine(root, "conversations"); Directory.CreateDirectory(dir); var file = Path.Combine(dir, "c.db");
+        using (MakeAgy(file)) { } 
+        foreach (var x in new[] { "-wal", "-shm" }) File.Delete(file + x);
+        using var store = new UsageStore(Path.Combine(Temp(), "u.sqlite")); var src = new UsageSource("agy", LogKind.Agy, "A", "antigravity", root);
+        Dictionary<string, SourceStatus> Scan() { new UsageScanner(store).Scan([src], new HashSet<string>()); return store.Status(); }
+        List<UsageEvent> Ev() { List<UsageEvent> l = []; store.ForEachEvent(0, (_, e) => l.Add(e)); return l; }
+        var st = Scan();
+        Eq("agy 关着的库", $"{string.Join(";", Ev().Select(e => $"{e.Model} {e.Ts} {e.Output}"))} {st["agy"].LastError?.Text}", "gemini-4-neon-h 1797760800000 7;gemini-4-neon-h 1797760800000 7 ");
+        Eq("不留文件", Directory.GetFiles(dir).Select(Path.GetFileName), new[] { "c.db" });
+        using (var w = MakeAgy(Path.Combine(dir, "live.db")))
+        {
+            Scan(); var n = Ev().Count; w.Run($"INSERT INTO steps VALUES (4, x'{Convert.ToHexString([.. F(1, F(1, 1_797_760_900)), .. F(9, U("new"))])}')"); Scan();
+            Eq("开着的库每轮重读", $"{n} {Ev().Count}", "2 3");
+            foreach (var x in new[] { "", "-wal" }) { using var i = new FileStream(Path.Combine(dir, "live.db" + x), FileMode.Open, FileAccess.Read, FileShare.ReadWrite); using var u = File.Create(Path.Combine(dir, "half.db" + x)); i.CopyTo(u); }
+            Eq("缺 shm 跳过", $"{Scan()["agy"].Failures} {File.Exists(Path.Combine(dir, "half.db-shm"))}", "1 False");
+        }
+    }
+}

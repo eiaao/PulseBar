@@ -59,7 +59,7 @@ static class Program
         var days = UsageSummary.DayCount;
         File.WriteAllText(path, JsonSerializer.Serialize(new
         {
-            seconds = watch.Elapsed.TotalSeconds, Error = state.Error?.Text, state.Unreadable,
+            seconds = watch.Elapsed.TotalSeconds, Error = state.Error?.Text, Unreadable = state.Unreadable.ToDictionary(u => u.Key, u => u.Value.Text),
             status = state.UsageStatus.ToDictionary(s => s.Key, s => new { s.Value.Logs, s.Value.BadLines, s.Value.Failures, LastError = s.Value.LastError?.Text }),
             sources = state.Usage.Groups(days).Select(g => new { g.Source.Id, g.Totals.Input, g.Totals.Output, g.Totals.CacheRead, g.Totals.CacheWrite, g.Totals.Cost, g.Totals.Unpriced }),
         }, new JsonSerializerOptions { WriteIndented = true }));

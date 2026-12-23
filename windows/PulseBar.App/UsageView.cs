@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -132,7 +133,7 @@ sealed class UsageView(AppState state, PopoverView view)
         var legend = UI.H(3, [Tiny("usage.heatmap.less"), .. Enumerable.Range(0, 5).Select(l => new Border { Width = 7, Height = 7, CornerRadius = new(2), Background = Heatmap.Level(l).Brush(), VerticalAlignment = VerticalAlignment.Center }), Tiny("usage.heatmap.more")]);
         var detail = UI.Text("", 9.5, Theme.Emerald, FontWeights.Bold, mono: true);
         detail.Visibility = Visibility.Collapsed;
-        var map = new Heatmap(usage.Weeks(), day =>
+        var map = new Heatmap(usage.Weeks(CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek), day =>
         {
             if (day is not null) detail.Text = $"{day.Date:MM'/'dd} · {Metric.Cost(day.Totals)} · {Metric.Tokens(day.Totals.Tokens)}";
             (detail.Visibility, legend.Visibility) = day is null ? (Visibility.Collapsed, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
@@ -168,7 +169,10 @@ sealed class UsageView(AppState state, PopoverView view)
         var ratio = Math.Clamp(row.Totals.Cost / max, 0.02, 1);
         var fill = new Grid { ColumnDefinitions = { new() { Width = new(ratio, GridUnitType.Star) }, new() { Width = new(1 - ratio, GridUnitType.Star) } } };
         fill.Children.Add(new Border { CornerRadius = new(6), Background = Theme.Fade(Theme.Brand(row.Source.BrandId), 0.13).Brush() });
-        var content = UI.Between(UI.H(8, showSource ? UI.Badge(row.Source.BrandId, 18) : null, UI.Text(showSource && row.Source.Distro is not null ? $"{row.Title} · WSL" : row.Title, 10.5, Theme.TextPrimary, FontWeights.SemiBold, mono: true)), Amounts(row.Totals));
+        // 不在来源分组里时，内置来源看图标就知道，自定义的和 WSL 里的要带上名称。
+        var note = !showSource ? null : row.Source.Custom ? row.Source.Name : row.Source.Distro is not null ? "WSL" : null;
+        var title = UI.Text(note is null ? row.Title : $"{row.Title} · {note}", 10.5, Theme.TextPrimary, FontWeights.SemiBold, mono: true);
+        var content = UI.Between(showSource ? UI.Lead(8, UI.Badge(row.Source.BrandId, 18), title) : title, Amounts(row.Totals));
         content.Margin = new(8, 5, 8, 5);
         return new Grid { Children = { new Border { CornerRadius = new(6), Background = Theme.Ink(0.025).Brush() }, fill, content } };
     }

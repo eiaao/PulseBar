@@ -6,9 +6,20 @@ WPF + .NET 10。界面、配色和统计口径照 macOS 版；macOS 版的代码
 |---|---|
 | `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、8 家额度接口（`Providers.cs`）、额度历史和每日变化。不依赖界面 |
 | `PulseBar.App` | 贴边信息条和面板（`Dock.cs`）、配置窗口（`SettingsWindow.cs`）、来源编辑框（`SourceEditors.cs`）、全局快捷键、托盘、图表 |
+| `PulseBar.Tests` | 自动测试：8 家返回内容、周期和每日变化、日志、凭据、报错文字；数据库表结构直接和 macOS 版源码里的建表语句对照 |
 | `tools/export_pricing.py` | 从 macOS 版的 `UsagePricing.swift` 导出 `pricing.json`，改了价格就重跑一次 |
 
 词条和 logo 直接用仓库里的 `Resources/`。Windows 专有的词条，以及要换说法的共用词条（例如“钥匙串”“这台 Mac”），写在 `PulseBar.Core/strings.json`，每条按 `I18n.Languages` 的顺序给 11 种译文。
+
+## 测试
+
+要在 Windows 上跑：
+
+```
+dotnet test windows/PulseBar.Tests
+```
+
+改解析、周期或预测的规则时，两个平台的代码和测试样例要一起改。
 
 ## 打包
 
@@ -35,14 +46,14 @@ dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:De
 - Antigravity 额度只支持装在 Windows 上的 `agy`，不支持 WSL 里的。
 - 全局快捷键默认是 Ctrl+Alt+P。`--data` 和 `--demo` 启动的不注册快捷键。
 - 入口是贴在屏幕左、右或上边缘的信息条，鼠标停 0.15 秒展开，移开 0.4 秒收回；托盘只是备用入口。面板可以拖成悬浮窗，拖回离边 24 像素内又会吸附。同一块屏幕上有全屏程序时自动让开。
-- 贴边的条显示 macOS 状态栏的内容（额度、今日 token、TPM、RPM），内容、顺序、数量和轮换都在设置里改；贴左右时竖排。也可以换成 8 像素的细条。
+- 贴边的条显示 macOS 状态栏的内容（额度、今日 token、TPM、RPM），内容、顺序、数量和轮换（默认关，和 macOS 版一样）都在设置里改；贴左右时竖排。也可以换成 8 像素的细条。
 - 大小照 macOS 版，设置里可选小、标准、大。字号取整到像素，最小 11 个实际像素（套餐标签 10），否则小字会糊。
 - 默认深色，不跟随系统；在设置里可以改。
 - 固定用 CPU 渲染：实测用显卡渲染，私有内存从约 52 MB 涨到约 130 MB。
 
 ## 没用真实账号验证过的
 
-Kimi、GLM、MiniMax、DeepSeek、Antigravity、Grok Bot / Cursor 的额度只用样例数据验证过，请求地址和字段照 macOS 版。
+Antigravity 的额度只用样例数据验证过，请求方式和字段照 macOS 版。
 
 ## 还没做
 
