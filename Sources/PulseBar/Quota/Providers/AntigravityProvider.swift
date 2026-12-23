@@ -16,7 +16,8 @@ struct AntigravityProvider: QuotaProvider {
         ] }),
         regions: [],
         options: [],
-        toolCandidates: AntigravityProvider.candidates
+        toolCandidates: AntigravityProvider.candidates,
+        keywords: ["Google", "Gemini", "agy"]
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {

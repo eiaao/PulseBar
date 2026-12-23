@@ -39,7 +39,8 @@ struct ClaudeProvider: QuotaProvider {
                            defaultValue: true),
         ],
         toolCandidates: [],
-        defaultRoot: ClaudeProvider.defaultRoot
+        defaultRoot: ClaudeProvider.defaultRoot,
+        keywords: ["Anthropic"]
     )
 
     static func credentialsPath(_ root: String) -> String { root + "/.credentials.json" }

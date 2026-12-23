@@ -19,7 +19,8 @@ struct CodexProvider: QuotaProvider {
         regions: [],
         options: [],
         toolCandidates: [],
-        defaultRoot: CodexProvider.defaultRoot()
+        defaultRoot: CodexProvider.defaultRoot(),
+        keywords: ["OpenAI", "ChatGPT"]
     )
 
     /// 额度和用量日志都从这里读：设置了 `CODEX_HOME` 就用它。

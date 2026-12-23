@@ -17,7 +17,8 @@ struct GLMProvider: QuotaProvider {
             RegionOption(id: "international", name: LocalizedMessage("provider.regionInternational", ["host": GLMProvider.zaiHost]), host: GLMProvider.zaiHost),
         ],
         options: [],
-        toolCandidates: []
+        toolCandidates: [],
+        keywords: ["Z.ai", "Zhipu", "智谱"] // i18n:allow
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {

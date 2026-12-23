@@ -148,6 +148,9 @@ enum Snapshotter {
         state.selectedRange = .thirtyDays
         save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("usage_30d.png"))
 
+        save(QuotaSourcesPane(store: state.quotaStore, usage: state.usageSources, editing: .constant(nil), query: "openai").background(Theme.canvasTop),
+             to: outputDirectory.appendingPathComponent("settings_quota_search.png"), size: NSSize(width: 552, height: 400))
+
         // 4. 配置窗口的三页
         for (pane, name) in [(SettingsPane.general, "general"), (.quota, "quota"), (.usage, "usage")] {
             let router = SettingsRouter()

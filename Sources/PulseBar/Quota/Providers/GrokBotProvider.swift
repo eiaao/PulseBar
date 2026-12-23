@@ -28,7 +28,8 @@ struct GrokBotProvider: QuotaProvider {
         ] }),
         regions: [],
         options: [],
-        toolCandidates: []
+        toolCandidates: [],
+        keywords: ["xAI"]
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {

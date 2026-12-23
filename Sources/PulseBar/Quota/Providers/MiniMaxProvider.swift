@@ -16,7 +16,8 @@ struct MiniMaxProvider: QuotaProvider {
             RegionOption(id: "international", name: LocalizedMessage("provider.regionInternational", ["host": "minimax.io"]), host: "api.minimax.io"),
         ],
         options: [],
-        toolCandidates: []
+        toolCandidates: [],
+        keywords: ["稀宇"] // i18n:allow
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {

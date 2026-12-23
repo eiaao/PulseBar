@@ -761,3 +761,21 @@ extension QuotaHistoryStore {
         #expect(CLIRunner.findTool(custom: nil, candidates: ["\(dir.path)/missing/pbtool"], path: nil) == nil)
     }
 }
+
+// MARK: - 搜索厂商
+
+@MainActor @Suite struct ProviderSearchTests {
+    @Test(arguments: [
+        ("", 8), ("  ", 8), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0),
+    ])
+    func findsProvidersByNameAndAlias(query: String, count: Int) {
+        #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")
+    }
+
+    @Test func addedSourcesAlsoMatchTheirNickname() throws {
+        let claude = try #require(ProviderRegistry.provider("claude")).descriptor
+        #expect(claude.matches("work anthropic", extra: ["Work"]))
+        #expect(!claude.matches("work"))
+    }
+}

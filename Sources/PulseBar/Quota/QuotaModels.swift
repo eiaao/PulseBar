@@ -381,8 +381,18 @@ struct ProviderDescriptor: Sendable {
     let toolCandidates: [String]
     /// 默认的登录所在目录；nil 表示这家不能选目录。
     var defaultRoot: String? = nil
+    /// 搜索用的别名：公司名、产品名，和名称不同但用户会输入的。
+    var keywords: [String] = []
 
     func region(_ id: String?) -> RegionOption? {
         regions.first { $0.id == id } ?? regions.first
+    }
+
+    /// 按空格拆成几个词，每个词都要在名称、别名、站点或 `extra` 里出现；不分大小写和全半角。没输入时都算匹配。
+    @MainActor func matches(_ query: String, extra: [String] = []) -> Bool {
+        let texts = [name] + keywords + regions.map(\.name.text) + extra
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in
+            texts.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil }
+        }
     }
 }

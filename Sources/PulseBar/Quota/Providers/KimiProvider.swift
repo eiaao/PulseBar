@@ -15,7 +15,8 @@ struct KimiProvider: QuotaProvider {
             RegionOption(id: "international", name: LocalizedMessage("provider.regionInternational", ["host": "kimi.ai"]), host: "api.kimi.ai"),
         ],
         options: [],
-        toolCandidates: []
+        toolCandidates: [],
+        keywords: ["Moonshot", "月之暗面"] // i18n:allow
     )
 
     /// 这三档按 limit 推断是每周套餐；其他套餐不确定周期，不编造窗口长度。

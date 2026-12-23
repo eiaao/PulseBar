@@ -13,7 +13,8 @@ struct DeepSeekProvider: QuotaProvider {
                         helpURL: URL(string: "https://platform.deepseek.com/api_keys")),
         regions: [],
         options: [],
-        toolCandidates: []
+        toolCandidates: [],
+        keywords: ["深度求索"] // i18n:allow
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {

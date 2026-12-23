@@ -6,6 +6,7 @@ struct QuotaSourcesPane: View {
     let usage: UsageSourceConfig
     /// 从“去处理”进来时，直接打开这个来源的编辑框。
     @Binding var editing: UUID?
+    @State var query = ""
     @State private var sheet: EditorTarget?
     @State private var pendingRemoval: QuotaStore.Entry?
 
@@ -21,10 +22,23 @@ struct QuotaSourcesPane: View {
     }
 
     var body: some View {
-        SettingsPage(title: t("settings.pane.quota"), subtitle: t("quotaSources.subtitle")) {
+        SettingsPage(title: t("settings.pane.quota"), subtitle: t("quotaSources.subtitle"), pinned: AnyView(searchField)) {
         } content: {
-            addedSection
-            catalogSection
+            let added = store.entries.filter { $0.descriptor.matches(query, extra: [$0.title]) }
+            let catalog = ProviderRegistry.all.map(\.descriptor).filter { $0.matches(query) }
+            if store.entries.isEmpty, !isSearching {
+                emptyHint
+            } else if !added.isEmpty {
+                SettingsGroup(title: t("quotaSources.added")) {
+                    ForEach(added) { addedRow($0) }
+                }
+            }
+            if !catalog.isEmpty { catalogSection(catalog) }
+            if added.isEmpty, catalog.isEmpty {
+                Text(t("quotaSources.noMatch", ["query": trimmedQuery]))
+                    .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+                    .frame(maxWidth: .infinity).padding(.vertical, 40)
+            }
         }
         .sheet(item: $sheet) { target in
             switch target {
@@ -50,20 +64,37 @@ struct QuotaSourcesPane: View {
         return false
     }
 
-    // MARK: 已添加
+    // MARK: 搜索
 
-    @ViewBuilder
-    private var addedSection: some View {
-        if store.entries.isEmpty {
-            Text(t("quotaSources.empty"))
-                .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .instrumentCard(padding: 14, cornerRadius: 12)
-        } else {
-            SettingsGroup(title: t("quotaSources.added")) {
-                ForEach(store.entries) { addedRow($0) }
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isSearching: Bool { !trimmedQuery.isEmpty }
+
+    /// 同时过滤已添加的来源和可添加的厂商；Esc 清空。
+    private var searchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(Theme.textMuted)
+            TextField(t("quotaSources.search"), text: $query)
+                .textFieldStyle(.plain).font(.system(size: 12.5))
+                .onExitCommand { query = "" }
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)) }
+                    .buttonStyle(.plain).foregroundStyle(Theme.textMuted)
+                    .help(t("quotaSources.clearSearch")).accessibilityLabel(t("quotaSources.clearSearch"))
             }
         }
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.well(0.4)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+    }
+
+    // MARK: 已添加
+
+    private var emptyHint: some View {
+        Text(t("quotaSources.empty"))
+            .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .instrumentCard(padding: 14, cornerRadius: 12)
     }
 
     private func addedRow(_ entry: QuotaStore.Entry) -> some View {
@@ -124,11 +155,11 @@ struct QuotaSourcesPane: View {
 
     // MARK: 可添加
 
-    private var catalogSection: some View {
+    private func catalogSection(_ descriptors: [ProviderDescriptor]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(t("quotaSources.catalog")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(ProviderRegistry.all.map(\.descriptor), id: \.id) { d in
+                ForEach(descriptors, id: \.id) { d in
                     catalogCard(d)
                 }
             }
