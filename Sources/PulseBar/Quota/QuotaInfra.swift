@@ -19,6 +19,9 @@ enum QuotaPaths {
     /// 跑官方 CLI 的专用目录，避免 CLI 对“当前目录”弹信任提示。
     static var probeDirectory: URL { support.appendingPathComponent("Probe", isDirectory: true) }
 
+    /// 显示用：主目录写成 `~`。
+    static func abbreviate(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
+
     static func expand(_ path: String) -> String {
         (path as NSString).expandingTildeInPath
     }
@@ -270,9 +273,11 @@ enum CLIRunner {
         return parts.joined(separator: ":")
     }
 
-    /// 自定义路径优先，否则按候选顺序找第一个可执行文件。
-    static func findTool(custom: String?, candidates: [String]) -> String? {
-        let list = ([custom].compactMap { $0 }.filter { !$0.isEmpty }) + candidates
+    /// 自定义路径优先，然后按候选顺序，最后查 `PATH`，返回第一个可执行文件。
+    static func findTool(custom: String?, candidates: [String], path: String? = ProcessInfo.processInfo.environment["PATH"]) -> String? {
+        let names = Set(candidates.map { ($0 as NSString).lastPathComponent })
+        let onPath = (path ?? "").split(separator: ":").flatMap { folder in names.map { "\(folder)/\($0)" } }
+        let list = ([custom].compactMap { $0 }.filter { !$0.isEmpty }) + candidates + onPath
         return list.map(QuotaPaths.expand).first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 }

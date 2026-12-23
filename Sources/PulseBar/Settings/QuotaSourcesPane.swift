@@ -75,6 +75,10 @@ struct QuotaSourcesPane: View {
                     if let region = entry.regionName {
                         Text(region.text).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
                     }
+                    if let root = entry.source.root {
+                        Text(QuotaPaths.abbreviate(root)).font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.textMuted)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
                 }
                 statusLine(entry)
             }
@@ -179,10 +183,14 @@ struct QuotaSourceEditor: View {
     @State private var regionID: String?
     @State private var options: [String: Bool] = [:]
     @State private var toolPath = ""
+    /// 登录所在目录；空表示这家不能选目录。
+    @State private var root = ""
     @State private var key = ""
     @State private var useCustomInterval = false
     @State private var customRefreshMinutes = 2
     @State private var usageSourceIDs: Set<String> = []
+    /// 用户自己勾选过关联后，换目录不再改动它。
+    @State private var pickedUsage = false
     @State private var phase = Phase.editing
 
     enum Phase: Equatable {
@@ -208,8 +216,9 @@ struct QuotaSourceEditor: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if descriptor.defaultRoot != nil { rootField }
                     switch descriptor.access {
-                    case .localCredential(let disclosures): consentList(disclosures)
+                    case .localCredential(let disclosures): consentList(disclosures(root))
                     case .apiKey(let label, let placeholder, let helpURL): keyFields(label.text, placeholder, helpURL)
                     }
                     ForEach(descriptor.options) { option in
@@ -224,7 +233,7 @@ struct QuotaSourceEditor: View {
                     if !descriptor.toolCandidates.isEmpty {
                         field(t("quotaSources.editor.cliPath")) {
                             TextField(descriptor.toolCandidates.first ?? "", text: $toolPath).textFieldStyle(.roundedBorder)
-                            Text(t("quotaSources.editor.cliPathHint", ["paths": descriptor.toolCandidates.joined(separator: t("common.listSeparator"))]))
+                            Text(t("quotaSources.editor.cliPathHint", ["paths": (descriptor.toolCandidates + ["PATH"]).joined(separator: t("common.listSeparator"))]))
                                 .font(.system(size: 10)).foregroundStyle(.secondary)
                         }
                     }
@@ -254,6 +263,47 @@ struct QuotaSourceEditor: View {
         .frame(width: 480, height: 540)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear(perform: load)
+    }
+
+    // MARK: 登录所在目录
+
+    /// 列出已知的目录：默认的、用量来源里同类的、正在用的。只列位置，不读内容。
+    private var rootField: some View {
+        let kind = UsageSource.Kind(rawValue: descriptor.id)
+        var roots = [descriptor.defaultRoot!] + usage.all().filter { $0.kind == kind }.map(\.root) + [root]
+        var seen = Set<String>()
+        roots.removeAll { !seen.insert($0).inserted }
+        return field(t("quotaSources.editor.root")) {
+            Picker("", selection: Binding(get: { root }, set: pick)) {
+                ForEach(roots, id: \.self) { Text(QuotaPaths.abbreviate($0)).font(.system(size: 11.5, design: .monospaced)).tag($0) }
+            }
+            .labelsHidden().pickerStyle(.radioGroup)
+            Button(t("quotaSources.editor.otherRoot"), action: chooseRoot).controlSize(.small)
+        }
+    }
+
+    private func pick(_ new: String) {
+        root = new
+        if case .failed = phase { phase = .editing }
+        if !pickedUsage { usageSourceIDs = defaultUsage() }
+    }
+
+    private func chooseRoot() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.showsHiddenFiles = true // 这类目录通常以点开头
+        panel.directoryURL = .homeDirectory
+        panel.prompt = t("usageSources.editor.choosePrompt")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        pick(url.standardizedFileURL.path)
+    }
+
+    /// 按“已经添加在最后”算一遍，得到不和别的订阅重复的默认值。
+    private func defaultUsage() -> Set<String> {
+        var source = makeSource()
+        source.usageSourceIDs = nil
+        return Set(UsageLink.resolve(store.sources.filter { $0.id != source.id } + [source], usage: usage.all())[source.id] ?? [])
     }
 
     // MARK: 读取本机凭证：逐条说明
@@ -369,7 +419,10 @@ struct QuotaSourceEditor: View {
                 let owner = owner(of: source.id)
                 Toggle(isOn: Binding(
                     get: { usageSourceIDs.contains(source.id) },
-                    set: { if $0 { usageSourceIDs.insert(source.id) } else { usageSourceIDs.remove(source.id) } }
+                    set: {
+                        pickedUsage = true
+                        if $0 { usageSourceIDs.insert(source.id) } else { usageSourceIDs.remove(source.id) }
+                    }
                 )) {
                     HStack(spacing: 6) {
                         ProviderLogoBadge(providerID: source.brandID, size: 16)
@@ -391,7 +444,7 @@ struct QuotaSourceEditor: View {
 
     /// 同一厂商下已经关联了这个用量来源的另一个订阅。
     private func owner(of usageSourceID: String) -> String? {
-        let links = store.usageLinks
+        let links = store.usageLinks(usage)
         return store.entries.first {
             $0.id != existing?.id && $0.source.providerID == descriptor.id && links[$0.id]?.contains(usageSourceID) == true
         }?.title
@@ -434,20 +487,20 @@ struct QuotaSourceEditor: View {
         options = existing?.options ?? [:]
         nickname = existing?.nickname ?? ""
         toolPath = existing?.toolPath ?? ""
+        root = existing?.root ?? descriptor.defaultRoot ?? ""
         useCustomInterval = existing?.refreshMinutes != nil
         customRefreshMinutes = QuotaSource.clampMinutes(existing?.refreshMinutes ?? store.defaultRefreshMinutes)
         if let existing {
-            usageSourceIDs = Set(store.usageLinks[existing.id] ?? [])
+            usageSourceIDs = Set(store.usageLinks(usage)[existing.id] ?? [])
         } else {
-            // 按“已经添加在最后”算一遍，得到不和别的订阅重复的默认值。
-            let source = QuotaSource(id: UUID(), providerID: descriptor.id, options: [:], addedAt: Date())
-            usageSourceIDs = Set(UsageLink.resolve(store.sources + [source])[source.id] ?? [])
+            usageSourceIDs = defaultUsage()
         }
     }
 
     private func makeSource() -> QuotaSource {
         let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         let path = toolPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let customRoot = root == descriptor.defaultRoot ?? "" ? nil : root
         return QuotaSource(
             id: existing?.id ?? UUID(),
             providerID: descriptor.id,
@@ -455,10 +508,12 @@ struct QuotaSourceEditor: View {
             regionID: descriptor.regions.isEmpty ? nil : regionID,
             options: options,
             toolPath: path.isEmpty ? nil : path,
+            root: customRoot,
             refreshMinutes: useCustomInterval ? QuotaSource.clampMinutes(customRefreshMinutes) : nil,
             usageSourceIDs: UsageLink.isSupported(descriptor.id) ? usageSourceIDs.sorted() : nil,
             addedAt: existing?.addedAt ?? Date(),
-            consentedAt: isAPIKey ? nil : (existing?.consentedAt ?? Date())
+            // 换了目录就是同意读另一个地方，重新记时间。
+            consentedAt: isAPIKey ? nil : (existing?.root == customRoot ? existing?.consentedAt : nil) ?? Date()
         )
     }
 

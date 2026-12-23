@@ -8,21 +8,30 @@ struct CodexProvider: QuotaProvider {
         brandID: "codex",
         kind: .subscription,
         summary: LocalizedMessage("provider.codex.summary"),
-        access: .localCredential(disclosures: [
-            AccessDisclosure(kind: .file, title: LocalizedMessage("provider.codex.file.title"),
+        access: .localCredential(disclosures: { root in [
+            AccessDisclosure(kind: .file, title: LocalizedMessage("provider.codex.file.title", ["path": QuotaPaths.abbreviate(CodexProvider.authPath(root))]),
                              detail: LocalizedMessage("provider.codex.file.detail")),
             AccessDisclosure(kind: .network, title: LocalizedMessage("provider.codex.usage.title"),
                              detail: LocalizedMessage("provider.codex.usage.detail")),
             AccessDisclosure(kind: .network, title: LocalizedMessage("provider.codex.resets.title"),
                              detail: LocalizedMessage("provider.codex.resets.detail")),
-        ]),
+        ] }),
         regions: [],
         options: [],
-        toolCandidates: []
+        toolCandidates: [],
+        defaultRoot: CodexProvider.defaultRoot()
     )
 
+    /// 额度和用量日志都从这里读：设置了 `CODEX_HOME` 就用它。
+    static func defaultRoot(home: URL = .homeDirectory, environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        guard let custom = environment["CODEX_HOME"], !custom.isEmpty else { return home.appending(path: ".codex").path }
+        return URL(filePath: QuotaPaths.expand(custom)).standardizedFileURL.path
+    }
+
+    private static func authPath(_ root: String) -> String { root + "/auth.json" }
+
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {
-        let auth = try loadAuth()
+        let auth = try loadAuth(root: context.source.root ?? Self.defaultRoot())
         let headers = baseHeaders(auth)
         let usageResult = try await HTTP.get(URL(string: "https://chatgpt.com/backend-api/wham/usage")!, headers: headers)
         let data = try HTTP.requireOK(usageResult, authHint: LocalizedMessage("provider.codex.loginInvalid"))
@@ -64,11 +73,10 @@ struct CodexProvider: QuotaProvider {
 
     private struct Auth { let token: String; let accountID: String? }
 
-    private func loadAuth() throws -> Auth {
-        let home = ProcessInfo.processInfo.environment["CODEX_HOME"] ?? "~/.codex"
-        let path = (home as NSString).appendingPathComponent("auth.json")
+    private func loadAuth(root: String) throws -> Auth {
+        let path = Self.authPath(root)
         guard let raw = try LocalCredentials.readFile(path) else {
-            throw ProviderError.notConfigured(LocalizedMessage("provider.codex.notFound", ["path": path]))
+            throw ProviderError.notConfigured(LocalizedMessage("provider.codex.notFound", ["path": QuotaPaths.abbreviate(path)]))
         }
         let file = try QuotaJSON.decode(AuthFile.self, from: raw, what: LocalizedMessage("provider.payload.login", ["provider": "Codex"]))
         guard let tokens = file.tokens else {

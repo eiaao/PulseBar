@@ -21,10 +21,10 @@ struct UsageSource: Codable, Hashable, Identifiable, Sendable {
 
     var isBuiltIn: Bool { Kind(rawValue: id) != nil }
 
-    static func builtIn(home: URL = .homeDirectory) -> [UsageSource] {
+    static func builtIn(home: URL = .homeDirectory, environment: [String: String] = ProcessInfo.processInfo.environment) -> [UsageSource] {
         [
             UsageSource(id: "claude", kind: .claude, name: "Claude Code", brandID: "claude", root: home.appending(path: ".claude").path),
-            UsageSource(id: "codex", kind: .codex, name: "Codex", brandID: "codex", root: home.appending(path: ".codex").path),
+            UsageSource(id: "codex", kind: .codex, name: "Codex", brandID: "codex", root: CodexProvider.defaultRoot(home: home, environment: environment)),
             UsageSource(id: "agy", kind: .agy, name: "Antigravity CLI", brandID: "antigravity", root: home.appending(path: ".gemini/antigravity-cli").path),
         ]
     }

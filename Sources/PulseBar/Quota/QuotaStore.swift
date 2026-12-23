@@ -129,7 +129,7 @@ final class QuotaStore {
     }
 
     /// 每个额度来源实际关联的用量来源 ID。
-    var usageLinks: [UUID: [String]] { UsageLink.resolve(sources) }
+    func usageLinks(_ usage: UsageSourceConfig) -> [UUID: [String]] { UsageLink.resolve(sources, usage: usage.all()) }
 
     // MARK: 增删改
 
@@ -163,6 +163,8 @@ final class QuotaStore {
         if let secret { try SecretStore.save(secret, for: source.id) }
         var normalized = source
         normalized.refreshMinutes = source.refreshMinutes.map(QuotaSource.clampMinutes)
+        // 换了目录多半是换了账号，旧账号的额度和重置卡不能留着。
+        if sources[index].root != source.root { states[source.id] = SourceState() }
         sources[index] = normalized
         states[source.id]?.retryAt = nil
         persist()
@@ -240,8 +242,8 @@ final class QuotaStore {
         }
         state.lastAttempt = now
         state.isFetching = false
-        // 拉取期间来源可能被删掉了。
-        guard sources.contains(where: { $0.id == id }) else { return }
+        // 拉取期间来源可能被删掉了，或者换了目录：旧账号的结果不能记到新账号名下。
+        guard sources.contains(where: { $0.id == id && $0.root == source.root }) else { return }
         if let snapshot = state.snapshot, state.error == nil {
             Task { await record(snapshot, for: source, at: now) }
         }
