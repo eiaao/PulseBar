@@ -3,6 +3,11 @@
   "name": "两台各用各的",
   "devices": [
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "a",
     "events": [
      {
@@ -18,6 +23,11 @@
     ]
    },
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "b",
     "events": [
      {
@@ -47,6 +57,11 @@
   "name": "日志被拷贝过，同一请求只算一次，归设备 ID 小的",
   "devices": [
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "b",
     "events": [
      {
@@ -72,6 +87,11 @@
     ]
    },
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "a",
     "events": [
      {
@@ -101,6 +121,11 @@
   "name": "单看一台：不和别的机器去重",
   "devices": [
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "b",
     "events": [
      {
@@ -126,6 +151,11 @@
     ]
    },
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "a",
     "events": [
      {
@@ -156,6 +186,11 @@
   "name": "看某张卡：先定范围再去重，不能因为归了另一台就丢掉",
   "devices": [
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "b",
     "events": [
      {
@@ -181,6 +216,11 @@
     ]
    },
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "a",
     "events": [
      {
@@ -213,6 +253,11 @@
   "name": "关掉的来源不参加去重",
   "devices": [
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "a",
     "disabled": [
      "claude"
@@ -231,6 +276,11 @@
     ]
    },
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "b",
     "events": [
      {
@@ -259,6 +309,11 @@
   "name": "同一请求取 token 多的一份",
   "devices": [
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "a",
     "events": [
      {
@@ -274,6 +329,11 @@
     ]
    },
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "b",
     "events": [
      {
@@ -302,6 +362,11 @@
   "name": "先去重再按时间筛",
   "devices": [
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "a",
     "events": [
      {
@@ -317,6 +382,11 @@
     ]
    },
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "b",
     "events": [
      {
@@ -345,6 +415,11 @@
   "name": "来源不同，请求 ID 相同也不是同一个",
   "devices": [
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "a",
     "events": [
      {
@@ -360,6 +435,11 @@
     ]
    },
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "b",
     "events": [
      {
@@ -389,6 +469,11 @@
   "name": "自定义来源不跨机器去重",
   "devices": [
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "a",
     "events": [
      {
@@ -404,6 +489,11 @@
     ]
    },
    {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
     "device": "b",
     "events": [
      {
@@ -426,6 +516,104 @@
    "share": {
     "a": 10,
     "b": 10
+   }
+  }
+ },
+ {
+  "name": "WSL 是自动发现的，按工具种类和别的机器去重",
+  "devices": [
+   {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy"
+    },
+    "device": "a",
+    "events": [
+     {
+      "source": "claude",
+      "id": "1",
+      "ts": 1000,
+      "input": 100,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     }
+    ]
+   },
+   {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy",
+     "456d97090796bdfb": "claude"
+    },
+    "device": "b",
+    "events": [
+     {
+      "source": "456d97090796bdfb",
+      "id": "1",
+      "ts": 1000,
+      "input": 100,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     }
+    ]
+   }
+  ],
+  "scope": {},
+  "merged": {
+   "requests": 1,
+   "tokens": 100,
+   "share": {
+    "a": 100
+   }
+  }
+ },
+ {
+  "name": "同一台上，Windows 和 WSL 的同一请求也只算一次",
+  "devices": [
+   {
+    "builtIn": {
+     "claude": "claude",
+     "codex": "codex",
+     "agy": "agy",
+     "456d97090796bdfb": "claude"
+    },
+    "device": "b",
+    "events": [
+     {
+      "source": "456d97090796bdfb",
+      "id": "1",
+      "ts": 1000,
+      "input": 100,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     },
+     {
+      "source": "claude",
+      "id": "1",
+      "ts": 1000,
+      "input": 100,
+      "output": 0,
+      "cacheRead": 0,
+      "write5m": 0,
+      "write1h": 0
+     }
+    ]
+   }
+  ],
+  "scope": {},
+  "merged": {
+   "requests": 1,
+   "tokens": 100,
+   "share": {
+    "b": 100
    }
   }
  }
