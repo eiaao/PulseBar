@@ -49,6 +49,8 @@ public sealed record BalanceAmount(string Currency, string Kind, double Value);
 
 public sealed record ProviderSnapshot(string? Plan, DateTimeOffset FetchedAt)
 {
+    /// 登录账号，显示在详情页；目前只有 Antigravity 给，旧缓存里没有这一项。
+    public string? Account { get; init; }
     public List<QuotaWindow> Windows { get; init; } = [];
     public List<ResetCredit> Resets { get; init; } = [];
     public List<Balance> Balances { get; init; } = [];

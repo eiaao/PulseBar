@@ -108,9 +108,12 @@ sealed class PopoverView : Border
     FrameworkElement DetailHeader(QuotaEntry entry)
     {
         var all = state.Entries;
+        var snapshot = entry.State.Snapshot;
+        var account = snapshot?.Account is { } name ? UI.Text(name, 9.5, Theme.TextMuted) : null;
+        if (account is not null) (account.MaxWidth, account.ToolTip) = (190, account.Text); // 太长时截短，鼠标停上去看全
         return Bar(UI.H(8, UI.RoundButton(Icons.Back, () => Show(Page.Quotas), t("quota.back")), UI.Badge(entry.Source.BrandId, 22),
-                entry.Source.Site is { } site ? UI.V(0, UI.Text(entry.Source.Title, 13, Theme.TextPrimary, FontWeights.Bold), UI.Text(site.Name.Text, 9.5, Theme.TextMuted)) : UI.Text(entry.Source.Title, 13, Theme.TextPrimary, FontWeights.Bold),
-                entry.State.Snapshot?.Plan is { } plan ? UI.Tag(plan) : null),
+                UI.V(0, UI.H(5, UI.Text(entry.Source.Title, 13, Theme.TextPrimary, FontWeights.Bold), snapshot?.Plan is { } plan ? UI.Tag(plan) : null),
+                    entry.Source.Site is { } site ? UI.Text(site.Name.Text, 9.5, Theme.TextMuted) : null, account)),
             UI.H(6, all.Count < 2 ? null : UI.Text($"{all.FindIndex(e => e.Source.Id == Detail) + 1}/{all.Count}", 9.5, Theme.TextMuted, mono: true),
                 all.Count < 2 ? null : UI.RoundButton(Icons.Previous, () => Step(-1), t("quota.previous")), all.Count < 2 ? null : UI.RoundButton(Icons.Next, () => Step(1), t("quota.next")), PinButton()));
     }

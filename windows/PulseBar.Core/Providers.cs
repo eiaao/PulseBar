@@ -356,8 +356,34 @@ static partial class AntigravityProvider
         var tool = new[] { c.Source.ToolPath }.OfType<string>().Concat(c.Source.Info.Tools).Select(Environment.ExpandEnvironmentVariables).Concat(onPath).FirstOrDefault(File.Exists)
             ?? throw new ProviderException(Msg.Of("provider.antigravity.notFound"));
         Directory.CreateDirectory(c.ProbeDirectory);
-        var start = new ProcessStartInfo(tool, "usage --json")
-        { WorkingDirectory = c.ProbeDirectory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+        // 输出里没有账号，只有日志里有。让它写到单独的文件，读到的就一定是这次查询的账号。
+        var log = Path.Combine(c.ProbeDirectory, $"agy-{Guid.NewGuid()}.log");
+        try
+        {
+            var (code, output, errors) = await Run(tool, c.ProbeDirectory, "--log-file", log, "usage", "--json");
+            if (code != 0 && errors.Contains("flags provided but not defined"))
+                (code, output, errors) = await Run(tool, c.ProbeDirectory, "usage", "--json"); // 旧版 agy 没有 --log-file：只是不显示账号
+            if (code == 0) return Read(output, DateTimeOffset.Now) with { Account = Account(log) };
+            var message = (errors + output).Trim();
+            throw new ProviderException(Msg.Of("provider.antigravity.exitCode", ("code", code), ("output", message[..Math.Min(200, message.Length)])));
+        }
+        finally
+        {
+            try { File.Delete(log); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // 删不掉不影响额度
+        }
+    }
+
+    /// 日志里的登录邮箱，读不到就不显示。这不是官方承诺的格式，以后可能变。
+    static string? Account(string log)
+    {
+        try { return SignedInAs().Matches(File.ReadAllText(log)).LastOrDefault()?.Groups[1].Value; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    static async Task<(int Code, string Output, string Errors)> Run(string tool, string directory, params string[] arguments)
+    {
+        var start = new ProcessStartInfo(tool, arguments)
+        { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
         start.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true";
         Process process;
         try { process = Process.Start(start)!; }
@@ -371,11 +397,10 @@ static partial class AntigravityProvider
             catch (OperationCanceledException)
             {
                 process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync(); // 退出后才删得掉日志
                 throw new ProviderException(Msg.Of("error.tool.timeout", ("tool", "agy"), ("seconds", 25)));
             }
-            if (process.ExitCode == 0) return Read(await output, DateTimeOffset.Now);
-            var message = (await errors + await output).Trim();
-            throw new ProviderException(Msg.Of("provider.antigravity.exitCode", ("code", process.ExitCode), ("output", message[..Math.Min(200, message.Length)])));
+            return (process.ExitCode, await output, await errors);
         }
     }
 
@@ -408,6 +433,7 @@ static partial class AntigravityProvider
     }
 
     [GeneratedRegex("sign in|signed in|login|unauthenticated|expired", RegexOptions.IgnoreCase)] private static partial Regex SignedOut();
+    [GeneratedRegex(@"OAuth: authenticated successfully as (\S+@\S+)")] private static partial Regex SignedInAs();
 }
 
 /// Grok Bot 和 Cursor 用同一个 Cursor 账号，额度也从 Cursor 的接口查。令牌只读：先找 Grok Bot，再找 Cursor。

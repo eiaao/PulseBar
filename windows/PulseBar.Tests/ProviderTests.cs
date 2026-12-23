@@ -52,6 +52,28 @@ public sealed class ProviderTests : ChineseTests
         Throws("agy 未登录", () => AntigravityProvider.Read("""{"status":"ERROR","error":"You are not signed in"}""", now), I18n.t("provider.antigravity.signedOut"));
     }
 
+    /// 用一个假的 agy 走完整个查询：账号来自这次运行的日志，日志读完就删；旧版没有 --log-file 时额度照常。
+    [Theory, InlineData(true), InlineData(false)] public async Task AntigravityAccount(bool supportsLogFile)
+    {
+        var dir = Temp();
+        var tool = Path.Combine(dir, "agy.cmd");
+        File.WriteAllText(tool, $$$$"""
+            @echo off
+            if not "%~1"=="--log-file" goto usage
+            {{{{(supportsLogFile ? "" : "echo flags provided but not defined: -log-file>&2& exit /b 2")}}}}
+            echo %~2>"%~dp0seen"
+            echo I1223 08:28:17.720365 1 server_oauth.go:408] OAuth: authenticated successfully as someone@example.com>"%~2"
+            :usage
+            echo {"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[{"id":"gemini-weekly","remaining_fraction":0.75}]}]}}}
+            """.ReplaceLineEndings("\r\n"));
+        var probe = Path.Combine(dir, "probe");
+        var s = await AntigravityProvider.Fetch(new(new() { Id = "a", Provider = "antigravity", ToolPath = tool }, null, null, false, probe));
+        Eq("额度", s.Windows.Select(w => w.UsedPercent), new[] { 25.0 });
+        Eq("账号", s.Account, supportsLogFile ? "someone@example.com" : null);
+        Eq("用了日志", File.Exists(Path.Combine(dir, "seen")), supportsLogFile);
+        Eq("日志已删", Directory.GetFiles(probe).Length, 0);
+    }
+
     [Fact] public void GrokBotAndCursor()
     {
         var g = GrokBotProvider.ReadWeekly(J("""{"usagePercent":62.5,"nextResetTimestampUtc":"2027-01-19T00:00:00Z","hasNonZeroIncludedLimit":true,"grokPlanLabel":"SuperGrok"}"""), now);
