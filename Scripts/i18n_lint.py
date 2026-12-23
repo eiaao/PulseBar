@@ -5,7 +5,7 @@
 2. 代码里用到的词条 key 必须存在，模板要的 {placeholder} 必须都传了。
 3. 每条词条都要有代码在用。
 4. Catalog.languages 声明的语种都要有 JSON，key 和占位符与 zh-CN 一致，没有重复的 key。
-5. 译文的文字要对：繁中和日文里没有简体字，其他外语里没有中文。
+5. 筛查译文的字符集：繁中和日文里没有明显的简体字，其他外语里没有中文。
 
 用法：python3 Scripts/i18n_lint.py [项目目录]；有问题时退出码为 1。自测：python3 Scripts/i18n_lint_test.py
 """
@@ -16,7 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 SOURCE = "zh-CN"
-# 用汉字的外语各有一套老编码，正好只收本地的字形；简体字编不进去。
+# 用汉字的外语按老编码的字符集筛查，明显的简体字编不进去；两边都有的字和用词查不出来。
 HAN_ENCODINGS = {"zh-TW": "cp950", "ja-JP": "cp932"}
 HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef\U00020000-\U0003ffff]")
 ALLOW = re.compile(r"//\s*i18n:allow\b")

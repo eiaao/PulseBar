@@ -471,7 +471,7 @@
   "provider.claude.extraLimit": "月間上限 {amount}",
   "provider.claude.extraUnlimited": "月間上限なし",
 
-  "provider.codex.summary": "5時間・週間・追加の利用枠、クレジット、リセット権",
+  "provider.codex.summary": "短時間・週間・追加の利用枠、クレジット、リセット権",
   "provider.codex.file.title": "~/.codex/auth.jsonを読み取り",
   "provider.codex.file.detail": "Codex CLIのログイントークンとアカウントIDだけを読み取ります（CODEX_HOMEが設定されていればそこから）。ファイルの変更やトークンの更新は行いません。",
   "provider.codex.usage.title": "chatgpt.com/backend-api/wham/usageにリクエスト",
@@ -533,7 +533,7 @@
   "provider.kimi.regionChina": "中国 · {host}",
   "provider.kimi.noQuota": "Kimiの使用量に利用枠がありません",
 
-  "provider.minimax.summary": "モデルごとの5時間・週間利用枠",
+  "provider.minimax.summary": "モデルごとの短時間・週間利用枠",
   "provider.minimax.keyLabel": "M Plan APIキー（従量課金のキーではありません）",
   "provider.minimax.keyRejected": "MiniMaxがこのAPIキーを拒否しました。M Planのキーか、リージョンが正しいか確認してください。",
   "provider.minimax.statusCode": "コード {code}",

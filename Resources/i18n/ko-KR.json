@@ -471,7 +471,7 @@
   "provider.claude.extraLimit": "월 한도 {amount}",
   "provider.claude.extraUnlimited": "월 한도 없음",
 
-  "provider.codex.summary": "5시간·주간·추가 한도, 크레딧, 초기화권",
+  "provider.codex.summary": "단기·주간·추가 한도, 크레딧, 초기화권",
   "provider.codex.file.title": "~/.codex/auth.json 읽기",
   "provider.codex.file.detail": "Codex CLI 로그인 토큰과 계정 ID만 읽습니다(CODEX_HOME이 설정되어 있으면 해당 위치에서). 파일을 수정하거나 토큰을 갱신하지 않습니다.",
   "provider.codex.usage.title": "chatgpt.com/backend-api/wham/usage 요청",
@@ -533,7 +533,7 @@
   "provider.kimi.regionChina": "중국 · {host}",
   "provider.kimi.noQuota": "Kimi 사용량에 한도 정보가 없음",
 
-  "provider.minimax.summary": "모델별 5시간·주간 한도",
+  "provider.minimax.summary": "모델별 단기·주간 한도",
   "provider.minimax.keyLabel": "M Plan API 키(종량제 키 아님)",
   "provider.minimax.keyRejected": "MiniMax에서 이 API 키를 거부했습니다. M Plan 키인지, 지역이 올바른지 확인하십시오.",
   "provider.minimax.statusCode": "코드 {code}",

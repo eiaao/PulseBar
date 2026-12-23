@@ -552,9 +552,10 @@ struct QuotaTile: View {
         if resets > 0 || balance != nil {
             HStack(spacing: 6) {
                 if let balance {
+                    // 放不下时先截名称；数值先占位置，还不够就缩小，不能截断，也不能把磁贴撑宽。
                     HStack(spacing: 3) {
                         Text(balance.label.text)
-                        RollingText(balance: balance.value.text)
+                        RollingText(balance: balance.value.text).layoutPriority(1)
                     }
                     .minimumScaleFactor(0.65)
                     .font(.system(size: 9.5))

@@ -87,7 +87,7 @@
   "quota.mainPool": "主額度",
   "quota.manageSources": "管理額度來源",
   "quota.addSource": "加入額度來源",
-  "quota.tightest": "最快用完",
+  "quota.tightest": "剩餘最少",
   "quota.tightestWindow": "{source} · {window}",
   "quota.fetching": "正在取得額度⋯",
   "quota.noData": "尚無額度資料",
@@ -471,7 +471,7 @@
   "provider.claude.extraLimit": "每月上限 {amount}",
   "provider.claude.extraUnlimited": "沒有每月上限",
 
-  "provider.codex.summary": "5 小時、每週與額外額度，Credits、重置卡",
+  "provider.codex.summary": "短時段、每週與額外額度，Credits、重置卡",
   "provider.codex.file.title": "讀取 ~/.codex/auth.json",
   "provider.codex.file.detail": "只讀取 Codex CLI 的登入權杖與帳號 ID（若已設定 CODEX_HOME，則從該處讀取）。不會修改檔案，也不會更新權杖。",
   "provider.codex.usage.title": "請求 chatgpt.com/backend-api/wham/usage",
@@ -533,7 +533,7 @@
   "provider.kimi.regionChina": "中國站 {host}",
   "provider.kimi.noQuota": "Kimi 用量中沒有額度",
 
-  "provider.minimax.summary": "每個模型的 5 小時與每週額度",
+  "provider.minimax.summary": "每個模型的短時段與每週額度",
   "provider.minimax.keyLabel": "M Plan API key（不是隨用隨付的 key）",
   "provider.minimax.keyRejected": "MiniMax 拒絕了此 API key。請確認使用的是 M Plan 的 key，且站點選擇正確。",
   "provider.minimax.statusCode": "代碼 {code}",

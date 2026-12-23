@@ -471,7 +471,7 @@
   "provider.claude.extraLimit": "Limite mensuelle : {amount}",
   "provider.claude.extraUnlimited": "Aucune limite mensuelle",
 
-  "provider.codex.summary": "Quotas de 5 h, hebdomadaires et supplémentaires, crédits, crédits de réinitialisation",
+  "provider.codex.summary": "Quotas de courte durée, hebdomadaires et supplémentaires, crédits, crédits de réinitialisation",
   "provider.codex.file.title": "Lire ~/.codex/auth.json",
   "provider.codex.file.detail": "Lit uniquement le jeton de connexion et l’identifiant de compte de la CLI Codex (depuis CODEX_HOME si défini). Le fichier n’est pas modifié et les jetons ne sont pas renouvelés.",
   "provider.codex.usage.title": "Interroger chatgpt.com/backend-api/wham/usage",
@@ -533,7 +533,7 @@
   "provider.kimi.regionChina": "Chine · {host}",
   "provider.kimi.noQuota": "aucun quota dans l’utilisation de Kimi",
 
-  "provider.minimax.summary": "Quotas de 5 h et hebdomadaires pour chaque modèle",
+  "provider.minimax.summary": "Quotas de courte durée et hebdomadaires pour chaque modèle",
   "provider.minimax.keyLabel": "Clé API M Plan (pas une clé de paiement à l’usage)",
   "provider.minimax.keyRejected": "MiniMax a refusé cette clé API. Vérifiez qu’il s’agit d’une clé M Plan et que la région est correcte.",
   "provider.minimax.statusCode": "code {code}",

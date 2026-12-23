@@ -44,7 +44,7 @@ import Testing
         #expect(Set(Self.tables.keys) == Set(Catalog.languages + [Catalog.pseudo]))
     }
 
-    /// 繁中和日文用各自的老编码查：那里没有简体字。
+    /// 繁中和日文用各自的老编码筛查，明显的简体字编不进去；两边都有的字查不出来。
     @Test(arguments: Catalog.languages.filter { $0 != Catalog.source }) func translationsUseTheirOwnScript(language: String) throws {
         let encodings: [String: CFStringEncodings] = ["zh-TW": .big5, "ja-JP": .dosJapanese]
         let encoding = encodings[language].map { String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding($0.rawValue))) }
@@ -65,6 +65,8 @@ import Testing
     @Test(arguments: [
         (["zh-Hans-US", "en-US"], "zh-CN"), (["zh"], "zh-CN"), (["zh_CN"], "zh-CN"), (["zh-SG"], "zh-CN"), (["zh-Hans-HK"], "zh-CN"),
         (["zh-Hant"], "zh-TW"), (["zh-Hant-TW"], "zh-TW"), (["zh-TW"], "zh-TW"), (["zh-HK"], "zh-TW"), (["zh-Hant-HK"], "zh-TW"), (["zh-MO"], "zh-TW"),
+        (["zh-GB"], "zh-CN"), (["zh-AU"], "zh-CN"), (["zh-ID"], "zh-CN"), (["zh-MY"], "zh-CN"), (["zh-US"], "zh-CN"), // 没写文字，只有港澳台算繁体
+        (["zh-Hant-GB"], "zh-TW"), (["zh-hant-cn"], "zh-TW"), (["zh_TW"], "zh-TW"), (["zh-Hans-TW"], "zh-CN"), (["zh-Hans-MO"], "zh-CN"),
         (["en-GB"], "en-US"), (["en"], "en-US"), (["EN-us"], "en-US"),
         (["ja"], "ja-JP"), (["ja-JP"], "ja-JP"), (["ko"], "ko-KR"), (["ko-KR"], "ko-KR"),
         (["es"], "es-ES"), (["es-419"], "es-ES"), (["es-MX"], "es-ES"), (["fr-CA"], "fr-FR"), (["fr-CH"], "fr-FR"),
@@ -490,6 +492,32 @@ import Testing
                     QuotaTile(entry: QuotaStore.Entry(source: source, provider: provider, state: states[index], effectiveRefreshMinutes: 2), now: now)
                 }
             }
+        }
+    }
+
+    /// 磁贴底部放不下时先截余额名称，金额和币种要完整，磁贴也不能被撑宽。
+    @Test(arguments: Catalog.languages) func tileKeepsWholeAmount(language: String) throws {
+        defer { I18n.shared.preview(nil) }
+        I18n.shared.preview(language)
+        let provider = try #require(ProviderRegistry.provider("claude")), now = Date()
+        let source = QuotaSource(id: UUID(), providerID: "claude", options: [:], addedAt: now)
+        func render(_ amount: String) throws -> CGImage {
+            var snapshot = ProviderSnapshot(plan: "MAX", fetchedAt: now)
+            snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 61, resetsAt: nil, duration: 7 * 86400)]
+            snapshot.balances = [Balance(label: LocalizedMessage("provider.claude.extraUsage"), value: .verbatim(amount), detail: nil)]
+            snapshot.resetCredits = ["Limit Reset", "Fable Reset"].map { ResetCredit(label: .verbatim($0), count: 1, expiresAt: nil, refills: nil) }
+            let entry = QuotaStore.Entry(source: source, provider: provider, state: QuotaStore.SourceState(snapshot: snapshot), effectiveRefreshMinutes: 2)
+            let renderer = ImageRenderer(content: QuotaTile(entry: entry, now: now).usesInterfaceTypesetting())
+            renderer.proposedSize = ProposedViewSize(width: 186, height: nil) // 弹窗里一格的宽度
+            renderer.scale = 2
+            return try #require(renderer.cgImage)
+        }
+        for amount in ["$12.40", "123.45 EUR", "1,234.56 EUR", "123,456.78 JPY"] {
+            let image = try render(amount)
+            #expect(image.width == 372, "\(language) \(amount) 把磁贴撑宽了")
+            // 末位换一个字，画面不变就说明末位被截掉了。
+            let changed = try render(amount.dropLast() + (amount.last!.isNumber ? "8" : "X"))
+            #expect(image.dataProvider?.data != changed.dataProvider?.data, "\(language) \(amount) 没有显示完整")
         }
     }
 

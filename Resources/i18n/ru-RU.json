@@ -471,7 +471,7 @@
   "provider.claude.extraLimit": "Лимит на месяц: {amount}",
   "provider.claude.extraUnlimited": "Без месячного лимита",
 
-  "provider.codex.summary": "Лимиты на 5 часов, неделю и дополнительные, кредиты, сбросы лимитов",
+  "provider.codex.summary": "Краткосрочные, недельные и дополнительные лимиты, кредиты, сбросы лимитов",
   "provider.codex.file.title": "Чтение ~/.codex/auth.json",
   "provider.codex.file.detail": "Читаются только токен входа и ID учетной записи Codex CLI (из CODEX_HOME, если задано). Файл не изменяется, токены не обновляются.",
   "provider.codex.usage.title": "Запрос к chatgpt.com/backend-api/wham/usage",
@@ -533,7 +533,7 @@
   "provider.kimi.regionChina": "Китай · {host}",
   "provider.kimi.noQuota": "в расходе Kimi нет лимита",
 
-  "provider.minimax.summary": "Лимиты на 5 часов и неделю для каждой модели",
+  "provider.minimax.summary": "Краткосрочные и недельные лимиты для каждой модели",
   "provider.minimax.keyLabel": "Ключ API M Plan (не ключ с оплатой по факту)",
   "provider.minimax.keyRejected": "MiniMax отклонил этот ключ API. Проверьте, что это ключ M Plan и регион выбран верно.",
   "provider.minimax.statusCode": "код {code}",

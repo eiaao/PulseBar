@@ -83,16 +83,16 @@ final class I18n {
         return wanted.lazy.compactMap { match($0) }.first ?? Catalog.fallback
     }
 
-    /// 依次按完整代码、语言加文字（zh-Hant）、语言（pt）去对；都对不上为 nil。文字没写时按地区推断：zh-HK 是繁体。
-    nonisolated static func match(_ tag: String, in languages: [String] = Catalog.languages) -> String? {
-        func subtags(_ tag: String) -> (language: String, script: String) {
-            let parts = Locale.Language(identifier: Locale.Language(identifier: tag).maximalIdentifier)
-            return (parts.languageCode?.identifier ?? tag, parts.script?.identifier ?? "")
+    /// 先对完整代码；中文再分简繁；其余只看语言（pt-PT 用 pt-BR）。都对不上为 nil。
+    nonisolated static func match(_ tag: String) -> String? {
+        if let exact = Catalog.languages.first(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { return exact }
+        // 用 Components 读标签里写了什么；Locale.Language 会自己推断文字，把 zh-GB 也当成繁体。
+        let parts = Locale.Language.Components(identifier: tag)
+        guard parts.languageCode == .chinese else {
+            return Catalog.languages.first { Locale.Language.Components(identifier: $0).languageCode == parts.languageCode }
         }
-        let wanted = subtags(tag)
-        return languages.first { $0.caseInsensitiveCompare(tag) == .orderedSame }
-            ?? languages.first { subtags($0) == wanted }
-            ?? languages.first { subtags($0).language == wanted.language }
+        let isTraditional = parts.script.map { $0 == .hanTraditional } ?? ["TW", "HK", "MO"].contains(parts.region?.identifier)
+        return isTraditional ? "zh-TW" : "zh-CN"
     }
 }
 

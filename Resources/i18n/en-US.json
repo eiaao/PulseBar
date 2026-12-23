@@ -471,7 +471,7 @@
   "provider.claude.extraLimit": "Monthly limit {amount}",
   "provider.claude.extraUnlimited": "No monthly limit",
 
-  "provider.codex.summary": "5-hour, weekly and extra quotas, credits, reset credits",
+  "provider.codex.summary": "Short-window, weekly and extra quotas, credits, reset credits",
   "provider.codex.file.title": "Read ~/.codex/auth.json",
   "provider.codex.file.detail": "Reads only the Codex CLI sign-in token and account ID (from CODEX_HOME if set). The file isn’t modified and tokens aren’t refreshed.",
   "provider.codex.usage.title": "Request chatgpt.com/backend-api/wham/usage",
@@ -533,7 +533,7 @@
   "provider.kimi.regionChina": "China · {host}",
   "provider.kimi.noQuota": "no quota in Kimi usage",
 
-  "provider.minimax.summary": "5-hour and weekly quotas for each model",
+  "provider.minimax.summary": "Short-window and weekly quotas for each model",
   "provider.minimax.keyLabel": "M Plan API key (not a pay-as-you-go key)",
   "provider.minimax.keyRejected": "MiniMax rejected this API key. Check that it’s an M Plan key and that the region is right.",
   "provider.minimax.statusCode": "code {code}",
