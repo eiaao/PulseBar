@@ -488,7 +488,7 @@
 
   "provider.antigravity.summary": "5-hour and weekly quotas for the Gemini and Claude pools",
   "provider.antigravity.command.title": "Run the official CLI: agy usage --json",
-  "provider.antigravity.command.detail": "Runs in PulseBar’s own directory with a 25-second timeout and agy’s auto-update turned off. agy manages its own sign-in; PulseBar never reads any tokens.",
+  "provider.antigravity.command.detail": "Runs in PulseBar’s own directory with a 25-second timeout and agy’s auto-update turned off. agy manages its own sign-in. PulseBar only reads the signed-in email from this run’s log to show it on the details page, and never reads any tokens.",
   "provider.antigravity.notFound": "agy not found. Install the Antigravity CLI, or set the path to agy in Settings.",
   "provider.antigravity.exitCode": "agy usage exited with code {code}: {output}",
   "provider.antigravity.noJSON": "agy didn’t output JSON",

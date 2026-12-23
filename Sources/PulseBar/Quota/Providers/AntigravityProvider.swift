@@ -24,17 +24,30 @@ struct AntigravityProvider: QuotaProvider {
         guard let tool = CLIRunner.findTool(custom: context.source.toolPath, candidates: Self.candidates) else {
             throw ProviderError.notConfigured(LocalizedMessage("provider.antigravity.notFound"))
         }
-        let result = try await CLIRunner.run(
-            tool, ["usage", "--json"],
-            workingDirectory: QuotaPaths.probeDirectory,
-            environment: ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"],
-            timeout: 25
-        )
+        // 输出里没有账号，只有日志里有。让它写到单独的文件，读到的就一定是这次查询的账号。
+        let log = QuotaPaths.probeDirectory.appendingPathComponent("agy-\(UUID().uuidString).log")
+        defer { try? FileManager.default.removeItem(at: log) }
+        var result = try await run(tool, ["--log-file", log.path, "usage", "--json"])
+        if result.exitCode != 0, result.stderrText.contains("flags provided but not defined") {
+            result = try await run(tool, ["usage", "--json"]) // 旧版 agy 没有 --log-file：只是不显示账号
+        }
         guard result.exitCode == 0 else {
             let message = (result.stderrText + result.stdoutText).trimmingCharacters(in: .whitespacesAndNewlines)
             throw ProviderError.toolFailed(LocalizedMessage("provider.antigravity.exitCode", ["code": Int(result.exitCode), "output": String(message.prefix(200))]))
         }
-        return try parse(result.stdoutText, now: context.now)
+        var snapshot = try parse(result.stdoutText, now: context.now)
+        snapshot.account = (try? String(contentsOf: log, encoding: .utf8)).flatMap(Self.account) // 读不到就不显示，不影响额度
+        return snapshot
+    }
+
+    private func run(_ tool: String, _ arguments: [String]) async throws -> CLIResult {
+        try await CLIRunner.run(tool, arguments, workingDirectory: QuotaPaths.probeDirectory,
+                                environment: ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"], timeout: 25)
+    }
+
+    /// 日志里的登录邮箱。这不是官方承诺的格式，以后可能变。
+    static func account(inLog text: String) -> String? {
+        text.matches(of: #/OAuth: authenticated successfully as (\S+@\S+)/#).last.map { String($0.1) }
     }
 
     struct Output: Decodable {

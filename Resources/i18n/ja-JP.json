@@ -488,7 +488,7 @@
 
   "provider.antigravity.summary": "GeminiとClaudeの各プールの5時間・週間利用枠",
   "provider.antigravity.command.title": "公式CLIを実行：agy usage --json",
-  "provider.antigravity.command.detail": "PulseBar専用のディレクトリで、25秒のタイムアウトを設け、agyの自動アップデートを無効にして実行します。ログインはagyが管理し、PulseBarがトークンを読み取ることはありません。",
+  "provider.antigravity.command.detail": "PulseBar専用のディレクトリで、25秒のタイムアウトを設け、agyの自動アップデートを無効にして実行します。ログインはagyが管理し。PulseBarはこの実行のログからログイン中のメールアドレスだけを読み取って詳細画面に表示し、トークンを読み取ることはありません。",
   "provider.antigravity.notFound": "agyが見つかりません。Antigravity CLIをインストールするか、設定でagyのパスを指定してください。",
   "provider.antigravity.exitCode": "agy usageが終了コード{code}で終了しました：{output}",
   "provider.antigravity.noJSON": "agyがJSONを出力しませんでした",

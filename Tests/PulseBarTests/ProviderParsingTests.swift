@@ -164,6 +164,34 @@ private extension LocalizedMessage {
         #expect(window(s, "gemini-weekly")?.resetsAt == nil)
     }
 
+    /// 用一个假的 agy 走完整个查询：账号来自这次运行的日志，日志读完就删；旧版没有 --log-file 时额度照常。
+    @Test(arguments: [true, false]) func accountComesFromThisRunsLog(supportsLogFile: Bool) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pb-agy-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let tool = dir.appendingPathComponent("agy"), seen = dir.appendingPathComponent("seen")
+        try """
+        #!/bin/sh
+        if [ "$1" = "--log-file" ]; then
+          \(supportsLogFile ? "" : "echo 'flags provided but not defined: -log-file' >&2; exit 2")
+          echo "$2" > '\(seen.path)'
+          echo 'I1223 08:28:17.720365 1 server_oauth.go:408] OAuth: authenticated successfully as someone@example.com' > "$2"
+        fi
+        echo '{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[{"id":"gemini-weekly","remaining_fraction":0.75}]}]}}}'
+        """.write(to: tool, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+
+        var source = QuotaSource(id: UUID(), providerID: "antigravity", options: [:], addedAt: now)
+        source.toolPath = tool.path
+        let s = try await p.fetch(ProviderContext(source: source, secret: nil, now: now))
+        #expect(s.windows.map(\.usedPercent) == [25])
+        #expect(s.account == (supportsLogFile ? "someone@example.com" : nil))
+        if supportsLogFile {
+            let log = try String(contentsOf: seen, encoding: .utf8).trimmingCharacters(in: .newlines)
+            #expect(!FileManager.default.fileExists(atPath: log))
+        }
+    }
+
     @Test func loginErrorIsAuth() {
         #expect {
             try p.parse(#"{"status":"ERROR","error":"You are not signed in"}"#, now: now)

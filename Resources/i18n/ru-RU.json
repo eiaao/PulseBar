@@ -488,7 +488,7 @@
 
   "provider.antigravity.summary": "Лимиты пулов Gemini и Claude на 5 часов и неделю",
   "provider.antigravity.command.title": "Запуск официального CLI: agy usage --json",
-  "provider.antigravity.command.detail": "Запускается в собственном каталоге PulseBar с тайм-аутом 25 секунд и отключенным автообновлением agy. Входом управляет сам agy; PulseBar никогда не читает токены.",
+  "provider.antigravity.command.detail": "Запускается в собственном каталоге PulseBar с тайм-аутом 25 секунд и отключенным автообновлением agy. Входом управляет сам agy. PulseBar берет из журнала этого запуска только адрес почты аккаунта, чтобы показать его на странице сведений, и никогда не читает токены.",
   "provider.antigravity.notFound": "agy не найден. Установите Antigravity CLI или укажите путь к agy в настройках.",
   "provider.antigravity.exitCode": "agy usage завершился с кодом {code}: {output}",
   "provider.antigravity.noJSON": "agy не вывел JSON",

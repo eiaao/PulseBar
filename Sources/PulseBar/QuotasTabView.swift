@@ -284,6 +284,10 @@ private struct QuotaDetailView: View {
                 if let region = entry.regionName {
                     Text(region.text).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
                 }
+                if let account = entry.state.snapshot?.account {
+                    Text(account).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
+                        .lineLimit(1).truncationMode(.middle).help(account)
+                }
             }
             Spacer()
             if siblings.count > 1, let index {

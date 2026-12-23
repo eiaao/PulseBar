@@ -488,7 +488,7 @@
 
   "provider.antigravity.summary": "Gemini 與 Claude 共用池的 5 小時、每週額度",
   "provider.antigravity.command.title": "執行官方 CLI：agy usage --json",
-  "provider.antigravity.command.detail": "在 PulseBar 專用的目錄中執行，25 秒逾時，並關閉 agy 的自動更新。登入狀態由 agy 自行管理，PulseBar 不會讀取任何權杖。",
+  "provider.antigravity.command.detail": "在 PulseBar 專用的目錄中執行，25 秒逾時，並關閉 agy 的自動更新。登入狀態由 agy 自行管理。PulseBar 只從這次執行的記錄中讀出登入信箱，顯示在詳情頁，不會讀取任何權杖。",
   "provider.antigravity.notFound": "找不到 agy。請安裝 Antigravity CLI，或在設定中指定 agy 的路徑。",
   "provider.antigravity.exitCode": "agy usage 結束代碼 {code}：{output}",
   "provider.antigravity.noJSON": "agy 沒有輸出 JSON",

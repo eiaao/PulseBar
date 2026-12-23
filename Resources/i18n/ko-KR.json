@@ -488,7 +488,7 @@
 
   "provider.antigravity.summary": "Gemini 및 Claude 풀의 5시간·주간 한도",
   "provider.antigravity.command.title": "공식 CLI 실행: agy usage --json",
-  "provider.antigravity.command.detail": "PulseBar 전용 디렉토리에서 25초 시간 제한을 두고, agy 자동 업데이트를 끈 상태로 실행합니다. 로그인은 agy가 직접 관리하며 PulseBar는 어떤 토큰도 읽지 않습니다.",
+  "provider.antigravity.command.detail": "PulseBar 전용 디렉토리에서 25초 시간 제한을 두고, agy 자동 업데이트를 끈 상태로 실행합니다. 로그인은 agy가 직접 관리합니다. PulseBar는 이번 실행 로그에서 로그인한 이메일만 읽어 상세 화면에 표시하며, 어떤 토큰도 읽지 않습니다.",
   "provider.antigravity.notFound": "agy를 찾을 수 없습니다. Antigravity CLI를 설치하거나 설정에서 agy 경로를 지정하십시오.",
   "provider.antigravity.exitCode": "agy usage가 코드 {code}(으)로 종료됨: {output}",
   "provider.antigravity.noJSON": "agy가 JSON을 출력하지 않았습니다",

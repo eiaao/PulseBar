@@ -488,7 +488,7 @@
 
   "provider.antigravity.summary": "Quotas de 5 h et hebdomadaires des groupes Gemini et Claude",
   "provider.antigravity.command.title": "Exécuter la CLI officielle : agy usage --json",
-  "provider.antigravity.command.detail": "S’exécute dans le répertoire propre à PulseBar, avec un délai maximal de 25 secondes et la mise à jour automatique d’agy désactivée. agy gère sa propre connexion ; PulseBar ne lit jamais aucun jeton.",
+  "provider.antigravity.command.detail": "S’exécute dans le répertoire propre à PulseBar, avec un délai maximal de 25 secondes et la mise à jour automatique d’agy désactivée. agy gère sa propre connexion. PulseBar lit uniquement l’e-mail connecté dans le journal de cette exécution pour l’afficher dans la page de détails, et ne lit jamais aucun jeton.",
   "provider.antigravity.notFound": "agy introuvable. Installez la CLI Antigravity ou indiquez le chemin d’agy dans les réglages.",
   "provider.antigravity.exitCode": "agy usage s’est terminé avec le code {code} : {output}",
   "provider.antigravity.noJSON": "agy n’a pas renvoyé de JSON",

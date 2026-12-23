@@ -488,7 +488,7 @@
 
   "provider.antigravity.summary": "5-Stunden- und Wochenkontingente der Pools Gemini und Claude",
   "provider.antigravity.command.title": "Offizielle CLI ausführen: agy usage --json",
-  "provider.antigravity.command.detail": "Wird im eigenen Verzeichnis von PulseBar ausgeführt, mit 25 Sekunden Zeitlimit und deaktivierten automatischen Updates von agy. agy verwaltet die Anmeldung selbst; PulseBar liest niemals Token.",
+  "provider.antigravity.command.detail": "Wird im eigenen Verzeichnis von PulseBar ausgeführt, mit 25 Sekunden Zeitlimit und deaktivierten automatischen Updates von agy. agy verwaltet die Anmeldung selbst. PulseBar liest aus dem Protokoll dieses Aufrufs nur die angemeldete E-Mail-Adresse, um sie in der Detailansicht anzuzeigen, und niemals Token.",
   "provider.antigravity.notFound": "agy wurde nicht gefunden. Installiere die Antigravity CLI oder gib in den Einstellungen den Pfad zu agy an.",
   "provider.antigravity.exitCode": "agy usage wurde mit Code {code} beendet: {output}",
   "provider.antigravity.noJSON": "agy hat kein JSON ausgegeben",

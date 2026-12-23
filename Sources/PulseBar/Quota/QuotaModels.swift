@@ -69,6 +69,8 @@ struct BalanceAmount: Codable, Equatable, Sendable {
 
 struct ProviderSnapshot: Codable, Equatable, Sendable {
     var plan: String?
+    /// 登录账号，显示在详情页；目前只有 Antigravity 给，旧缓存里没有这一项。
+    var account: String? = nil
     var windows: [QuotaWindow] = []
     var resetCredits: [ResetCredit] = []
     var balances: [Balance] = []
