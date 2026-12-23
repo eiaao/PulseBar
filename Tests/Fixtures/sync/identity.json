@@ -1,0 +1,79 @@
+{
+ "device": [
+  {
+   "hardware": "ABCDEF00-1111-2222-3333-444455556666",
+   "user": "501",
+   "id": "6a05d08bcf5314ca0dda8650ec7e8d32"
+  },
+  {
+   "hardware": "0f0e0d0c-0b0a-0908-0706-050403020100",
+   "user": "S-1-5-21-1-2-3-1001",
+   "id": "1fb88fb533fb9c4a1c91ae0a0efa9019"
+  }
+ ],
+ "account": [
+  {
+   "provider": "claude",
+   "site": "",
+   "account": "11111111-2222-3333-4444-555555555555/66666666-7777-8888-9999-000000000000",
+   "key": "f429d6004601996527ccb9c219065e92d214e412881321a3df320bf7e5325c0e"
+  },
+  {
+   "provider": "codex",
+   "site": "",
+   "account": "user-abc/acct-def",
+   "key": "414c59771235bc2536694eacd9dc241a25f1ba9f8e704053551eab41bcd78522"
+  },
+  {
+   "provider": "grokbot",
+   "site": "",
+   "account": "user_01ABC",
+   "key": "d53dcb0208b010168ae5ed4aa4fc6790455fe577d95c585bd9b1f6991c4d41eb"
+  },
+  {
+   "provider": "glm",
+   "site": "china",
+   "account": "example.key",
+   "key": "5891cceb4ea199729520fd56915b80333f81a197cf0102a9e3dd5afd21d96d41"
+  },
+  {
+   "provider": "glm",
+   "site": "international",
+   "account": "example.key",
+   "key": "605e0fac5c532e1de23d58d737950eff189984173d8fd3ad57d8602e63c7f3c0"
+  },
+  {
+   "provider": "deepseek",
+   "site": "",
+   "account": "sk-example",
+   "key": "767b081ac0da227bca6e2572f818b0de6dcbcce7d595bcd27746949f57c63119"
+  }
+ ],
+ "source": [
+  {
+   "device": "6a05d08bcf5314ca0dda8650ec7e8d32",
+   "local": "claude",
+   "ref": "claude"
+  },
+  {
+   "device": "6a05d08bcf5314ca0dda8650ec7e8d32",
+   "local": "codex",
+   "ref": "codex"
+  },
+  {
+   "device": "6a05d08bcf5314ca0dda8650ec7e8d32",
+   "local": "agy",
+   "ref": "agy"
+  },
+  {
+   "device": "6a05d08bcf5314ca0dda8650ec7e8d32",
+   "local": "claude@Ubuntu/someone",
+   "ref": "456d97090796bdfb"
+  },
+  {
+   "device": "6a05d08bcf5314ca0dda8650ec7e8d32",
+   "local": "2B1F6C1E-0000-4000-8000-000000000001",
+   "ref": "9f3c2912613505af"
+  }
+ ]
+}
