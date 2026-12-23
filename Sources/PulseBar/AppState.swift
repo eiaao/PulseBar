@@ -226,7 +226,7 @@ final class AppState {
 
     /// 关联到这个额度来源、而且开着的用量来源。
     func linkedUsageSources(_ id: UUID) -> Set<String> {
-        Set(quotaStore.usageLinks[id] ?? []).intersection(usageSources.enabled().map(\.id))
+        Set(quotaStore.usageLinks(usageSources)[id] ?? []).intersection(usageSources.enabled().map(\.id))
     }
 
     /// 读出记录并推算。读库和计算都不在主线程。

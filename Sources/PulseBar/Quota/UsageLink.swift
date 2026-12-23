@@ -3,20 +3,28 @@ import Foundation
 /// 本机用量怎么归到额度来源：关联的用量来源 ∩ 属于这家（或这个额度池）的模型。
 enum UsageLink {
     /// 没有本机日志可关联的厂商（Grok Bot、DeepSeek）只看额度或余额。
-    static func isSupported(_ providerID: String) -> Bool { defaults[providerID] != nil }
+    static func isSupported(_ providerID: String) -> Bool { !["grokbot", "deepseek"].contains(providerID) }
 
-    private static let defaults: [String: [String]] = [
-        "claude": ["claude"], "codex": ["codex"], "antigravity": ["agy"], "glm": [], "kimi": [], "minimax": [],
-    ]
+    /// 没选过时的默认关联：同一个目录里的日志。填 key 的厂商没有目录，默认不关联。
+    private static func defaults(_ source: QuotaSource, _ usage: [UsageSource]) -> [String] {
+        let kind: UsageSource.Kind
+        switch source.providerID {
+        case "claude": kind = .claude
+        case "codex": kind = .codex
+        case "antigravity": kind = .agy
+        default: return []
+        }
+        let root = source.root ?? ProviderRegistry.provider(source.providerID)?.descriptor.defaultRoot
+        return usage.filter { $0.kind == kind && (root == nil || $0.root == root) }.map(\.id)
+    }
 
     /// 每个额度来源实际关联的用量来源。同一厂商下一个用量来源只归一个订阅，否则同一批 token 会算两次：
     /// 用户选过的优先，其次按添加顺序给默认值。
-    static func resolve(_ sources: [QuotaSource]) -> [UUID: [String]] {
+    static func resolve(_ sources: [QuotaSource], usage: [UsageSource]) -> [UUID: [String]] {
         var taken: [String: Set<String>] = [:]
         var result: [UUID: [String]] = [:]
-        for source in sources.filter({ $0.usageSourceIDs != nil }) + sources.filter({ $0.usageSourceIDs == nil }) {
-            guard let fallback = defaults[source.providerID] else { continue }
-            result[source.id] = (source.usageSourceIDs ?? fallback).filter { taken[source.providerID, default: []].insert($0).inserted }
+        for source in sources.filter({ $0.usageSourceIDs != nil }) + sources.filter({ $0.usageSourceIDs == nil }) where isSupported(source.providerID) {
+            result[source.id] = (source.usageSourceIDs ?? defaults(source, usage)).filter { taken[source.providerID, default: []].insert($0).inserted }
         }
         return result
     }

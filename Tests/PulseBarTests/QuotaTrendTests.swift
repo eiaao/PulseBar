@@ -234,7 +234,8 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         #expect(snapshot.readings.isEmpty)
         let source = try decoder.decode(QuotaSource.self, from: Data(
             #"{"id":"6B1B36E4-9C0D-4B0E-8B43-0C0B5C0E7E11","providerID":"claude","options":{},"addedAt":"2026-12-14T00:00:00Z"}"#.utf8))
-        #expect(UsageLink.resolve([source])[source.id] == ["claude"])
+        #expect(source.root == nil)
+        #expect(UsageLink.resolve([source], usage: UsageSource.builtIn())[source.id] == ["claude"])
     }
 }
 
@@ -617,16 +618,26 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
 // MARK: - 来源隔离
 
 @Suite struct UsageLinkTests {
-    private func source(_ provider: String, _ links: [String]? = nil) -> QuotaSource {
-        QuotaSource(id: UUID(), providerID: provider, options: [:], usageSourceIDs: links, addedAt: Date())
+    private func source(_ provider: String, _ links: [String]? = nil, root: String? = nil) -> QuotaSource {
+        QuotaSource(id: UUID(), providerID: provider, options: [:], root: root, usageSourceIDs: links, addedAt: Date())
+    }
+
+    private let builtIn = UsageSource.builtIn()
+
+    /// 另选了目录的订阅，默认只关联那个目录里的日志，不会拿走默认目录的。
+    @Test func defaultLinkFollowsTheLoginDirectory() {
+        let work = UsageSource(id: "work", kind: .claude, name: "Work", brandID: "claude", root: "/work/.claude")
+        let usage = builtIn + [work]
+        let second = source("claude", root: "/work/.claude"), main = source("claude"), agy = source("antigravity"), codex = source("codex", root: "/work/.codex")
+        #expect(UsageLink.resolve([second, main, agy, codex], usage: usage) == [second.id: ["work"], main.id: ["claude"], agy.id: ["agy"], codex.id: []])
     }
 
     @Test func oneUsageSourceBelongsToOneSubscriptionPerProvider() {
         let first = source("claude"), second = source("claude"), glm = source("glm", ["claude"]), balance = source("deepseek")
-        #expect(UsageLink.resolve([first, second, glm, balance]) == [first.id: ["claude"], second.id: [], glm.id: ["claude"]])
+        #expect(UsageLink.resolve([first, second, glm, balance], usage: builtIn) == [first.id: ["claude"], second.id: [], glm.id: ["claude"]])
         // 用户选过的优先于默认值，和添加顺序无关。
         let picked = source("claude", ["claude", "custom"])
-        #expect(UsageLink.resolve([first, picked]) == [first.id: [], picked.id: ["claude", "custom"]])
+        #expect(UsageLink.resolve([first, picked], usage: builtIn) == [first.id: [], picked.id: ["claude", "custom"]])
     }
 
     @Test(arguments: [

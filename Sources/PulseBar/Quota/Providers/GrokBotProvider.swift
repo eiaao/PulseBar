@@ -16,7 +16,7 @@ struct GrokBotProvider: QuotaProvider {
         brandID: "cursor",
         kind: .subscription,
         summary: LocalizedMessage("provider.grokbot.summary"),
-        access: .localCredential(disclosures: [
+        access: .localCredential(disclosures: { _ in [
             AccessDisclosure(kind: .file, title: LocalizedMessage("provider.grokbot.file.title"),
                              detail: LocalizedMessage("provider.grokbot.file.detail")),
             AccessDisclosure(kind: .keychain, title: LocalizedMessage("provider.grokbot.keychain.title"),
@@ -25,7 +25,7 @@ struct GrokBotProvider: QuotaProvider {
                              detail: LocalizedMessage("provider.grokbot.database.detail")),
             AccessDisclosure(kind: .network, title: LocalizedMessage("provider.grokbot.network.title"),
                              detail: LocalizedMessage("provider.grokbot.network.detail")),
-        ]),
+        ] }),
         regions: [],
         options: [],
         toolCandidates: []

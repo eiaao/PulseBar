@@ -392,7 +392,7 @@ import Testing
         var messages = [descriptor.summary] + descriptor.regions.map(\.name) + descriptor.options.flatMap { [$0.title, $0.detail] }
         switch descriptor.access {
         case let .apiKey(label, _, _): messages.append(label)
-        case let .localCredential(disclosures): messages += disclosures.flatMap { [$0.title, $0.detail] }
+        case let .localCredential(disclosures): messages += disclosures(descriptor.defaultRoot ?? "").flatMap { [$0.title, $0.detail] }
         }
         for message in messages {
             #expect(Self.source[message.key] != nil, "\(message.key)")

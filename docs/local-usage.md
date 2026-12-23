@@ -57,7 +57,7 @@ CREATE TABLE scan_logs (
 
 | | Claude Code | Codex | agy |
 |---|---|---|---|
-| 位置 | `~/.claude/projects/**/*.jsonl`，含子代理 | `~/.codex/sessions`、`archived_sessions`，含 `.jsonl.zst` | `~/.gemini/antigravity-cli/conversations/*.db` |
+| 位置 | `~/.claude/projects/**/*.jsonl`，含子代理 | `~/.codex`（设置了 `CODEX_HOME` 就用它）下的 `sessions`、`archived_sessions`，含 `.jsonl.zst` | `~/.gemini/antigravity-cli/conversations/*.db` |
 | 一条请求 | 带 `usage` 的 assistant 行 | `token_usage_record` | `gen_metadata` 主用量；`steps` 的 #9 和 #28 |
 | 请求 ID | `message.id` | `response_id` | 用量字段 11；没有的不计 |
 | 时间 | 行的 `timestamp` | 行的 `timestamp` | 生成记录用 `last_step_index` 指向的步骤时间；步骤用自己的时间 |

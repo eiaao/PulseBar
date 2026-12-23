@@ -317,6 +317,8 @@ struct QuotaSource: Codable, Equatable, Identifiable, Sendable {
     var options: [String: Bool]
     /// 自定义 CLI 路径（Antigravity）。
     var toolPath: String?
+    /// Claude、Codex 的数据目录，绝对路径；nil 表示默认目录。
+    var root: String? = nil
     /// 单来源自定义自动刷新间隔（1–15 分钟）；nil 表示跟随配置页的全局后台同步周期。
     var refreshMinutes: Int? = nil
     /// 关联的用量来源；nil 表示没改过，用 `UsageLink` 里的默认值。
@@ -356,11 +358,11 @@ struct AccessDisclosure: Equatable, Sendable, Identifiable {
     let detail: LocalizedMessage
 }
 
-enum AccessMode: Equatable, Sendable {
+enum AccessMode: Sendable {
     /// 用户自己填 key，不需要授权弹框。
     case apiKey(fieldLabel: LocalizedMessage, placeholder: String, helpURL: URL?)
-    /// 读本机凭据或跑 CLI，添加前必须弹框说明并取得同意。
-    case localCredential(disclosures: [AccessDisclosure])
+    /// 读本机凭据或跑 CLI，添加前必须弹框说明并取得同意。参数是登录所在目录，不能选目录的厂商不看它。
+    case localCredential(disclosures: @Sendable (String) -> [AccessDisclosure])
 }
 
 struct ProviderDescriptor: Sendable {
@@ -377,6 +379,8 @@ struct ProviderDescriptor: Sendable {
     let options: [ProviderOption]
     /// 需要用户指定 CLI 路径时的默认候选。
     let toolCandidates: [String]
+    /// 默认的登录所在目录；nil 表示这家不能选目录。
+    var defaultRoot: String? = nil
 
     func region(_ id: String?) -> RegionOption? {
         regions.first { $0.id == id } ?? regions.first

@@ -48,7 +48,7 @@ PulseBar only reads and queries the sources you add.
 | MiniMax | Short-window and weekly quotas for each model | API key |
 | DeepSeek | Account balance | API key |
 
-You can add the same provider more than once and give each source its own refresh interval.
+You can add the same provider more than once and give each source its own refresh interval. If you have several Claude or Codex accounts, choose the sign-in folder for each source, for example one you set with `CLAUDE_CONFIG_DIR`.
 
 ### Privacy and credentials
 
@@ -66,6 +66,7 @@ PulseBar reads the local logs of **Claude Code**, **Codex** and **Antigravity CL
 - **Heatmap**: the last 18 weeks of activity, using your local time zone.
 - **Rates**: RPM and TPM over 10-minute windows, with the current value, a 24-hour chart and the peak. Only requests with recognizable usage in the local logs are counted, so this does not show how much rate limit headroom you have left.
 - **Estimated value**: calculated from standard API prices. It is not a bill. Models without a known price are marked as unpriced.
+- **Codex directory**: if `CODEX_HOME` is set, both quotas and logs are read from there. Apps opened from Finder do not see variables set in your shell.
 - **Custom directories**: if you use `CLAUDE_CONFIG_DIR`, add that directory under **Settings → Usage sources → Add source**. It is counted as a separate source, and every source can be turned off.
 
 See [docs/local-usage.md](docs/local-usage.md) (in Chinese) for the design and known limitations.
@@ -124,7 +125,7 @@ open "$root/out"
 ```
 
 - `PULSEBAR_SUPPORT_DIR` isolates source settings, the quota cache and databases.
-- `CFFIXED_USER_HOME` changes where local logs are read from.
+- `CFFIXED_USER_HOME` changes where local logs are read from. Unset `CODEX_HOME` first if your shell sets it, or Codex logs are still read from there.
 - **Preferences are not isolated** by these variables. A packaged app shares `com.local.pulsebar` with your installed copy; use a test bundle with a different bundle identifier if that matters.
 - Always pass `--snapshot`. Without it the app starts normally, and may read the Keychain and request quotas.
 - Add `--light` for the light appearance. `--lang` accepts any supported language, or `qps-ploc`, a pseudo-language for finding layout problems.

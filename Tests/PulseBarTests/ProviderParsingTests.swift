@@ -704,3 +704,60 @@ extension QuotaHistoryStore {
         #expect(records.map(\.isClosed) == [true])
     }
 }
+
+// MARK: - 登录所在目录
+
+@Suite struct LoginDirectoryTests {
+    /// 条目名用 Claude Code 2.1 实测过：设置 `CLAUDE_CONFIG_DIR` 后看它向 `security` 查询哪一条。
+    @Test func claudeKeychainItemDependsOnTheDirectory() {
+        #expect(ClaudeProvider.keychainService(ClaudeProvider.defaultRoot) == "Claude Code-credentials")
+        #expect(ClaudeProvider.keychainService("/private/tmp/pb-hash-spike/cfgB") == "Claude Code-credentials-9461a8b5")
+        #expect(ClaudeProvider.keychainService("/private/tmp/pb-hash-spike/cfg A") == "Claude Code-credentials-19cb31e2")
+    }
+
+    /// 授权说明里写的就是实际要读的位置。
+    @Test(arguments: [("claude", "/work/.claude/.credentials.json"), ("codex", "/work/.claude/auth.json")]) func consentNamesTheChosenDirectory(id: String, path: String) throws {
+        guard case let .localCredential(disclosures) = try #require(ProviderRegistry.provider(id)).descriptor.access else {
+            Issue.record("expected a local login")
+            return
+        }
+        let titles = disclosures("/work/.claude").map { $0.title.text(in: "en-US") }
+        #expect(titles[0] == "Read \(path)")
+        if id == "claude" { #expect(titles[1].contains(ClaudeProvider.keychainService("/work/.claude"))) }
+    }
+
+    /// 额度和用量日志必须读同一个 Codex 目录。
+    @Test(arguments: [([:], "/home/me/.codex"), (["CODEX_HOME": ""], "/home/me/.codex"), (["CODEX_HOME": "/data/codex/"], "/data/codex")])
+    func codexHomeAppliesToQuotaAndLogs(environment: [String: String], root: String) throws {
+        let home = URL(filePath: "/home/me")
+        #expect(CodexProvider.defaultRoot(home: home, environment: environment) == root)
+        #expect(try #require(UsageSource.builtIn(home: home, environment: environment).first { $0.kind == .codex }).root == root)
+    }
+
+    /// 换目录就是换账号：旧账号的额度和重置卡不能留在新账号名下。
+    @MainActor @Test func changingTheDirectoryDropsTheOldSnapshot() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "pb-root-\(UUID().uuidString)")
+        let store = QuotaStore(defaults: try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")), directory: dir)
+        var source = QuotaSource(id: UUID(), providerID: "codex", options: [:], root: dir.path + "/a", addedAt: now)
+        try store.add(source, secret: nil, snapshot: ProviderSnapshot(plan: "PLUS", fetchedAt: now))
+        source.nickname = "Work"
+        try store.update(source, secret: nil)
+        #expect(store.states[source.id]?.snapshot != nil)
+        source.root = dir.path + "/b"
+        try store.update(source, secret: nil)
+        #expect(store.states[source.id]?.snapshot == nil)
+    }
+
+    @Test func toolIsFoundOnPathAfterTheUsualPlaces() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "pb-path-\(UUID().uuidString)")
+        for folder in ["usual", "extra"] {
+            try FileManager.default.createDirectory(at: dir.appending(path: folder), withIntermediateDirectories: true)
+            try Data().write(to: dir.appending(path: "\(folder)/pbtool"))
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.appending(path: "\(folder)/pbtool").path)
+        }
+        let path = "/nowhere:\(dir.path)/extra"
+        #expect(CLIRunner.findTool(custom: nil, candidates: ["\(dir.path)/missing/pbtool"], path: path) == "\(dir.path)/extra/pbtool")
+        #expect(CLIRunner.findTool(custom: nil, candidates: ["\(dir.path)/usual/pbtool"], path: path) == "\(dir.path)/usual/pbtool")
+        #expect(CLIRunner.findTool(custom: nil, candidates: ["\(dir.path)/missing/pbtool"], path: nil) == nil)
+    }
+}

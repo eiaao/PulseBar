@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Claude：读 Claude Code 的 OAuth 登录（只读），请求 `/api/oauth/usage`。
@@ -10,8 +11,7 @@ struct ClaudeProvider: QuotaProvider {
     /// 手动强制刷新时，两次 `?cedar_ember=1` 查询的最小间隔。
     static let manualResetInterval: TimeInterval = 15 * 60
 
-    private static let credentialsPath = "~/.claude/.credentials.json"
-    private static let keychainService = "Claude Code-credentials"
+    static let defaultRoot = QuotaPaths.home.appending(path: ".claude").path
     private static let cliCandidates = ["~/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude", "~/.claude/local/claude"]
     /// 读不到本机 claude 版本时用的版本号。服务端会核对版本（`cli_version`），太旧就不返回重置卡。
     private static let fallbackVersion = "2.1.340"
@@ -22,24 +22,36 @@ struct ClaudeProvider: QuotaProvider {
         brandID: "claude",
         kind: .subscription,
         summary: LocalizedMessage("provider.claude.summary"),
-        access: .localCredential(disclosures: [
-            AccessDisclosure(kind: .file, title: LocalizedMessage("provider.claude.file.title"),
+        access: .localCredential(disclosures: { root in [
+            AccessDisclosure(kind: .file, title: LocalizedMessage("provider.claude.file.title", ["path": QuotaPaths.abbreviate(ClaudeProvider.credentialsPath(root))]),
                              detail: LocalizedMessage("provider.claude.file.detail")),
-            AccessDisclosure(kind: .keychain, title: LocalizedMessage("provider.claude.keychain.title"),
+            AccessDisclosure(kind: .keychain, title: LocalizedMessage("provider.claude.keychain.title", ["item": ClaudeProvider.keychainService(root)]),
                              detail: LocalizedMessage("provider.claude.keychain.detail")),
             AccessDisclosure(kind: .command, title: LocalizedMessage("provider.claude.version.title"),
                              detail: LocalizedMessage("provider.claude.version.detail")),
             AccessDisclosure(kind: .network, title: LocalizedMessage("provider.claude.network.title"),
                              detail: LocalizedMessage("provider.claude.network.detail")),
-        ]),
+        ] }),
         regions: [],
         options: [
             ProviderOption(id: ClaudeProvider.resetOption, title: LocalizedMessage("provider.claude.resetOption.title"),
                            detail: LocalizedMessage("provider.claude.resetOption.detail"),
                            defaultValue: true),
         ],
-        toolCandidates: []
+        toolCandidates: [],
+        defaultRoot: ClaudeProvider.defaultRoot
     )
+
+    static func credentialsPath(_ root: String) -> String { root + "/.credentials.json" }
+
+    /// 用 `CLAUDE_CONFIG_DIR` 另设目录时，Claude Code 在条目名后面加上目录路径 SHA-256 的前 8 位。
+    /// 路径按原样计算：当时写的路径末尾带斜杠的话，条目名不同，这里找不到。
+    static func keychainService(_ root: String) -> String {
+        let service = "Claude Code-credentials"
+        guard root != defaultRoot else { return service }
+        let hash = SHA256.hash(data: Data(root.precomposedStringWithCanonicalMapping.utf8))
+        return service + "-" + hash.prefix(4).map { String(format: "%02x", $0) }.joined()
+    }
 
     /// 判断本次刷新是否应该附带 `?cedar_ember=1` 查询重置卡。
     static func shouldQueryResets(
@@ -55,7 +67,7 @@ struct ClaudeProvider: QuotaProvider {
     }
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {
-        let credential = try await loadCredential(now: context.now)
+        let credential = try await loadCredential(root: context.source.root ?? Self.defaultRoot, now: context.now)
         let withResets = context.source.option(Self.resetOption, default: true)
         let queryResets = Self.shouldQueryResets(
             enabled: withResets,
@@ -142,14 +154,16 @@ struct ClaudeProvider: QuotaProvider {
         let claudeAiOauth: OAuth?
     }
 
-    private func loadCredential(now: Date) async throws -> Credential {
+    private func loadCredential(root: String, now: Date) async throws -> Credential {
         let raw: Data
-        if let file = try LocalCredentials.readFile(Self.credentialsPath) {
+        if let file = try LocalCredentials.readFile(Self.credentialsPath(root)) {
             raw = file
-        } else if let text = try await LocalCredentials.keychainPassword(service: Self.keychainService) {
+        } else if let text = try await LocalCredentials.keychainPassword(service: Self.keychainService(root)) {
             raw = Data(text.utf8)
         } else {
-            throw ProviderError.notConfigured(LocalizedMessage("provider.claude.notFound"))
+            throw ProviderError.notConfigured(root == Self.defaultRoot
+                ? LocalizedMessage("provider.claude.notFound")
+                : LocalizedMessage("provider.claude.notFoundIn", ["path": QuotaPaths.abbreviate(root)]))
         }
         let file = try QuotaJSON.decode(CredentialFile.self, from: raw, what: LocalizedMessage("provider.payload.login", ["provider": "Claude Code"]))
         guard let oauth = file.claudeAiOauth else {
