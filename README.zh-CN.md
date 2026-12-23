@@ -12,12 +12,12 @@ macOS 菜单栏应用：查看各家 AI 编程工具还剩多少额度，以及�
   <img src="docs/screenshots/zh-CN/quotas.png" width="408" alt="额度总览：各家磁贴和重置卡标签">
 </p>
 
-<sub>截图全部使用合成的演示数据；应用里需要滚动的页面按完整长度展示。</sub>
+<sub>截图全部使用合成的演示数据；总览保持实际弹窗高度，详情、用量与设置页展开完整内容。</sub>
 
 ## 功能
 
 - **菜单栏常驻**：显示 1–5 个来源的剩余额度（来源更多时可自动轮换），以及今日 token、TPM、RPM。每项可单独开关、拖动排序。
-- **额度总览**：一页看完各家额度，最先见底的排在最前。
+- **额度总览**：一页看完各家额度，剩余比例最低的排在最前。
 - **额度详情**：时间进度刻度、预计用完时间、各周期的消耗记录，以及重置卡和到期时间。
 - **本机用量**：今天、7 天、30 天的 token 和折算费用，按来源和模型细分，另有速率曲线和近 18 周热力图。
 - **11 种语言**：随时切换，不用重启。
@@ -54,16 +54,16 @@ macOS 菜单栏应用：查看各家 AI 编程工具还剩多少额度，以及�
 - **已有的登录凭据只读。** 读取前先征得同意，不刷新、不写回：刷新一次就可能让官方客户端掉登录。过期后请回官方客户端重新登录。
 - **你填写的 API key** 存在 macOS 钥匙串里。
 - **额度请求只发给对应厂商。** 本机日志和用量统计不会上传。
-- **接口可能变化。** 除 DeepSeek 余额接口和 `agy usage` 外，用的都是官方客户端自用的接口。获取失败时保留上次的数据，并显示原因。
+- **接口可能变化。** 除 DeepSeek 余额接口和 `agy usage` 外，用的都是官方客户端自用的接口。整个来源刷新失败时，保留上一次快照并显示原因；组合来源（如 Grok Bot / Cursor）仅一项失败时，以成功的部分更新，并加上备注。
 
 ## 本机用量
 
 读取 **Claude Code**、**Codex**、**Antigravity CLI（`agy`）** 的本机日志，全程不联网。
 
-- **增量读取**：首次启动在后台读完现存的全部日志，之后只读变化的部分。结果存在 `~/Library/Application Support/PulseBar/usage.sqlite`，原日志被清理后统计仍然保留。
+- **增量读取**：首次启动在后台读完现存的全部日志，后续尽量跳过未变的日志，对可续读的 JSONL 增量读取。结果存在 `~/Library/Application Support/PulseBar/usage.sqlite`，原日志被清理后统计仍然保留。
 - **不重复计算**：同一来源内按厂商的请求 ID 去重，继续、分叉、压缩或归档的会话只算一次。
 - **热力图**：近 18 周的活跃情况，按本机时区分天。
-- **速率**：按 10 分钟窗口统计 RPM 和 TPM，显示当前值、近 24 小时走势和峰值。只含成功的请求，不能用来判断离限流还有多远。
+- **速率**：按 10 分钟窗口统计 RPM 和 TPM，显示当前值、近 24 小时走势和峰值。只统计本机日志中有可识别用量的请求，不代表限流余量。
 - **折算费用**：按标准 API 价计算，不是账单；没有价格的模型显示“未定价”。
 - **自定义目录**：用 `CLAUDE_CONFIG_DIR` 另设的目录，可在“配置 → 用量来源 → 添加来源”里加上，作为独立来源统计。每个来源都能单独关闭。
 
@@ -103,20 +103,23 @@ python3 Scripts/i18n_lint.py
 用真实日志的副本核对解析结果时，让 `PB_SAMPLE_HOME` 指向一个含有 `.claude`、`.codex`、`.gemini` 副本的目录：
 
 ```bash
-PB_SAMPLE_HOME=<样本目录> PB_SAMPLE_DB=<输出库> swift test --filter SampleScan
+PB_SAMPLE_HOME="/path/to/sample-home" PB_SAMPLE_DB="/path/to/output.sqlite" swift test --filter SampleScan
 ```
 
 ### 截图模式
 
-`--snapshot` 把各界面渲染成 PNG，用来检查界面改动。它不请求额度，但会读取本机日志，运行时请与真实数据隔离：
+`--snapshot` 把各界面渲染成 PNG，用来检查界面改动。它不请求额度，但会读取本机日志，运行时请与真实数据隔离。每次都用新的临时目录，免得带入上次留下的配置：
 
 ```bash
-mkdir -p /tmp/pulsebar/{home,support}
+root="$(mktemp -d)"
+mkdir -p "$root/home" "$root/support"
 
-HOME=/tmp/pulsebar/home \
-CFFIXED_USER_HOME=/tmp/pulsebar/home \
-PULSEBAR_SUPPORT_DIR=/tmp/pulsebar/support \
-dist/PulseBar.app/Contents/MacOS/PulseBar --snapshot /tmp/pulsebar/out --lang zh-CN
+HOME="$root/home" \
+CFFIXED_USER_HOME="$root/home" \
+PULSEBAR_SUPPORT_DIR="$root/support" \
+dist/PulseBar.app/Contents/MacOS/PulseBar --snapshot "$root/out" --lang zh-CN
+
+open "$root/out"
 ```
 
 - `PULSEBAR_SUPPORT_DIR` 隔离来源配置、额度缓存和数据库。

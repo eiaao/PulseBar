@@ -12,12 +12,12 @@ A macOS menu bar app that shows how much quota you have left across your AI codi
   <img src="docs/screenshots/en/quotas.png" width="408" alt="Quota overview with a tile for each provider and a reset credit badge">
 </p>
 
-<sub>All screenshots use synthetic demo data. Pages that scroll in the app are shown at full length.</sub>
+<sub>All screenshots use synthetic demo data. The overview is shown at the popover's actual height; the details, usage and settings pages are expanded to show their full content.</sub>
 
 ## Features
 
-- **Menu bar at a glance**: remaining quota for 1–5 sources (rotating if you have more), plus today's tokens, TPM and RPM. Turn each item on or off and drag to reorder.
-- **Quota overview**: every provider on one page, with the tightest window called out first.
+- **Menu bar at a glance**: remaining quota for 1–5 sources, with optional rotation if you have more, plus today's tokens, TPM and RPM. Turn each item on or off and drag to reorder.
+- **Quota overview**: every provider on one page, sorted with the lowest remaining percentage first.
 - **Quota details**: pace markers, estimated run-out time, history by cycle, and reset credits with their expiry dates.
 - **Local usage**: tokens and estimated API value for today, 7 days or 30 days, by source and model, with request rates and an 18-week heatmap.
 - **11 languages**: switch at any time without restarting.
@@ -54,16 +54,16 @@ You can add the same provider more than once and give each source its own refres
 - **Existing sign-ins are read-only.** PulseBar asks before reading them and never refreshes or rewrites them, because a refresh could sign you out of the official client. If a sign-in expires, sign in again there.
 - **API keys you enter** are stored in the macOS Keychain.
 - **Quota requests go to the provider.** Local logs and usage statistics are never uploaded.
-- **Endpoints can change.** Apart from the DeepSeek balance API and `agy usage`, these are endpoints the official clients use internally. If a request fails, PulseBar keeps the last result and shows the reason.
+- **Endpoints can change.** Apart from the DeepSeek balance API and `agy usage`, these are endpoints the official clients use internally. If a source fails to refresh entirely, PulseBar keeps its last snapshot and shows the reason. If only one part of a combined source such as Grok Bot / Cursor fails, the part that succeeded is updated and a note explains what is missing.
 
 ## Local usage
 
 PulseBar reads the local logs of **Claude Code**, **Codex** and **Antigravity CLI (`agy`)**. This part works entirely offline.
 
-- **Incremental**: the first launch reads all existing logs in the background. After that, only changes are read. Results are kept in `~/Library/Application Support/PulseBar/usage.sqlite`, even after the original logs are cleaned up.
+- **Incremental**: the first launch reads all existing logs in the background. Later scans skip unchanged logs where possible and read resumable JSONL logs incrementally. Results are kept in `~/Library/Application Support/PulseBar/usage.sqlite`, even after the original logs are cleaned up.
 - **No double counting**: requests are deduplicated by provider request ID within each source, so resumed, forked, compressed and archived sessions count once.
 - **Heatmap**: the last 18 weeks of activity, using your local time zone.
-- **Rates**: RPM and TPM over 10-minute windows, with the current value, a 24-hour chart and the peak. Only successful requests are counted, so this does not show how close you are to a rate limit.
+- **Rates**: RPM and TPM over 10-minute windows, with the current value, a 24-hour chart and the peak. Only requests with recognizable usage in the local logs are counted, so this does not show how much rate limit headroom you have left.
 - **Estimated value**: calculated from standard API prices. It is not a bill. Models without a known price are marked as unpriced.
 - **Custom directories**: if you use `CLAUDE_CONFIG_DIR`, add that directory under **Settings → Usage sources → Add source**. It is counted as a separate source, and every source can be turned off.
 
@@ -103,20 +103,23 @@ python3 Scripts/i18n_lint.py
 To check the local log parsers against copies of real logs, point `PB_SAMPLE_HOME` at a directory containing copies of `.claude`, `.codex` and `.gemini`:
 
 ```bash
-PB_SAMPLE_HOME=<sample-home> PB_SAMPLE_DB=<output-db> swift test --filter SampleScan
+PB_SAMPLE_HOME="/path/to/sample-home" PB_SAMPLE_DB="/path/to/output.sqlite" swift test --filter SampleScan
 ```
 
 ### Snapshot mode
 
-`--snapshot` renders the interface to PNG files for checking UI changes. It never requests quotas, but it does read local logs, so isolate it from your real data:
+`--snapshot` renders the interface to PNG files for checking UI changes. It never requests quotas, but it does read local logs, so isolate it from your real data. Use a new temporary directory each time, so settings left over from an earlier run are not picked up:
 
 ```bash
-mkdir -p /tmp/pulsebar/{home,support}
+root="$(mktemp -d)"
+mkdir -p "$root/home" "$root/support"
 
-HOME=/tmp/pulsebar/home \
-CFFIXED_USER_HOME=/tmp/pulsebar/home \
-PULSEBAR_SUPPORT_DIR=/tmp/pulsebar/support \
-dist/PulseBar.app/Contents/MacOS/PulseBar --snapshot /tmp/pulsebar/out --lang en-US
+HOME="$root/home" \
+CFFIXED_USER_HOME="$root/home" \
+PULSEBAR_SUPPORT_DIR="$root/support" \
+dist/PulseBar.app/Contents/MacOS/PulseBar --snapshot "$root/out" --lang en-US
+
+open "$root/out"
 ```
 
 - `PULSEBAR_SUPPORT_DIR` isolates source settings, the quota cache and databases.
