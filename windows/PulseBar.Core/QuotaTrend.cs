@@ -24,20 +24,23 @@ public readonly record struct CycleProgress(DateTimeOffset FirstSeenAt, DateTime
     /// 重置时间相差多少以内算同一个，厂商给的会漂移。
     public static TimeSpan Tolerance(double? duration) => duration is not > 0 ? TimeSpan.FromHours(6) : duration <= 12 * 3600 ? TimeSpan.FromMinutes(20) : duration <= 36 * 3600 ? TimeSpan.FromHours(2) : TimeSpan.FromHours(6);
 
+    /// 两次给的重置时间说的是不是同一个周期。周额度提醒也用它。
+    public static bool SameCycle(DateTimeOffset old, DateTimeOffset reset, double? duration, DateTimeOffset now)
+    {
+        var (delta, tolerance) = (reset - old, Tolerance(duration));
+        if (delta.Duration() <= tolerance) return true;
+        if (delta > tolerance) return false; // 重置时间明显往后推，进入下一周期
+        // 明显更早（换了套餐或重置点提前）：没到新的重置点就当作同周期修正。
+        return now < reset && delta.Duration().TotalSeconds < (duration ?? 7 * 86400) * 0.5;
+    }
+
     /// 新读数是否仍属于这个周期。
     public bool Contains(double used, DateTimeOffset? newReset, double? newDuration, DateTimeOffset now)
     {
         var duration = newDuration ?? Duration;
         var tolerance = Tolerance(duration);
         var dropped = LastUsed - used >= CardDrop;
-        if (ResetsAt is { } old && newReset is { } reset)
-        {
-            var delta = reset - old;
-            if (delta.Duration() <= tolerance) return true;
-            if (delta > tolerance) return false; // 重置时间明显往后推，进入下一周期
-            // 明显更早（换了套餐或重置点提前）：没到新的重置点就当作同周期修正。
-            return now < reset && delta.Duration().TotalSeconds < (duration ?? 7 * 86400) * 0.5;
-        }
+        if (ResetsAt is { } old && newReset is { } reset) return SameCycle(old, reset, duration, now);
         if (ResetsAt is { } known)
             // 暂时没带重置时间：到点前后用量掉下来是正常重置，不是用了重置卡。
             return !(now > known.AddMinutes(-2) && dropped) && now < known.AddMinutes(2);

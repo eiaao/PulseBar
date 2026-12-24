@@ -10,7 +10,7 @@ namespace PulseBar;
 public abstract class ChineseTests : IDisposable
 {
     protected ChineseTests() => I18n.Use("zh-CN");
-    public void Dispose() { TestTools.Clean(); GC.SuppressFinalize(this); }
+    public virtual void Dispose() { TestTools.Clean(); GC.SuppressFinalize(this); }
 }
 
 static class TestTools

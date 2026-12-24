@@ -285,7 +285,7 @@ public sealed class UsageRollupTests : ChineseTests
         });
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var step = 0;
-        for (; watch.ElapsedMilliseconds < 4000; step++)
+        for (; (step < 40 || Volatile.Read(ref changes) < 40) && watch.Elapsed.TotalSeconds < 60; step++) // 按次数算，机器忙时也够
         {
             var today = box.Reader.Summary(fleet, UsageMerge.Scope.All, now, now, TimeZoneInfo.Utc);
             // 对方 5 时留本机的 10，对方 20 时留对方的；中间的值说明合计和更正不是同一版。
@@ -295,7 +295,7 @@ public sealed class UsageRollupTests : ChineseTests
         }
         stop.Cancel();
         await writing;
-        Assert.True(changes > 20 && step > 20, $"只改了 {changes} 次、读了 {step} 次");
+        Assert.True(changes >= 40 && step >= 40, $"只改了 {changes} 次、读了 {step} 次");
     }
 
     /// 日志里的空目录等于没写，归到未知项目。
