@@ -224,7 +224,7 @@ struct SyncTests {
         for sample in try syncFixture("cycles-merge", as: [Case].self) {
             let all = sources(samples: sample.samples, cycles: sample.rows), curves = HistoryMerge.samples(all)
             for window in Set(sample.rows.map { $0.window! }) {
-                let merged = HistoryMerge.cycles(window, sources: all, curve: curves[window] ?? [])
+                let merged = [false, true].flatMap { HistoryMerge.cycles(window, isShort: $0, sources: all, curve: curves[window] ?? []) }
                 let expected = sample.merged.filter { $0.window == window }.map { row in
                     func date(_ time: Int64) -> Date { Date(milliseconds: Int(time)) }
                     return HistoryMerge.Cycle(resetsAt: row.resetsAt.map(date), duration: row.duration, first: date(row.first), last: date(row.last), total: row.total!, peak: row.peak!,
@@ -352,7 +352,7 @@ struct SyncTests {
             try pair.history.recordImmediately(sourceID: id, providerID: "claude", snapshot: snapshot, now: old + hours * 3600)
         }
         let source = try await pair.history.mergeSource(id, member: SyncMember(device: "a", ref: "1"), now: now)
-        let cycle = try #require(HistoryMerge.cycles("weekly", sources: [source], curve: HistoryMerge.samples([source])["weekly"] ?? []).first)
+        let cycle = try #require(HistoryMerge.cycles("weekly", isShort: false, sources: [source], curve: HistoryMerge.samples([source])["weekly"] ?? []).first)
         #expect(source.samples.count == 3)
         #expect(cycle.total == 130 && cycle.resets == 1)
         func sample(_ unit: String) -> QuotaSample { QuotaSample(seriesID: "x", unit: unit, firstAt: old, lastAt: old, value: 1, resetsAt: nil, duration: nil) }
@@ -446,13 +446,22 @@ struct SyncTests {
         try await first.join(.generate())
         await #expect(throws: SyncError.closed) { try await first.leave() }
         #expect(first.isOn)
-        secrets.code = nil
         let second = center()
         await second.resume()
-        #expect(second.isOn && second.port == nil && second.problem != nil)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(second.isOn && second.port == nil && second.problem != nil) // 码还在，也不联网，只报告没清理完
         secrets.isStuck = false
         try await second.leave()
         #expect(!second.isOn)
+
+        // 启动恢复做到一半时退出：不能又连上。
+        try await second.join(.generate())
+        let third = center(), resuming = Task { await third.resume() }
+        await Task.yield()
+        try await third.leave()
+        await resuming.value
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!third.isOn && third.port == nil)
     }
 
     /// 重置卡没读到时沿用同一账号上次的。
@@ -519,9 +528,10 @@ struct SyncCenterTests {
         let home = FileManager.default.temporaryDirectory.appending(path: "pb-center-\(UUID().uuidString)")
         let center: SyncCenter
         let usage: UsageStore
-        let suite = "pb-test-\(UUID().uuidString)"
+        let suite: String
 
-        @MainActor init(_ letter: String) throws {
+        @MainActor init(_ letter: String, suite: String = "pb-test-\(UUID().uuidString)") throws {
+            self.suite = suite
             usage = try UsageStore(url: home.appending(path: "usage.sqlite"))
             let defaults = UserDefaults(suiteName: suite)!
             center = SyncCenter(me: String(repeating: letter, count: 32), defaults: defaults, secrets: MemoryCode(), usageURL: home.appending(path: "usage.sqlite"),
@@ -612,6 +622,54 @@ struct SyncCenterTests {
         try await b.center.leave()
     }
 
+    /// 改名和重启以后端口不变，别的机器手动输入的地址还能用，也能看到新名字。
+    @Test func theAddressStaysTheSame() async throws {
+        let a = try Machine("a"), b = try Machine("b"), code = SyncCode.generate(), idB = String(repeating: "b", count: 32)
+        try await a.center.join(code)
+        try await b.center.join(code)
+        let target = try await address(of: b), port = b.center.port
+        a.center.connect(to: target)
+        try await wait { a.center.links[idB] == .online }
+        b.center.deviceName = "改名了"
+        try await wait {
+            a.center.pullNow()
+            return a.center.devices.map(\.name) == ["改名了"]
+        }
+        #expect(b.center.port == port)
+        #expect(a.center.devices.map(\.address) == [target])
+        // 同一台重新打开同步，仍用原来的端口。
+        try await a.center.leave()
+        try await a.center.join(code)
+        _ = try await address(of: a)
+        let before = a.center.port
+        try await a.center.leave()
+        try await Task.sleep(for: .milliseconds(200))
+        try await a.center.join(code)
+        _ = try await address(of: a)
+        #expect(a.center.port == before)
+        let taken = try Machine("c", suite: b.suite) // 端口被占着：换一个，不能起不来
+        try await taken.center.join(code)
+        try await wait { taken.center.port != nil }
+        #expect(taken.center.port != port)
+        try await taken.center.leave()
+        try await a.center.leave()
+        try await b.center.leave()
+    }
+
+    /// 打开同步以前的 Claude 快照没有账号标识，打开后马上补上。
+    @Test func accountsAreAddedToOldSnapshots() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "pb-account-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try Data(#"{"oauthAccount":{"accountUuid":"A","organizationUuid":"B"}}"#.utf8).write(to: home.appending(path: ".claude.json"))
+        let quota = QuotaStore(defaults: UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")!, directory: home, historyStore: QuotaHistoryStore(databaseURL: home.appending(path: "h.sqlite")))
+        let source = QuotaSource(id: UUID(), providerID: "claude", options: [:], root: home.path, addedAt: Date())
+        try quota.add(source, secret: nil, snapshot: ProviderSnapshot(fetchedAt: Date()))
+        #expect(quota.states[source.id]?.snapshot?.accountKey == nil)
+        quota.identifyAccounts()
+        #expect(quota.states[source.id]?.snapshot?.accountKey == SyncID.account(provider: "claude", site: "", account: "a/b"))
+    }
+
     /// 对方移除了本机又恢复：不用重新输入，自己会连回来。
     @Test func aRestoredMachineComesBack() async throws {
         let a = try Machine("a"), b = try Machine("b"), code = SyncCode.generate(), idA = String(repeating: "a", count: 32), idB = String(repeating: "b", count: 32)
@@ -660,11 +718,11 @@ struct SyncCenterTests {
         // 本机的一张归到它的卡上，另一张拆开。
         state.group(state.entries[0], with: nil)
         state.group(state.entries[0], with: state.entries.last)
-        #expect(state.quotaGroups.count == 2 && state.quotaGroups.values.contains("\(idB) r"))
+        #expect(state.quotaGroups.count == 3 && state.quotaGroups.values.contains("\(idB) r"))
         try await state.sync.remove(idB)
         #expect(state.quotaGroups.count == 1 && state.quotaGroups.allSatisfy { $0.key.device == state.sync.me && !$0.value.contains(idB) })
         #expect(state.usageScope == .all)
-        #expect(state.trends.isEmpty) // 算好的数据里有它的
+        #expect(state.trends.isEmpty && state.statusUsage.cells.isEmpty) // 算好的数据里有它的
         try await state.sync.leave()
         #expect(state.quotaGroups.isEmpty)
     }

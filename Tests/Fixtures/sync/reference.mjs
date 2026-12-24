@@ -82,13 +82,15 @@ function relay(rows, now) {
   }
   for (const s of stretches) s.spans = spansOf(s.rows)
   const out = []
-  let end = -Infinity, before = []
+  // before：已经用上的读数，跨过交接也留着。
+  let end = -Infinity
+  const before = []
   for (;;) {
     // 已经在看的里面挑看得最久的；没有就等最早开始的那个。
     const next = stretches.filter(s => s.end > end).sort(by(s => Math.max(s.start, end), s => -s.end, s => s.w))[0]
     if (!next) return out
     const used = next.spans.find(s => s.to > end && !(s.to <= end + skew && before.length && stale(s, before)))
-    // 整段都是旧读数：当它没有，下一个来源仍和真正用过的那一段比。
+    // 整段都是旧读数：当它没有。
     if (!used) { stretches.splice(stretches.indexOf(next), 1); continue }
     const from = Math.max(used.from, end + 1), last = next.spans.findLast(s => s.from <= now)
     if (last && from <= now) {
@@ -96,7 +98,7 @@ function relay(rows, now) {
       for (const r of next.rows) if (r.last >= from && r.first <= to) out.push({ ...strip(r), first: Math.max(r.first, from), last: Math.min(r.last, to) })
     }
     end = next.end
-    before = next.spans
+    before.push(...next.spans.slice(next.spans.indexOf(used)))
   }
 }
 // 一次读数里的几行要一起看。把行还原成一段段读数：每段从头到尾读到的都是 state。
@@ -110,16 +112,17 @@ function spansOf(rows) {
   }
   return spans
 }
-// 时钟有误差，刚接手的几分钟里可能还在报上一段已经经过的旧读数：落在上一段最近 5 分钟读到过的范围里，又不等于它最后的读数。
+// 时钟有误差，刚接手的几分钟里可能还在报上一段已经经过的旧读数：落在最近 5 分钟用过的读数的范围里，又不等于最后用的那个。
 function stale({ from, state }, before) {
   const recent = before.filter(s => s.to >= from - skew).map(s => order(s.state, state))
   return order(before.at(-1).state, state) !== 0 && recent.some(n => n <= 0) && recent.some(n => n >= 0)
 }
-// 周期靠后的在后，同一周期比百分比；余额比各项之和。
+// 周期靠后的在后，同一周期比百分比；余额比各项之和。只有一个有重置时间的，不知道是不是同一周期，比不出先后（NaN）。
 function order(a, b) {
   if (isMoney(a[0])) return sum(a) - sum(b)
   const [x, y] = [a[0], b[0]]
-  return x.resetsAt !== null && y.resetsAt !== null && Math.abs(x.resetsAt - y.resetsAt) > tolerance(x.duration) ? x.resetsAt - y.resetsAt : x.value - y.value
+  if ((x.resetsAt === null) !== (y.resetsAt === null)) return NaN
+  return x.resetsAt !== null && Math.abs(x.resetsAt - y.resetsAt) > tolerance(x.duration) ? x.resetsAt - y.resetsAt : x.value - y.value
 }
 const sum = rows => rows.reduce((n, r) => n + r.value, 0)
 
@@ -143,13 +146,15 @@ function replay(rows) {
 
 // samples：各个来源的变化点。5 小时窗口没有。
 function mergeCycles(rows, samples = []) {
-  return [...new Set(rows.map(r => r.window))].sort().flatMap(window => {
-    const points = samples.filter(r => r.series === window)
+  // 同一个窗口 ID 的时长可能变过（Codex 的主窗口从每周变成 5 小时），短周期和长周期各算各的。
+  const kinds = [...new Set(rows.map(r => r.window))].sort().flatMap(window => [false, true].map(short => [window, short]))
+  return kinds.flatMap(([window, short]) => {
+    const points = short ? [] : samples.filter(r => r.series === window)
     // 有变化点的时间，周期由接力后的曲线重放得出。
     const out = replay(mergeSamples(points)).map(c => ({ ...c, who: new Set(), closed: false }))
     // 变化点没有从头盖住的记录：升级前的，或者短窗口的（短窗口不记变化点；同一个窗口的时长可能变过）。同一轮取最大的，不能相加，它们看的是同一份额度。
-    const covered = c => !isShort(c) && points.some(r => member(r) === member(c) && r.first <= c.first)
-    for (const c of rows.filter(r => r.window === window).sort(by(c => c.first, member, c => c.id))) {
+    const covered = c => points.some(r => member(r) === member(c) && r.first <= c.first)
+    for (const c of rows.filter(r => r.window === window && isShort(r) === short).sort(by(c => c.first, member, c => c.id))) {
       if (covered(c)) continue
       const s = out.findLast(s => !s.who.has(member(c)) && sameCycle(s, c))
       if (!s) { out.push({ ...c, who: new Set([member(c)]) }); continue }
@@ -281,6 +286,7 @@ const sampleCases = [
   ['余额分项：旧读数整组跳过，不能只丢掉其中一项', [part('a', 0, 10, 'topped_up', 9), part('a', 0, 8, 'granted', 5), part('a', 10, 10, 'granted', 4), part('b', 5, 20, 'topped_up', 9), part('b', 5, 11, 'granted', 5), part('b', 13, 20, 'granted', 4)]],
   ['余额分项：交接落在两次读数之间，等下一次读数', [part('a', 0, 12, 'topped_up', 9), part('a', 0, 12, 'granted', 4), part('b', 5, 20, 'topped_up', 9), part('b', 5, 11, 'granted', 5), part('b', 13, 20, 'granted', 4)]],
   ['中间一台只有旧读数：不能拿它当下一台的依据', [row('a', 0, 8, 40), row('a', 10, 10, 70), row('b', 10.2, 10.2, 40), row('c', 10.3, 10.3, 40), row('c', 12, 12, 70)]],
+  ['连续两次交接：中间一台报的是对的，也不能忘了更早用过的', [row('a', 0, 8, 40), row('a', 10, 10, 70), row('b', 10.1, 10.1, 70), row('c', 10.2, 10.2, 40), row('c', 12, 12, 70)]],
   ['余额分项：回看的起点落在两次读数之间，不能拼出半份余额', [part('a', 0, 10, 'topped_up', 9), part('a', 0, 4, 'granted', 6), part('a', 8, 10, 'granted', 5), part('b', 11, 11, 'topped_up', 9), part('b', 11, 11, 'granted', 4)]],
   ['现在落在两次读数之间：只显示到上一次读数', [part('a', 0, 12, 'topped_up', 9), part('a', 0, 8, 'granted', 5), part('a', 12, 12, 'granted', 4)], T + 10 * m],
   ['现在落在一段读数中间：显示到现在', [row('a', 0, 5, 40), row('a', 7, 20, 41)], T + 10 * m],
@@ -314,6 +320,7 @@ const cycleCases = [
   ['没有重置时间，但落在已知的一轮里：用量不能丢', [cyc('a', 1, T + 5 * hour, 0, 1, 20, five), cyc('b', 1, null, 3, 4, 100, five)]],
   ['没有重置时间，从上一轮结束时开始：是另一轮', [cyc('a', 1, T + 5 * hour, 0, 1, 20, five), cyc('b', 1, null, 5, 6, 30, five)]],
   ['窗口从每周变成 5 小时：短周期的记录不能被以前的变化点挡掉', [cyc('a', 1, W, 0, 50, 40, { window: 'primary' }), cyc('a', 2, T + 65 * hour, 60, 62, 30, { window: 'primary', duration: 18000 })], [{ ...pt('a', W, 0, 40, 50), series: 'primary' }]],
+  ['窗口从每周变成 5 小时：两种各算各的，跨过旧周重置点的一轮不少算', [cyc('a', 1, W, 0, 50, 40, { window: 'primary' }), cyc('a', 2, T + 169 * hour, 164, 166, 30, { window: 'primary', duration: 18000 })]],
   ['重置时间相同、时长不同：和输入次序无关', [cyc('a', 1, T + 5 * hour, 0, 1, 20, { ...five, closed: true }), cyc('a', 2, T + 10 * hour, 5, 6, 30, five), cyc('b', 1, T + 10 * hour, 6, 7, 35, { window: '5h', duration: week })]],
 ]
 for (const [name, rows, samples = []] of cycleCases) if (JSON.stringify(mergeCycles(rows, samples)) !== JSON.stringify(mergeCycles([...rows].reverse(), [...samples].reverse()))) throw new Error(`结果和输入次序有关：${name}`)

@@ -54,7 +54,7 @@ struct CodexProvider: QuotaProvider {
         }
         if usage.rate_limit_reset_credits?.available_count != nil {
             snapshot.resetsReadAt = snapshot.fetchedAt
-        } else {
+        } else if context.isSyncing {
             snapshot.keepResets(from: context.previousSnapshot)
         }
         if let count = usage.rate_limit_reset_credits?.available_count, count.value > 0 {

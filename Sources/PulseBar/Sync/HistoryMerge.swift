@@ -77,6 +77,7 @@ enum HistoryMerge {
             if let current { stretches.append(current) }
         }
 
+        // `before`：已经用上的读数，跨过交接也留着。
         var result: [QuotaSample] = [], reached = Date.distantPast, before: [Span] = []
         while true {
             stretches.removeAll { $0.end <= reached }
@@ -85,8 +86,9 @@ enum HistoryMerge {
                 return (max(a.start, reached), b.end, a.member) < (max(b.start, reached), a.end, b.member)
             }) else { return result }
             let next = stretches.remove(at: index), spans = next.spans()
-            // 整段都是旧读数：当它没有，下一个来源仍和真正用过的那一段比。
-            guard let used = spans.first(where: { $0.to > reached && !($0.to <= reached.addingTimeInterval(skew) && isStale($0, after: before)) }) else { continue }
+            // 整段都是旧读数：当它没有。
+            guard let first = spans.firstIndex(where: { $0.to > reached && !($0.to <= reached.addingTimeInterval(skew) && isStale($0, after: before)) }) else { continue }
+            let used = spans[first]
             // 第一段没有上一段，`reached` 是最早的时刻，不能换算成毫秒。
             let from = before.isEmpty ? used.from : max(used.from, Date(milliseconds: Int(reached.milliseconds + 1)))
             if from <= now, let last = spans.last(where: { $0.from <= now }) {
@@ -94,20 +96,21 @@ enum HistoryMerge {
                 for row in next.rows where row.lastAt >= from && row.firstAt <= to { result.append(row.clipped(from, to)) }
             }
             reached = next.end
-            before = spans
+            before += spans[first...]
         }
     }
 
-    /// 时钟有误差，刚接手的几分钟里可能还在报上一段已经经过的旧读数：落在上一段最近 5 分钟读到过的范围里，又不等于它最后的读数。
+    /// 时钟有误差，刚接手的几分钟里可能还在报上一段已经经过的旧读数：落在最近 5 分钟用过的读数的范围里，又不等于最后用的那个。
     private static func isStale(_ span: Span, after before: [Span]) -> Bool {
         guard let last = before.last, order(last.state, span.state) != 0 else { return false }
-        let since = span.from.addingTimeInterval(-skew), recent = before.filter { $0.to >= since }.map { order($0.state, span.state) }
+        let since = span.from.addingTimeInterval(-skew), recent = before.reversed().prefix { $0.to >= since }.map { order($0.state, span.state) }
         return recent.contains { $0 <= 0 } && recent.contains { $0 >= 0 }
     }
 
-    /// 余额比各项之和；百分比先比周期，周期靠后的在后。
+    /// 余额比各项之和；百分比先比周期，周期靠后的在后。只有一个有重置时间的，不知道是不是同一周期，比不出先后（NaN）。
     private static func order(_ a: [QuotaSample], _ b: [QuotaSample]) -> Double {
         guard a[0].unit == QuotaReading.percentUnit else { return a.reduce(0) { $0 + $1.value } - b.reduce(0) { $0 + $1.value } }
+        guard (a[0].resetsAt == nil) == (b[0].resetsAt == nil) else { return .nan }
         if let x = a[0].resetsAt, let y = b[0].resetsAt, abs(x.timeIntervalSince(y)) > QuotaCycleProgress.anchorTolerance(for: a[0].duration) { return x.timeIntervalSince(y) }
         return a[0].value - b[0].value
     }
@@ -142,14 +145,15 @@ enum HistoryMerge {
         }
     }
 
-    /// 一个窗口的每一轮，从旧到新。`curve` 是这个窗口合并后的变化点；5 小时窗口没有。
-    static func cycles(_ window: String, sources: [Source], curve: [QuotaSample]) -> [Cycle] {
-        var result = replay(curve)
+    /// 一个窗口的每一轮，从旧到新。`curve` 是这个窗口合并后的变化点；短窗口没有。
+    /// 同一个窗口 ID 的时长可能变过（Codex 的主窗口从每周变成 5 小时），短周期和长周期各算各的。
+    static func cycles(_ window: String, isShort: Bool, sources: [Source], curve: [QuotaSample]) -> [Cycle] {
+        var result = isShort ? [] : replay(curve)
         var records: [(member: SyncMember, record: SyncCycle)] = []
         for source in sources {
-            // 变化点从头盖住的记录，曲线已经算过了。短窗口不记变化点；同一个窗口的时长可能变过，不能被以前的变化点挡掉。
-            let covered = source.samples.filter { $0.seriesID == window }.map(\.firstAt.milliseconds).min() ?? .max
-            records += source.cycles.filter { $0.window == window && ($0.first < covered || QuotaHistoryStore.isShortWindow(id: window, duration: $0.duration)) }.map { (source.member, $0) }
+            // 变化点从头盖住的记录，曲线已经算过了。短窗口不记变化点。
+            let covered = isShort ? .max : source.samples.filter { $0.seriesID == window }.map(\.firstAt.milliseconds).min() ?? .max
+            records += source.cycles.filter { $0.window == window && $0.first < covered && QuotaHistoryStore.isShortWindow(id: window, duration: $0.duration) == isShort }.map { (source.member, $0) }
         }
         for (member, record) in records.sorted(by: { ($0.record.first, $0.member, $0.record.id) < ($1.record.first, $1.member, $1.record.id) }) {
             let new = Cycle(record, member: member)
@@ -176,7 +180,7 @@ enum HistoryMerge {
             result[index].tokens = start..<max(start, cycle.finish)
             reached = max(reached, cycle.finish)
             result[index].closed = cycle.closed || index < result.count - 1
-            result[index].incomplete = result[index].closed && !QuotaHistoryStore.isShortWindow(id: window, duration: cycle.duration) && cycle.total < 99
+            result[index].incomplete = result[index].closed && !isShort && cycle.total < 99
                 && (cycle.resetsAt.map { $0.timeIntervalSince(cycle.last) > QuotaHistoryStore.incompleteTailThreshold } ?? false)
         }
         return result

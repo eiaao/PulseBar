@@ -124,6 +124,8 @@ final class SyncNetwork {
 
     /// 发现的机器有变化：设备 ID → 地址。
     var onPeers: (([String: NWEndpoint]) -> Void)?
+    /// 开始监听了，端口是多少。
+    var onListening: ((UInt16) -> Void)?
     var onConnection: ((NWConnection) -> Void)?
     /// 监听或发现出了问题；nil 表示恢复正常。
     var onProblem: ((LocalizedMessage?) -> Void)?
@@ -134,24 +136,46 @@ final class SyncNetwork {
     private(set) var port: UInt16?
 
     /// `discovers`：测试里关掉，不往局域网上广播。
-    func start(me: String, name: String, group: SyncGroup, discovers: Bool = true) throws {
-        let listener = try NWListener(using: SyncConnection.parameters())
+    /// `port`：上次用的端口。别的机器可能手动输入过它，尽量不变；被占了才换一个。
+    func start(me: String, name: String, group: SyncGroup, port: UInt16?, discovers: Bool = true) throws {
+        try listen(me: me, name: name, group: group, port: port, discovers: discovers)
+        if discovers { browse(me: me, group: group) }
+    }
+
+    /// 只改广播的名字，端口不变。
+    func rename(_ name: String) {
+        guard let service = listener?.service else { return }
+        listener?.service = NWListener.Service(name: name, type: Self.service, txtRecord: service.txtRecordObject ?? NWTXTRecord())
+    }
+
+    private func listen(me: String, name: String, group: SyncGroup, port: UInt16?, discovers: Bool) throws {
+        let listener = try port.flatMap(NWEndpoint.Port.init).map { try NWListener(using: SyncConnection.parameters(), on: $0) } ?? NWListener(using: SyncConnection.parameters())
         if discovers { listener.service = NWListener.Service(name: name, type: Self.service, txtRecord: NWTXTRecord(["v": "\(SyncLimits.version)", "id": me, "g": group.tag])) }
         listener.newConnectionHandler = { [weak self] connection in
             Task { @MainActor in if let self, self.listener != nil { self.onConnection?(connection) } else { connection.cancel() } }
         }
         listener.stateUpdateHandler = { [weak self, weak listener] state in
-            let port = listener?.port?.rawValue
+            let actual = listener?.port?.rawValue
             Task { @MainActor in
                 guard let self, self.listener === listener else { return }
-                if case .ready = state { self.port = port }
                 switch state {
-                case .ready: self.report("listener", nil)
+                case .ready:
+                    self.port = actual
+                    if let actual { self.onListening?(actual) }
+                    self.report("listener", nil)
+                case .failed(.posix(.EADDRINUSE)) where port != nil:
+                    listener?.cancel()
+                    do { try self.listen(me: me, name: name, group: group, port: nil, discovers: discovers) } catch { self.onProblem?(LocalizedMessage(error)) }
                 case let .waiting(error), let .failed(error): self.report("listener", error)
                 default: break
                 }
             }
         }
+        self.listener = listener
+        listener.start(queue: SyncConnection.queue)
+    }
+
+    private func browse(me: String, group: SyncGroup) {
         let browser = NWBrowser(for: .bonjourWithTXTRecord(type: Self.service, domain: nil), using: SyncConnection.parameters())
         browser.stateUpdateHandler = { [weak self, weak browser] state in
             Task { @MainActor in
@@ -171,10 +195,8 @@ final class SyncNetwork {
             }
             Task { @MainActor in if let self, self.browser === browser { self.onPeers?(peers) } }
         }
-        self.listener = listener
         self.browser = browser
-        listener.start(queue: SyncConnection.queue)
-        if discovers { browser.start(queue: SyncConnection.queue) }
+        browser.start(queue: SyncConnection.queue)
     }
 
     func stop() {

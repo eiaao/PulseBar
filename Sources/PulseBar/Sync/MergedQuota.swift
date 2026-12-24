@@ -128,7 +128,9 @@ extension HistoryMerge {
         return QuotaHistoryStore.overview(windowIDs: windows, currentWindows: currentWindows, now: now) { window in
             // 对方版本较新时，可能发来这一版没有的窗口名。
             let label = labels[window].flatMap { $0.isKnown ? $0 : nil } ?? WindowNaming.label(forDuration: sources.flatMap(\.cycles).last { $0.window == window }?.duration)
-            return cycles(window, sources: sources, curve: curves[window] ?? []).reversed().prefix(QuotaHistoryStore.maxClosedLongCycles + 2).map { cycle in
+            // 和当前窗口一样长短的才算；窗口已经不在了，就看最近一期。
+            let duration = currentWindows.first { $0.id == window }.map(\.duration) ?? sources.flatMap(\.cycles).filter { $0.window == window }.max { $0.last < $1.last }?.duration
+            return cycles(window, isShort: QuotaHistoryStore.isShortWindow(id: window, duration: duration), sources: sources, curve: curves[window] ?? []).reversed().prefix(QuotaHistoryStore.maxClosedLongCycles + 2).map { cycle in
                 QuotaCycleRecord(
                     id: recordID(window, cycle), sourceID: entryID, providerID: providerID, windowID: window, windowLabel: label, duration: cycle.duration,
                     cycleStartAt: cycle.tokens.lowerBound, cycleResetAt: cycle.resetsAt, firstSeenAt: cycle.first, lastSeenAt: cycle.last,

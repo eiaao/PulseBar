@@ -1375,6 +1375,22 @@
   "merged": [
    {
     "window": "primary",
+    "resetsAt": 1800604800000,
+    "duration": 604800,
+    "first": 1800000000000,
+    "last": 1800180000000,
+    "total": 40,
+    "peak": 40,
+    "resets": 0,
+    "closed": false,
+    "incomplete": false,
+    "tokens": [
+     1800000000000,
+     1800604800000
+    ]
+   },
+   {
+    "window": "primary",
     "resetsAt": 1800234000000,
     "duration": 18000,
     "first": 1800216000000,
@@ -1382,13 +1398,51 @@
     "total": 30,
     "peak": 30,
     "resets": 0,
-    "closed": true,
+    "closed": false,
     "incomplete": false,
     "tokens": [
      1800216000000,
      1800234000000
     ]
+   }
+  ]
+ },
+ {
+  "name": "窗口从每周变成 5 小时：两种各算各的，跨过旧周重置点的一轮不少算",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "id": 1,
+    "window": "primary",
+    "duration": 604800,
+    "resetsAt": 1800604800000,
+    "first": 1800000000000,
+    "last": 1800180000000,
+    "total": 40,
+    "peak": 40,
+    "resets": 0,
+    "samples": 10,
+    "closed": false
    },
+   {
+    "device": "a",
+    "ref": "1",
+    "id": 2,
+    "window": "primary",
+    "duration": 18000,
+    "resetsAt": 1800608400000,
+    "first": 1800590400000,
+    "last": 1800597600000,
+    "total": 30,
+    "peak": 30,
+    "resets": 0,
+    "samples": 10,
+    "closed": false
+   }
+  ],
+  "samples": [],
+  "merged": [
    {
     "window": "primary",
     "resetsAt": 1800604800000,
@@ -1401,8 +1455,24 @@
     "closed": false,
     "incomplete": false,
     "tokens": [
-     1800234000000,
+     1800000000000,
      1800604800000
+    ]
+   },
+   {
+    "window": "primary",
+    "resetsAt": 1800608400000,
+    "duration": 18000,
+    "first": 1800590400000,
+    "last": 1800597600000,
+    "total": 30,
+    "peak": 30,
+    "resets": 0,
+    "closed": false,
+    "incomplete": false,
+    "tokens": [
+     1800590400000,
+     1800608400000
     ]
    }
   ]

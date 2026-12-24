@@ -2246,6 +2246,96 @@
   ]
  },
  {
+  "name": "连续两次交接：中间一台报的是对的，也不能忘了更早用过的",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000480000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000600000,
+    "last": 1800000600000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000606000,
+    "last": 1800000606000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "c",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000612000,
+    "last": 1800000612000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "c",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000720000,
+    "last": 1800000720000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ],
+  "now": null,
+  "merged": [
+   {
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000480000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800000600000,
+    "last": 1800000600000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800000606000,
+    "last": 1800000606000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800000720000,
+    "last": 1800000720000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ]
+ },
+ {
   "name": "余额分项：回看的起点落在两次读数之间，不能拼出半份余额",
   "rows": [
    {

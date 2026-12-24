@@ -151,7 +151,7 @@ final class AppState {
 
         quotaStore.onChange = { [weak self] in self?.onMenuBarNeedsUpdate?() }
         self.sync.localState = { [weak self] in self?.localSyncState ?? SyncState(scannedAt: nil, sources: [], usage: []) }
-        quotaStore.identifiesAccounts = { [weak self] in self?.sync.isOn == true }
+        quotaStore.isSyncing = { [weak self] in self?.sync.isOn == true }
         self.sync.onChange = { [weak self] in self?.devicesChanged() }
     }
 
@@ -263,7 +263,9 @@ final class AppState {
         let fleet = fleet, scope = usageScope, statusScope: UsageMerge.Scope = statusBarLocalOnly && fleet.isSyncing ? .device(sync.me) : .all
         usageStatus = try await reader.status()
         let shown = try await reader.summary(fleet, scope: scope, scannedAt: scannedAt(scope), now: now, calendar: calendar)
-        statusUsage = scope == statusScope ? shown : try await reader.summary(fleet, scope: statusScope, scannedAt: scannedAt(statusScope), now: now, calendar: calendar)
+        let status = scope == statusScope ? shown : try await reader.summary(fleet, scope: statusScope, scannedAt: scannedAt(statusScope), now: now, calendar: calendar)
+        guard fleet.devices == self.fleet.devices else { return } // 期间移除了机器，后面那次会更新
+        statusUsage = status
         if scope == usageScope { usage = shown } // 期间又切换了的话，后面那次会更新
         usageRevision &+= 1
         onMenuBarNeedsUpdate?()
@@ -288,10 +290,11 @@ final class AppState {
     }
 
     private func devicesChanged() {
-        // 详情页算好的数据里有它的，不能再显示。
+        // 有机器移除了：算好的数据里有它的，不能再显示。
         let devices = Set(sync.devices.map(\.id)), known = devices.union([sync.me])
-        if !shownDevices.isSubset(of: devices) { trends = [:] }
+        if !shownDevices.isSubset(of: devices) { (trends, usage, statusUsage) = ([:], .empty, .empty) }
         shownDevices = devices
+        if sync.isOn { quotaStore.identifyAccounts() }
         // 移除的机器、退出以后的全部手动归卡都不留。
         let kept = sync.isOn ? quotaGroups.filter { member, key in
             // 键是“厂商 账号”或“设备 来源”，后一种可能指着移除的机器。
@@ -339,6 +342,8 @@ final class AppState {
     /// 让这张卡和另一张合成一张；`nil` 表示拆开，每个来源各一张。
     func group(_ entry: QuotaStore.Entry, with other: QuotaStore.Entry?) {
         for member in entry.merged?.members ?? [] { quotaGroups[member] = other?.merged?.key ?? "\(member.device) \(member.ref)" }
+        // 对方那张卡也固定在这个键上：它以后认出了账号，自动归卡的键会变。
+        if let other = other?.merged { for member in other.members { quotaGroups[member] = other.key } }
         saveGroups()
     }
 

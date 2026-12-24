@@ -35,7 +35,7 @@ struct GLMProvider: QuotaProvider {
                 snapshot.resetCredits = try await resets(headers: headers, now: context.now)
                 snapshot.resetsReadAt = Date()
             } catch let error as ProviderError {
-                snapshot.keepResets(from: context.previousSnapshot)
+                if context.isSyncing { snapshot.keepResets(from: context.previousSnapshot) }
                 snapshot.notes.append(LocalizedMessage("provider.credit.unreadable", ["reason": error.message]))
             }
         }

@@ -17,6 +17,9 @@ final class SyncCenter {
     static let maxUnverified = 8
     private static let enabledKey = "pb.sync.enabled"
     private static let nameKey = "pb.sync.name"
+    private static let portKey = "pb.sync.port"
+    /// 正在退出：没清理完就关了应用的话，下次启动接着清，不再联网。
+    private static let leavingKey = "pb.sync.leaving"
 
     private(set) var isOn: Bool
     private(set) var code: SyncCode?
@@ -32,7 +35,9 @@ final class SyncCenter {
     var deviceName: String {
         didSet {
             defaults.set(deviceName, forKey: Self.nameKey)
-            if isOn { restart() }
+            // 端口不变，别的机器记着的地址还能用；断开它们，重新连上时就知道新名字了。
+            network.rename(SyncLimits.clipped(deviceName))
+            for entry in served.values { entry.connection.cancel() }
         }
     }
 
@@ -51,6 +56,8 @@ final class SyncCenter {
     private var data: SyncData?
     private var network = SyncNetwork()
     private var group: SyncGroup?
+    /// 每次停下加一：之前开始的启动做到一半，不能再联网。
+    private var generation = 0
     /// 自动发现的，键是设备 ID。
     private var endpoints: [String: NWEndpoint] = [:]
     /// 手动输入、已经知道是哪台机器的地址，键是设备 ID。
@@ -82,6 +89,7 @@ final class SyncCenter {
     func resume() async {
         guard isOn else { return }
         do {
+            if defaults.bool(forKey: Self.leavingKey) { return try await leave() }
             guard let code = try secrets.read() else { throw SyncError.invalid("code") }
             try await run(code)
         } catch {
@@ -96,14 +104,17 @@ final class SyncCenter {
         try secrets.save(code)
         isOn = true
         defaults.set(true, forKey: Self.enabledKey)
+        defaults.removeObject(forKey: Self.leavingKey)
         try await run(code)
     }
 
     /// 数据清干净了才算退出；中途失败时仍是打开的，可以再退一次。
     func leave() async throws {
         stop()
-        try secrets.delete() // 先删码：后面没做完就重启的话，也不会再连上
+        defaults.set(true, forKey: Self.leavingKey)
+        try secrets.delete()
         try await openData().leave()
+        defaults.removeObject(forKey: Self.leavingKey)
         isOn = false
         defaults.set(false, forKey: Self.enabledKey)
         code = nil
@@ -114,9 +125,11 @@ final class SyncCenter {
     private func run(_ code: SyncCode) async throws {
         self.code = code
         problem = nil
-        let data = try openData()
+        let data = try openData(), mine = generation
         try await data.enable()
-        try await reload()
+        let list = try await data.list()
+        guard mine == generation else { return } // 期间退出或又换了码
+        show(list, hasNews: true)
         restart()
     }
 
@@ -127,18 +140,19 @@ final class SyncCenter {
         return opened
     }
 
-    /// 重新监听和发现；改了码或本机名称后调用。
+    /// 重新监听和发现。
     private func restart() {
         guard let code else { return }
         stop()
         let group = SyncGroup(code), network = SyncNetwork()
         self.group = group
         self.network = network
+        network.onListening = { [defaults] in defaults.set(Int($0), forKey: Self.portKey) }
         network.onProblem = { [weak self] in self?.problem = $0 }
         network.onConnection = { [weak self] connection in self?.serve(SyncConnection(connection)) }
         network.onPeers = { [weak self] in self?.discovered($0) }
         do {
-            try network.start(me: me, name: SyncLimits.clipped(deviceName), group: group, discovers: discovers)
+            try network.start(me: me, name: SyncLimits.clipped(deviceName), group: group, port: UInt16(exactly: defaults.integer(forKey: Self.portKey)), discovers: discovers)
         } catch {
             problem = LocalizedMessage(error)
         }
@@ -146,6 +160,7 @@ final class SyncCenter {
     }
 
     private func stop() {
+        generation += 1
         network.stop()
         for task in tasks.values { task.cancel() }
         for entry in served.values { entry.connection.cancel() }
@@ -333,7 +348,7 @@ final class SyncCenter {
                 if !reply.usage.more && !reply.history.more { break }
             }
             try Task.checkCancellation()
-            try await data.apply(batch, from: peer.hello, clockOffset: peer.clockOffset, address: address, ticket: ticket)
+            try await data.apply(batch, from: peer.hello, clockOffset: peer.clockOffset, address: known[id], ticket: ticket)
             let list = try await data.list()
             try Task.checkCancellation()
             let cameOnline = links[id] != .online

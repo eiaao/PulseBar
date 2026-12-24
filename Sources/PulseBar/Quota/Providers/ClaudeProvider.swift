@@ -99,9 +99,11 @@ struct ClaudeProvider: QuotaProvider {
             previous: context.previousSnapshot,
             now: Date()
         )
-        if context.identifiesAccount { snapshot.accountKey = context.accountKey(Self.account(root: context.source.root ?? Self.defaultRoot)) }
+        if context.isSyncing { snapshot.accountKey = localAccountKey(context) }
         return snapshot
     }
+
+    func localAccountKey(_ context: ProviderContext) -> String? { context.accountKey(Self.account(root: context.source.root ?? Self.defaultRoot)) }
 
     /// Claude Code 把登录的账号写在 `.claude.json` 里：默认目录时在主目录下，另设目录时在那个目录里。
     static func accountPath(_ root: String) -> String { root == defaultRoot ? root + ".json" : root + "/.claude.json" }

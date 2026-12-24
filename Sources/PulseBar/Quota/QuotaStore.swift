@@ -46,8 +46,8 @@ final class QuotaStore {
     /// 每次写入周期历史后递增，驱动详情页历史卡片实时重绘。
     private(set) var historyRevision: Int = 0
     let historyStore: QuotaHistoryStore
-    /// 要不要为了认出同一账号多读一个账号文件：打开同步才需要。
-    @ObservationIgnored var identifiesAccounts: () -> Bool = { false }
+    /// 打开了和别的机器同步没有。
+    @ObservationIgnored var isSyncing: () -> Bool = { false }
     /// 这次刷新没记上的原因，显示在详情页的卡片上；下次记成功就清掉。
     private(set) var recordErrors: [UUID: LocalizedMessage] = [:]
     /// 全局默认的自动刷新间隔（1–15 分钟，默认 2 分钟）；单来源未自定义时使用它。
@@ -146,7 +146,7 @@ final class QuotaStore {
         guard let provider = ProviderRegistry.provider(source.providerID) else {
             throw ProviderError.notConfigured(LocalizedMessage("error.unknownProvider", ["provider": source.providerID]))
         }
-        return try await provider.fetch(ProviderContext(source: source, secret: secret, now: Date(), isManual: true, identifiesAccount: identifiesAccounts()))
+        return try await provider.fetch(ProviderContext(source: source, secret: secret, now: Date(), isManual: true, isSyncing: isSyncing()))
     }
 
     /// 添加来源。`snapshot` 是添加前验证拿到的结果，直接用，不再请求一次。
@@ -233,7 +233,7 @@ final class QuotaStore {
                 now: now,
                 previousSnapshot: state.snapshot,
                 isManual: force,
-                identifiesAccount: identifiesAccounts()
+                isSyncing: isSyncing()
             )
             let snapshot = try await provider.fetch(context)
             state.snapshot = snapshot
@@ -262,6 +262,18 @@ final class QuotaStore {
         states[id] = state
         persistCache()
         onChange?()
+    }
+
+    /// 打开同步以前读到的快照没有账号标识，补上，不用等下一次刷新成功：登录过期的可能一直等不到。
+    func identifyAccounts() {
+        var changed = false
+        for source in sources where states[source.id]?.snapshot != nil && states[source.id]?.snapshot?.accountKey == nil {
+            guard let provider = ProviderRegistry.provider(source.providerID),
+                  let key = provider.localAccountKey(ProviderContext(source: source, secret: nil, now: Date(), isSyncing: true)) else { continue }
+            states[source.id]!.snapshot!.accountKey = key
+            changed = true
+        }
+        if changed { persistCache() }
     }
 
     /// 记下这次读到的数值，记完才通知图表重读。

@@ -39,6 +39,7 @@ struct UsageFleet: Equatable, Sendable {
         }
     }
 
+    var devices: Set<String> { Set(sources.keys.map(\.device)) }
     func hasRemote(in scope: UsageMerge.Scope) -> Bool { sources.keys.contains { $0.device != me && scope.contains($0) } }
 }
 

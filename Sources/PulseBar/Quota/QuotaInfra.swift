@@ -377,11 +377,13 @@ enum SecretStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(base as CFDictionary)
-        var item = base
-        item[kSecValueData as String] = Data(secret.utf8)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(item as CFDictionary, nil)
+        // 有就改，没有才加：先删再加的话，加失败时原来的也没了。
+        let value: [String: Any] = [
+            kSecValueData as String: Data(secret.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(base as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound { status = SecItemAdd(base.merging(value) { $1 } as CFDictionary, nil) }
         guard status == errSecSuccess else { throw ProviderError.notConfigured(LocalizedMessage("error.keychain.saveFailed", ["reason": reason(status)])) }
     }
 

@@ -9,8 +9,8 @@ struct ProviderContext: Sendable {
     var previousSnapshot: ProviderSnapshot? = nil
     /// 是否由用户手动触发刷新。
     var isManual: Bool = false
-    /// 打开了同步，要认出几台机器登录的是不是同一个账号。
-    var identifiesAccount: Bool = false
+    /// 打开了和别的机器同步：要认出是不是同一个账号，重置卡没读到时留着上次的。
+    var isSyncing: Bool = false
 
     /// 账号读不到时标识为空，不能用别的值代替，否则会把两个账号当成一个。
     func accountKey(_ account: String?, site: String = "") -> String? {
@@ -29,6 +29,12 @@ struct ProviderContext: Sendable {
 protocol QuotaProvider: Sendable {
     var descriptor: ProviderDescriptor { get }
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot
+    /// 不联网就能读到的账号标识。刚打开同步时，补到以前的快照上。
+    func localAccountKey(_ context: ProviderContext) -> String?
+}
+
+extension QuotaProvider {
+    func localAccountKey(_ context: ProviderContext) -> String? { nil }
 }
 
 enum ProviderRegistry {
