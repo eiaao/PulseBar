@@ -81,7 +81,7 @@ sealed class UsageView(AppState state, PopoverView view)
         if (projects.Count > ProjectRows)
         {
             var more = UI.Button(UI.Text(showsAllProjects ? t("usage.projects.showLess") : t("usage.projects.showAll", ("count", projects.Count)), 10, Theme.TextSecondary, FontWeights.Medium),
-                () => { showsAllProjects = !showsAllProjects; view.Render(); }, t(showsAllProjects ? "usage.projects.showLess" : "usage.projects.showAll", ("count", projects.Count)));
+                () => { showsAllProjects = !showsAllProjects; view.Render(); }, t(showsAllProjects ? "usage.projects.showLess" : "usage.projects.showAll", ("count", projects.Count)), slow: true);
             more.HorizontalAlignment = HorizontalAlignment.Center;
             parts.Add(more);
         }
@@ -111,7 +111,7 @@ sealed class UsageView(AppState state, PopoverView view)
         {
             var on = state.UsageScope == scope;
             var color = on ? Theme.TextPrimary : Theme.TextSecondary;
-            var chip = UI.Button(UI.Box(UI.H(4, UI.Icon(icon, 10, color), UI.Text(title, 10, color, on ? FontWeights.SemiBold : null)), on ? Theme.Fade(Theme.Cyan, 0.18) : Theme.Ink(0.05), new(9, 3, 9, 4), 10), () => state.ShowUsage(scope), title);
+            var chip = UI.Button(UI.Box(UI.H(4, UI.Icon(icon, 10, color), UI.Text(title, 10, color, on ? FontWeights.SemiBold : null)), on ? Theme.Fade(Theme.Cyan, 0.18) : Theme.Ink(0.05), new(9, 3, 9, 4), 10), () => state.ShowUsage(scope), title, slow: true);
             (chip.Margin, chip.MaxWidth) = (new(0, 0, 6, 6), 190);
             panel.Children.Add(chip);
         }
@@ -211,7 +211,7 @@ sealed class UsageView(AppState state, PopoverView view)
             foreach (var (box, width) in numbers.Children.Cast<TextBlock>().Zip([58, 78])) (box.Width, box.TextAlignment) = (width, TextAlignment.Right);
             return (UIElement)UI.Between(UI.H(7, UI.Badge(r.Source.BrandId, 16), UI.Text(r.Model ?? t("usage.unknownModel"), 10.5, Theme.TextPrimary, FontWeights.SemiBold, mono: true), UI.Text(r.Source.Name, 9.5, Theme.TextMuted)), numbers, 4);
         }).ToArray();
-        return UI.Card(UI.V(10, UI.Between(Heading(Icons.Gauge, Theme.Emerald, t("rates.title", ("count", UsageRates.WindowMinutes))), UI.Text(t("rates.asOf", ("time", Time(rates.AsOf))), 9.5, Theme.TextMuted, FontWeights.SemiBold)),
+        return UI.Card(UI.V(10, UI.Between(Heading(Icons.Gauge, Theme.Emerald, t("rates.title", ("count", UsageRates.WindowMinutes))), HoverTips.Around(UI.Text(t("rates.asOf", ("time", Time(rates.AsOf))), 9.5, Theme.TextMuted, FontWeights.SemiBold), t("rates.asOfHint"))),
             UI.Columns(8, Headline(false, t("rates.requests", ("count", rates.Current.Requests))), Headline(true, t("rates.withoutCacheRead", ("tokens", Metric.Tokens(Math.Round(rates.Current.FreshTpm)))))),
             UI.Between(caption, metric), chart,
             UI.V(5, [UI.Text(t("rates.active"), 10, Theme.TextMuted, FontWeights.SemiBold), .. active.Length > 0 ? active : [UI.Text(t("rates.noActive"), 10.5, Theme.TextSecondary)]])));
@@ -241,7 +241,7 @@ sealed class UsageView(AppState state, PopoverView view)
             var open = !collapsed.Contains(group.Source.Id);
             var row = UI.Between(UI.H(8, UI.Badge(group.Source.BrandId, 18), UI.Text(group.Source.Name, 11.5, Theme.TextPrimary, FontWeights.Bold), UI.Icon(open ? Icons.Down : Icons.Right, 8, Theme.TextMuted)), Amounts(group.Totals));
             row.Margin = new(0, 3, 8, 3);
-            var header = UI.Button(row, () => { if (!collapsed.Remove(group.Source.Id)) collapsed.Add(group.Source.Id); view.Render(); }, group.Source.Name);
+            var header = UI.Button(row, () => { if (!collapsed.Remove(group.Source.Id)) collapsed.Add(group.Source.Id); view.Render(); }, group.Source.Name, slow: true);
             parts.Add(UI.V(4, [header, .. open ? group.Models.Select(m => { var r = ModelRow(m, max, false); r.Margin = new(26, 0, 0, 0); return r; }) : []]));
         }
         return UI.Card(UI.V(8, [.. parts]));

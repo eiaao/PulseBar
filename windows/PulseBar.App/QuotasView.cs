@@ -18,14 +18,14 @@ static class QuotasView
     static FrameworkElement Overview(AppState state, List<QuotaEntry> entries, PopoverView view)
     {
         var rows = entries.Where(e => !e.Source.Info.IsBalance).Chunk(2).Select(row => (UIElement)UI.Columns(8, row
-            .Select(e => (UIElement)UI.Button(Tile(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title)).Concat(row.Length == 1 ? [new Border()] : []).ToArray()));
-        var balances = entries.Where(e => e.Source.Info.IsBalance).Select(e => (UIElement)UI.Button(BalanceRow(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title));
+            .Select(e => (UIElement)UI.Button(Tile(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title, slow: true)).Concat(row.Length == 1 ? [new Border()] : []).ToArray()));
+        var balances = entries.Where(e => e.Source.Info.IsBalance).Select(e => (UIElement)UI.Button(BalanceRow(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title, slow: true));
         return UI.V(9, Summary(state, entries, view), UI.V(8, [.. rows, .. balances]), Link(t("quota.manageSources"), () => view.OpenSettings(SettingsPane.Quota)));
     }
 
     public static Button Link(string text, Action action)
     {
-        var button = UI.Button(UI.H(5, UI.Icon(Icons.Sliders, 11, Theme.TextMuted), UI.Text(text, 10.5, Theme.TextMuted, FontWeights.Medium)), action, text);
+        var button = UI.Button(UI.H(5, UI.Icon(Icons.Sliders, 11, Theme.TextMuted), UI.Text(text, 10.5, Theme.TextMuted, FontWeights.Medium)), action, text, slow: true);
         (button.HorizontalAlignment, button.Margin) = (HorizontalAlignment.Center, new(0, 2, 0, 0));
         return button;
     }
@@ -66,7 +66,7 @@ static class QuotasView
             var count = state.Devices.Count + 1;
             devices = UI.H(3, UI.Icon(Icons.Several, 11, Theme.TextMuted), UI.Text($"{count}", 10, Theme.TextMuted, FontWeights.Medium));
             System.Windows.Automation.AutomationProperties.SetName(devices, t("quota.devices", ("count", count)));
-            devices = Origin.Tip(devices, string.Join(" · ", state.Devices.Select(d => d.Title).Prepend(state.Sync.DeviceName)));
+            devices = HoverTips.Around(devices, string.Join(" · ", state.Devices.Select(d => d.Title).Prepend(state.Sync.DeviceName)));
         }
         return UI.Box(UI.Between(left, UI.H(8, problems, devices)), Theme.Ink(0.03), new(11, 6, 11, 6), 9, Theme.Hairline);
     }
@@ -98,7 +98,7 @@ static class QuotasView
         var snapshot = s.Snapshot;
         var status = snapshot?.Tightest?.Status();
         FrameworkElement mark = s.Fetching ? UI.Icon(Icons.Refresh, 10, Theme.TextMuted) : entry.StaleAt is { } at ? UI.H(4, s.Error is null ? null : UI.Icon(Icons.Info, 11, Theme.Amber), Origin.Age(at, now))
-            : s.Error is not null ? UI.Icon(Icons.Info, 11, Theme.Amber) : status is { } st ? UI.H(3, UI.Icon(st.Icon(), st == QuotaStatus.Warn ? 7 : 9, st.Color()), UI.Text(st.Label(), 9.5, st.Color(), FontWeights.SemiBold)) : new Border();
+            : s.Error is { } error ? HoverTips.Around(UI.Icon(Icons.Info, 11, Theme.Amber), error.Text) : status is { } st ? UI.H(3, UI.Icon(st.Icon(), st == QuotaStatus.Warn ? 7 : 9, st.Color()), UI.Text(st.Label(), 9.5, st.Color(), FontWeights.SemiBold)) : new Border();
         var header = UI.Between(UI.H(5, UI.Text(source.Title, 12.5, Theme.TextPrimary, FontWeights.SemiBold), snapshot?.Plan is { } plan ? UI.Tag(plan) : null), mark, 3);
 
         FrameworkElement body;

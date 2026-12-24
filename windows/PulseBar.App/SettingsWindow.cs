@@ -47,7 +47,9 @@ sealed partial class SettingsWindow : Window
     public SettingsWindow(AppState state)
     {
         this.state = state;
-        Content = new Grid { Children = { page, sheet } };
+        var root = new Grid { Children = { page, sheet } };
+        Content = root;
+        _ = new HoverTips(root);
         sheet.Background = Color.FromArgb(0x8C, 0, 0, 0).Brush();
         sheet.Visibility = Visibility.Collapsed;
         sheet.Children.Add(card);
@@ -172,7 +174,7 @@ sealed partial class SettingsWindow : Window
         var problems = p switch { SettingsPane.Quota => state.Added.Count(e => e.State.Error is not null), SettingsPane.Usage => state.AllUsage().Count(s => state.Problem(s) is not null), SettingsPane.Devices => state.Sync.Problem is null ? 0 : 1, _ => 0 };
         UIElement badge = problems == 0 ? new Border() : UI.Box(UI.Text($"{problems}", 10, Colors.Black, FontWeights.Bold), Theme.Amber, new(5, 0, 5, 1), 8);
         var row = UI.Between(UI.H(9, icon, UI.Text(title, 13, on ? Theme.TextPrimary : Theme.TextSecondary, on ? FontWeights.SemiBold : null)), badge);
-        return UI.Button(UI.Box(row, on ? Theme.CardElevated : Colors.Transparent, new(10, 7, 9, 7), 7), () => Go(p), title);
+        return UI.Button(UI.Box(row, on ? Theme.CardElevated : Colors.Transparent, new(10, 7, 9, 7), 7), () => Go(p), title, slow: true);
     }
 
     // MARK: 通用
@@ -293,9 +295,10 @@ sealed partial class SettingsWindow : Window
             var title = Strip.Title(item.Kind);
             var grip = new Border
             {
-                Width = 30, Height = RowHeight, Background = Brushes.Transparent, Cursor = Cursors.SizeNS, Focusable = true, ToolTip = t("settings.items.hint"),
+                Width = 30, Height = RowHeight, Background = Brushes.Transparent, Cursor = Cursors.SizeNS, Focusable = true,
                 Child = new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,0 L12,0 M0,4 L12,4 M0,8 L12,8"), Stroke = Theme.TextMuted.Brush(), StrokeThickness = 1.4, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             };
+            HoverTips.Set(grip, t("settings.items.hint"));
             AutomationProperties.SetName(grip, t("settings.items.position", ("item", title)));
             var value = item.Kind == StripKind.Quota
                 ? t(state.Carousel.Rotating ? "settings.items.shownRotating" : "settings.items.shown", ("count", Math.Min(s.Count, state.Carousel.Eligible.Count))) : Strip.Value(state, item.Kind);
@@ -428,7 +431,7 @@ sealed partial class SettingsWindow : Window
         groups.Add(state.CustomUsage.Count > 0 ? Group(t("usageSources.custom"), [.. state.CustomUsage.Select(UsageRow)])
             : Card(UI.V(4, UI.Text(t("usageSources.customHintTitle"), 12.5, Theme.TextPrimary, FontWeights.Medium), Wrap(UI.Text(t("usageSources.customHintDetail"), 11, Theme.TextSecondary))), 12));
         var rescan = Controls.Push(state.Scan is not { } scan ? t("usageSources.rescan") : scan.Total > 0 ? t("usageSources.scanningProgress", ("done", scan.Done), ("total", scan.Total)) : t("usageSources.scanning"), () => _ = state.RefreshUsage(reread: true));
-        rescan.ToolTip = t("usageSources.rescanHint");
+        HoverTips.Set(rescan, t("usageSources.rescanHint"));
         rescan.IsEnabled = state.Scan is null;
         return (t("usageSources.subtitle"), null, UI.H(8, rescan, Controls.Push(t("usageSources.add"), () => UsageEditor.Open(this, state, null), primary: true)), groups);
     }
@@ -482,7 +485,7 @@ sealed partial class SettingsWindow : Window
         control.VerticalAlignment = VerticalAlignment.Center;
         var name = UI.Text(title, 13, Theme.TextPrimary, FontWeights.SemiBold);
         var place = path is null ? null : UI.Text(path, 10, Theme.TextMuted, mono: true);
-        if (place is not null) place.ToolTip = path; // 太长时会省略
+        if (place is not null) HoverTips.Set(place, path); // 太长时会省略
         var text = UI.V(2, place is null ? name : UI.Lead(7, name, place), status);
         var badge = UI.Badge(brand, 28);
         badge.Margin = new(0, 0, 10, 0);

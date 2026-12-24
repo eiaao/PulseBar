@@ -48,7 +48,10 @@ sealed class PopoverView : Border
         Width = DockLayout.PanelWidth;
         TextOptions.SetTextHintingMode(this, TextHintingMode.Fixed);
         UseLayoutRounding = true;
+        Tips = new(this);
     }
+
+    public HoverTips Tips { get; }
 
     public void Show(Page page, string? detail = null)
     {
@@ -110,7 +113,7 @@ sealed class PopoverView : Border
         var all = state.Entries;
         var snapshot = entry.State.Snapshot;
         var account = snapshot?.Account is { } name ? UI.Text(name, 9.5, Theme.TextMuted) : null;
-        if (account is not null) (account.MaxWidth, account.ToolTip) = (190, account.Text); // 太长时截短，鼠标停上去看全
+        if (account is not null) { account.MaxWidth = 190; HoverTips.Set(account, account.Text); } // 太长时截短，鼠标停上去看全
         return Bar(UI.H(8, UI.RoundButton(Icons.Back, () => Show(Page.Quotas), t("quota.back")), UI.Badge(entry.Source.BrandId, 22),
                 UI.V(0, UI.H(5, UI.Text(entry.Source.Title, 13, Theme.TextPrimary, FontWeights.Bold), snapshot?.Plan is { } plan ? UI.Tag(plan) : null),
                     entry.Source.Site is { } site ? UI.Text(site.Name.Text, 9.5, Theme.TextMuted) : null,
@@ -184,7 +187,7 @@ sealed class PopoverView : Border
         var left = UI.H(5, Label(t("popover.active", ("count", state.Entries.Count)), Theme.TextSecondary), Label("·", Theme.TextMuted),
             Label(state.LastUpdated is { } at && !state.Demo ? t("popover.synced", ("time", at.Wall().ToString("HH:mm:ss"))) : "PULSEBAR", Theme.TextMuted));
         var quit = UI.Button(UI.Box(UI.H(3, UI.Icon(Icons.Power, 9.5, Theme.TextSecondary), UI.Text(t("popover.quit"), 10, Theme.TextSecondary, FontWeights.Medium)),
-            Theme.Ink(0.045), new(7, 2.5, 7, 2.5), 10, Theme.Hairline), () => Application.Current.Shutdown(), t("popover.quit"));
+            Theme.Ink(0.045), new(7, 2.5, 7, 2.5), 10, Theme.Hairline), () => Application.Current.Shutdown(), t("popover.quit"), slow: true);
         var footer = UI.Between(left, quit);
         footer.Margin = new(14, 8, 14, 8);
         return footer;

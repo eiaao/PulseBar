@@ -118,10 +118,11 @@ static class UI
         </ControlTemplate>
         """);
 
-    /// `name` 是提示文字，也给读屏软件用。
-    public static Button Button(UIElement content, Action action, string? name = null)
+    /// `name` 是悬停时的说明，也给读屏软件用。`slow`：说明只是重复上面的字，停一会儿才出现。
+    public static Button Button(UIElement content, Action action, string? name = null, bool slow = false)
     {
-        var button = new Button { Content = content, Template = bare, Cursor = Cursors.Hand, ToolTip = name, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var button = new Button { Content = content, Template = bare, Cursor = Cursors.Hand, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        HoverTips.Set(button, name, slow);
         if (name is not null) AutomationProperties.SetName(button, name);
         button.Click += (_, _) => action();
         return button;
@@ -144,7 +145,7 @@ static class UI
             var color = on ? Theme.TextPrimary : Theme.TextSecondary;
             var label = H(5, item.Icon is null ? null : Icon(item.Icon, 11.5, color), Text(item.Title, size, color, on ? FontWeights.SemiBold : FontWeights.Medium));
             label.HorizontalAlignment = HorizontalAlignment.Center;
-            return (UIElement)Button(Box(label, on ? Theme.CardElevated : Colors.Transparent, new(0, 4.5, 0, 4.5), 7, on ? Theme.Ink(0.14) : Colors.Transparent), () => select(i), item.Title);
+            return (UIElement)Button(Box(label, on ? Theme.CardElevated : Colors.Transparent, new(0, 4.5, 0, 4.5), 7, on ? Theme.Ink(0.14) : Colors.Transparent), () => select(i), item.Title, slow: true);
         }).ToArray();
         return Box(Columns(3, cells), Theme.Well(0.38), new(3), 9.5, Theme.Hairline);
     }
