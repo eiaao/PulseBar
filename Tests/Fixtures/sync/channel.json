@@ -1,0 +1,65 @@
+{
+ "note": "压缩结果可以和样本不同；要求能解开这些帧，并且自己加密的帧能用同一套密钥解开。",
+ "code": "VNWW1S1MRR1VT0XK",
+ "accepted": [
+  "VNWW-1S1M-RR1V-T0XK",
+  " vnww1s1mrr1vt0xk ",
+  "VNWWlSlMRRlVToXK"
+ ],
+ "groupKey": "1c392e0881f56efa4e37bcc26118dcb5c898728ed729e7647a5a0c8a100072d1",
+ "groupTag": "da28ee718f41870b",
+ "clientRandom": "6e67ee2a7071fbcc5fa45be7f2bebf7051a7dbabeb130749503f77a1b99b68e3",
+ "serverRandom": "b13317b76d6496a1455ab7af52d0b00ae4eee9659a8578a1874b7a4ec032304d",
+ "clientKey": "5dbdab488883fed7fadca26c540de976ebe5af4c65ce06986452b865e18b819d",
+ "serverKey": "a321d8b0e899ceeb1174692a871e9aac426e8f93295960d9b361a69064a72d33",
+ "frames": [
+  {
+   "from": "client",
+   "counter": 0,
+   "json": {
+    "hello": {
+     "v": 1,
+     "id": "6a05d08bcf5314ca0dda8650ec7e8d32",
+     "name": "MacBook",
+     "os": "macos",
+     "app": "0.1.0",
+     "now": 1800000000000
+    }
+   },
+   "bytes": "000000742a76e2d4a0142784c949abfe3ac6901b267a2f0cf0bbfa4f76a08294828e7ca3895e4a271cd9a08afc8b749dd68c0bdb654b1b9b94053174b5e807eb9d36c058b300b93590acf44acbe350ad4cf605ace072501c1894957afae420652e92ba6f030e65df102e57fe048f7baf6391cdcfbfa194a9"
+  },
+  {
+   "from": "server",
+   "counter": 0,
+   "json": {
+    "hello": {
+     "v": 1,
+     "id": "ffffffffffffffffffffffffffffffff",
+     "name": "台式机",
+     "os": "windows",
+     "app": "0.1.0",
+     "now": 1800000000123
+    }
+   },
+   "bytes": "0000006a53a03d8a0546fd7db639c9b153b75442696fd3885d29fb8f8ae646f7e0c5d79d8e2fcccf24b607c543481a8df35cbdf8391ed8172c0b2c121a8eca86bd85c63b2fcdfdae509bf65b5458dff6ce74eb7ee260fb0f1f5fa483bf1f8d8726c746e2b4e9b674745ec33d5ffc"
+  },
+  {
+   "from": "client",
+   "counter": 1,
+   "json": {
+    "pull": {
+     "state": null,
+     "usage": {
+      "store": null,
+      "after": 0
+     },
+     "history": {
+      "store": null,
+      "after": 0
+     }
+    }
+   },
+   "bytes": "0000004826e3c906fa34cfe55788c7f3563e0ab6298e8230f06949f9a7d8a66fa9d66f01049d8c5463555cc4024e663ebab310db554bf3856030540ed5c404019a9a8da83edbfd881a1f19a2"
+  }
+ ]
+}

@@ -1,0 +1,334 @@
+[
+ {
+  "name": "同一账号合成一张，取较新的结果",
+  "local": "b",
+  "sources": [
+   {
+    "device": "a",
+    "ref": "1",
+    "provider": "claude",
+    "account": "x",
+    "at": 200,
+    "resetsAt": null,
+    "title": "甲",
+    "links": [
+     "claude"
+    ]
+   },
+   {
+    "device": "b",
+    "ref": "2",
+    "provider": "claude",
+    "account": "x",
+    "at": 100,
+    "resetsAt": null,
+    "title": null,
+    "links": [
+     "claude"
+    ]
+   }
+  ],
+  "cards": [
+   {
+    "members": [
+     [
+      "b",
+      "2"
+     ],
+     [
+      "a",
+      "1"
+     ]
+    ],
+    "result": [
+     "a",
+     "1"
+    ],
+    "resets": null,
+    "title": "甲",
+    "links": [
+     "a claude",
+     "b claude"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "本机起的名字优先",
+  "local": "b",
+  "sources": [
+   {
+    "device": "a",
+    "ref": "1",
+    "provider": "claude",
+    "account": "x",
+    "at": 200,
+    "resetsAt": null,
+    "title": "甲",
+    "links": []
+   },
+   {
+    "device": "b",
+    "ref": "2",
+    "provider": "claude",
+    "account": "x",
+    "at": 100,
+    "resetsAt": null,
+    "title": "乙",
+    "links": []
+   }
+  ],
+  "cards": [
+   {
+    "members": [
+     [
+      "b",
+      "2"
+     ],
+     [
+      "a",
+      "1"
+     ]
+    ],
+    "result": [
+     "a",
+     "1"
+    ],
+    "resets": null,
+    "title": "乙",
+    "links": []
+   }
+  ]
+ },
+ {
+  "name": "同时取得时本机优先",
+  "local": "b",
+  "sources": [
+   {
+    "device": "a",
+    "ref": "1",
+    "provider": "claude",
+    "account": "x",
+    "at": 100,
+    "resetsAt": null,
+    "title": null,
+    "links": []
+   },
+   {
+    "device": "b",
+    "ref": "2",
+    "provider": "claude",
+    "account": "x",
+    "at": 100,
+    "resetsAt": null,
+    "title": null,
+    "links": []
+   }
+  ],
+  "cards": [
+   {
+    "members": [
+     [
+      "b",
+      "2"
+     ],
+     [
+      "a",
+      "1"
+     ]
+    ],
+    "result": [
+     "b",
+     "2"
+    ],
+    "resets": null,
+    "title": null,
+    "links": []
+   }
+  ]
+ },
+ {
+  "name": "同一台机器上的两个来源也合并",
+  "local": "a",
+  "sources": [
+   {
+    "device": "a",
+    "ref": "1",
+    "provider": "claude",
+    "account": "x",
+    "at": 100,
+    "resetsAt": null,
+    "title": null,
+    "links": [
+     "claude"
+    ]
+   },
+   {
+    "device": "a",
+    "ref": "2",
+    "provider": "claude",
+    "account": "x",
+    "at": 300,
+    "resetsAt": null,
+    "title": null,
+    "links": [
+     "0123456789abcdef"
+    ]
+   }
+  ],
+  "cards": [
+   {
+    "members": [
+     [
+      "a",
+      "1"
+     ],
+     [
+      "a",
+      "2"
+     ]
+    ],
+    "result": [
+     "a",
+     "2"
+    ],
+    "resets": null,
+    "title": null,
+    "links": [
+     "a 0123456789abcdef",
+     "a claude"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "重置卡取最近读到的，不跟着额度走",
+  "local": "b",
+  "sources": [
+   {
+    "device": "a",
+    "ref": "1",
+    "provider": "claude",
+    "account": "x",
+    "at": 200,
+    "resetsAt": 150,
+    "title": null,
+    "links": []
+   },
+   {
+    "device": "b",
+    "ref": "2",
+    "provider": "claude",
+    "account": "x",
+    "at": 300,
+    "resetsAt": 100,
+    "title": null,
+    "links": []
+   }
+  ],
+  "cards": [
+   {
+    "members": [
+     [
+      "b",
+      "2"
+     ],
+     [
+      "a",
+      "1"
+     ]
+    ],
+    "result": [
+     "b",
+     "2"
+    ],
+    "resets": [
+     "a",
+     "1"
+    ],
+    "title": null,
+    "links": []
+   }
+  ]
+ },
+ {
+  "name": "认不出账号的不合并",
+  "local": "a",
+  "sources": [
+   {
+    "device": "a",
+    "ref": "1",
+    "provider": "claude",
+    "account": null,
+    "at": 100,
+    "resetsAt": null,
+    "title": null,
+    "links": []
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "provider": "claude",
+    "account": null,
+    "at": 200,
+    "resetsAt": null,
+    "title": null,
+    "links": []
+   },
+   {
+    "device": "b",
+    "ref": "2",
+    "provider": "claude",
+    "account": "y",
+    "at": null,
+    "resetsAt": null,
+    "title": null,
+    "links": []
+   }
+  ],
+  "cards": [
+   {
+    "members": [
+     [
+      "a",
+      "1"
+     ]
+    ],
+    "result": [
+     "a",
+     "1"
+    ],
+    "resets": null,
+    "title": null,
+    "links": []
+   },
+   {
+    "members": [
+     [
+      "b",
+      "1"
+     ]
+    ],
+    "result": [
+     "b",
+     "1"
+    ],
+    "resets": null,
+    "title": null,
+    "links": []
+   },
+   {
+    "members": [
+     [
+      "b",
+      "2"
+     ]
+    ],
+    "result": null,
+    "resets": null,
+    "title": null,
+    "links": []
+   }
+  ]
+ }
+]
