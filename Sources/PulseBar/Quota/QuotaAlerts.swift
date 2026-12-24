@@ -108,37 +108,37 @@ final class QuotaAlerts {
     /// 刷新间隔最长 15 分钟，更早的结果不是这一轮读到的。比现在还晚的，是读完以后时钟往回调过。
     private nonisolated static let age: ClosedRange<TimeInterval> = 0...16 * 60
 
-    /// 这一刻可以拿来判断的周额度。刷新失败的、不是这一轮读到的，什么都不能从里面得出。
+    /// 这一刻可以拿来判断的周额度。刷新失败的、不是这一轮读到的、已经过了重置时间的，什么都不能从里面得出。
     private static func weekly(_ entry: QuotaStore.Entry, now: Date) -> [QuotaWindow] {
         guard entry.state.error == nil, let snapshot = entry.state.snapshot, age.contains(now.timeIntervalSince(snapshot.fetchedAt)) else { return [] }
-        return snapshot.windows.filter { $0.isWeekly && $0.resetsAt != nil }
+        return snapshot.windows.filter { window in window.isWeekly && window.resetsAt.map { $0 > now } == true }
     }
 
     /// 现在要发哪些。同一厂商、同一次重置的只出一条，不管分在几个来源、几个额度池里：“快用完了”优先，同类里取剩得最少的。
+    /// 一个来源也只出一条；说过的、合并掉的额度池不占这个名额。
     static func pending(_ entries: [QuotaStore.Entry], sent: [Record], now: Date) -> [Alert] {
         var result: [Alert] = []
-        for alert in entries.compactMap({ candidate($0, now: now) }).sorted(by: Alert.isMoreUrgent) {
+        for alert in entries.flatMap({ candidates($0, now: now) }).sorted(by: Alert.isMoreUrgent) {
             // 说过“快用完了”，这个周期就不再说“用得太快”。
             let isSaid = sent.contains { ($0.kind == .nearlyOut || $0.kind == alert.kind) && covers($0, alert, entries, now: now) }
-            let isMerged = result.contains { $0.provider == alert.provider && resetsTogether($0.resetsAt, alert.resetsAt) }
+            let isMerged = result.contains { $0.source == alert.source || $0.provider == alert.provider && resetsTogether($0.resetsAt, alert.resetsAt) }
             if !isSaid, !isMerged { result.append(alert) }
         }
         return entries.compactMap { entry in result.first { $0.source == entry.id } } // 照额度页的次序写
     }
 
-    /// 这个来源里最该说的一条。
-    private static func candidate(_ entry: QuotaStore.Entry, now: Date) -> Alert? {
-        let weekly = weekly(entry, now: now)
-        return weekly.compactMap { window -> Alert? in
+    /// 这个来源里够条件的额度池，每个一条。
+    private static func candidates(_ entry: QuotaStore.Entry, now: Date) -> [Alert] {
+        weekly(entry, now: now).compactMap { window in
             // 速度按读到的那一刻算；还剩多少时间，按要发的这一刻算。
-            let resetsAt = window.resetsAt!, duration = window.duration!, fetchedAt = entry.state.snapshot!.fetchedAt // `weekly` 里都有
+            let resetsAt = window.resetsAt!, duration = window.duration!, snapshot = entry.state.snapshot!, fetchedAt = snapshot.fetchedAt // `weekly` 里都有
             guard resetsAt.timeIntervalSince(now) * 100 / duration >= 20 else { return nil }
             let left = resetsAt.timeIntervalSince(fetchedAt), remaining = window.remainingPercent
             guard let kind = kind(remaining: remaining, timeLeft: left * 100 / duration) else { return nil }
             return Alert(source: entry.id, provider: entry.source.providerID, kind: kind, window: window, resetsAt: resetsAt,
                          runsOutAt: fetchedAt.addingTimeInterval(remaining * (duration - left) / (100 - remaining)),
-                         name: entry.title, pool: weekly.count > 1 ? QuotaWindowLayout.poolName(of: window) : nil)
-        }.min(by: Alert.isMoreUrgent)
+                         name: entry.title, pool: snapshot.windows.count(where: \.isWeekly) > 1 ? QuotaWindowLayout.poolName(of: window) : nil)
+        }
     }
 
     /// 两个窗口是不是同一次重置：多半是同一个账号加了两遍。不同账号的重置时间不一样，各提醒各的。

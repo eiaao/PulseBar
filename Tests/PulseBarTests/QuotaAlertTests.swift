@@ -313,6 +313,52 @@ struct QuotaAlertTests {
         #expect(await desk.see(entry(second, at: now, low(0, 90), low(48, id: "other")), at: now).count == 1)
     }
 
+    /// 一个来源的主池已经说过或者合并掉了，剩得再少也不能挤掉它另一个独立重置的池。
+    @Test func aCoveredPoolDoesNotHideAnother() async {
+        let now = moment(left: 60), other = UUID()
+        func main(_ remaining: Double) -> Reading { Reading(remaining: remaining) }
+        func opus(_ remaining: Double) -> Reading { Reading(id: "opus-weekly", label: LocalizedMessage("window.scoped.weekly", ["name": "Opus"]), remaining: remaining, resetsAt: start.addingTimeInterval(week + 48 * 3600)) }
+        for covered in [90.0, 9, 5] {
+            let desk = Desk()
+            #expect(await desk.see(entry(at: now, main(6)), at: now).count == 1)
+            #expect(await desk.see(entry(at: now, main(6)), entry(other, at: now, main(covered), opus(90)), at: now) == [])
+            let sent = await desk.see(entry(at: now, main(6)), entry(other, at: now, main(covered), opus(8)), at: now)
+            #expect(sent.count == 1 && sent[0].contains("Opus") && !sent[0].contains("\n"), "\(covered)")
+            #expect(await desk.see(entry(at: now, main(6)), entry(other, at: now, main(covered), opus(7)), at: now) == [])
+        }
+        // 同一轮里合并掉的也一样；次序不影响
+        for isFirst in [false, true] {
+            let desk = Desk(), one = entry(at: now, main(3)), two = entry(other, at: now, main(5), opus(8))
+            let sent = isFirst ? await desk.see(two, one, at: now) : await desk.see(one, two, at: now)
+            #expect(sent.map { $0.split(separator: "\n").count } == [2])
+            #expect(await desk.see(one, two, at: now) == [])
+        }
+        // 同一个来源的两个池都够条件，还是只说更急的一条，之后另一个也不再说
+        let desk = Desk(), both = entry(at: now, main(5), opus(8))
+        #expect(await desk.see(both, at: now).map { $0.split(separator: "\n").count } == [1])
+        #expect(await desk.see(both, at: now) == [])
+        // 因为名额没说成的池，也不能挡住别的来源里同一次重置的池
+        #expect(await Desk().see(both, entry(other, at: now, opus(9)), at: now).map { $0.split(separator: "\n").count } == [2])
+    }
+
+    /// 快照是刚读的，里面的窗口却已经过了重置时间：不能改记录，也不能把新来源记进来。没过期的照常跟着改，哪怕剩余时间不够 20%。
+    @Test func expiredWindowsDoNotMoveTheRecord() async {
+        let desk = Desk(), now = moment(left: 50), late = start.addingTimeInterval(week - 3600), other = UUID()
+        func low(_ hour: Double) -> Reading { Reading(remaining: 6, resetsAt: late.addingTimeInterval(hour * 3600)) }
+        func record() -> Data? { desk.defaults.data(forKey: "pb.weeklyAlertsSent") }
+        #expect(await desk.see(entry(at: now, Reading(remaining: 6)), at: now).count == 1)
+        let original = record()
+        for hour in [-1.0, 0] {
+            #expect(await desk.see(entry(at: late, low(hour)), entry(other, at: late, low(hour)), at: late) == [])
+            #expect(record() == original)
+        }
+        #expect(await desk.see(entry(at: late, low(3)), entry(other, at: late, low(3)), at: late) == [])
+        #expect(record() != original)
+        // 主池过期了，说的是另一个池，照样写明是哪个
+        let opus = Reading(id: "opus-weekly", label: LocalizedMessage("window.scoped.weekly", ["name": "Opus"]), remaining: 8, resetsAt: late.addingTimeInterval(60 * 3600))
+        #expect(await desk.see(entry(other, at: late, low(-1), opus), at: late).map { $0.contains("Opus") } == [true])
+    }
+
     /// 晚来的来源也守优先级：说过“快用完了”不再说“用得太快”；反过来还能说更急的，只说一次。
     @Test func lateSourceKeepsThePriority() async {
         let now = moment(left: 60), other = UUID()
