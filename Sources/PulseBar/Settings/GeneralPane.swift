@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 struct GeneralPane: View {
@@ -60,7 +61,7 @@ struct GeneralPane: View {
                     SettingsProblem(text: t("settings.alerts.failed", ["reason": problem])) {}
                 }
             }
-            .task(id: controlActiveState) { await state.alerts.updatePermission() } // 从系统设置回来时重新看一眼
+            appGroup
             SettingsGroup(title: t("settings.hotKey.group")) {
                 SettingsRow(title: t("settings.hotKey.title"), detail: t("settings.hotKey.detail")) { HotKeyRecorder(state: state) }
             }
@@ -88,6 +89,54 @@ struct GeneralPane: View {
                     }
                 }
             }
+        }
+    }
+
+    /// 登录时打开、检查更新。
+    @ViewBuilder private var appGroup: some View {
+        let login = state.loginItem, updates = state.updates
+        SettingsGroup(title: t("settings.app.group")) {
+            SettingsRow(title: t("settings.login.title"), detail: t("settings.login.detail")) {
+                Toggle(t("settings.login.title"), isOn: Binding(get: { login.isOn }, set: { login.set($0) })).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+            if login.needsApproval {
+                SettingsProblem(text: t("settings.login.needsApproval")) {
+                    Button(t("settings.openSystemSettings")) { SMAppService.openSystemSettingsLoginItems() }
+                }
+            } else if let problem = login.problem {
+                SettingsProblem(text: t("settings.login.failed", ["reason": problem])) {}
+            }
+            SettingsRow(title: t("settings.update.automatic"), detail: t("settings.update.automaticDetail")) {
+                Toggle(t("settings.update.automatic"), isOn: Bindable(updates).isAutomatic).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+            SettingsRow(title: t("settings.update.version", ["version": updates.current.text]), detail: updateDetail) {
+                HStack(spacing: 8) {
+                    if updates.isChecking { ProgressView().controlSize(.small) }
+                    if updates.available != nil {
+                        Button(t("settings.update.download")) { NSWorkspace.shared.open(UpdateChecker.downloadPage) }.controlSize(.small)
+                    }
+                    Button(t("settings.update.check")) { Task { await updates.check() } }.controlSize(.small).disabled(updates.isChecking)
+                }
+            }
+            if let failure = updates.failure {
+                SettingsProblem(text: t("settings.update.failed", ["reason": failure])) {}
+            }
+        }
+        // 从系统设置回来时重新看一眼：登录项和通知权限都可能改过。
+        .task(id: controlActiveState) {
+            login.refresh()
+            await state.alerts.updatePermission()
+        }
+    }
+
+    /// 只有查成的那次才说得出是不是最新，时间一起写上。
+    private var updateDetail: String {
+        guard let checkedAt = state.updates.checkedAt else { return t("settings.update.never") }
+        let time = "\(DateText.day(checkedAt, state.calendar)) \(DateText.time(checkedAt, state.calendar))"
+        return if let version = state.updates.available {
+            t("settings.update.available", ["version": version.text, "time": time])
+        } else {
+            t("settings.update.upToDate", ["time": time])
         }
     }
 

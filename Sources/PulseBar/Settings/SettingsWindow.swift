@@ -141,7 +141,7 @@ struct SettingsView: View {
 
     private func problemCount(_ pane: SettingsPane) -> Int {
         switch pane {
-        case .general: return 0
+        case .general: return state.updates.available == nil ? 0 : 1
         case .quota: return state.quotaStore.entries.filter { $0.state.error != nil }.count
         case .usage: return state.usageSources.all().filter { state.usageProblem($0) != nil }.count
         case .devices: return state.sync.problem == nil ? 0 : 1

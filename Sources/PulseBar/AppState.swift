@@ -13,6 +13,8 @@ final class AppState {
     let sync: SyncCenter
     /// 周额度提醒。
     let alerts: QuotaAlerts
+    let updates: UpdateChecker
+    let loginItem = LoginItem()
     /// 用量页显示的用量（已打开的来源），最近 18 周，按本地日期分天。
     var usage = UsageSummary.empty
     /// 状态栏和面板顶部显示的用量，默认合计各台机器。
@@ -149,6 +151,7 @@ final class AppState {
         self.usageDatabaseURL = usageDatabaseURL
         devicesDatabaseURL = usageDatabaseURL.deletingLastPathComponent().appending(path: "devices.sqlite") // 两个库总是放在一起
         self.sync = sync ?? SyncCenter(defaults: defaults, usageURL: usageDatabaseURL, devicesURL: devicesDatabaseURL, history: quotaStore.historyStore)
+        updates = UpdateChecker(defaults: defaults)
         alerts = QuotaAlerts(defaults: defaults, notifier: notifier ?? SystemNotifier.shared)
         statusBarLocalOnly = defaults.bool(forKey: "pb.statusBarLocalOnly")
         usageAsOf = defaults.dictionary(forKey: Self.usageAsOfKey) as? [String: Date] ?? [:]
@@ -625,6 +628,7 @@ final class AppState {
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled, let self else { break }
                 await self.quotaStore.refreshAll(force: false)
+                Task { await self.updates.checkIfDue() }
                 let usageAge = self.usageUpdatedAt.map { Date().timeIntervalSince($0) } ?? .infinity
                 if usageAge >= TimeInterval(max(1, self.refreshIntervalMinutes) * 60) {
                     Task { await self.refreshUsage() }

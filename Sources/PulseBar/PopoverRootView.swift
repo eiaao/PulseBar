@@ -220,6 +220,21 @@ struct PopoverRootView: View {
 
             Spacer()
 
+            if let version = state.updates.available {
+                Button { NSWorkspace.shared.open(UpdateChecker.downloadPage) } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.down.circle").font(.system(size: 9, weight: .bold))
+                        Text(version.text).font(.system(size: 10, weight: .medium)).lineLimit(1)
+                    }
+                    .foregroundStyle(Theme.cyan)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Theme.cyan.opacity(0.12)).overlay(Capsule().strokeBorder(Theme.cyan.opacity(0.35), lineWidth: 0.75)))
+                }
+                .buttonStyle(.plain)
+                .hoverTip(t("popover.update", ["version": version.text]), isLabel: true)
+            }
+
             Button {
                 // 配置窗口里开着编辑框时，系统默认会拒绝退出。
                 for window in NSApp.windows { window.preventsApplicationTerminationWhenModal = false }
