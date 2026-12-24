@@ -6,7 +6,8 @@ using System.Text.Json.Serialization;
 
 namespace PulseBar;
 
-// 两台机器之间的消息，见 docs/sync-protocol.md 第四、六节。发送方先用 `IsValid` 滤掉不合规的，免得一条坏数据挡住整台机器。
+// 两台机器之间的消息，见 docs/sync-protocol.md 第四、六节。收到的内容只在这里检查一次，任何一项不对就整个拒绝；
+// 发送方用同一套 `IsValid` 先滤掉不合规的，免得一条坏数据挡住整台机器。
 
 public static class SyncLimits
 {
@@ -51,28 +52,86 @@ public static class SyncJson
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
+    /// 收状态用：缺了字段、不该为空的是空、不认识的错误种类，都算格式不对。
+    static readonly JsonSerializerOptions strict = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase, RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true, Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) },
+    };
+
+    public static SyncState State(string json) => Checked(() => JsonSerializer.Deserialize<SyncState>(json, strict)) is { IsValid: true } state ? state : throw SyncException.Invalid("state");
+
     public static byte[] Encode<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, Options);
 
-    /// 对方发来的一条消息。缺了字段就拒绝，不认识的忽略。
-    public static SyncMessage Read(byte[] plain)
+    static T Checked<T>(Func<T> read)
     {
-        try
-        {
-            using var doc = JsonDocument.Parse(plain);
-            var root = doc.RootElement;
-            static JsonElement Need(JsonElement e, string name) => e.TryGetProperty(name, out var value) ? value : throw SyncException.Invalid(name);
-            static string? Text(JsonElement e, string name) => Need(e, name).GetString();
-            static string Must(JsonElement e, string name) => Text(e, name) ?? throw SyncException.Invalid(name);
-            static SyncCursor Cursor(JsonElement e) => new(Text(e, "store"), Need(e, "after").GetInt64());
-            return new()
-            {
-                Hello = root.Get("hello") is { } h ? new(Must(h, "id"), Must(h, "name"), Must(h, "os"), Must(h, "app"), Need(h, "now").GetInt64(), Need(h, "v").GetInt32()) : null,
-                Pull = root.Get("pull") is { } p ? new(Text(p, "state"), Cursor(Need(p, "usage")), Cursor(Need(p, "history"))) : null,
-                Error = root.Str("error"), V = (int?)root.Int("v"),
-            };
-        }
+        try { return read(); }
         catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException) { throw SyncException.Invalid("JSON"); }
     }
+
+    static JsonElement Field(this JsonElement e, string name) => e.TryGetProperty(name, out var value) ? value : throw SyncException.Invalid(name);
+    static string Must(this JsonElement e, string name) => e.Field(name).GetString() ?? throw SyncException.Invalid(name);
+
+    /// 对方发来的一条消息，拉取的回复除外。缺了字段就拒绝，不认识的忽略。
+    public static SyncMessage Read(byte[] plain) => Checked(() =>
+    {
+        using var doc = JsonDocument.Parse(plain);
+        var root = doc.RootElement;
+        static SyncCursor Cursor(JsonElement e) => new(e.Field("store").GetString(), e.Field("after").GetInt64());
+        return new SyncMessage
+        {
+            Hello = root.Get("hello") is { } h ? new(h.Must("id"), h.Must("name"), h.Must("os"), h.Must("app"), h.Field("now").GetInt64(), h.Field("v").GetInt32()) : null,
+            Pull = root.Get("pull") is { } p ? new(p.Field("state").GetString(), Cursor(p.Field("usage")), Cursor(p.Field("history"))) : null,
+            Error = root.Str("error"), V = (int?)root.Int("v"),
+        };
+    });
+
+    /// 对方回的 `{"error":…}`。
+    public static SyncException Refusal(string reason, int? version) => reason switch
+    {
+        "version" => new(Msg.Of("error.sync.version", ("version", version ?? 0))),
+        "removed" => SyncException.Removed,
+        _ => new(Msg.Of("error.sync.refused", ("reason", reason))),
+    };
+
+    /// 拉取的回复，每一行都检查过。
+    public static SyncReply ReadReply(byte[] plain) => Checked(() =>
+    {
+        using var doc = JsonDocument.Parse(plain);
+        var root = doc.RootElement;
+        if (root.Str("error") is { } reason) throw Refusal(reason, (int?)root.Int("v"));
+        return new SyncReply(root.Must("stateHash"), root.Get("state") is { } state ? State(state.GetRawText()) : null,
+            Page(root.Field("usage"), "usage", UsageRow, UsageKey), Page(root.Field("history"), "history", HistoryRow, HistoryKey));
+    });
+
+    static SyncPage Page(JsonElement e, string name, Func<JsonElement, ISyncRow?> row, Func<JsonElement, ISyncRow?> key)
+    {
+        List<ISyncRow> List(string part, Func<JsonElement, ISyncRow?> read) => [.. e.Field(part).EnumerateArray().Select(x => read(x) ?? throw SyncException.Invalid($"{name}.{part}"))];
+        return new(e.Must("store"), List("rows", row), List("gone", key), e.Field("next").GetInt64(), e.Field("more").GetBoolean());
+    }
+
+    static string Text(JsonElement e) => e.GetString() ?? throw new FormatException();
+    static long? Whole(JsonElement e) => e.ValueKind == JsonValueKind.Null ? null : e.GetInt64();
+    static double? Real(JsonElement e) => e.ValueKind == JsonValueKind.Null ? null : e.GetDouble();
+
+    static SyncUsageRow? UsageRow(JsonElement r) => r.GetArrayLength() == 9 && new SyncUsageRow(Text(r[0]), Text(r[1]), r[2].GetInt64(), r[3].GetString(),
+        r[4].GetInt64(), r[5].GetInt64(), r[6].GetInt64(), r[7].GetInt64(), r[8].GetInt64()) is { IsValid: true } row ? row : null;
+
+    static SyncUsageKey? UsageKey(JsonElement r) => r.GetArrayLength() == 2 && new SyncUsageKey(Text(r[0]), Text(r[1])) is var key && SyncLimits.Id(key.Source) && SyncLimits.Id(key.Id) ? key : null;
+
+    static ISyncRow? HistoryRow(JsonElement r) => (Text(r[0]), r.GetArrayLength()) switch
+    {
+        ("s", 9) => new SyncSample(Text(r[1]), Text(r[2]), Text(r[3]), r[4].GetInt64(), r[5].GetInt64(), r[6].GetDouble(), Whole(r[7]), Real(r[8])) is { IsValid: true } s ? s : null,
+        ("c", 14) => new SyncCycle(Text(r[1]), r[2].GetInt64(), Text(r[3]), r[4].Deserialize<Msg>() ?? throw new FormatException(), Real(r[5]), Whole(r[6]), r[7].GetInt64(), r[8].GetInt64(),
+            r[9].GetDouble(), r[10].GetDouble(), r[11].GetInt64(), r[12].GetInt64(), r[13].GetBoolean()) is { IsValid: true } c ? c : null,
+        _ => null,
+    };
+
+    static ISyncRow? HistoryKey(JsonElement r) => (Text(r[0]), r.GetArrayLength()) switch
+    {
+        ("s", 4) when SyncLimits.Id(r[1].GetString()) && SyncLimits.Id(r[2].GetString()) => new SyncSampleKey(Text(r[1]), Text(r[2]), r[3].GetInt64()),
+        ("c", 3) when SyncLimits.Id(r[1].GetString()) => new SyncCycleKey(Text(r[1]), r[2].GetInt64()),
+        _ => null,
+    };
 
     /// 拉取的回复。`state` 为空表示和对方已有的相同，省略。
     public static byte[] Reply(string hash, byte[]? state, SyncPage usage, SyncPage history)
@@ -98,6 +157,13 @@ public interface ISyncRow { void Write(Utf8JsonWriter w); }
 
 public sealed record SyncPage(string Store, List<ISyncRow> Rows, List<ISyncRow> Gone, long Next, bool More)
 {
+    /// `cursor` 是请求里带去的。换过库时是从头发的，不和旧游标比较。
+    internal void Check(SyncCursor cursor, int limit)
+    {
+        var start = Store == cursor.Store ? cursor.After : 0;
+        if (!SyncLimits.Id(Store) || Rows.Count + Gone.Count > limit || Next < start || More && Next == start) throw SyncException.Invalid("page");
+    }
+
     internal void Write(Utf8JsonWriter w, string name)
     {
         void List(string key, List<ISyncRow> rows)
@@ -116,6 +182,50 @@ public sealed record SyncPage(string Store, List<ISyncRow> Rows, List<ISyncRow> 
     }
 }
 
+/// `State` 为空表示和已有的相同。
+public sealed record SyncReply(string StateHash, SyncState? State, SyncPage Usage, SyncPage History);
+
+/// 一次拉取收到的全部内容。收完所有页才写库，中途断线就整个丢掉。
+public sealed class SyncBatch(SyncPull from)
+{
+    public sealed class Part(SyncCursor cursor)
+    {
+        public SyncCursor Cursor { get; private set; } = cursor;
+        /// 对方换了库：用这次收到的整个换掉旧的。
+        public bool Replaces { get; private set; }
+        /// 按收到的次序，行和要删的键混在一起：同一个键出现几次时，以最后一次为准。
+        public List<ISyncRow> Changes { get; } = [];
+
+        internal void Add(SyncPage page)
+        {
+            // 中途又换了库，前面收的几页就不要了。
+            if (page.Store != Cursor.Store) { Replaces = true; Changes.Clear(); }
+            Changes.AddRange(page.Rows);
+            Changes.AddRange(page.Gone);
+            Cursor = new(page.Store, page.Next);
+        }
+    }
+
+    public string? StateHash { get; private set; } = from.State;
+    /// 没变时为空。
+    public SyncState? State { get; private set; }
+    public Part Usage { get; } = new(from.Usage);
+    public Part History { get; } = new(from.History);
+
+    /// 接着要下一页时发的请求。
+    public SyncPull Pull => new(StateHash, Usage.Cursor, History.Cursor);
+
+    public void Add(SyncReply reply)
+    {
+        reply.Usage.Check(Usage.Cursor, SyncLimits.UsagePage);
+        reply.History.Check(History.Cursor, SyncLimits.HistoryPage);
+        if (reply.State is null && reply.StateHash != StateHash) throw SyncException.Invalid("stateHash");
+        (StateHash, State) = (reply.StateHash, reply.State ?? State);
+        Usage.Add(reply.Usage);
+        History.Add(reply.History);
+    }
+}
+
 static class RowWriter
 {
     public static void Text(this Utf8JsonWriter w, string? value) { if (value is null) w.WriteNullValue(); else w.WriteStringValue(value); }
@@ -131,6 +241,7 @@ public sealed record SyncUsageKey(string Source, string Id) : ISyncRow
 public sealed record SyncUsageRow(string Source, string Id, long Ts, string? Model, long Input, long Output, long CacheRead, long CacheWrite5m, long CacheWrite1h) : ISyncRow
 {
     public bool IsValid => SyncLimits.Id(Source) && SyncLimits.Id(Id) && SyncLimits.Id(Model) && SyncLimits.Time(Ts) && SyncLimits.Tokens(Input, Output, CacheRead, CacheWrite5m, CacheWrite1h);
+    public long Tokens => Input + Output + CacheRead + CacheWrite5m + CacheWrite1h;
     public void Write(Utf8JsonWriter w)
     {
         w.Text(Source); w.Text(Id); w.Number(Ts); w.Text(Model);
@@ -191,8 +302,8 @@ public sealed record SyncState(long? ScannedAt, List<SyncState.QuotaPart> Source
     }
     public sealed record Snapshot(long At, string? Plan, List<Window> Windows, List<Reset> Resets, long? ResetsAt, List<Money> Balances, List<Msg> Notes)
     {
-        [JsonIgnore] public bool IsValid => SyncLimits.Time(At) && SyncLimits.Name(Plan) && SyncLimits.Time(ResetsAt) && Notes.All(SyncLimits.Label)
-            && Windows.All(w => w.IsValid) && Resets.All(r => r.IsValid) && Balances.All(b => b.IsValid);
+        [JsonIgnore] public bool IsValid => SyncLimits.Time(At) && SyncLimits.Name(Plan) && SyncLimits.Time(ResetsAt) && Notes.All(n => n is not null && SyncLimits.Label(n))
+            && Windows.All(w => w is { IsValid: true }) && Resets.All(r => r is { IsValid: true }) && Balances.All(b => b is { IsValid: true });
 
         public static Snapshot From(ProviderSnapshot s) => new(s.FetchedAt.Ms(), s.Plan,
             [.. s.Windows.Select(w => new Window(w.Id, w.Label, w.UsedPercent, w.ResetsAt.Ms(), w.DurationSeconds))],
@@ -203,13 +314,16 @@ public sealed record SyncState(long? ScannedAt, List<SyncState.QuotaPart> Source
     /// 一个额度来源。
     public sealed record QuotaPart(string Ref, string Provider, string Site, string? Account, string? Title, List<string> Links, SyncFailure? Error, Snapshot? Snapshot)
     {
-        [JsonIgnore] public bool IsValid => SyncLimits.Id(Ref) && SyncLimits.Id(Provider) && SyncLimits.Id(Site) && SyncLimits.Id(Account) && SyncLimits.Name(Title) && Links.All(SyncLimits.Id) && Snapshot?.IsValid != false;
+        [JsonIgnore] public bool IsValid => SyncLimits.Id(Ref) && SyncLimits.Id(Provider) && SyncLimits.Id(Site) && SyncLimits.Id(Account) && SyncLimits.Name(Title) && Links.All(l => l is not null && SyncLimits.Id(l)) && Snapshot?.IsValid != false;
     }
     /// 一个用量来源。
     public sealed record UsagePart(string Ref, string Kind, string Name, string Brand, bool Enabled, bool BuiltIn, bool Wsl, long? AsOf)
     {
         [JsonIgnore] public bool IsValid => SyncLimits.Id(Ref) && SyncLimits.Id(Kind) && SyncLimits.Id(Brand) && SyncLimits.Name(Name) && SyncLimits.Time(AsOf);
     }
+
+    /// 列表里不能有空项：读 JSON 时只检查了字段本身。
+    [JsonIgnore] public bool IsValid => SyncLimits.Time(ScannedAt) && Sources.All(s => s is { IsValid: true }) && Usage.All(u => u is { IsValid: true });
 
     /// 本机的一个额度来源现在是什么情况。
     public sealed record Local(QuotaSource Source, ProviderSnapshot? Snapshot, SyncFailure? Failure);

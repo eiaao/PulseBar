@@ -41,7 +41,7 @@ sealed partial class SettingsWindow
             Row(t("devices.code"), t("devices.codeDetail"), UI.H(8, UI.Text(code, 13, Theme.TextPrimary, FontWeights.SemiBold, mono: true), Copy(code, t("devices.copy")),
                 Controls.Push(t("devices.change"), () => EnterCode(t("devices.changeTitle"), t("devices.changeDetail"), true)))),
             Row(t("devices.name"), "", UI.H(6, UI.Text(sync.DeviceName, 12, Theme.TextSecondary), UI.RoundButton(Icons.Edit, EnterName, t("devices.rename")))),
-            Row(t("devices.address"), t("devices.addressDetail"), UI.H(6, UI.Text(address, 12, Theme.TextSecondary, mono: true), Copy(address, t("common.copy"))))));
+            Row(t("devices.address"), t("devices.addressDetail"), UI.H(6, UI.Text(address, 12, Theme.TextSecondary, mono: true), Copy(address, t("win.copyAddress"))))));
         var others = sync.Connected;
         groups.Add(Group(t("devices.others"), others.Count == 0 ? [Wrap(UI.Text(t("devices.none"), 11.5, Theme.TextSecondary))]
             : [.. others.Select(o => UI.Between(UI.Text(o.Name, 13, Theme.TextPrimary, FontWeights.Medium), UI.Text(t("devices.online"), 11, Theme.Emerald)))]));

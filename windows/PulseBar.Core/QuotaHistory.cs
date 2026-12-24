@@ -37,6 +37,8 @@ public sealed class QuotaHistory : IDisposable
     const int LongLimit = 52, ShortLimit = 180;
     /// 图上最多看 30 天，再往前多读一个月周期，保证那时的周期是完整的。
     static readonly TimeSpan lookback = TimeSpan.FromDays(70);
+    /// 结束前这么久没看到、又没用满的周期，算平均时排除。
+    internal static readonly TimeSpan IncompleteTail = TimeSpan.FromHours(36);
     readonly SqliteConnection db;
 
     /// `providers` 是来源编号到厂商的对照，只在升级旧表时用。
@@ -153,8 +155,7 @@ public sealed class QuotaHistory : IDisposable
             if (w.IsShort && active.Total < 0.5) db.Run("DELETE FROM quota_cycles WHERE id=?1", active.Id);
             else
             {
-                // 最后 36 小时没看到、又没用满的，算平均时排除。
-                var incomplete = !w.IsShort && active.Total < 99 && active.CycleReset is { } reset && reset - active.LastSeen > TimeSpan.FromHours(36);
+                var incomplete = !w.IsShort && active.Total < 99 && active.CycleReset is { } reset && reset - active.LastSeen > IncompleteTail;
                 db.Run("UPDATE quota_cycles SET is_closed=1, is_incomplete_tail=?2 WHERE id=?1", active.Id, incomplete ? 1 : 0);
                 db.Run("""
                     DELETE FROM quota_cycles WHERE source_id=?1 AND window_id=?2 AND is_closed=1 AND id NOT IN (

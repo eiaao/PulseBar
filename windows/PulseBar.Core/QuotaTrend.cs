@@ -21,11 +21,14 @@ public readonly record struct CycleProgress(DateTimeOffset FirstSeenAt, DateTime
         };
     }
 
+    /// 重置时间相差多少以内算同一个，厂商给的会漂移。
+    public static TimeSpan Tolerance(double? duration) => duration is not > 0 ? TimeSpan.FromHours(6) : duration <= 12 * 3600 ? TimeSpan.FromMinutes(20) : duration <= 36 * 3600 ? TimeSpan.FromHours(2) : TimeSpan.FromHours(6);
+
     /// 新读数是否仍属于这个周期。
     public bool Contains(double used, DateTimeOffset? newReset, double? newDuration, DateTimeOffset now)
     {
         var duration = newDuration ?? Duration;
-        var tolerance = duration is not > 0 ? TimeSpan.FromHours(6) : duration <= 12 * 3600 ? TimeSpan.FromMinutes(20) : duration <= 36 * 3600 ? TimeSpan.FromHours(2) : TimeSpan.FromHours(6);
+        var tolerance = Tolerance(duration);
         var dropped = LastUsed - used >= CardDrop;
         if (ResetsAt is { } old && newReset is { } reset)
         {
@@ -84,11 +87,11 @@ public sealed class QuotaTrend
 
     // MARK: 逐条重放
 
-    enum Kind { Baseline, Same, Card, New }
+    internal enum Kind { Baseline, Same, Card, New }
     /// `ResetAt` 是重置线画在哪里；`CycleStart` 只在能确定新周期从何时开始时才有值。
-    sealed record Step(QuotaSample Sample, DateTimeOffset? PreviousAt, Kind Kind, double Increment, DateTimeOffset? ResetAt, DateTimeOffset? CycleStart, CycleProgress Progress);
+    internal sealed record Step(QuotaSample Sample, DateTimeOffset? PreviousAt, Kind Kind, double Increment, DateTimeOffset? ResetAt, DateTimeOffset? CycleStart, CycleProgress Progress);
 
-    static List<Step> Replay(IEnumerable<QuotaSample> samples)
+    internal static List<Step> Replay(IEnumerable<QuotaSample> samples)
     {
         List<Step> steps = [];
         foreach (var s in samples) steps.Add(After(steps.LastOrDefault(), s));

@@ -36,10 +36,21 @@ public sealed class CredentialSyncCode(string id) : ISyncCodeStorage
 }
 
 /// 一条加密连接，见协议第三节。
-sealed class SyncConnection(Socket socket) : IDisposable
+sealed class SyncConnection : IDisposable
 {
-    readonly NetworkStream stream = new(socket, ownsSocket: true);
+    readonly NetworkStream stream;
     SyncCipher? cipher;
+
+    public SyncConnection(Socket socket)
+    {
+        // 对方合上盖子时不会断开连接，靠它发现。
+        socket.NoDelay = true;
+        socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+        socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 30);
+        socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 10);
+        socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 3);
+        stream = new(socket, ownsSocket: true);
+    }
 
     public void Dispose() { stream.Dispose(); cipher?.Dispose(); }
 
@@ -66,11 +77,11 @@ sealed class SyncConnection(Socket socket) : IDisposable
     }
 }
 
-/// 局域网同步：监听、广播，回复别的机器的拉取。除了连接，都在调用方的线程上（应用里是界面线程）。
-public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorage secrets, string usagePath, string devicesPath, ISyncHost host, string app, bool announces = true)
+/// 局域网同步的总开关：监听、广播、回复别的机器的拉取；去别的机器拉数据由 `SyncPuller` 做。除了连接，都在调用方的线程上（应用里是界面线程）。
+public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorage secrets, string usagePath, string devicesPath, ISyncHost host, string app, bool discovers = true)
 {
     public const string Service = "_pulsebar._tcp";
-    static readonly TimeSpan handshake = TimeSpan.FromSeconds(10);
+    internal static readonly TimeSpan Handshake = TimeSpan.FromSeconds(10);
     /// 同时最多有几条还没验证通过的连接。
     const int MaxUnverified = 8;
 
@@ -82,6 +93,8 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
         public readonly Dictionary<SyncConnection, SyncHello?> Served = [];
         public Socket? Listener;
         public ServiceAnnouncement? Announcement;
+        public SyncPuller? Puller;
+        public ServiceBrowser? Browser;
     }
 
     Session? session;
@@ -93,6 +106,13 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
     public Msg? Problem { get; private set; }
     /// 正在监听的端口，手动输入地址时要告诉另一台。
     public int? Port { get; private set; }
+    /// 同步过的机器，按设备 ID 排；和已移除的机器，设备 ID 到名字。
+    public List<SyncDevice> Devices { get; private set; } = [];
+    public Dictionary<string, string> Removed { get; private set; } = [];
+    /// 去每台机器拉数据的连接，键是设备 ID；不在里面表示还没有发现它。
+    public Dictionary<string, SyncLink> Links => session?.Puller?.Links ?? [];
+    /// 手动输入、还没连通过的地址。
+    public Dictionary<string, SyncLink> Addresses => session?.Puller?.Addresses ?? [];
     /// 可能在任何线程上触发。
     public event Action? Changed;
 
@@ -140,7 +160,7 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
             devices.Clear();
         });
         await host.History(h => { h.SetSync(false); return true; });
-        (settings.On, settings.Leaving, Code, Problem) = (false, false, null, null);
+        (settings.On, settings.Leaving, Code, Problem, Devices, Removed) = (false, false, null, null, [], []);
         host.SaveSettings();
         Changed?.Invoke();
     }
@@ -161,6 +181,8 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
         if (session is not { } s) return;
         (session, Port) = (null, null);
         s.Stop.Cancel();
+        s.Browser?.Stop();
+        s.Puller?.Stop();
         s.Listener?.Dispose();
         lock (s.Served) foreach (var connection in s.Served.Keys) connection.Dispose();
         if (s.Announcement is { } announcement) await announcement.Stop();
@@ -172,13 +194,63 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
         var s = session = new(new(code));
         await Task.Run(() => { using var usage = new UsageStore(usagePath); usage.SetSync(true); });
         await host.History(h => { h.SetSync(true); return true; });
+        await Task.Run(Reload);
         if (s != session) return; // 期间退出或又换了码
         s.Listener = Listen(settings.Port);
         Port = ((IPEndPoint)s.Listener.LocalEndPoint!).Port;
         if (settings.Port != Port) { settings.Port = Port.Value; host.SaveSettings(); }
         _ = Task.Run(() => Accept(s));
         Announce(s);
+        // 停下以后才写完的一次拉取，不能再改这里的列表。
+        s.Puller = new(me, s.Group, devicesPath, Hello, () => { if (s == session) { Reload(); Changed?.Invoke(); } });
+        s.Puller.Start(Devices, Removed.Keys);
+        Browse(s);
     }
+
+    void Browse(Session s)
+    {
+        if (!discovers) return;
+        try { s.Browser = new(Service, s.Puller!.Discovered); }
+        catch (System.ComponentModel.Win32Exception e) { Problem = Msg.Of("error.sync.network", ("reason", e.Message)); }
+    }
+
+    void Reload() { using var devices = new DeviceStore(devicesPath); (Devices, Removed) = (devices.Devices(), devices.Removed()); }
+
+    SyncHello Hello() => new(me, SyncLimits.Clipped(DeviceName), "windows", app, DateTimeOffset.UtcNow.Ms());
+
+    // MARK: 别的机器
+
+    /// 停止往来并删掉它的数据。对方仍有同步码，要让它连不上就换码。
+    public async Task Remove(string id)
+    {
+        if (session is not { Puller: { } puller } s) return;
+        var name = Devices.Find(d => d.Id == id)?.Title ?? Connected.Find(c => c.Id == id)?.Name ?? id;
+        puller.Remove(id);
+        await Task.Run(() => { using (var devices = new DeviceStore(devicesPath)) devices.Remove(id, name); Reload(); });
+        lock (s.Served) foreach (var (connection, hello) in s.Served) if (hello?.Id == id) connection.Dispose();
+        Changed?.Invoke();
+    }
+
+    public async Task Restore(string id)
+    {
+        var (address, last) = await Task.Run(() => { using var devices = new DeviceStore(devicesPath); return devices.Restore(id); });
+        await Task.Run(Reload);
+        session?.Puller?.Restore(id, address, last);
+        Changed?.Invoke();
+    }
+
+    /// 只改本机上显示的名字；留空就用对方报的。
+    public async Task Rename(string id, string name)
+    {
+        await Task.Run(() => { using (var devices = new DeviceStore(devicesPath)) devices.Rename(id, name.Trim() is { Length: > 0 } alias ? alias : null); Reload(); });
+        Changed?.Invoke();
+    }
+
+    /// 手动输入的“地址:端口”。格式不对返回 false。
+    public bool Connect(string address) => session?.Puller?.Connect(address.Trim()) == true;
+    public void Forget(string address) { session?.Puller?.Forget(address); Changed?.Invoke(); }
+    /// 打开面板时：不等下一轮，马上拉。
+    public void PullNow() => session?.Puller?.PullNow();
 
     /// 端口被占了，或者被系统保留了，才换一个。
     static Socket Listen(int port)
@@ -196,7 +268,7 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
 
     async void Announce(Session s)
     {
-        if (!announces) return;
+        if (!discovers) return;
         try
         {
             s.Announcement = new(SyncLimits.Clipped(DeviceName), Service, (ushort)Port!.Value, ("v", $"{SyncLimits.Version}"), ("id", me), ("g", s.Group.Tag));
@@ -217,12 +289,6 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
             try { socket = await s.Listener!.AcceptAsync(s.Stop.Token); }
             catch (SocketException) when (!s.Stop.IsCancellationRequested) { continue; } // 对方在接起来之前就断开了
             catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or SocketException) { return; }
-            // 对方合上盖子时不会断开连接，靠它发现。
-            socket.NoDelay = true;
-            socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
-            socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 30);
-            socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 10);
-            socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 3);
             var connection = new SyncConnection(socket);
             bool accepted;
             lock (s.Served) if (accepted = !s.Stop.IsCancellationRequested && s.Served.Values.Count(h => h is null) < MaxUnverified) s.Served[connection] = null;
@@ -238,14 +304,14 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
             SyncHello hello;
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(stop))
             {
-                limit.CancelAfter(handshake);
+                limit.CancelAfter(Handshake);
                 await connection.Open(s.Group, client: false, limit.Token);
                 hello = SyncJson.Read(await connection.Receive(limit.Token)).Hello is { IsValid: true } h ? h : throw SyncException.Invalid("hello");
             }
             if (hello.V != SyncLimits.Version) { await Send(new() { Error = "version", V = SyncLimits.Version }); return; }
             if (hello.Id == me || IsRemoved(hello.Id)) { await Send(new() { Error = "removed" }); return; }
             lock (s.Served) s.Served[connection] = hello;
-            await Send(new() { Hello = new(me, SyncLimits.Clipped(DeviceName), "windows", app, DateTimeOffset.UtcNow.Ms()) });
+            await Send(new() { Hello = Hello() });
             Changed?.Invoke();
             while (SyncJson.Read(await connection.Receive(stop)).Pull is { } pull) await connection.Send(await Reply(hello.Id, pull), stop);
         }

@@ -205,7 +205,7 @@ sealed class AppState : ISyncHost
     void ISyncHost.SaveSettings() => Save();
 
     /// 打开弹窗时：额度按间隔刷新，本机用量超过 8 秒没更新就重读。
-    public void OnPopoverOpen() { if (Demo) return; RefreshQuotas(false); if (Age(usageTriedAt) >= TimeSpan.FromSeconds(8)) _ = RefreshUsage(); }
+    public void OnPopoverOpen() { if (Demo) return; Sync.PullNow(); RefreshQuotas(false); if (Age(usageTriedAt) >= TimeSpan.FromSeconds(8)) _ = RefreshUsage(); }
 
     public void Refresh(bool force) { if (Demo) return; RefreshQuotas(force); _ = RefreshUsage(); }
 

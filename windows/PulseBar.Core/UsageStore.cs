@@ -40,21 +40,34 @@ public sealed class UsageStore : IDisposable
     SqliteCommand Command(string sql, params object?[] args) => Sql.Command(db, sql, args);
     void Execute(string sql, params object?[] args) => db.Run(sql, args);
 
+    /// 同一请求在一份日志里只占一行，时间以外的各列。
+    static readonly string[] details = ["session_id", "project", "model", "service_tier", "input", "output", "reasoning", "cache_read", "cache_write_5m", "cache_write_1h"];
+
+    /// 有哪一列不同才更新：没变的行不写，同步时就不会当成变化再发一遍。整份重读时，时间也可能更正。
+    static string Upsert(bool withTime)
+    {
+        string[] columns = withTime ? ["ts", .. details] : details;
+        return $"""
+            INSERT INTO usage_events VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+            ON CONFLICT DO UPDATE SET {string.Join(", ", columns.Select(c => $"{c}=excluded.{c}"))}
+            WHERE {string.Join(" OR ", columns.Select(c => $"usage_events.{c} IS NOT excluded.{c}"))}
+            """;
+    }
+
     /// 用量和进度在同一个事务里提交。
     public void Commit(LogReadResult result, UsageLog log)
     {
+        // 同一份日志里同一请求有多行：用量以最后一行为准，时间以第一行为准。
+        Dictionary<string, UsageEvent> events = [];
+        foreach (var e in result.Events) events[e.Id] = events.TryGetValue(e.Id, out var first) ? e with { Ts = first.Ts } : e;
         using var tx = db.BeginTransaction();
-        if (result.ReplacesAll) Execute("DELETE FROM usage_events WHERE source=?1 AND log_id=?2", log.Source.Id, log.Id);
-        if (result.Events.Count > 0)
+        if (result.ReplacesAll)
+            foreach (var id in db.Rows("SELECT event_id FROM usage_events WHERE source=?1 AND log_id=?2", r => r.GetString(0), log.Source.Id, log.Id))
+                if (!events.ContainsKey(id)) Execute("DELETE FROM usage_events WHERE source=?1 AND log_id=?2 AND event_id=?3", log.Source.Id, log.Id, id);
+        if (events.Count > 0)
         {
-            // 同一份日志里同一请求有多行：用量以最后一行为准，时间以第一行为准。
-            using var insert = Command("""
-                INSERT INTO usage_events VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
-                ON CONFLICT DO UPDATE SET session_id=excluded.session_id, project=excluded.project, model=excluded.model,
-                    service_tier=excluded.service_tier, input=excluded.input, output=excluded.output, reasoning=excluded.reasoning,
-                    cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h
-                """, new object?[14]);
-            foreach (var e in result.Events)
+            using var insert = Command(Upsert(result.ReplacesAll), new object?[14]);
+            foreach (var e in events.Values)
             {
                 object?[] row = [log.Source.Id, log.Id, e.Id, e.Ts, e.SessionId, e.Project, e.Model, e.ServiceTier,
                     e.Input, e.Output, e.Reasoning, e.CacheRead, e.CacheWrite5m, e.CacheWrite1h];

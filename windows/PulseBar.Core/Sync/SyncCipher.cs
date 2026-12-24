@@ -10,6 +10,8 @@ public sealed class SyncException(Msg message) : MsgException(message)
     public static SyncException Malformed => new(Msg.Of("error.sync.malformed"));
     /// 解不开：多半是同步码不同。
     public static SyncException Undecryptable => new(Msg.Of("error.sync.undecryptable"));
+    public static SyncException Closed => new(Msg.Of("error.sync.closed"));
+    public static SyncException Timeout => new(Msg.Of("error.sync.timeout"));
     public static SyncException Removed => new(Msg.Of("error.sync.removed"));
     /// 内容不符合协议，附上是哪一项。
     public static SyncException Invalid(string what) => new(Msg.Of("error.sync.invalid", ("what", what)));

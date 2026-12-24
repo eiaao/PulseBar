@@ -193,6 +193,64 @@ public sealed class SyncTests : ChineseTests
         Eq("之后继续增量", s.Received.Store, store);
     }
 
+    /// 日志只是修改时间变了，整份重读：内容没变的行不能当成变化再发一遍。
+    [Fact] public void OnlyChangedRowsAreRegistered()
+    {
+        using var s = new Sender();
+        UsageEvent E(string id, long output, string? model = null, long ts = 5, long? reasoning = null) => new(id, ts, "s", null, model, null, 1, output, reasoning, 0, 0, 0);
+        void Commit(bool all, params UsageEvent[] events) => s.Usage.Commit(new(all, [.. events], new("/a", null, 0, null, null, 0, 1)), new(new("claude", LogKind.Claude, "C", "claude", @"C:\x"), "a", "/a", new(0, 0)));
+        long Seq() { using var db = Sql.Open(s.Path); return db.Rows("SELECT max(seq) FROM sync_changes", r => r.GetInt64(0))[0]; }
+        string Rows() { using var db = Sql.Open(s.Path); return string.Join(" ", db.Rows("SELECT event_id, ts, output, model, reasoning FROM usage_events ORDER BY event_id", r => $"{r.GetString(0)}:{r.GetInt64(1)}:{r.GetInt64(2)}:{r.Text(3)}:{r.Real(4)}")); }
+        // 同一请求有两行：时间取第一行，其余取最后一行。
+        UsageEvent[] log = [E("1", 10, ts: 5), E("1", 11, ts: 6), E("2", 20), E("3", 30, "m", reasoning: 0)];
+        Commit(true, log);
+        s.Usage.SetSync(true);
+        var (before, rows) = (Seq(), Rows());
+        Eq("内容", rows, "1:5:11:: 2:5:20:: 3:5:30:m:0");
+        Commit(true, log);
+        Eq("原样重读", (Seq() - before, Rows()), (0, rows));
+        Commit(true, E("1", 12, ts: 5), log[3]);
+        Eq("改一条、删一条", (Seq() - before, Rows()), (2, "1:5:12:: 3:5:30:m:0"));
+        Commit(true, E("1", 12, "m", ts: 5), log[3]);
+        Eq("空变成有", (Seq() - before, Rows()), (3, "1:5:12:m: 3:5:30:m:0"));
+        Commit(true, E("1", 12, ts: 5), E("3", 30, "m"));
+        Eq("有变成空，0 变成空", (Seq() - before, Rows()), (5, "1:5:12:: 3:5:30:m:"));
+        Commit(false, E("1", 12, ts: 9));
+        Eq("接着读：时间仍是第一行的", (Seq() - before, Rows()), (5, "1:5:12:: 3:5:30:m:"));
+        Commit(true, E("1", 12, ts: 9), E("3", 30, "m"));
+        Eq("整份重读：时间更正", (Seq() - before, Rows()), (6, "1:9:12:: 3:5:30:m:"));
+    }
+
+    /// 只写变化的行以后，库里的内容要和原来“先全删再逐行写”完全一样。
+    [Fact] public void CommitsGiveTheSameRowsAsBefore()
+    {
+        var random = new Random(7);
+        string Fresh() { var path = Path.Combine(Temp(), "u.sqlite"); using (new UsageStore(path)) { } return path; }
+        var (path, before) = (Fresh(), Fresh());
+        using var store = new UsageStore(path);
+        using var old = Sql.Open(before);
+        UsageSource source = new("claude", LogKind.Claude, "C", "claude", @"C:\x");
+        for (var round = 0; round < 200; round++)
+        {
+            var (all, log) = (random.Next(3) == 0, "log" + random.Next(2));
+            string? Maybe(string text) => random.Next(3) == 0 ? null : text + random.Next(2);
+            var events = Enumerable.Range(0, random.Next(8)).Select(_ => new UsageEvent("e" + random.Next(6), random.Next(4), "s" + random.Next(2), Maybe("p"), Maybe("m"), Maybe("t"),
+                random.Next(2), random.Next(2), random.Next(2) == 0 ? null : random.Next(2), random.Next(2), random.Next(2), random.Next(2))).ToList();
+            store.Commit(new(all, events, new("/" + log, null, 0, null, null, 0, 1)), new(source, log, "/" + log, new(0, 0)));
+            if (all) old.Run("DELETE FROM usage_events WHERE source='claude' AND log_id=?1", log);
+            foreach (var e in events)
+                old.Run("""
+                    INSERT INTO usage_events VALUES ('claude',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                    ON CONFLICT DO UPDATE SET session_id=excluded.session_id, project=excluded.project, model=excluded.model,
+                        service_tier=excluded.service_tier, input=excluded.input, output=excluded.output, reasoning=excluded.reasoning,
+                        cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h
+                    """, log, e.Id, e.Ts, e.SessionId, e.Project, e.Model, e.ServiceTier, e.Input, e.Output, e.Reasoning, e.CacheRead, e.CacheWrite5m, e.CacheWrite1h);
+        }
+        static List<string> Dump(SqliteConnection db) => db.Rows("SELECT * FROM usage_events ORDER BY 1, 2, 3", r => string.Join("|", Enumerable.Range(0, r.FieldCount).Select(i => r.IsDBNull(i) ? "null" : r.GetValue(i))));
+        using var mine = Sql.Open(path);
+        Eq("两种写法", Dump(mine), Dump(old));
+    }
+
     /// 取一页必须用上索引，否则十几万条的库要十几秒。
     [Fact] public void PagesAreFast()
     {
@@ -245,6 +303,77 @@ public sealed class SyncTests : ChineseTests
         s.Usage.SetSync(false);
         Eq("删干净", Schema(), before);
         s.Log("one", ("1", 10)); // 触发器也要删干净
+    }
+
+    // MARK: 接收
+
+    /// 一项不对就整个拒绝，不能写进一部分。
+    [Theory]
+    [InlineData("""["claude","1",5,null,1,2,3,4]""", "usage.rows")] // 少一项
+    [InlineData("""["claude","1",5,null,1,2,3,4,-1]""", "usage.rows")]
+    [InlineData("""["claude","1",5,null,1,2,3,4,1.5]""", "JSON")]
+    [InlineData("""["claude",null,5,null,1,2,3,4,5]""", "JSON")]
+    [InlineData("""["claude","1",4102444800001,null,1,2,3,4,5]""", "usage.rows")]
+    public void InvalidRepliesAreRejected(string row, string what)
+    {
+        static byte[] Reply(string rows, string history = "", string state = "") => Encoding.UTF8.GetBytes(
+            $$$"""{"stateHash":"h",{{{state}}}"usage":{"store":"u","rows":[{{{rows}}}],"gone":[],"next":1,"more":false},"history":{"store":"h","rows":[{{{history}}}],"gone":[["s","r","weekly",1],["c","r",2]],"next":1,"more":false}}""");
+        Eq("好的", SyncJson.ReadReply(Reply("""["claude","1",5,null,1,2,3,4,5]""", """["s","r","weekly","percent",1,2,42.5,null,null],["c","r",2,"weekly",{"key":"window.weekly","params":{}},604800,3,1,2,62,42.5,1,3,false]""")).History.Rows.Count, 2);
+        Throws(row, () => SyncJson.ReadReply(Reply(row)), what);
+        Throws("首次晚于最后", () => SyncJson.ReadReply(Reply("", """["s","r","weekly","percent",3,2,42.5,null,null]""")), "history.rows");
+        Throws("不认识的种类", () => SyncJson.ReadReply(Reply("", """["x","r"]""")), "history.rows");
+        Throws("状态缺字段", () => SyncJson.ReadReply(Reply("", state: """ "state":{"sources":[],"usage":[]},""")), "JSON");
+        Throws("状态里有空项", () => SyncJson.ReadReply(Reply("", state: """ "state":{"scannedAt":null,"sources":[null],"usage":[]},""")), "state");
+        Throws("对方拒绝", () => SyncJson.ReadReply("""{"error":"removed"}"""u8.ToArray()), Msg.Of("error.sync.removed").Text);
+    }
+
+    static readonly SyncHello from = new(sender, "Mini", "macos", "1", 0);
+    static SyncPage Page(string store, long next, bool more, params ISyncRow[] changes) => new(store, [.. changes.Where(c => c is not SyncUsageKey)], [.. changes.Where(c => c is SyncUsageKey)], next, more);
+    static SyncUsageRow Row(string id, long output) => new("claude", id, 5, null, 1, output, 0, 0, 0);
+    static string Rows(DeviceStore d) { List<string> rows = []; d.ForEachUsage(0, long.MaxValue, (_, r) => rows.Add($"{r.Id}={r.Output}")); return string.Join(" ", rows.Order(StringComparer.Ordinal)); }
+
+    [Fact] public void PullsAreWrittenAsAWhole()
+    {
+        using var devices = new DeviceStore(Path.Combine(Temp(), "devices.sqlite"));
+        var none = Page("h", 0, false);
+        void Pull(CancellationToken stop, params SyncPage[] pages)
+        {
+            var batch = new SyncBatch(devices.NextPull(sender));
+            foreach (var page in pages) batch.Add(new("s", batch.StateHash is null ? new(1, [], []) : null, page, none));
+            devices.Apply(batch, from, -7, null, "1.2.3.4:5", now, stop);
+        }
+        Pull(default, Page("a", 2, true, Row("1", 10), Row("2", 20)), Page("a", 3, false, Row("3", 30)));
+        Eq("收到", Rows(devices), "1=10 2=20 3=30");
+        Eq("设备", devices.Devices().Select(d => (d.Title, d.ClockOffset, d.LastAddress, d.SyncedAt, d.State!.ScannedAt)), new[] { ("Mini", -7.0, "1.2.3.4:5", (DateTimeOffset?)now, 1L) });
+        Eq("下次接着", devices.NextPull(sender), new SyncPull("s", new("a", 3), new("h", 0)));
+        // 同一个键出现几次，以最后一次为准：先删后有是有，先有后删是没有。
+        Pull(default, Page("a", 4, true, new SyncUsageKey("claude", "1"), Row("2", 21)), Page("a", 5, false, Row("1", 11), new SyncUsageKey("claude", "2")));
+        Eq("次序", Rows(devices), "1=11 3=30");
+        // 对方中途换了库：前面收的不要，旧的整个换掉。
+        Pull(default, Page("a", 6, true, Row("4", 40)), Page("b", 1, false, Row("5", 50)));
+        Eq("换库", Rows(devices), "5=50");
+        Throws("游标倒退", () => Pull(default, Page("b", 0, false)), "page");
+        Throws("还有却不前进", () => Pull(default, Page("b", 1, true)), "page");
+        // 期间移除或换码：晚到的不能写。
+        Assert.Throws<OperationCanceledException>(() => Pull(new(true), Page("b", 2, false, Row("6", 60))));
+        Eq("没有写", (Rows(devices), devices.NextPull(sender).Usage.After), ("5=50", 1L));
+
+        devices.Rename(sender, "书房");
+        Pull(default, Page("b", 2, false));
+        Eq("改过的名字留着", devices.Devices()[0].Title, "书房");
+        devices.Remove(sender, "书房");
+        Eq("移除", (Rows(devices), devices.Devices().Count, devices.Removed()[sender], devices.NextPull(sender)), ("", 0, "书房", new SyncPull(null, start, start)));
+        Eq("恢复", (devices.Restore(sender), devices.IsRemoved(sender)), (((string?)null, (string?)"1.2.3.4:5"), false));
+    }
+
+    /// 第一步的版本建的库里没有 `last_address`。
+    [Fact] public void OldRemovedListIsUpgraded()
+    {
+        var path = Path.Combine(Temp(), "devices.sqlite");
+        using (var db = Sql.Open(path)) db.Run("CREATE TABLE removed_devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT) WITHOUT ROWID; INSERT INTO removed_devices VALUES ('x', 'X', 'h:1')");
+        using (new DeviceStore(path)) { }
+        using var devices = new DeviceStore(path);
+        Eq("原来的还在", (devices.Removed()["x"], devices.Restore("x")), ("X", ((string?)"h:1", (string?)null)));
     }
 
     // MARK: 状态和账号
@@ -346,7 +475,7 @@ public sealed class SyncCenterTests : ChineseTests
         readonly MemoryCode code = new();
         public string Usage => Path.Combine(Home, "usage.sqlite");
         public string Devices => Path.Combine(Home, "devices.sqlite");
-        public SyncCenter Center => center ??= new(new string(letter[0], 32), Settings, code, Usage, Devices, this, "1.0.0", announces: false);
+        public SyncCenter Center => center ??= new(new string(letter[0], 32), Settings, code, Usage, Devices, this, "1.0.0", discovers: false);
         public Task<SyncState> State() => Task.FromResult(new SyncState(1, [], []));
         public async Task<T> History<T>(Func<QuotaHistory, T> body)
         {
@@ -474,6 +603,85 @@ public sealed class SyncCenterTests : ChineseTests
         await b.Center.Leave();
         await a.Center.Leave();
         Eq("退出后", (a.Center.IsOn, a.Center.Port, a.Settings.Port), (false, (int?)null, port.Value));
+    }
+
+    static async Task Until(string what, Func<bool> done, Action? nudge = null)
+    {
+        for (var watch = System.Diagnostics.Stopwatch.StartNew(); !done(); await Task.Delay(50))
+        {
+            Assert.True(watch.Elapsed.TotalSeconds < 15, "等不到：" + what);
+            nudge?.Invoke();
+        }
+    }
+
+    static string Pulled(Machine m) { using var d = new DeviceStore(m.Devices); List<string> rows = []; d.ForEachUsage(0, long.MaxValue, (device, r) => rows.Add($"{device[0]}{r.Id}={r.Output}")); return string.Join(" ", rows.Order(StringComparer.Ordinal)); }
+    static void Write(Machine m, string id, long output) { using var db = Sql.Open(m.Usage); db.Run("INSERT OR REPLACE INTO usage_events VALUES ('claude','l',?1,1800000000000,'s',NULL,'m',NULL,1,?2,NULL,0,0,0)", id, output); }
+    static readonly string idA = new('a', 32), idB = new('b', 32);
+    static bool Online(Machine m, string id) => m.Center.Links.GetValueOrDefault(id) is { State: SyncLinkState.Online };
+
+    [Fact] public async Task TwoMachinesPullFromEachOther()
+    {
+        Machine a = new("a"), b = new("b");
+        foreach (var m in new[] { a, b }) using (new UsageStore(m.Usage)) { }
+        Write(b, "1", 10);
+        var code = SyncCode.Generate();
+        await a.Center.Join(code);
+        await b.Center.Join(code);
+        Eq("地址不对", a.Center.Connect("没有端口"), false);
+        Eq("手动连接", a.Center.Connect($"127.0.0.1:{b.Center.Port}"), true);
+        await Until("连上", () => Online(a, idB));
+        Eq("收到", (Pulled(a), a.Center.Devices.Single().Title, a.Center.Addresses.Count), ("b1=10", "Machine b", 0));
+
+        Write(b, "2", 20);
+        await Until("增量", () => Pulled(a) == "b1=10 b2=20", a.Center.PullNow);
+
+        // 对方重新启动：不靠手动地址和系统发现，用上次的地址自己连回来。
+        await a.Center.Stop();
+        using (var db = Sql.Open(a.Devices)) db.Run("UPDATE devices SET address=NULL");
+        a.Restart();
+        await a.Center.Resume();
+        await Until("用上次的地址", () => Online(a, idB));
+        await b.Center.Stop();
+        await Until("发现断开", () => !Online(a, idB), a.Center.PullNow);
+        Eq("数据留着", Pulled(a), "b1=10 b2=20");
+        Write(b, "3", 30);
+        b.Restart();
+        await b.Center.Resume();
+        await Until("重新连上", () => Online(a, idB) && Pulled(a) == "b1=10 b2=20 b3=30", a.Center.PullNow);
+
+        // 移除：数据删掉、不再连；恢复：用上次的地址从头收。
+        await a.Center.Remove(idB);
+        Eq("移除", (Pulled(a), a.Center.Devices.Count, a.Center.Links.Count, a.Center.Removed[idB]), ("", 0, 0, "Machine b"));
+        await a.Center.Restore(idB);
+        await Until("恢复", () => Online(a, idB));
+        Eq("恢复以后", (Pulled(a), a.Center.Removed.Count), ("b1=10 b2=20 b3=30", 0));
+
+        // 换码：两边的码不同就连不上，已经收到的留着；退出才清掉。
+        await b.Center.Join(SyncCode.Generate());
+        await Until("码不同", () => a.Center.Links[idB].State == SyncLinkState.Failed, a.Center.PullNow);
+        Eq("还在", Pulled(a), "b1=10 b2=20 b3=30");
+        await a.Center.Leave();
+        Eq("退出", (Pulled(a), a.Center.Devices.Count, a.Center.Links.Count), ("", 0, 0));
+        await b.Center.Leave();
+    }
+
+    /// 记着的地址现在是另一台机器的：不能把它的数据算到原来那台名下。
+    [Fact] public async Task AnAddressThatChangedHandsIsDropped()
+    {
+        Machine a = new("a"), b = new("b");
+        using (new UsageStore(b.Usage)) { }
+        Write(b, "1", 10);
+        var code = SyncCode.Generate();
+        await b.Center.Join(code);
+        var gone = new string('c', 32);
+        using (var d = new DeviceStore(a.Devices))
+            d.Apply(new(new(null, new(null, 0), new(null, 0))), new(gone, "旧的", "macos", "1", 0), 0, null, $"127.0.0.1:{b.Center.Port}", DateTimeOffset.UtcNow, default);
+        await a.Center.Join(code);
+        await Until("发现不是它", () => a.Center.Links.GetValueOrDefault(gone).State == SyncLinkState.Failed);
+        Eq("不收", Pulled(a), "");
+        using (var d = new DeviceStore(a.Devices)) Eq("地址丢掉", d.Devices().Single().LastAddress, null);
+        await a.Center.Leave();
+        await b.Center.Leave();
     }
 
     /// 退出做到一半就关了：下次启动只接着清理，不再联网。
