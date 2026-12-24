@@ -39,6 +39,11 @@ final class QuotaStore {
             guard let merged else { return false }
             return merged.isRemote || merged.isStale || entries.contains { $0.title == title && $0.merged?.devices.map(\.id) != merged.devices.map(\.id) }
         }
+        /// 几台电脑共用的合卡，要画小图标。已经写了“几台电脑”时不再重复。
+        func sharedOrigin(showsOrigin: Bool) -> MergedQuota? {
+            guard let merged, merged.devices.count > 1, !showsOrigin || merged.isStale else { return nil }
+            return merged
+        }
         /// 最紧窗口的剩余百分比；没有窗口（余额类、出错）为 nil。
         var tightestRemaining: Double? { state.snapshot?.tightestWindow?.remainingPercent }
     }

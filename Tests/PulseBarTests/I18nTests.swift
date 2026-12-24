@@ -510,29 +510,34 @@ import Testing
         try check(NSSize(width: 408, height: 460)) { QuotaTrendCard(state: state, entry: entry, data: data, now: now) }
     }
 
-    /// 磁贴底部放不下时先截余额名称，金额和币种要完整，磁贴也不能被撑宽。
+    /// 磁贴底部放不下时先截余额名称，金额和币种要完整，磁贴也不能被撑宽。合卡的左边还多一个小图标。
     @Test(arguments: Catalog.languages) func tileKeepsWholeAmount(language: String) throws {
         defer { I18n.shared.preview(nil) }
         I18n.shared.preview(language)
         let provider = try #require(ProviderRegistry.provider("claude")), now = Date()
         let source = QuotaSource(id: UUID(), providerID: "claude", options: [:], addedAt: now)
-        func render(_ amount: String) throws -> CGImage {
+        let devices = ["Mac", "PC"].map { MergedQuota.Device(id: $0, title: $0, os: "macos", isLocal: $0 == "Mac", isRecent: true) }
+        let shared = MergedQuota(members: [], devices: devices, resultDevice: nil, localProblem: nil, expired: [], links: [], key: "")
+        func render(_ amount: String, _ merged: MergedQuota?) throws -> CGImage {
             var snapshot = ProviderSnapshot(plan: "MAX", fetchedAt: now)
             snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 61, resetsAt: nil, duration: 7 * 86400)]
             snapshot.balances = [Balance(label: LocalizedMessage("provider.claude.extraUsage"), value: .verbatim(amount), detail: nil)]
             snapshot.resetCredits = ["Limit Reset", "Fable Reset"].map { ResetCredit(label: .verbatim($0), count: 1, expiresAt: nil, refills: nil) }
-            let entry = QuotaStore.Entry(source: source, provider: provider, state: QuotaStore.SourceState(snapshot: snapshot), effectiveRefreshMinutes: 2)
+            let entry = QuotaStore.Entry(source: source, provider: provider, state: QuotaStore.SourceState(snapshot: snapshot), effectiveRefreshMinutes: 2, merged: merged)
             let renderer = ImageRenderer(content: QuotaTile(entry: entry, now: now).usesInterfaceTypesetting())
             renderer.proposedSize = ProposedViewSize(width: 186, height: nil) // 弹窗里一格的宽度
             renderer.scale = 2
             return try #require(renderer.cgImage)
         }
-        for amount in ["$12.40", "123.45 EUR", "1,234.56 EUR", "123,456.78 JPY"] {
-            let image = try render(amount)
-            #expect(image.width == 372, "\(language) \(amount) 把磁贴撑宽了")
-            // 末位换一个字，画面不变就说明末位被截掉了。
-            let changed = try render(amount.dropLast() + (amount.last!.isNumber ? "8" : "X"))
-            #expect(image.dataProvider?.data != changed.dataProvider?.data, "\(language) \(amount) 没有显示完整")
+        for merged in [nil, shared] {
+            for amount in ["$12.40", "123.45 EUR", "1,234.56 EUR", "123,456.78 JPY"] {
+                let image = try render(amount, merged)
+                #expect(image.width == 372, "\(language) \(amount) 把磁贴撑宽了")
+                // 末位换一个字，画面不变就说明末位被截掉了。
+                let last = try #require(amount.last)
+                let changed = try render(amount.dropLast() + (last.isNumber ? "8" : "X"), merged)
+                #expect(image.dataProvider?.data != changed.dataProvider?.data, "\(language) \(amount) 没有显示完整")
+            }
         }
     }
 

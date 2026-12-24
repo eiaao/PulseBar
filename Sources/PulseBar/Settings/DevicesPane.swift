@@ -287,6 +287,19 @@ struct OriginLabel: View {
     }
 }
 
+/// 几台电脑共用的合卡上的小图标，和额度页顶部那一行用同一个；具体是哪几台，悬停时由整张卡的提示说明。
+struct SharedMark: View {
+    let merged: MergedQuota
+
+    var body: some View {
+        Image(systemName: DeviceIcon.several)
+            .font(.system(size: 8))
+            .foregroundStyle(Theme.textSecondary)
+            .fixedSize()
+            .accessibilityLabel(t("quota.devices", ["count": merged.devices.count]))
+    }
+}
+
 /// 结果来自离线的电脑时，代替额度状态：它是多久以前读到的。
 struct StaleAge: View {
     let at: Date
