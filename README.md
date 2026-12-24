@@ -91,7 +91,7 @@ The Windows version is a preview. It covers the same eight providers, quota hist
 - A small strip sits at the left, right or top edge of the screen. Point at it to open the panel, move away to close it, or drag the panel out to keep it floating. It gets out of the way of full-screen apps.
 - Claude Code, Codex and Antigravity CLI logs inside WSL are read as separate sources while WSL is running.
 - API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
-- There is no installer yet, and it does not start with Windows. Antigravity quotas have not been checked against a real account.
+- Weekly alerts, opening at login and update checks work as on macOS and are in Settings → General. There is no installer yet. Antigravity quotas have not been checked against a real account.
 
 Building needs the .NET 10 SDK; the computer that runs it does not need .NET:
 

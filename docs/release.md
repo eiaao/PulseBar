@@ -29,7 +29,7 @@ UNIVERSAL=1 ./Scripts/build_app.sh   # Apple 芯片和 Intel 通用；不设就�
 ./Scripts/build_dmg.sh
 ```
 
-Windows 版在 Windows 上用 PowerShell 7.4 或更新的版本跑 `Scripts/build_windows.ps1`，还要 .NET 10 SDK。带证书和不带证书两条路径都还没有在 Windows 上跑过。
+Windows 版在 Windows 上用 PowerShell 7.4 或更新的版本跑 `Scripts/build_windows.ps1`，还要 .NET 10 SDK。Windows 自带的 PowerShell 5.1 会直接拒绝并返回 1。不带证书的路径已在 Windows 11 上跑通（2026-12-24）：编译或签名失败时返回 1，解压后不装 .NET 也能运行。带证书的路径还没有用真证书跑过。
 
 ## 检查更新的规则（两个平台一致）
 

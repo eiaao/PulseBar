@@ -1,6 +1,6 @@
 # 周额度提醒
 
-日期：2026-12-24。状态：Mac 已实现，Windows 照这份口径做。代码在 `Quota/QuotaAlerts.swift`。
+日期：2026-12-24。状态：Mac 和 Windows 都已实现，规则相同。代码在 `Quota/QuotaAlerts.swift` 和 `windows/PulseBar.Core/QuotaAlerts.cs`，两边的规则和用例要一起改。
 
 ## 一、规则
 
