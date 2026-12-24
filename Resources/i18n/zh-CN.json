@@ -641,7 +641,7 @@
 
   "usage.allDevices": "全部电脑",
 
-  "quota.devices": "{count} 台电脑",
+  "quota.devices": "{count} 台机器",
   "quota.localProblem": "这台电脑读取失败：{reason} 正在显示“{device}”的结果。",
   "quota.expired": "已过重置时间，等待“{device}”更新",
   "quota.footerDevice": "{updated} · 由“{device}”刷新",

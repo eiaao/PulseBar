@@ -641,7 +641,7 @@
 
   "usage.allDevices": "All computers",
 
-  "quota.devices": "{count} computers",
+  "quota.devices": "{count} machines",
   "quota.localProblem": "This computer could not read it: {reason} Showing the result from “{device}”.",
   "quota.expired": "Past the reset time. Waiting for “{device}” to update.",
   "quota.footerDevice": "{updated} · refreshed by “{device}”",
