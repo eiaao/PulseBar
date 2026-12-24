@@ -89,7 +89,7 @@ Windows 版还是试用版。同样支持八家厂商、额度历史、本机用
 - 屏幕左、右或上边缘贴着一条信息条，鼠标停上去展开面板，移开收回，也可以拖出来悬浮。有全屏程序时自动让开。
 - WSL 里的 Claude Code、Codex、Antigravity CLI 日志作为独立来源，在 WSL 运行时读取。
 - API key 存在 Windows 凭据管理器里。全局快捷键是 Ctrl+Alt+P。
-- 周额度提醒、登录时打开、检查更新和 macOS 版一样，在“配置 → 通用”里。还没有安装包；Antigravity 的额度还没有用真实账号核对过。
+- 周额度提醒、登录时打开、检查更新和 macOS 版一样，在“配置 → 通用”里。下载的是 `.zip`，解压就能用，没有安装程序。Antigravity 的额度还没有用真实账号核对过。
 
 构建需要 .NET 10 SDK，使用的电脑不用装 .NET：
 
@@ -107,18 +107,31 @@ dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:De
 
 ## 系统要求
 
-- macOS 15 或更高版本，Apple 芯片和 Intel 都支持；或 64 位 Windows
+- macOS 15 或更高版本，Apple 芯片和 Intel 都支持；或 64 位（x64）Windows
 - 从源码构建 macOS 版需要 Swift 6.0 或更高版本的工具链
 
 ## 安装
 
-发布版本后，安装文件在 [Releases](https://github.com/eiaao/PulseBar/releases) 页面。文件名带 `unsigned` 的没有开发者签名和公证，第一次打开会被系统拦下。在 macOS 上：
+每个版本的安装文件都放在 [Releases](https://github.com/eiaao/PulseBar/releases) 页面：macOS 用 `.dmg`，Windows 用 `.zip`。文件名带 `unsigned` 的没有开发者签名，第一次打开会被系统拦下。
+
+应用里的检查更新只看正式版；有没有新的预发布版，要自己到 Releases 页面看。
+
+### macOS
 
 1. 用访达把 PulseBar 拖进“应用程序”，不要直接在磁盘映像里打开。
 2. 打开一次。系统提示无法验证时点“完成”，不要点“移到废纸篓”。
 3. 一小时内到“系统设置 → 隐私与安全性”，在“安全性”下面点“仍要打开”，再输入登录密码。
 
 更新到下一个未签名版本时要重做一遍，系统还会再问一次能不能读以前存的 API key 和同步码，选“始终允许”。
+
+### Windows
+
+1. 把 `.zip` 全部解压，`PulseBar` 文件夹放到一个固定的位置。不用另装 .NET。
+2. 运行 `PulseBar.exe`。Windows 提示已保护你的电脑时，点“更多信息”，再点“仍要运行”。
+
+更新到下一个未签名版本时，可能要重做一遍。Windows 11 开着“智能应用控制”时会拦下未签名的应用，而且不能单独放行某一个。
+
+更新时先退出 PulseBar，再替换整个文件夹。设置和历史记录存在别处，会保留。
 
 ## 构建
 

@@ -89,7 +89,7 @@ The Windows version is a preview. It covers the same eight providers, quota hist
 - A small strip sits at the left, right or top edge of the screen. Point at it to open the panel, move away to close it, or drag the panel out to keep it floating. It gets out of the way of full-screen apps.
 - Claude Code, Codex and Antigravity CLI logs inside WSL are read as separate sources while WSL is running.
 - API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
-- Weekly alerts, opening at login and update checks work as on macOS and are in Settings → General. There is no installer yet. Antigravity quotas have not been checked against a real account.
+- Weekly alerts, opening at login and update checks work as on macOS and are in Settings → General. It comes as a `.zip` to extract, without an installer. Antigravity quotas have not been checked against a real account.
 
 Building needs the .NET 10 SDK; the computer that runs it does not need .NET:
 
@@ -107,18 +107,31 @@ PulseBar follows the system language by default. Change it under **Settings → 
 
 ## Requirements
 
-- macOS 15 or later, on Apple silicon or Intel; or 64-bit Windows
+- macOS 15 or later, on Apple silicon or Intel; or 64-bit (x64) Windows
 - Swift 6.0 toolchain or later, to build the macOS app from source
 
 ## Install
 
-When a version is released, its files are on the [Releases](https://github.com/eiaao/PulseBar/releases) page. Files whose names contain `unsigned` have no developer signature and are not notarized, so the system blocks them at first. On macOS:
+Each release on the [Releases](https://github.com/eiaao/PulseBar/releases) page has a `.dmg` for macOS and a `.zip` for Windows. Files whose names contain `unsigned` have no developer signature, so the system blocks them the first time.
+
+Update checks only look for regular releases. For a newer pre-release, check the Releases page yourself.
+
+### macOS
 
 1. Drag PulseBar to **Applications** in Finder. Do not open it from the disk image.
 2. Open it once. When macOS says it cannot verify the app, choose **Done**, not **Move to Trash**.
 3. Within an hour, go to **System Settings → Privacy & Security**, choose **Open Anyway** under **Security**, and enter your login password.
 
 You need to do this again for each new unsigned version. macOS also asks again whether PulseBar may read the API keys and sync code you saved earlier; choose **Always Allow**.
+
+### Windows
+
+1. Extract the whole `.zip` and put the `PulseBar` folder somewhere it can stay. You do not need to install .NET.
+2. Run `PulseBar.exe`. When Windows says it protected your PC, choose **More info**, then **Run anyway**.
+
+You may need to do this again for each new unsigned version. If Smart App Control is on in Windows 11, it blocks unsigned apps and has no way to allow just one.
+
+To update, quit PulseBar and replace the folder. Settings and history are stored elsewhere and are kept.
 
 ## Build
 

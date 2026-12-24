@@ -40,7 +40,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
         <string>zh-Hans</string><string>zh-Hant</string><string>en</string><string>ja</string><string>ko</string><string>es</string>
         <string>fr</string><string>de</string><string>pt-BR</string><string>ru</string><string>it</string>
     </array>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>

@@ -3,14 +3,25 @@
 ## 步骤
 
 1. 改版本号，两处要一致：`Scripts/build_app.sh` 里的 `CFBundleShortVersionString`，`windows/Directory.Build.props` 里的 `Version`。检查更新就是拿它和 Release 的 tag 比。构建号（`CFBundleVersion`）打包时照抄版本号，不用另外改。
-2. 提交并推送，等 CI 通过。
-3. 打 tag 并推送，例如 `v0.2.0`。tag 和代码里的版本不一致时，`Release` 工作流第一步就会停下。
-4. 工作流重跑一遍测试，打包，建一个**草稿** Release，附上校验和。
-5. 在 GitHub 上检查草稿，写更新说明，再点发布。发未签名的预发布版时勾上“Set as a pre-release”，并把下面“未签名版的限制”写进说明。发布以后，应用才会提示有新版本；预发布版不提示。
+2. 写更新说明 `docs/releases/v<版本>.md`，它会原样成为 Release 的说明。有未签名的文件时，写明怎样放行和下面“未签名版的限制”。
+3. 提交并推送，等 CI 通过。
+4. 打 tag 并推送，例如 `v0.2.0`。tag 和代码里的版本不一致，或者没有对应的更新说明时，`Release` 工作流第一步就会停下。
+5. 工作流重跑一遍测试，打包，建一个**草稿** Release，附上校验和。有文件没签名或没公证时，草稿自动标成预发布版。
+6. 在 GitHub 上检查草稿：文件齐不齐，“Set as a pre-release”勾得对不对。再点发布。发布以后，应用才会提示有新版本；预发布版不提示。
+
+### macOS 任务分不到机器
+
+GitHub 的 `xcode-27` 机器有时排队 15 分钟也分不到，任务会变成 cancelled，提示 “The job was not acquired by Runner”，后面的任务跟着跳过。这不是代码的问题，在那次运行的页面点 **Re-run failed jobs**，或者：
+
+```bash
+gh run rerun <运行编号> --failed
+```
+
+已经通过的任务不会重跑，被跳过的会接着跑。又分不到就过一会儿再点一次。不要删掉 tag 重推，也不用改版本号。
 
 ## 签名和公证
 
-没有配置 Secrets 时照样打包，文件名带 `-unsigned`，Release 说明里写明系统会拦。
+没有配置 Secrets 时照样打包，文件名带 `-unsigned`，草稿标成预发布版。
 
 | Secret | 内容 |
 | --- | --- |
