@@ -1164,20 +1164,24 @@ struct MergedQuotaTests {
         }
     }
 
-    /// 合卡的小图标只画在圆环左下角：磁贴大小不变，标题、额度、重置卡都不动。
-    @Test func sharedCardsGetAMarkThatMovesNothing() throws {
-        var reading = snapshot(30, at: now, resetsAt: now + 86400)
-        reading.resetCredits = [ResetCredit(label: LocalizedMessage("window.weekly"), count: 1, expiresAt: nil, refills: nil)]
-        let mine = local("claude", .init(snapshot: reading))
-        let shared = try #require(merge([mine], [remote("r1", "claude", snapshot(30, at: now - 60))]).first)
-        #expect(shared.merged?.deviceNames == "Mac · Windows-PC")
-
-        func tile(_ entry: QuotaStore.Entry) throws -> NSBitmapImageRep { try pixels(QuotaTile(entry: entry, now: now), width: 186) }
-        let off = try tile(mine), alone = try tile(try #require(merge([mine], []).first))
-        #expect(try changes(off, alone).isEmpty) // 没开同步、只有一台：没有任何多出来的东西
-        let mark = try changes(off, tile(shared))
-        #expect(!mark.isEmpty)
-        #expect(mark.allSatisfy { $0.x < 11 + 24 && $0.y > 11 + 24 }) // 圆环左半边、标题以下
+    /// 合卡的小图标在整张磁贴的左下角，和重置卡同一行；标题、圆环、额度、重置卡都不动，有没有重置卡图标都在同一处。
+    @Test func sharedCardsGetAMarkInTheBottomCorner() throws {
+        func tile(_ entry: QuotaStore.Entry, height: CGFloat? = 130) throws -> NSBitmapImageRep { try pixels(QuotaTile(entry: entry, now: now).frame(height: height), width: 186) }
+        let marks = try [0, 1].map { resets in
+            var reading = snapshot(30, at: now, resetsAt: now + 86400)
+            if resets > 0 { reading.resetCredits = [ResetCredit(label: LocalizedMessage("window.weekly"), count: resets, expiresAt: nil, refills: nil)] }
+            let mine = local("claude", .init(snapshot: reading))
+            let shared = try #require(merge([mine], [remote("r1", "claude", snapshot(30, at: now - 60))]).first)
+            #expect(shared.merged?.deviceNames == "Mac · Windows-PC")
+            let off = try tile(mine), alone = try tile(try #require(merge([mine], []).first))
+            #expect(try changes(off, alone).isEmpty) // 没开同步、只有一台：没有任何多出来的东西
+            if resets > 0 { #expect(try tile(mine, height: nil).size == tile(shared, height: nil).size) } // 重置卡那一行本来就有，磁贴不变高
+            let mark = try changes(off, tile(shared))
+            #expect(!mark.isEmpty)
+            #expect(mark.allSatisfy { (11..<11 + 16).contains($0.x) && (130 - 11 - 16..<130 - 11).contains($0.y) }) // 贴着左、下内边距
+            return mark
+        }
+        #expect(marks[0].map(\.y).min() == marks[1].map(\.y).min() && marks[0].map(\.y).max() == marks[1].map(\.y).max())
     }
 
     /// 余额行的小图标跟在名称后面：行高不变，logo、名称、金额都不动。

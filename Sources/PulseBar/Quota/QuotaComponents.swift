@@ -337,8 +337,6 @@ struct QuotaTile: View {
             let layout = snapshot.windowLayout
             HStack(alignment: .center, spacing: 8) {
                 ConcentricRings(windows: layout.ringWindows, brandID: entry.descriptor.brandID, size: 48, now: now)
-                    // 圆环左下角本来就空着，放在这里不占任何文字的位置。
-                    .overlay(alignment: .bottomLeading) { if let shared { SharedMark(merged: shared).offset(x: -5, y: 5) } }
                 metricsColumn(layout: layout)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -351,29 +349,19 @@ struct QuotaTile: View {
             }
         } else if let merged = entry.merged, !merged.expired.isEmpty {
             HStack(spacing: 7) {
-                logo
+                ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
                 Text(t("quota.expired", ["device": merged.resultDevice?.title ?? ""])).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(4).minimumScaleFactor(0.9)
             }
         } else if let error = entry.state.error {
             HStack(spacing: 7) {
-                logo
+                ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
                 Text(error.text).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(4).minimumScaleFactor(0.9)
             }
         } else {
             HStack(spacing: 7) {
-                logo
+                ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
                 Text(t("quota.waitingFirstRefresh")).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
             }
-        }
-    }
-
-    private var shared: MergedQuota? { entry.sharedOrigin(showsOrigin: showsOrigin) }
-
-    /// 没有额度可画时代替圆环。
-    private var logo: some View {
-        VStack(spacing: 4) {
-            ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
-            if let shared { SharedMark(merged: shared) }
         }
     }
 
@@ -583,22 +571,23 @@ struct QuotaTile: View {
 
     private var resetCount: Int { entry.state.snapshot?.resetCredits.reduce(0) { $0 + $1.count } ?? 0 }
 
-    /// 最下面一行：左边是电脑名或余额，右边是重置卡。重置卡在每张卡上位置和长度都一样，左边的让着它。
+    /// 最下面一行：左边是合卡的小图标、电脑名或余额，右边是重置卡。重置卡在每张卡上位置和长度都一样，左边的让着它。
     @ViewBuilder
     private func footer(_ snapshot: ProviderSnapshot?) -> some View {
-        let balance = snapshot?.balances.first, origin = showsOrigin ? entry.merged : nil
-        // 左边写了电脑名，余额就往上放一行。
-        if origin != nil, let balance { balanceLabel(balance).staleDimmed(entry.staleAt != nil) }
-        if resetCount > 0 || balance != nil || origin != nil {
+        let balance = snapshot?.balances.first, origin = showsOrigin ? entry.merged : nil, shared = entry.sharedOrigin(showsOrigin: showsOrigin)
+        let hasMachines = origin != nil || shared != nil
+        // 左边有小图标或电脑名，余额就往上放一行：挤在一起时长金额会被截断。
+        if hasMachines, let balance { balanceLabel(balance).staleDimmed(entry.staleAt != nil) }
+        if resetCount > 0 || balance != nil || hasMachines {
             HStack(spacing: 6) {
-                if let origin {
-                    OriginLabel(merged: origin)
-                } else if let balance {
-                    balanceLabel(balance).layoutPriority(1)
-                }
+                if let shared { SharedMark(merged: shared) }
+                if let origin { OriginLabel(merged: origin) }
+                if !hasMachines, let balance { balanceLabel(balance).layoutPriority(1) }
                 Spacer(minLength: 0)
                 if resetCount > 0 { resetPill.staleDimmed(entry.staleAt != nil) }
             }
+            // 和重置卡一样高：旁边的磁贴有没有重置卡，图标和电脑名都在同一条线上。
+            .frame(minHeight: hasMachines ? 16 : nil)
         }
     }
 
