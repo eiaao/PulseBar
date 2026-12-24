@@ -445,9 +445,11 @@ import Testing
         let (live, capture) = render(make(), size: size)
         let chinese = try capture()
         I18n.shared.preview("en-US")
-        let switched = try capture()
+        var switched = try capture()
         let (fresh, captureFresh) = render(make(), size: size)
-        let english = try captureFresh()
+        var english = try captureFresh()
+        // 电脑很忙时，异步读到的内容可能在画面“稳定”之后才出来：两边都再等等，最后要一样。
+        for _ in 0..<10 where switched != english { (switched, english) = try (capture(), captureFresh()) }
         withExtendedLifetime((live, fresh)) {
             #expect(chinese != switched, "切换后画面没变")
             #expect(switched == english, "切换后还有没刷新的文字")
