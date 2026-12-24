@@ -1,5 +1,7 @@
+import AppKit
 import CryptoKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import PulseBar
 
@@ -760,6 +762,75 @@ struct SyncCenterTests {
         try await b.center.restore(idA)
         a.center.pullNow()
         try await wait { a.center.links[idB] == .online }
+        try await a.center.leave()
+        try await b.center.leave()
+    }
+
+    /// 真的显示出来的设备页；`refresh` 让界面跟上变化，返回现在的画面。
+    private func showDevices(_ machine: Machine) throws -> (state: AppState, refresh: () async throws -> Data) {
+        let defaults = UserDefaults(suiteName: machine.suite)!
+        let quota = QuotaStore(defaults: defaults, directory: machine.home, historyStore: QuotaHistoryStore(databaseURL: machine.home.appending(path: "h.sqlite")))
+        let state = AppState(defaults: defaults, quotaStore: quota, usageSources: UsageSourceConfig(), usageDatabaseURL: machine.home.appending(path: "usage.sqlite"),
+                             devicesDatabaseURL: machine.home.appending(path: "devices.sqlite"), sync: machine.center)
+        let hosting = NSHostingView(rootView: DevicesPane(state: state))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 1000), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        return (state, {
+            try await Task.sleep(for: .milliseconds(300))
+            window.contentView!.layoutSubtreeIfNeeded()
+            let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            return try #require(rep.representation(using: .png, properties: [:]))
+        })
+    }
+
+    /// 设备页开着时恢复一台：那一行消失，应用不能崩。
+    @Test func restoringWhileThePaneIsOpen() async throws {
+        let machine = try Machine("a"), idB = String(repeating: "b", count: 32)
+        try DeviceStore(url: machine.home.appending(path: "devices.sqlite")).apply(
+            SyncBatch(from: SyncPull(state: nil, usage: .start, history: .start)), from: SyncHello(id: idB, name: "B", os: "windows", app: "1", now: 0),
+            clockOffset: 0, address: nil, now: Date()) { true }
+        try await machine.center.join(.generate())
+        try await machine.center.remove(idB)
+        let (_, refresh) = try showDevices(machine), before = try await refresh()
+        #expect(machine.center.removed == [idB: "B"])
+        try await machine.center.restore(idB)
+        #expect(try await refresh() != before)
+        #expect(machine.center.removed.isEmpty)
+        try await machine.center.leave()
+    }
+
+    /// 设备页开着时去掉一个连不上的手动地址。
+    @Test func forgettingAnAddressWhileThePaneIsOpen() async throws {
+        let a = try Machine("a"), b = try Machine("b")
+        try await a.center.join(.generate())
+        try await b.center.join(.generate())
+        let target = try await address(of: b)
+        a.center.connect(to: target)
+        try await wait { if case .failed = a.center.addresses[target] { true } else { false } }
+        let (_, refresh) = try showDevices(a), before = try await refresh()
+        a.center.forget(address: target)
+        #expect(try await refresh() != before)
+        #expect(a.center.addresses.isEmpty)
+        try await a.center.leave()
+        try await b.center.leave()
+    }
+
+    /// 设备页开着时，发现了但还没同步过的电脑又消失了。
+    @Test func aNearbyMachineLeavingWhileThePaneIsOpen() async throws {
+        let a = try Machine("a"), b = try Machine("b"), idB = String(repeating: "b", count: 32)
+        try await a.center.join(.generate())
+        try await b.center.join(.generate())
+        a.center.discovered([idB: try #require(SyncCenter.endpoint(try await address(of: b)))])
+        try await wait { if case .failed = a.center.links[idB] { true } else { false } }
+        let (_, refresh) = try showDevices(a), before = try await refresh()
+        a.center.discovered([:])
+        try await wait {
+            a.center.pullNow()
+            return a.center.links.isEmpty
+        }
+        #expect(try await refresh() != before)
         try await a.center.leave()
         try await b.center.leave()
     }

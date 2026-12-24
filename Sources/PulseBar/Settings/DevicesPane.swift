@@ -109,12 +109,13 @@ struct DevicesPane: View {
         }
         SettingsGroup(title: t("devices.others")) {
             ForEach(sync.devices) { row($0) }
-            ForEach(sync.links.keys.filter { id in !sync.devices.contains { $0.id == id } }.sorted(), id: \.self) { id in
-                pending(t("devices.nearby"), sync.links[id]!)
+            // 行里只用随列表取出来的值，不回头查：一项被去掉时，SwiftUI 可能先重算它的行再撤掉。
+            ForEach(sync.links.filter { link in !sync.devices.contains { $0.id == link.key } }.sorted { $0.key < $1.key }, id: \.key) { _, link in
+                pending(t("devices.nearby"), link)
             }
-            ForEach(sync.addresses.keys.sorted(), id: \.self) { address in
+            ForEach(sync.addresses.sorted { $0.key < $1.key }, id: \.key) { address, link in
                 HStack {
-                    pending(address, sync.addresses[address]!)
+                    pending(address, link)
                     RowIconButton(symbol: "xmark", help: t("common.remove")) { sync.forget(address: address) }
                 }
             }
@@ -134,9 +135,9 @@ struct DevicesPane: View {
         }
         if !sync.removed.isEmpty {
             SettingsGroup(title: t("devices.removed")) {
-                ForEach(sync.removed.keys.sorted(), id: \.self) { id in
+                ForEach(sync.removed.sorted { $0.key < $1.key }, id: \.key) { id, name in
                     HStack {
-                        Text(sync.removed[id]!).font(.system(size: 13)).foregroundStyle(Theme.textPrimary)
+                        Text(name).font(.system(size: 13)).foregroundStyle(Theme.textPrimary)
                         Spacer()
                         Button(t("devices.restore")) { attempt { try await sync.restore(id) } }.controlSize(.small)
                     }

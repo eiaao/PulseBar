@@ -239,7 +239,8 @@ final class SyncCenter {
         for sleeper in waiting.values { sleeper.resume() }
     }
 
-    private func discovered(_ found: [String: NWEndpoint]) {
+    /// 局域网上现在有哪些同组的机器：设备 ID → 地址。
+    func discovered(_ found: [String: NWEndpoint]) {
         let changed = found.filter { endpoints[$0.key] != $0.value }.keys
         endpoints = found
         for id in found.keys { follow(id) }
