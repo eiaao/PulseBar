@@ -450,6 +450,7 @@
   "error.keychain.itemUnreadable": "無法讀取鑰匙圈項目「{item}」（security 結束代碼 {code}）。如果你在系統提示中按了「拒絕」，請重新加入此來源。",
   "error.keychain.saveFailed": "無法儲存 key：{reason}",
   "error.keychain.readFailed": "無法讀取 key：{reason}",
+  "error.keychain.deleteFailed": "刪除金鑰失敗：{reason}",
   "error.usage.fileStatus": "無法讀取檔案狀態：{reason}",
   "error.usage.openLog": "無法打開記錄檔：{reason}",
   "error.usage.readLog": "無法讀取記錄檔：{reason}",
@@ -594,7 +595,7 @@
 
   "devices.subtitle": "在同一區域網路的幾台電腦上輸入同一個同步碼，每台都能看到全部訂閱和合併後的用量。",
   "devices.off.title": "與其他電腦同步",
-  "devices.off.detail": "電腦之間直接加密傳輸，不經過伺服器。\n會傳：額度、用量統計、來源名稱。\n不會傳：API key、登入憑證、帳號信箱、對話內容、專案路徑。",
+  "devices.off.detail": "電腦之間直接加密傳輸，不經過伺服器。\n會傳：額度、用量統計、來源名稱。\n不會傳：API key、登入憑證、帳號信箱、對話內容、專案路徑。\n為了認出同一個帳號，會讀取 Claude 設定裡的帳號編號，只傳它的摘要。",
   "devices.start": "開啟同步",
   "devices.join.title": "另一台已經開啟",
   "devices.join.detail": "輸入那台上顯示的同步碼",

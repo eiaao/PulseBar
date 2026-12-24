@@ -450,6 +450,7 @@
   "error.keychain.itemUnreadable": "Impossible de lire l’élément de trousseau « {item} » (code de sortie de security : {code}). Si vous avez cliqué sur Refuser dans l’invite du système, ajoutez à nouveau la source.",
   "error.keychain.saveFailed": "Impossible d’enregistrer la clé : {reason}",
   "error.keychain.readFailed": "Impossible de lire la clé : {reason}",
+  "error.keychain.deleteFailed": "Impossible de supprimer la clé : {reason}",
   "error.usage.fileStatus": "Impossible de lire l’état du fichier : {reason}",
   "error.usage.openLog": "Impossible d’ouvrir le journal : {reason}",
   "error.usage.readLog": "Impossible de lire le journal : {reason}",
@@ -594,7 +595,7 @@
 
   "devices.subtitle": "Saisissez le même code de synchronisation sur les ordinateurs d’un même réseau local pour voir partout tous les abonnements et l’usage total.",
   "devices.off.title": "Synchroniser avec d’autres ordinateurs",
-  "devices.off.detail": "Les données passent directement d’un ordinateur à l’autre, chiffrées, sans serveur.\nEnvoyé : quotas, statistiques d’usage, noms des sources.\nJamais envoyé : clés API, identifiants, e-mail du compte, conversations, chemins de projets.",
+  "devices.off.detail": "Les données passent directement d’un ordinateur à l’autre, chiffrées, sans serveur.\nEnvoyé : quotas, statistiques d’usage, noms des sources.\nJamais envoyé : clés API, identifiants, e-mail du compte, conversations, chemins de projets.\nPour reconnaître un même compte, PulseBar lit l’identifiant du compte dans les réglages de Claude et n’envoie que son empreinte.",
   "devices.start": "Activer la synchronisation",
   "devices.join.title": "Déjà activée ailleurs",
   "devices.join.detail": "Saisissez le code affiché sur cet ordinateur",

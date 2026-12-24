@@ -102,11 +102,11 @@ final class SyncCenter {
     /// 数据清干净了才算退出；中途失败时仍是打开的，可以再退一次。
     func leave() async throws {
         stop()
+        try secrets.delete() // 先删码：后面没做完就重启的话，也不会再连上
         try await openData().leave()
         isOn = false
         defaults.set(false, forKey: Self.enabledKey)
         code = nil
-        secrets.delete()
         (devices, removed, problem) = ([], [:], nil)
         onChange?()
     }
@@ -181,9 +181,9 @@ final class SyncCenter {
     }
 
     func restore(_ id: String) async throws {
-        try await data?.restore(id)
+        let address = try await data?.restore(id)
         try await reload()
-        discovered(endpoints)
+        if address != nil || endpoints[id] != nil { follow(id, address: address) }
     }
 
     func rename(_ id: String, to name: String) async throws {
@@ -264,12 +264,14 @@ final class SyncCenter {
     /// 自动发现的地址先试，不行再试手动输入的；断开后用最新的地址重连，直到一个地址都没有。
     private func pull(_ id: String) async {
         while !Task.isCancelled {
-            let targets = [endpoints[id].map { ($0, nil) }, known[id].map { (Self.endpoint($0)!, $0) }].compactMap { $0 } as [(NWEndpoint, String?)]
-            guard !targets.isEmpty else {
+            guard endpoints[id] != nil || known[id] != nil else {
                 (tasks[id], links[id]) = (nil, nil)
                 return
             }
-            for (endpoint, address) in targets {
+            for isManual in [false, true] {
+                // 现取：试前一个的时候地址可能变了。
+                let address = isManual ? known[id] : nil
+                guard let endpoint = isManual ? address.flatMap(Self.endpoint) : endpoints[id] else { continue }
                 do {
                     try await exchange(with: id, at: endpoint, address: address)
                 } catch {
@@ -312,8 +314,10 @@ final class SyncCenter {
         defer { connection.cancel() }
         guard peer.hello.id == id else {
             // 这个地址现在是另一台机器的。
-            if let address { (known[id], known[peer.hello.id]) = (nil, address) }
-            follow(peer.hello.id)
+            if let address {
+                if known[id] == address { known[id] = nil }
+                follow(peer.hello.id, address: address)
+            }
             throw SyncError.closed
         }
         while !Task.isCancelled {
@@ -403,7 +407,7 @@ final class SyncCenter {
 protocol SyncCodeStorage: Sendable {
     func read() throws -> SyncCode?
     func save(_ code: SyncCode) throws
-    func delete()
+    func delete() throws
 }
 
 /// 存在本机钥匙串里，和用户填的 API key 用同一套读写。
@@ -412,5 +416,5 @@ struct KeychainSyncCode: SyncCodeStorage {
 
     func read() throws -> SyncCode? { try SecretStore.read(account: Self.account).flatMap(SyncCode.init) }
     func save(_ code: SyncCode) throws { try SecretStore.save(code.text, account: Self.account) }
-    func delete() { SecretStore.delete(account: Self.account) }
+    func delete() throws { try SecretStore.delete(account: Self.account) }
 }

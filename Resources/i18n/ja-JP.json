@@ -450,6 +450,7 @@
   "error.keychain.itemUnreadable": "キーチェーン項目「{item}」を読み取れませんでした（securityの終了コード {code}）。システムの確認画面で「拒否」を選んだ場合は、ソースを追加し直してください。",
   "error.keychain.saveFailed": "キーを保存できませんでした：{reason}",
   "error.keychain.readFailed": "キーを読み取れませんでした：{reason}",
+  "error.keychain.deleteFailed": "キーを削除できませんでした：{reason}",
   "error.usage.fileStatus": "ファイルの状態を取得できませんでした：{reason}",
   "error.usage.openLog": "ログを開けませんでした：{reason}",
   "error.usage.readLog": "ログを読み取れませんでした：{reason}",
@@ -594,7 +595,7 @@
 
   "devices.subtitle": "同じローカルネットワークのパソコンに同じ同期コードを入力すると、どのパソコンでもすべての契約と合計使用量を確認できます。",
   "devices.off.title": "ほかのパソコンと同期",
-  "devices.off.detail": "データはサーバーを経由せず、暗号化してパソコン間で直接送ります。\n送るもの：利用枠、使用量の統計、ソース名。\n送らないもの：APIキー、ログイン情報、メールアドレス、会話、プロジェクトのパス。",
+  "devices.off.detail": "データはサーバーを経由せず、暗号化してパソコン間で直接送ります。\n送るもの：利用枠、使用量の統計、ソース名。\n送らないもの：APIキー、ログイン情報、メールアドレス、会話、プロジェクトのパス。\n同じアカウントを見分けるため、Claudeの設定にあるアカウントIDを読み取り、そのハッシュだけを送ります。",
   "devices.start": "同期を始める",
   "devices.join.title": "別のパソコンで開始済み",
   "devices.join.detail": "そのパソコンに表示されたコードを入力",

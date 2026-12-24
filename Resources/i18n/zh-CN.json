@@ -450,6 +450,7 @@
   "error.keychain.itemUnreadable": "读取钥匙串「{item}」失败（security 退出码 {code}）。如果系统弹框时点了拒绝，重新添加即可",
   "error.keychain.saveFailed": "保存密钥失败：{reason}",
   "error.keychain.readFailed": "读取密钥失败：{reason}",
+  "error.keychain.deleteFailed": "删除密钥失败：{reason}",
   "error.usage.fileStatus": "读取文件状态失败：{reason}",
   "error.usage.openLog": "打开日志失败：{reason}",
   "error.usage.readLog": "读取日志失败：{reason}",
@@ -594,7 +595,7 @@
 
   "devices.subtitle": "在同一局域网的几台电脑上输入同一个同步码，每台都能看到全部订阅和合并后的用量。",
   "devices.off.title": "和其他电脑同步",
-  "devices.off.detail": "电脑之间直接加密传输，不经过服务器。\n会传：额度、用量统计、来源名称。\n不会传：API key、登录凭据、账号邮箱、对话内容、项目路径。",
+  "devices.off.detail": "电脑之间直接加密传输，不经过服务器。\n会传：额度、用量统计、来源名称。\n不会传：API key、登录凭据、账号邮箱、对话内容、项目路径。\n为了认出同一个账号，会读取 Claude 配置里的账号编号，只传它的摘要。",
   "devices.start": "开启同步",
   "devices.join.title": "另一台已经开启",
   "devices.join.detail": "输入那台上显示的同步码",

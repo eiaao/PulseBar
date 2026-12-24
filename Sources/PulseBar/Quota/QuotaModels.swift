@@ -86,6 +86,12 @@ struct ProviderSnapshot: Codable, Equatable, Sendable {
     /// 只有按量付费的厂商给；旧缓存里没有这一项。
     var balanceAmounts: [BalanceAmount]? = nil
 
+    /// 这次没读到重置卡：同一账号的沿用上次成功的结果，读取时间也不变。
+    mutating func keepResets(from previous: ProviderSnapshot?) {
+        guard let previous, previous.accountKey == accountKey else { return }
+        (resetCredits, resetsReadAt) = (previous.resetCredits, previous.resetsReadAt)
+    }
+
     /// 剩余最少的窗口。
     var tightestWindow: QuotaWindow? {
         windows.min { $0.remainingPercent < $1.remainingPercent }

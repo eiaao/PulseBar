@@ -369,7 +369,7 @@ enum SecretStore {
 
     static func save(_ secret: String, for id: UUID) throws { try save(secret, account: id.uuidString) }
     static func read(_ id: UUID) throws -> String? { try read(account: id.uuidString) }
-    static func delete(_ id: UUID) { delete(account: id.uuidString) }
+    static func delete(_ id: UUID) { _ = remove(account: id.uuidString) }
 
     static func save(_ secret: String, account: String) throws {
         let base: [String: Any] = [
@@ -400,13 +400,20 @@ enum SecretStore {
         return String(decoding: data, as: UTF8.self)
     }
 
-    static func delete(account: String) {
+    static func delete(account: String) throws {
+        let status = remove(account: account)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw ProviderError.notConfigured(LocalizedMessage("error.keychain.deleteFailed", ["reason": reason(status)]))
+        }
+    }
+
+    private static func remove(account: String) -> OSStatus {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(query as CFDictionary)
+        return SecItemDelete(query as CFDictionary)
     }
 
     private static func reason(_ status: OSStatus) -> String {

@@ -212,10 +212,10 @@ struct SyncTests {
     }
 
     @Test func historySamplesMatchTheSamples() throws {
-        struct Case: Decodable { let name: String, rows, merged: [Row] }
+        struct Case: Decodable { let name: String, now: Int64?, rows, merged: [Row] }
         for sample in try syncFixture("samples-merge", as: [Case].self) {
             let expected = Dictionary(grouping: sample.merged.map { QuotaSample($0.sample) }, by: \.seriesID)
-            #expect(HistoryMerge.samples(sources(samples: sample.rows)) == expected, "\(sample.name)")
+            #expect(HistoryMerge.samples(sources(samples: sample.rows), now: sample.now.map { Date(milliseconds: Int($0)) } ?? .distantFuture) == expected, "\(sample.name)")
         }
     }
 
@@ -337,6 +337,10 @@ struct SyncTests {
         try await data.remove(pair.sender)
         await #expect(throws: SyncError.closed) { try await data.apply(SyncBatch(from: third.pull), from: hello, clockOffset: 0, address: nil, ticket: third.ticket) }
         await #expect(throws: SyncError.refused("removed")) { _ = try await data.begin(pair.sender) }
+        try await data.enable()
+        await #expect(throws: SyncError.refused("removed")) {
+            _ = try await data.reply(to: pair.sender, third.pull, state: SyncState(scannedAt: nil, sources: [], usage: []))
+        }
     }
 
     /// 合并周期要用全部百分比记录，不能只看最近 70 天；余额照旧。
@@ -420,6 +424,50 @@ struct SyncTests {
         #expect(try pair.received.isRemoved(pair.sender))
         #expect(try pair.usageRows().isEmpty)
         #expect(try pair.received.nextPull(from: pair.sender) == SyncPull(state: nil, usage: .start, history: .start))
+    }
+
+    /// 删同步码失败：没有退出，可以再退一次；码删掉以后没做完，重启也不会再连上。
+    @MainActor @Test func leavingCanBeRepeated() async throws {
+        final class Stuck: SyncCodeStorage, @unchecked Sendable {
+            var code: SyncCode?, isStuck = true
+            func read() throws -> SyncCode? { code }
+            func save(_ code: SyncCode) throws { self.code = code }
+            func delete() throws {
+                if isStuck { throw SyncError.closed }
+                code = nil
+            }
+        }
+        let pair = try Pair(), secrets = Stuck(), defaults = UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")!
+        func center() -> SyncCenter {
+            SyncCenter(me: pair.receiver, defaults: defaults, secrets: secrets, usageURL: pair.home.appending(path: "usage.sqlite"), devicesURL: pair.home.appending(path: "devices.sqlite"),
+                             history: pair.history, discovers: false)
+        }
+        let first = center()
+        try await first.join(.generate())
+        await #expect(throws: SyncError.closed) { try await first.leave() }
+        #expect(first.isOn)
+        secrets.code = nil
+        let second = center()
+        await second.resume()
+        #expect(second.isOn && second.port == nil && second.problem != nil)
+        secrets.isStuck = false
+        try await second.leave()
+        #expect(!second.isOn)
+    }
+
+    /// 重置卡没读到时沿用同一账号上次的。
+    @Test func resetsAreKeptForTheSameAccount() {
+        let card = ResetCredit(label: LocalizedMessage("window.weekly"), count: 1, expiresAt: nil, refills: nil), at = Date(milliseconds: 5)
+        func snapshot(_ account: String, _ cards: [ResetCredit], _ readAt: Date?) -> ProviderSnapshot {
+            var result = ProviderSnapshot(fetchedAt: at)
+            (result.accountKey, result.resetCredits, result.resetsReadAt) = (account, cards, readAt)
+            return result
+        }
+        var same = snapshot("x", [], nil), other = snapshot("y", [], nil)
+        same.keepResets(from: snapshot("x", [card], at))
+        other.keepResets(from: snapshot("x", [card], at))
+        #expect(same.resetCredits == [card] && same.resetsReadAt == at)
+        #expect(other.resetCredits.isEmpty && other.resetsReadAt == nil)
     }
 
     @Test func leavingRestoresTheDatabases() async throws {
@@ -578,8 +626,9 @@ struct SyncCenterTests {
         try await b.center.restore(idA)
         try await wait {
             a.center.pullNow()
-            return a.center.links[idB] == .online
+            return a.center.links[idB] == .online && b.center.links[idA] == .online // 两个方向都要恢复
         }
+        #expect(b.center.devices.map(\.id) == [idA])
         try await a.center.leave()
         try await b.center.leave()
     }
@@ -608,12 +657,14 @@ struct SyncCenterTests {
         await state.loadTrend(for: state.entries[0])
         #expect(state.trends[state.entries[0].id]?.usage[""]?.values.map(\.tokens) == [15])
 
-        state.group(state.entries[1], with: nil)
+        // 本机的一张归到它的卡上，另一张拆开。
         state.group(state.entries[0], with: nil)
-        #expect(Set(state.quotaGroups.keys.map(\.device)) == [state.sync.me, idB])
+        state.group(state.entries[0], with: state.entries.last)
+        #expect(state.quotaGroups.count == 2 && state.quotaGroups.values.contains("\(idB) r"))
         try await state.sync.remove(idB)
-        #expect(Set(state.quotaGroups.keys.map(\.device)) == [state.sync.me])
+        #expect(state.quotaGroups.count == 1 && state.quotaGroups.allSatisfy { $0.key.device == state.sync.me && !$0.value.contains(idB) })
         #expect(state.usageScope == .all)
+        #expect(state.trends.isEmpty) // 算好的数据里有它的
         try await state.sync.leave()
         #expect(state.quotaGroups.isEmpty)
     }
@@ -702,9 +753,9 @@ struct MergedQuotaTests {
         SyncState.Source(ref: ref, provider: provider, site: site, account: snapshot?.accountKey, title: title, links: ["claude"], error: error, snapshot: snapshot.map(SyncState.Snapshot.init))
     }
 
-    private func merge(_ locals: [QuotaStore.Entry], _ remotes: [SyncState.Source], overrides: [SyncMember: String] = [:]) -> [QuotaStore.Entry] {
+    private func merge(_ locals: [QuotaStore.Entry], _ remotes: [SyncState.Source], overrides: [SyncMember: String] = [:], isOnline: Bool = true) -> [QuotaStore.Entry] {
         let device = SyncDevice(id: other, name: "Windows-PC", os: "windows", app: "1", clockOffset: 0, state: SyncState(scannedAt: nil, sources: remotes, usage: []))
-        return QuotaMerger(me: me, localName: "Mac", devices: [device], links: [other: .online], overrides: overrides, now: now)
+        return QuotaMerger(me: me, localName: "Mac", devices: [device], links: isOnline ? [other: .online] : [:], overrides: overrides, now: now)
             .entries(locals, usageLinks: Dictionary(uniqueKeysWithValues: locals.map { ($0.id, ["claude"]) }))
     }
 
@@ -749,6 +800,9 @@ struct MergedQuotaTests {
         #expect(card.tightestRemaining == nil)
         #expect(card.historyWindows.map(\.id) == ["weekly"]) // 历史还在
         #expect(card.merged?.devices.map(\.isRecent) == [true]) // 额度旧，但机器在线
+        #expect(card.staleAt == nil)
+        let gone = try #require(merge([], [remote("r1", "claude", snapshot(30, at: now - 7200))], isOnline: false).first)
+        #expect(gone.staleAt == now - 7200)
     }
 
     @Test func cardsCanBeGroupedByHand() throws {

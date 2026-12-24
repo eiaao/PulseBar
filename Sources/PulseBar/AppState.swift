@@ -111,6 +111,8 @@ final class AppState {
     private static let quotaGroupsKey = "pb.quotaGroups"
     /// 已移除、统计还没删的来源。和扫描排队，免得正在跑的一轮又写回来。
     private var usageDeletions: [String] = []
+    /// 上次设备列表里有哪几台。
+    private var shownDevices = Set<String>()
     private var refreshTask: Task<Void, Never>?
     private var carouselTask: Task<Void, Never>?
 
@@ -149,6 +151,7 @@ final class AppState {
 
         quotaStore.onChange = { [weak self] in self?.onMenuBarNeedsUpdate?() }
         self.sync.localState = { [weak self] in self?.localSyncState ?? SyncState(scannedAt: nil, sources: [], usage: []) }
+        quotaStore.identifiesAccounts = { [weak self] in self?.sync.isOn == true }
         self.sync.onChange = { [weak self] in self?.devicesChanged() }
     }
 
@@ -285,8 +288,16 @@ final class AppState {
     }
 
     private func devicesChanged() {
+        // 详情页算好的数据里有它的，不能再显示。
+        let devices = Set(sync.devices.map(\.id)), known = devices.union([sync.me])
+        if !shownDevices.isSubset(of: devices) { trends = [:] }
+        shownDevices = devices
         // 移除的机器、退出以后的全部手动归卡都不留。
-        let kept = sync.isOn ? quotaGroups.filter { item in item.key.device == sync.me || sync.devices.contains { $0.id == item.key.device } } : [:]
+        let kept = sync.isOn ? quotaGroups.filter { member, key in
+            // 键是“厂商 账号”或“设备 来源”，后一种可能指着移除的机器。
+            let owner = String(key.prefix { $0 != " " })
+            return known.contains(member.device) && (known.contains(owner) || ProviderRegistry.provider(owner) != nil)
+        } : [:]
         if kept.count < quotaGroups.count {
             quotaGroups = kept
             saveGroups()
@@ -402,7 +413,7 @@ final class AppState {
     private nonisolated static func mergedTrendData(
         _ sources: [HistoryMerge.Source], entry: QuotaStore.Entry, now: Date, calendar: Calendar, usageAsOf: Date?
     ) async -> QuotaTrendData {
-        let curves = HistoryMerge.visible(HistoryMerge.samples(sources), now: now)
+        let curves = HistoryMerge.samples(sources, now: now)
         var data = QuotaTrendData(samples: curves, now: now, calendar: calendar, usageAsOf: usageAsOf)
         data.overview = HistoryMerge.overview(sources, curves: curves, entryID: entry.id, providerID: entry.source.providerID,
                                               currentWindows: entry.historyWindows, now: now)

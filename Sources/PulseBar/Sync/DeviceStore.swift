@@ -83,7 +83,7 @@ final class DeviceStore {
             id TEXT PRIMARY KEY, name TEXT NOT NULL, alias TEXT, os TEXT NOT NULL, app TEXT NOT NULL, synced_at INTEGER, clock_offset REAL NOT NULL, address TEXT,
             state TEXT, state_hash TEXT, usage_store TEXT, usage_next INTEGER NOT NULL DEFAULT 0, history_store TEXT, history_next INTEGER NOT NULL DEFAULT 0
         ) WITHOUT ROWID;
-        CREATE TABLE IF NOT EXISTS removed_devices (id TEXT PRIMARY KEY, name TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS removed_devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS usage (
             device TEXT NOT NULL, source TEXT NOT NULL, event_id TEXT NOT NULL, ts INTEGER NOT NULL, model TEXT,
             input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL,
@@ -145,13 +145,19 @@ final class DeviceStore {
     /// 删掉它的全部数据，并且以后不再和它往来。
     func remove(_ device: String) throws {
         try db.transaction("BEGIN IMMEDIATE") {
-            try db.run("INSERT OR REPLACE INTO removed_devices SELECT id, coalesce(alias, name) FROM devices WHERE id=?", [.text(device)])
+            try db.run("INSERT OR REPLACE INTO removed_devices SELECT id, coalesce(alias, name), address FROM devices WHERE id=?", [.text(device)])
             for table in ["usage", "samples", "cycles"] { try db.run("DELETE FROM \(table) WHERE device=?", [.text(device)]) }
             try db.run("DELETE FROM devices WHERE id=?", [.text(device)])
         }
     }
 
-    func restore(_ device: String) throws { try db.run("DELETE FROM removed_devices WHERE id=?", [.text(device)]) }
+    /// 返回它以前手动输入的地址，恢复后接着用。
+    func restore(_ device: String) throws -> String? {
+        var address: String?
+        try db.query("SELECT address FROM removed_devices WHERE id=?", [.text(device)]) { address = $0.string(0) }
+        try db.run("DELETE FROM removed_devices WHERE id=?", [.text(device)])
+        return address
+    }
 
     /// 退出同步：别的机器的数据和已移除名单都不留。
     func clear() throws {

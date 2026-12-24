@@ -157,7 +157,7 @@ private struct BalanceRow: View {
             ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                if let merged = entry.merged { DeviceBadge(merged: merged) }
+                if let merged = entry.merged { DeviceBadge(merged: merged, staleAt: entry.staleAt) }
                 Text((entry.state.error ?? entry.state.snapshot?.balances.first?.detail)?.text ?? t("quota.payAsYouGoBalance"))
                     .font(.system(size: 9.5)).foregroundStyle(entry.state.error == nil ? Theme.textMuted : Theme.amber).lineLimit(1)
             }
@@ -165,6 +165,7 @@ private struct BalanceRow: View {
             if entry.state.isFetching { ProgressView().controlSize(.mini) }
             if let balance = entry.state.snapshot?.balances.first {
                 RollingText(balance: balance.value.text).font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
+                    .opacity(entry.staleAt == nil ? 1 : 0.55)
             }
         }
         .instrumentCard(padding: 10, cornerRadius: 12)

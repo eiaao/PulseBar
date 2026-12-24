@@ -450,6 +450,7 @@
   "error.keychain.itemUnreadable": "Das Schlüsselbundobjekt „{item}“ konnte nicht gelesen werden (Exit-Code von security: {code}). Falls du in der Systemabfrage auf „Nicht erlauben“ geklickt hast, füge die Quelle erneut hinzu.",
   "error.keychain.saveFailed": "Der Schlüssel konnte nicht gesichert werden: {reason}",
   "error.keychain.readFailed": "Der Schlüssel konnte nicht gelesen werden: {reason}",
+  "error.keychain.deleteFailed": "Schlüssel konnte nicht gelöscht werden: {reason}",
   "error.usage.fileStatus": "Der Dateistatus konnte nicht gelesen werden: {reason}",
   "error.usage.openLog": "Das Protokoll konnte nicht geöffnet werden: {reason}",
   "error.usage.readLog": "Das Protokoll konnte nicht gelesen werden: {reason}",
@@ -594,7 +595,7 @@
 
   "devices.subtitle": "Denselben Sync-Code auf Computern im selben lokalen Netzwerk eingeben, um überall alle Abos und die gesamte Nutzung zu sehen.",
   "devices.off.title": "Mit anderen Computern synchronisieren",
-  "devices.off.detail": "Die Daten gehen verschlüsselt direkt von Computer zu Computer, ohne Server.\nÜbertragen: Kontingente, Nutzungsstatistik, Namen der Quellen.\nNie übertragen: API-Schlüssel, Anmeldedaten, E-Mail-Adresse, Unterhaltungen, Projektpfade.",
+  "devices.off.detail": "Die Daten gehen verschlüsselt direkt von Computer zu Computer, ohne Server.\nÜbertragen: Kontingente, Nutzungsstatistik, Namen der Quellen.\nNie übertragen: API-Schlüssel, Anmeldedaten, E-Mail-Adresse, Unterhaltungen, Projektpfade.\nUm dasselbe Konto zu erkennen, liest PulseBar die Konto-ID aus den Claude-Einstellungen und überträgt nur deren Hash.",
   "devices.start": "Synchronisierung einschalten",
   "devices.join.title": "Anderswo schon eingeschaltet",
   "devices.join.detail": "Den dort angezeigten Code eingeben",

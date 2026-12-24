@@ -33,6 +33,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -84,6 +85,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -139,6 +141,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -202,6 +205,7 @@
     "duration": null
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "balance:CNY:total",
@@ -265,6 +269,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -328,6 +333,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -399,6 +405,7 @@
     "duration": null
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "balance:CNY:total",
@@ -452,6 +459,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -515,6 +523,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -578,6 +587,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -677,6 +687,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -720,6 +731,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -793,6 +805,7 @@
     "duration": null
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "balance:CNY:granted",
@@ -880,6 +893,7 @@
     "duration": null
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "balance:CNY:granted",
@@ -949,6 +963,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "grokbot-weekly",
@@ -992,6 +1007,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -1085,6 +1101,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -1176,6 +1193,7 @@
     "duration": null
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "balance:CNY:total",
@@ -1235,6 +1253,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -1298,6 +1317,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -1343,6 +1363,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -1404,6 +1425,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -1495,6 +1517,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -1574,6 +1597,7 @@
     "duration": null
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "balance:CNY:total",
@@ -1673,6 +1697,7 @@
     "duration": null
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "balance:CNY:total",
@@ -1778,6 +1803,7 @@
     "duration": null
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "balance:CNY:granted",
@@ -1895,6 +1921,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",
@@ -2002,6 +2029,7 @@
     "duration": null
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "balance:CNY:granted",
@@ -2099,6 +2127,7 @@
     "duration": null
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "balance:CNY:granted",
@@ -2131,6 +2160,284 @@
     "value": 9,
     "resetsAt": null,
     "duration": null
+   }
+  ]
+ },
+ {
+  "name": "中间一台只有旧读数：不能拿它当下一台的依据",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000480000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000600000,
+    "last": 1800000600000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000612000,
+    "last": 1800000612000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "c",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000618000,
+    "last": 1800000618000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "c",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000720000,
+    "last": 1800000720000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ],
+  "now": null,
+  "merged": [
+   {
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000480000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800000600000,
+    "last": 1800000600000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800000720000,
+    "last": 1800000720000,
+    "value": 70,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ]
+ },
+ {
+  "name": "余额分项：回看的起点落在两次读数之间，不能拼出半份余额",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:topped_up",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000000000,
+    "last": 1800000240000,
+    "value": 6,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000480000,
+    "last": 1800000600000,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:topped_up",
+    "first": 1800000660000,
+    "last": 1800000660000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000660000,
+    "last": 1800000660000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   }
+  ],
+  "now": null,
+  "merged": [
+   {
+    "series": "balance:CNY:granted",
+    "first": 1800000000000,
+    "last": 1800000240000,
+    "value": 6,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:granted",
+    "first": 1800000480000,
+    "last": 1800000600000,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:granted",
+    "first": 1800000660000,
+    "last": 1800000660000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:topped_up",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:topped_up",
+    "first": 1800000660000,
+    "last": 1800000660000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   }
+  ]
+ },
+ {
+  "name": "现在落在两次读数之间：只显示到上一次读数",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:topped_up",
+    "first": 1800000000000,
+    "last": 1800000720000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000000000,
+    "last": 1800000480000,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000720000,
+    "last": 1800000720000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   }
+  ],
+  "now": 1800000600000,
+  "merged": [
+   {
+    "series": "balance:CNY:granted",
+    "first": 1800000000000,
+    "last": 1800000480000,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:topped_up",
+    "first": 1800000000000,
+    "last": 1800000480000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   }
+  ]
+ },
+ {
+  "name": "现在落在一段读数中间：显示到现在",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000300000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "weekly",
+    "first": 1800000420000,
+    "last": 1800001200000,
+    "value": 41,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   }
+  ],
+  "now": 1800000600000,
+  "merged": [
+   {
+    "series": "weekly",
+    "first": 1800000000000,
+    "last": 1800000300000,
+    "value": 40,
+    "resetsAt": 1800259200000,
+    "duration": 604800
+   },
+   {
+    "series": "weekly",
+    "first": 1800000420000,
+    "last": 1800000600000,
+    "value": 41,
+    "resetsAt": 1800259200000,
+    "duration": 604800
    }
   ]
  },
@@ -2168,6 +2475,7 @@
     "duration": 604800
    }
   ],
+  "now": null,
   "merged": [
    {
     "series": "weekly",

@@ -30,9 +30,9 @@ actor SyncData {
     /// 退出：别的机器的数据、登记的变化都删掉。
     func leave() async throws {
         epoch += 1
-        try devices.clear()
         try usage.setSync(enabled: false)
         try await history.setSync(enabled: false)
+        try devices.clear()
     }
 
     func invalidate() { epoch += 1 }
@@ -47,6 +47,7 @@ actor SyncData {
 
     /// `state` 由调用方先取好：它写明的统计时间之前的请求，一定都已经在后面查的行里。
     func reply(to device: String, _ pull: SyncPull, state: SyncState) async throws -> SyncReply {
+        guard try !devices.isRemoved(device) else { throw SyncError.refused("removed") }
         let hash = try Self.hash(state)
         let usagePage = try usage.syncPage(for: device, after: pull.usage, me: me)
         return SyncReply(stateHash: hash, state: hash == pull.state ? nil : state, usage: usagePage,
@@ -77,6 +78,6 @@ actor SyncData {
         try devices.remove(device)
     }
 
-    func restore(_ device: String) throws { try devices.restore(device) }
+    func restore(_ device: String) throws -> String? { try devices.restore(device) }
     func rename(_ device: String, to alias: String?) throws { try devices.rename(device, to: alias) }
 }

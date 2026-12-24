@@ -338,8 +338,9 @@ struct QuotaTile: View {
             }
             Spacer(minLength: 0)
             footer(snapshot)
-            if let merged = entry.merged { DeviceBadge(merged: merged) }
+            if let merged = entry.merged { DeviceBadge(merged: merged, staleAt: entry.staleAt) }
         }
+        .opacity(entry.staleAt == nil ? 1 : 0.55)
         .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .instrumentCard(accentGlow: status.map { $0 == .serious || $0 == .critical ? $0.color : nil } ?? nil, padding: 0, cornerRadius: 12)

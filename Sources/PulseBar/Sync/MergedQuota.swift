@@ -25,6 +25,8 @@ struct MergedQuota: Equatable {
     /// 归卡用的键，手动合并时让另一张卡归到这里。
     let key: String
 
+    /// 显示的结果来自一台早已离线的机器。
+    var isStale: Bool { resultDevice?.isRecent == false }
     var isRemote: Bool { !devices.contains(where: \.isLocal) }
     /// 历史要不要和别的机器合并。
     var needsMerge: Bool { isRemote || members.count > 1 }
@@ -141,17 +143,5 @@ extension HistoryMerge {
     private static func recordID(_ window: String, _ cycle: Cycle) -> Int64 {
         let key = "\(window) \((cycle.resetsAt ?? cycle.first).milliseconds)"
         return Array(SHA256.hash(data: Data(key.utf8))).withUnsafeBytes { $0.loadUnaligned(as: Int64.self) }
-    }
-
-    /// 晚于现在的读数先不显示：对方的时钟可能快几分钟。
-    static func visible(_ curves: [String: [QuotaSample]], now: Date) -> [String: [QuotaSample]] {
-        curves.compactMapValues { rows in
-            let shown = rows.filter { $0.firstAt <= now }.map { row in
-                var row = row
-                row.lastAt = min(row.lastAt, now)
-                return row
-            }
-            return shown.isEmpty ? nil : shown
-        }
     }
 }

@@ -450,6 +450,7 @@
   "error.keychain.itemUnreadable": "Couldn’t read the keychain item “{item}” (security exit code {code}). If you clicked Deny in the system prompt, add the source again.",
   "error.keychain.saveFailed": "Couldn’t save the key: {reason}",
   "error.keychain.readFailed": "Couldn’t read the key: {reason}",
+  "error.keychain.deleteFailed": "Couldn’t delete the key: {reason}",
   "error.usage.fileStatus": "Couldn’t read file status: {reason}",
   "error.usage.openLog": "Couldn’t open the log: {reason}",
   "error.usage.readLog": "Couldn’t read the log: {reason}",
@@ -594,7 +595,7 @@
 
   "devices.subtitle": "Enter the same sync code on computers in one local network to see all subscriptions and combined usage on each of them.",
   "devices.off.title": "Sync with other computers",
-  "devices.off.detail": "Data goes directly between your computers, encrypted, with no server.\nSent: quotas, usage statistics, source names.\nNever sent: API keys, sign-in credentials, account email, conversations, project paths.",
+  "devices.off.detail": "Data goes directly between your computers, encrypted, with no server.\nSent: quotas, usage statistics, source names.\nNever sent: API keys, sign-in credentials, account email, conversations, project paths.\nTo recognize the same account, PulseBar reads the account ID in Claude’s settings and sends only a hash of it.",
   "devices.start": "Turn on sync",
   "devices.join.title": "Already on elsewhere",
   "devices.join.detail": "Enter the code shown on that computer",

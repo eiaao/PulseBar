@@ -17,16 +17,25 @@ enum HistoryMerge {
 
     // MARK: - 变化点
 
-    static func samples(_ sources: [Source]) -> [String: [QuotaSample]] {
+    /// 晚于现在的先不显示：对方的时钟可能快几分钟。
+    static func samples(_ sources: [Source], now: Date = .distantFuture) -> [String: [QuotaSample]] {
         var groups: [String: [(member: SyncMember, rows: [QuotaSample])]] = [:]
         for source in sources.sorted(by: { $0.member < $1.member }) {
             for (group, rows) in Dictionary(grouping: source.samples, by: group) { groups[group, default: []].append((source.member, rows)) }
         }
-        return Dictionary(grouping: groups.values.flatMap { $0.count == 1 ? $0[0].rows : relay($0) }.sorted { $0.firstAt < $1.firstAt }, by: \.seriesID)
+        return Dictionary(grouping: groups.values.flatMap { relay($0, now: now) }.sorted { $0.firstAt < $1.firstAt }, by: \.seriesID)
     }
 
     /// 每个百分比窗口一组；同一币种的余额合起来一组，充值和赠送要一起看。
     private static func group(_ sample: QuotaSample) -> String { sample.unit == QuotaReading.percentUnit ? sample.seriesID : "balance:\(sample.unit)" }
+
+    /// 一段读数：从 `from` 到 `to` 每次读到的都是 `state`。余额分几项时一次读数有好几行，所以合并时只看它，不逐行看，
+    /// 否则会拼出从没读到过的半份余额。
+    private struct Span {
+        let from: Date
+        var to: Date
+        let state: [QuotaSample]
+    }
 
     /// 一个来源一直在看的时间段。
     private struct Stretch {
@@ -34,9 +43,24 @@ enum HistoryMerge {
         var rows: [QuotaSample]
         var end: Date
         var start: Date { rows[0].firstAt }
+
+        /// 把行还原成读数，行已按 `firstAt` 排好。行只在连续看到时才延长，所以相邻两个端点上在场的行相同，才说明中间也一样；
+        /// 不同就是两次读数之间，那时没有读数。
+        func spans() -> [Span] {
+            var spans: [Span] = [], active: [QuotaSample] = [], next = 0
+            for time in Set(rows.flatMap { [$0.firstAt, $0.lastAt] }).sorted() {
+                active.removeAll { $0.lastAt < time }
+                while next < rows.count, rows[next].firstAt <= time {
+                    active.append(rows[next])
+                    next += 1
+                }
+                if spans.last?.state == active { spans[spans.count - 1].to = time } else { spans.append(Span(from: time, to: time, state: active)) }
+            }
+            return spans
+        }
     }
 
-    private static func relay(_ sources: [(member: SyncMember, rows: [QuotaSample])]) -> [QuotaSample] {
+    private static func relay(_ sources: [(member: SyncMember, rows: [QuotaSample])], now: Date) -> [QuotaSample] {
         var stretches: [Stretch] = []
         for (member, rows) in sources {
             var current: Stretch?
@@ -53,47 +77,33 @@ enum HistoryMerge {
             if let current { stretches.append(current) }
         }
 
-        var result: [QuotaSample] = [], reached = Date.distantPast, before: [QuotaSample] = []
-        while let next = stretches.filter({ $0.end > reached })
-            .min(by: { (max($0.start, reached), $1.end, $0.member) < (max($1.start, reached), $0.end, $1.member) }) {
-            if let start = takeover(next.rows, after: before, until: reached) {
-                for row in next.rows where row.lastAt >= start { result.append(row.starting(at: max(row.firstAt, start))) }
+        var result: [QuotaSample] = [], reached = Date.distantPast, before: [Span] = []
+        while true {
+            stretches.removeAll { $0.end <= reached }
+            guard let index = stretches.indices.min(by: {
+                let (a, b) = (stretches[$0], stretches[$1])
+                return (max(a.start, reached), b.end, a.member) < (max(b.start, reached), a.end, b.member)
+            }) else { return result }
+            let next = stretches.remove(at: index), spans = next.spans()
+            // 整段都是旧读数：当它没有，下一个来源仍和真正用过的那一段比。
+            guard let used = spans.first(where: { $0.to > reached && !($0.to <= reached.addingTimeInterval(skew) && isStale($0, after: before)) }) else { continue }
+            // 第一段没有上一段，`reached` 是最早的时刻，不能换算成毫秒。
+            let from = before.isEmpty ? used.from : max(used.from, Date(milliseconds: Int(reached.milliseconds + 1)))
+            if from <= now, let last = spans.last(where: { $0.from <= now }) {
+                let to = min(last.to, now)
+                for row in next.rows where row.lastAt >= from && row.firstAt <= to { result.append(row.clipped(from, to)) }
             }
             reached = next.end
-            before = next.rows
+            before = spans
         }
-        return result
     }
 
-    /// 从什么时候开始用接手的来源。行只在连续看到时才延长，所以两个相邻的端点上在场的行相同，才说明这期间读到的都一样；
-    /// 不同就是两次读数之间，那时有的系列还没有行，不能从中间接手。
-    private static func takeover(_ rows: [QuotaSample], after before: [QuotaSample], until reached: Date) -> Date? {
-        guard !before.isEmpty else { return rows[0].firstAt }
-        let times = Set(rows.flatMap { [$0.firstAt, $0.lastAt] }).sorted()
-        var index = times.firstIndex { $0 > reached }!
-        if index > 0, state(rows, at: times[index - 1]) == state(rows, at: times[index]) { index -= 1 }
-        while index < times.count {
-            let from = times[index], state = state(rows, at: from)
-            while index + 1 < times.count, Self.state(rows, at: times[index + 1]) == state { index += 1 }
-            // 时钟有误差，刚接手的几分钟里可能还在报上一段已经经过的旧读数，跳过它们。
-            if times[index] > reached.addingTimeInterval(skew) || !isStale(state, at: from, after: before, until: reached) {
-                return max(from, Date(milliseconds: Int(reached.milliseconds + 1)))
-            }
-            index += 1
-        }
-        return nil
-    }
-
-    /// 落在上一段最近 5 分钟经历过的范围里，又不等于它最后的读数。
-    private static func isStale(_ now: [QuotaSample], at time: Date, after before: [QuotaSample], until reached: Date) -> Bool {
-        guard order(now, state(before, at: reached)) != 0 else { return false }
-        let since = time.addingTimeInterval(-skew)
-        let recent = Set(before.flatMap { [max($0.firstAt, since), $0.lastAt] }).filter { $0 >= since }.map { state(before, at: $0) }.filter { !$0.isEmpty }
-            .map { order($0, now) }
+    /// 时钟有误差，刚接手的几分钟里可能还在报上一段已经经过的旧读数：落在上一段最近 5 分钟读到过的范围里，又不等于它最后的读数。
+    private static func isStale(_ span: Span, after before: [Span]) -> Bool {
+        guard let last = before.last, order(last.state, span.state) != 0 else { return false }
+        let since = span.from.addingTimeInterval(-skew), recent = before.filter { $0.to >= since }.map { order($0.state, span.state) }
         return recent.contains { $0 <= 0 } && recent.contains { $0 >= 0 }
     }
-
-    private static func state(_ rows: [QuotaSample], at time: Date) -> [QuotaSample] { rows.filter { $0.firstAt <= time && $0.lastAt >= time } }
 
     /// 余额比各项之和；百分比先比周期，周期靠后的在后。
     private static func order(_ a: [QuotaSample], _ b: [QuotaSample]) -> Double {
@@ -137,9 +147,9 @@ enum HistoryMerge {
         var result = replay(curve)
         var records: [(member: SyncMember, record: SyncCycle)] = []
         for source in sources {
-            // 变化点从头盖住的记录，曲线已经算过了。
+            // 变化点从头盖住的记录，曲线已经算过了。短窗口不记变化点；同一个窗口的时长可能变过，不能被以前的变化点挡掉。
             let covered = source.samples.filter { $0.seriesID == window }.map(\.firstAt.milliseconds).min() ?? .max
-            records += source.cycles.filter { $0.window == window && $0.first < covered }.map { (source.member, $0) }
+            records += source.cycles.filter { $0.window == window && ($0.first < covered || QuotaHistoryStore.isShortWindow(id: window, duration: $0.duration)) }.map { (source.member, $0) }
         }
         for (member, record) in records.sorted(by: { ($0.record.first, $0.member, $0.record.id) < ($1.record.first, $1.member, $1.record.id) }) {
             let new = Cycle(record, member: member)
@@ -213,7 +223,7 @@ extension QuotaSample {
         self.init(seriesID: s.series, unit: s.unit, firstAt: date(s.first), lastAt: date(s.last), value: s.value, resetsAt: s.resetsAt.map(date), duration: s.duration)
     }
 
-    fileprivate func starting(at time: Date) -> QuotaSample {
-        QuotaSample(seriesID: seriesID, unit: unit, firstAt: time, lastAt: lastAt, value: value, resetsAt: resetsAt, duration: duration)
+    fileprivate func clipped(_ from: Date, _ to: Date) -> QuotaSample {
+        QuotaSample(seriesID: seriesID, unit: unit, firstAt: max(firstAt, from), lastAt: min(lastAt, to), value: value, resetsAt: resetsAt, duration: duration)
     }
 }

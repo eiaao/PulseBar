@@ -99,7 +99,7 @@ struct ClaudeProvider: QuotaProvider {
             previous: context.previousSnapshot,
             now: Date()
         )
-        snapshot.accountKey = context.accountKey(Self.account(root: context.source.root ?? Self.defaultRoot))
+        if context.identifiesAccount { snapshot.accountKey = context.accountKey(Self.account(root: context.source.root ?? Self.defaultRoot)) }
         return snapshot
     }
 

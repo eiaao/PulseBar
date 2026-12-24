@@ -65,12 +65,13 @@ const strip = ({ device, ref, ...r }) => r
 
 // 接力：几台机器看的是同一份额度，各自看到的先后次序都是对的，交错在一起才会排反。
 // 所以一段时间只用一个来源的记录，它停了才换另一个接上。
-function mergeSamples(rows) {
+// now：晚于现在的先不显示。
+function mergeSamples(rows, now = Infinity) {
   const out = []
-  for (const group of [...new Set(rows.map(groupOf))]) out.push(...relay(rows.filter(r => groupOf(r) === group)))
+  for (const group of [...new Set(rows.map(groupOf))]) out.push(...relay(rows.filter(r => groupOf(r) === group), now))
   return out.sort(by(r => r.series, r => r.first))
 }
-function relay(rows) {
+function relay(rows, now) {
   // 每个来源一直在看的时间段，中间最多隔一个保留期。
   const stretches = []
   for (const w of [...new Set(rows.map(member))].sort()) {
@@ -79,38 +80,41 @@ function relay(rows) {
       if (s && r.first - s.end <= hold) { s.end = Math.max(s.end, r.last); s.rows.push(r) } else stretches.push(s = { w, start: r.first, end: r.last, rows: [r] })
     }
   }
+  for (const s of stretches) s.spans = spansOf(s.rows)
   const out = []
   let end = -Infinity, before = []
   for (;;) {
     // 已经在看的里面挑看得最久的；没有就等最早开始的那个。
     const next = stretches.filter(s => s.end > end).sort(by(s => Math.max(s.start, end), s => -s.end, s => s.w))[0]
     if (!next) return out
-    const from = takeover(next.rows, before, end)
-    for (const r of next.rows.filter(r => r.last >= from)) out.push({ ...strip(r), first: Math.max(r.first, from) })
+    const used = next.spans.find(s => s.to > end && !(s.to <= end + skew && before.length && stale(s, before)))
+    // 整段都是旧读数：当它没有，下一个来源仍和真正用过的那一段比。
+    if (!used) { stretches.splice(stretches.indexOf(next), 1); continue }
+    const from = Math.max(used.from, end + 1), last = next.spans.findLast(s => s.from <= now)
+    if (last && from <= now) {
+      const to = Math.min(last.to, now)
+      for (const r of next.rows) if (r.last >= from && r.first <= to) out.push({ ...strip(r), first: Math.max(r.first, from), last: Math.min(r.last, to) })
+    }
     end = next.end
-    before = next.rows
+    before = next.spans
   }
 }
-// 从什么时候开始用接手的来源。行只在连续看到时才延长，所以两个相邻的端点上在场的行相同，才说明这期间读到的都一样；
-// 不同就是两次读数之间，那时有的系列还没有行，不能从中间接手。
-function takeover(rows, before, end) {
+// 一次读数里的几行要一起看。把行还原成一段段读数：每段从头到尾读到的都是 state。
+// 行只在连续看到时才延长，所以相邻两个端点上在场的行相同，才说明中间也一样；不同就是两次读数之间，那时没有读数。
+function spansOf(rows) {
   const spans = []
   for (const t of [...new Set(rows.flatMap(r => [r.first, r.last]))].sort((a, b) => a - b)) {
-    const state = stateAt(rows, t), last = spans.at(-1)
+    const state = rows.filter(r => r.first <= t && r.last >= t), last = spans.at(-1)
     if (last && last.state.length === state.length && last.state.every(r => state.includes(r))) last.to = t
     else spans.push({ from: t, to: t, state })
   }
-  // 时钟有误差，刚接手的几分钟里可能还在报上一个来源已经经过的旧读数，跳过它们。
-  const span = spans.find(s => s.to > end && !(s.to <= end + skew && stale(s, before, end)))
-  return span ? Math.max(span.from, end + 1) : Infinity
+  return spans
 }
-// 落在上一个来源最近 5 分钟经历过的范围里，又不等于它最后的读数。
-function stale({ from, state }, before, end) {
-  if (!before.length) return false
-  const recent = [...new Set(before.flatMap(o => [Math.max(o.first, from - skew), o.last]))].filter(t => t >= from - skew).map(t => stateAt(before, t)).filter(s => s.length)
-  return order(state, stateAt(before, end)) !== 0 && recent.some(s => order(s, state) <= 0) && recent.some(s => order(s, state) >= 0)
+// 时钟有误差，刚接手的几分钟里可能还在报上一段已经经过的旧读数：落在上一段最近 5 分钟读到过的范围里，又不等于它最后的读数。
+function stale({ from, state }, before) {
+  const recent = before.filter(s => s.to >= from - skew).map(s => order(s.state, state))
+  return order(before.at(-1).state, state) !== 0 && recent.some(n => n <= 0) && recent.some(n => n >= 0)
 }
-const stateAt = (rows, t) => rows.filter(r => r.first <= t && r.last >= t)
 // 周期靠后的在后，同一周期比百分比；余额比各项之和。
 function order(a, b) {
   if (isMoney(a[0])) return sum(a) - sum(b)
@@ -143,8 +147,8 @@ function mergeCycles(rows, samples = []) {
     const points = samples.filter(r => r.series === window)
     // 有变化点的时间，周期由接力后的曲线重放得出。
     const out = replay(mergeSamples(points)).map(c => ({ ...c, who: new Set(), closed: false }))
-    // 变化点没有从头盖住的记录：升级前的，或者 5 小时窗口的。同一轮取最大的，不能相加，它们看的是同一份额度。
-    const covered = c => points.some(r => member(r) === member(c) && r.first <= c.first)
+    // 变化点没有从头盖住的记录：升级前的，或者短窗口的（短窗口不记变化点；同一个窗口的时长可能变过）。同一轮取最大的，不能相加，它们看的是同一份额度。
+    const covered = c => !isShort(c) && points.some(r => member(r) === member(c) && r.first <= c.first)
     for (const c of rows.filter(r => r.window === window).sort(by(c => c.first, member, c => c.id))) {
       if (covered(c)) continue
       const s = out.findLast(s => !s.who.has(member(c)) && sameCycle(s, c))
@@ -276,10 +280,14 @@ const sampleCases = [
   ['交接时另一台的时钟慢：旧读数不用', [...at('a', [0, 40], [2, 44], [4, 48]), ...at('b', [3, 40], [5, 44], [7, 48], [20, 49])]],
   ['余额分项：旧读数整组跳过，不能只丢掉其中一项', [part('a', 0, 10, 'topped_up', 9), part('a', 0, 8, 'granted', 5), part('a', 10, 10, 'granted', 4), part('b', 5, 20, 'topped_up', 9), part('b', 5, 11, 'granted', 5), part('b', 13, 20, 'granted', 4)]],
   ['余额分项：交接落在两次读数之间，等下一次读数', [part('a', 0, 12, 'topped_up', 9), part('a', 0, 12, 'granted', 4), part('b', 5, 20, 'topped_up', 9), part('b', 5, 11, 'granted', 5), part('b', 13, 20, 'granted', 4)]],
+  ['中间一台只有旧读数：不能拿它当下一台的依据', [row('a', 0, 8, 40), row('a', 10, 10, 70), row('b', 10.2, 10.2, 40), row('c', 10.3, 10.3, 40), row('c', 12, 12, 70)]],
+  ['余额分项：回看的起点落在两次读数之间，不能拼出半份余额', [part('a', 0, 10, 'topped_up', 9), part('a', 0, 4, 'granted', 6), part('a', 8, 10, 'granted', 5), part('b', 11, 11, 'topped_up', 9), part('b', 11, 11, 'granted', 4)]],
+  ['现在落在两次读数之间：只显示到上一次读数', [part('a', 0, 12, 'topped_up', 9), part('a', 0, 8, 'granted', 5), part('a', 12, 12, 'granted', 4)], T + 10 * m],
+  ['现在落在一段读数中间：显示到现在', [row('a', 0, 5, 40), row('a', 7, 20, 41)], T + 10 * m],
   ['交接后一直是旧读数：是真的，要用', [...at('a', [0, 40], [2, 70]), row('b', 1, 30, 40)]],
 ]
-for (const [name, rows] of sampleCases) if (JSON.stringify(mergeSamples(rows)) !== JSON.stringify(mergeSamples([...rows].reverse()))) throw new Error(`结果和输入次序有关：${name}`)
-files['samples-merge.json'] = sampleCases.map(([name, rows]) => ({ name, rows, merged: mergeSamples(rows) }))
+for (const [name, rows, now] of sampleCases) if (JSON.stringify(mergeSamples(rows, now)) !== JSON.stringify(mergeSamples([...rows].reverse(), now))) throw new Error(`结果和输入次序有关：${name}`)
+files['samples-merge.json'] = sampleCases.map(([name, rows, now]) => ({ name, rows, now: now ?? null, merged: mergeSamples(rows, now) }))
 
 const cyc = (device, id, resetsAt, first, last, total, more = {}) => ({
   device, ref: '1', id, window: 'weekly', duration: week, resetsAt, first: T + first * hour, last: T + last * hour, total, peak: total, resets: 0, samples: 10, closed: false, ...more,
@@ -305,6 +313,7 @@ const cycleCases = [
   ['旧读数没有重置时间：不能算进后来的一周', [cyc('a', 1, null, 0, 0, 80), cyc('b', 1, T + 216 * hour, 50, 50, 5)], [pt('a', null, 0, 80), pt('b', T + 216 * hour, 50, 5)]],
   ['没有重置时间，但落在已知的一轮里：用量不能丢', [cyc('a', 1, T + 5 * hour, 0, 1, 20, five), cyc('b', 1, null, 3, 4, 100, five)]],
   ['没有重置时间，从上一轮结束时开始：是另一轮', [cyc('a', 1, T + 5 * hour, 0, 1, 20, five), cyc('b', 1, null, 5, 6, 30, five)]],
+  ['窗口从每周变成 5 小时：短周期的记录不能被以前的变化点挡掉', [cyc('a', 1, W, 0, 50, 40, { window: 'primary' }), cyc('a', 2, T + 65 * hour, 60, 62, 30, { window: 'primary', duration: 18000 })], [{ ...pt('a', W, 0, 40, 50), series: 'primary' }]],
   ['重置时间相同、时长不同：和输入次序无关', [cyc('a', 1, T + 5 * hour, 0, 1, 20, { ...five, closed: true }), cyc('a', 2, T + 10 * hour, 5, 6, 30, five), cyc('b', 1, T + 10 * hour, 6, 7, 35, { window: '5h', duration: week })]],
 ]
 for (const [name, rows, samples = []] of cycleCases) if (JSON.stringify(mergeCycles(rows, samples)) !== JSON.stringify(mergeCycles([...rows].reverse(), [...samples].reverse()))) throw new Error(`结果和输入次序有关：${name}`)

@@ -7,6 +7,7 @@ struct DevicesPane: View {
     @State private var codeInput = ""
     @State private var addressInput = ""
     @State private var nameInput = ""
+    @State private var aliasInput = ""
     @State private var isChangingCode = false
     @State private var isLeaving = false
     @State private var isBusy = false
@@ -39,8 +40,8 @@ struct DevicesPane: View {
             Button(t("common.remove"), role: .destructive) { attempt { try await sync.remove(device.id) } }
         } message: { _ in Text(t("devices.removeDetail")) }
         .alert(t("devices.rename"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { device in
-            TextField(device.name, text: $nameInput)
-            Button(t("common.save")) { attempt { [nameInput] in try await sync.rename(device.id, to: nameInput) } }
+            TextField(device.name, text: $aliasInput)
+            Button(t("common.save")) { attempt { [aliasInput] in try await sync.rename(device.id, to: aliasInput) } }
             Button(t("common.cancel"), role: .cancel) {}
         }
         .sheet(isPresented: $isChangingCode) { changeCode }
@@ -164,7 +165,7 @@ struct DevicesPane: View {
             }
             Spacer(minLength: 0)
             RowIconButton(symbol: "pencil", help: t("devices.rename")) {
-                nameInput = device.alias ?? ""
+                aliasInput = device.alias ?? ""
                 renaming = device
             }
             RowIconButton(symbol: "trash", help: t("common.remove")) { removing = device }
@@ -272,12 +273,14 @@ enum LocalAddress {
 /// 卡片来自哪几台电脑：只有一台别的电脑时写名字，几台时写台数。
 struct DeviceBadge: View {
     let merged: MergedQuota
+    var staleAt: Date?
 
     var body: some View {
         if merged.isRemote || merged.devices.count > 1 {
             HStack(spacing: 3) {
                 Image(systemName: merged.devices.count > 1 ? "desktopcomputer.and.macbook" : DeviceIcon.symbol(merged.devices[0].os))
                 Text(merged.devices.count > 1 ? t("quota.devices", ["count": merged.devices.count]) : merged.devices[0].title).lineLimit(1)
+                if let staleAt { Text("· \(QuotaFormat.ago(staleAt))").lineLimit(1) }
             }
             .font(.system(size: 9, weight: .medium))
             .foregroundStyle(Theme.textMuted)

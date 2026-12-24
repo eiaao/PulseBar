@@ -450,6 +450,7 @@
   "error.keychain.itemUnreadable": "Impossibile leggere l’elemento del portachiavi “{item}” (codice di uscita di security: {code}). Se hai fatto clic su Rifiuta nella richiesta di sistema, aggiungi di nuovo la fonte.",
   "error.keychain.saveFailed": "Impossibile salvare la chiave: {reason}",
   "error.keychain.readFailed": "Impossibile leggere la chiave: {reason}",
+  "error.keychain.deleteFailed": "Impossibile eliminare la chiave: {reason}",
   "error.usage.fileStatus": "Impossibile leggere lo stato del file: {reason}",
   "error.usage.openLog": "Impossibile aprire il registro: {reason}",
   "error.usage.readLog": "Impossibile leggere il registro: {reason}",
@@ -594,7 +595,7 @@
 
   "devices.subtitle": "Inserisci lo stesso codice di sincronizzazione sui computer della stessa rete locale per vedere ovunque tutti gli abbonamenti e l’utilizzo totale.",
   "devices.off.title": "Sincronizza con altri computer",
-  "devices.off.detail": "I dati passano direttamente tra i tuoi computer, cifrati, senza server.\nInviati: quote, statistiche di utilizzo, nomi delle fonti.\nMai inviati: chiavi API, credenziali, email dell’account, conversazioni, percorsi dei progetti.",
+  "devices.off.detail": "I dati passano direttamente tra i tuoi computer, cifrati, senza server.\nInviati: quote, statistiche di utilizzo, nomi delle fonti.\nMai inviati: chiavi API, credenziali, email dell’account, conversazioni, percorsi dei progetti.\nPer riconoscere lo stesso account, PulseBar legge l’ID dell’account nelle impostazioni di Claude e ne invia solo l’hash.",
   "devices.start": "Attiva sincronizzazione",
   "devices.join.title": "Già attiva altrove",
   "devices.join.detail": "Inserisci il codice mostrato su quel computer",

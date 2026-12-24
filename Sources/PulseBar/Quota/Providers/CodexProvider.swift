@@ -52,7 +52,11 @@ struct CodexProvider: QuotaProvider {
                 snapshot.balances.append(Balance(label: .verbatim("Credits"), value: .verbatim(amount), detail: LocalizedMessage("provider.codex.creditsDetail")))
             }
         }
-        if usage.rate_limit_reset_credits?.available_count != nil { snapshot.resetsReadAt = snapshot.fetchedAt }
+        if usage.rate_limit_reset_credits?.available_count != nil {
+            snapshot.resetsReadAt = snapshot.fetchedAt
+        } else {
+            snapshot.keepResets(from: context.previousSnapshot)
+        }
         if let count = usage.rate_limit_reset_credits?.available_count, count.value > 0 {
             var expiry: Date?
             do {
