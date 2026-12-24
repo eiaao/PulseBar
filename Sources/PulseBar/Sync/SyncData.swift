@@ -62,9 +62,9 @@ actor SyncData {
         return (Ticket(epoch: epoch, pull: pulls[device]!), try devices.nextPull(from: device))
     }
 
-    func apply(_ batch: SyncBatch, from hello: SyncHello, clockOffset: TimeInterval, address: String?, ticket: Ticket, now: Date = Date()) throws {
+    func apply(_ batch: SyncBatch, from hello: SyncHello, clockOffset: TimeInterval, address: String?, lastAddress: String? = nil, ticket: Ticket, now: Date = Date()) throws {
         let current = Ticket(epoch: epoch, pull: pulls[hello.id, default: 0])
-        try devices.apply(batch, from: hello, clockOffset: clockOffset, address: address, now: now) { current == ticket }
+        try devices.apply(batch, from: hello, clockOffset: clockOffset, address: address, lastAddress: lastAddress, now: now) { current == ticket }
     }
 
     // MARK: - 设备
@@ -80,4 +80,6 @@ actor SyncData {
 
     func restore(_ device: String) throws -> String? { try devices.restore(device) }
     func rename(_ device: String, to alias: String?) throws { try devices.rename(device, to: alias) }
+    func lastAddresses() throws -> [String: String] { try devices.lastAddresses() }
+    func forgetLastAddress(of device: String) throws { try devices.forgetLastAddress(of: device) }
 }

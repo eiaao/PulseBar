@@ -109,12 +109,13 @@ struct DevicesPane: View {
         }
         SettingsGroup(title: t("devices.others")) {
             ForEach(sync.devices) { row($0) }
-            ForEach(sync.links.keys.filter { id in !sync.devices.contains { $0.id == id } }.sorted(), id: \.self) { id in
-                pending(t("devices.nearby"), sync.links[id]!)
+            // 行里只用随列表取出来的值，不回头查：一项被去掉时，SwiftUI 可能先重算它的行再撤掉。
+            ForEach(sync.links.filter { link in !sync.devices.contains { $0.id == link.key } }.sorted { $0.key < $1.key }, id: \.key) { _, link in
+                pending(t("devices.nearby"), link)
             }
-            ForEach(sync.addresses.keys.sorted(), id: \.self) { address in
+            ForEach(sync.addresses.sorted { $0.key < $1.key }, id: \.key) { address, link in
                 HStack {
-                    pending(address, sync.addresses[address]!)
+                    pending(address, link)
                     RowIconButton(symbol: "xmark", help: t("common.remove")) { sync.forget(address: address) }
                 }
             }
@@ -134,9 +135,9 @@ struct DevicesPane: View {
         }
         if !sync.removed.isEmpty {
             SettingsGroup(title: t("devices.removed")) {
-                ForEach(sync.removed.keys.sorted(), id: \.self) { id in
+                ForEach(sync.removed.sorted { $0.key < $1.key }, id: \.key) { id, name in
                     HStack {
-                        Text(sync.removed[id]!).font(.system(size: 13)).foregroundStyle(Theme.textPrimary)
+                        Text(name).font(.system(size: 13)).foregroundStyle(Theme.textPrimary)
                         Spacer()
                         Button(t("devices.restore")) { attempt { try await sync.restore(id) } }.controlSize(.small)
                     }
@@ -251,6 +252,7 @@ struct DevicesPane: View {
 
 enum DeviceIcon {
     static func symbol(_ os: String) -> String { os == "windows" ? "pc" : "laptopcomputer" }
+    static let several = "desktopcomputer.and.macbook"
 }
 
 /// 本机在局域网里的地址，手动连接时给另一台用。
@@ -270,21 +272,41 @@ enum LocalAddress {
     }
 }
 
-/// 卡片来自哪几台电脑：只有一台别的电脑时写名字，几台时写台数。
-struct DeviceBadge: View {
+/// 来自哪台电脑：一台时写名字，几台时写台数；结果来自离线的那台时写它的名字。
+struct OriginLabel: View {
     let merged: MergedQuota
-    var staleAt: Date?
 
     var body: some View {
-        if merged.isRemote || merged.devices.count > 1 {
-            HStack(spacing: 3) {
-                Image(systemName: merged.devices.count > 1 ? "desktopcomputer.and.macbook" : DeviceIcon.symbol(merged.devices[0].os))
-                Text(merged.devices.count > 1 ? t("quota.devices", ["count": merged.devices.count]) : merged.devices[0].title).lineLimit(1)
-                if let staleAt { Text("· \(QuotaFormat.ago(staleAt))").lineLimit(1) }
-            }
-            .font(.system(size: 9, weight: .medium))
-            .foregroundStyle(Theme.textMuted)
-            .help(merged.devices.map(\.title).joined(separator: t("common.listSeparator")))
+        let device = merged.isStale ? merged.resultDevice : merged.devices.count == 1 ? merged.devices[0] : nil
+        HStack(spacing: 3) {
+            Image(systemName: device.map { DeviceIcon.symbol($0.os) } ?? DeviceIcon.several).font(.system(size: 8))
+            ScrollingText(text: device?.title ?? t("quota.devices", ["count": merged.devices.count]), size: 9.5, color: Theme.textMuted)
         }
+        .font(.system(size: 9.5))
+        .foregroundStyle(Theme.textMuted)
     }
+}
+
+/// 结果来自离线的电脑时，代替额度状态：它是多久以前读到的。
+struct StaleAge: View {
+    let at: Date
+    let now: Date
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "wifi.slash").font(.system(size: 7.5, weight: .bold))
+            Text(QuotaFormat.shortAgo(at, now: now)).font(.system(size: 9, weight: .medium))
+        }
+        .foregroundStyle(Theme.textSecondary)
+        .lineLimit(1)
+        .fixedSize()
+        .help("\(t("devices.offline")) · \(QuotaFormat.ago(at, now: now))")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(t("devices.offline")) · \(QuotaFormat.ago(at, now: now))")
+    }
+}
+
+extension View {
+    /// 离线电脑的旧数值变淡；机器名和更新时间不变淡。
+    func staleDimmed(_ isStale: Bool) -> some View { opacity(isStale ? 0.55 : 1) }
 }

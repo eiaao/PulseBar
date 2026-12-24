@@ -84,6 +84,7 @@ final class DeviceStore {
             state TEXT, state_hash TEXT, usage_store TEXT, usage_next INTEGER NOT NULL DEFAULT 0, history_store TEXT, history_next INTEGER NOT NULL DEFAULT 0
         ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS removed_devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS last_addresses (device TEXT PRIMARY KEY, address TEXT NOT NULL) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS usage (
             device TEXT NOT NULL, source TEXT NOT NULL, event_id TEXT NOT NULL, ts INTEGER NOT NULL, model TEXT,
             input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL,
@@ -159,17 +160,27 @@ final class DeviceStore {
         return address
     }
 
-    /// 退出同步：别的机器的数据和已移除名单都不留。
+    /// 每台上次连上时的地址。和手动输入的分开存；移除一台时留着，恢复后接着用。
+    func lastAddresses() throws -> [String: String] {
+        var result: [String: String] = [:]
+        try db.query("SELECT device, address FROM last_addresses") { result[$0.string(0)!] = $0.string(1)! }
+        return result
+    }
+
+    /// 这个地址已经是别的机器的了。
+    func forgetLastAddress(of device: String) throws { try db.run("DELETE FROM last_addresses WHERE device=?", [.text(device)]) }
+
+    /// 退出同步：别的机器的数据、地址和已移除名单都不留。
     func clear() throws {
         try db.transaction("BEGIN IMMEDIATE") {
-            for table in ["usage", "samples", "cycles", "devices", "removed_devices"] { try db.execute("DELETE FROM \(table)") }
+            for table in ["usage", "samples", "cycles", "devices", "removed_devices", "last_addresses"] { try db.execute("DELETE FROM \(table)") }
         }
     }
 
     // MARK: - 写入一次拉取
 
     /// 状态、全部行、删除和新游标在一个事务里换上。`isCurrent` 为假说明期间换了码、移除了它或退出了同步，这次收到的不能写。
-    func apply(_ batch: SyncBatch, from hello: SyncHello, clockOffset: TimeInterval, address: String?, now: Date, isCurrent: () -> Bool) throws {
+    func apply(_ batch: SyncBatch, from hello: SyncHello, clockOffset: TimeInterval, address: String?, lastAddress: String? = nil, now: Date, isCurrent: () -> Bool) throws {
         try db.transaction("BEGIN IMMEDIATE") {
             guard isCurrent() else { throw SyncError.closed }
             let id = hello.id, state = try batch.state.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
@@ -181,6 +192,7 @@ final class DeviceStore {
                 .text(id), .text(hello.name), .text(hello.os), .text(hello.app), .int(now.milliseconds), .double(clockOffset), .text(address),
                 .text(state), .text(batch.stateHash), .text(batch.usage.cursor.store), .int(batch.usage.cursor.after), .text(batch.history.cursor.store), .int(batch.history.cursor.after),
             ])
+            if let lastAddress { try db.run("INSERT OR REPLACE INTO last_addresses VALUES (?,?)", [.text(id), .text(lastAddress)]) }
             if batch.usage.replaces { try db.run("DELETE FROM usage WHERE device=?", [.text(id)]) }
             for change in batch.usage.changes {
                 switch change {

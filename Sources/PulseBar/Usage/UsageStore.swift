@@ -34,19 +34,38 @@ final class UsageStore {
 
     // MARK: - 写入
 
-    /// 用量和进度在同一个事务里提交。
+    /// 用量和进度在同一个事务里提交。只写真的变了的行：日志常常只是修改时间变了就整份重读，
+    /// 照原样再写一遍会让同步把它们全部登记成变化，重新发给别的机器。
     func commit(_ result: LogReadResult, for log: UsageLog) throws {
+        // 同一份日志里同一请求有多行：用量以最后一行为准，时间以第一行为准。
+        var events: [UsageEvent] = [], places: [String: Int] = [:]
+        for event in result.events {
+            if let place = places[event.id] {
+                let ts = events[place].ts
+                events[place] = event
+                events[place].ts = ts
+            } else {
+                places[event.id] = events.count
+                events.append(event)
+            }
+        }
+        let columns = (result.replacesAll ? ["ts"] : []) // 追加时，时间仍以以前读到的为准
+            + ["session_id", "project", "model", "service_tier", "input", "output", "reasoning", "cache_read", "cache_write_5m", "cache_write_1h"]
+        let new = columns.map { "excluded.\($0)" }
+        let upsert = """
+        INSERT INTO usage_events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT DO UPDATE SET \(zip(columns, new).map { "\($0)=\($1)" }.joined(separator: ", "))
+        WHERE (\(columns.joined(separator: ", "))) IS NOT (\(new.joined(separator: ", ")))
+        """
         try db.transaction("BEGIN IMMEDIATE") {
             let key: [SQLiteConnection.Value] = [.text(log.source.id), .text(log.id)]
-            if result.replacesAll { try db.run("DELETE FROM usage_events WHERE source=? AND log_id=?", key) }
-            for e in result.events {
-                // 同一份日志里同一请求有多行：用量以最后一行为准，时间以第一行为准。
-                try db.run("""
-                INSERT INTO usage_events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT DO UPDATE SET session_id=excluded.session_id, project=excluded.project, model=excluded.model,
-                    service_tier=excluded.service_tier, input=excluded.input, output=excluded.output, reasoning=excluded.reasoning,
-                    cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h
-                """, key + [
+            if result.replacesAll {
+                var gone: [String] = []
+                try db.query("SELECT event_id FROM usage_events WHERE source=? AND log_id=?", key) { if places[$0.string(0)!] == nil { gone.append($0.string(0)!) } }
+                for id in gone { try db.run("DELETE FROM usage_events WHERE source=? AND log_id=? AND event_id=?", key + [.text(id)]) }
+            }
+            for e in events {
+                try db.run(upsert, key + [
                     .text(e.id), .int(e.ts), .text(e.sessionID), .text(e.project), .text(e.model), .text(e.serviceTier),
                     .int(Int64(e.input)), .int(Int64(e.output)), .int(e.reasoning.map(Int64.init)),
                     .int(Int64(e.cacheRead)), .int(Int64(e.cacheWrite5m)), .int(Int64(e.cacheWrite1h)),

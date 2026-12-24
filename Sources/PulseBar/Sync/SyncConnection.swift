@@ -29,6 +29,12 @@ final class SyncConnection: @unchecked Sendable {
 
     func cancel() { connection.cancel() }
 
+    /// 实际连上的“地址:端口”；本地链路地址带着网卡名，例如 `[fe80::1%en0]:52000`。
+    var address: String? {
+        guard case let .hostPort(host, port) = connection.currentPath?.remoteEndpoint else { return nil }
+        return if case .ipv6 = host { "[\(host)]:\(port)" } else { "\(host):\(port)" }
+    }
+
     /// 连上并完成握手。
     func open(_ group: SyncGroup, isClient: Bool) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in

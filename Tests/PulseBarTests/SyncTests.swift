@@ -1,7 +1,22 @@
+import AppKit
 import CryptoKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import PulseBar
+
+/// 每次都一样的随机数（SplitMix64）。
+struct SeededRandom: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
 
 /// 协议样本：`Tests/Fixtures/sync/` 由 reference.mjs 生成，Windows 版用同一份。
 func syncFixture<T: Decodable>(_ name: String, as type: T.Type = T.self) throws -> T {
@@ -282,6 +297,105 @@ struct SyncTests {
             var rows: [String: Int] = [:]
             try received.usageRows { rows[$1.id] = $1.output }
             return rows
+        }
+    }
+
+    // MARK: - 只登记真的变了的
+
+    /// 一条请求；`nil` 的列按需要给。
+    private static func event(_ id: String, ts: Int64 = 1, model: String? = nil, tier: String? = nil, output: Int = 1, reasoning: Int? = nil) -> UsageEvent {
+        UsageEvent(id: id, ts: ts, sessionID: "s", project: nil, model: model, serviceTier: tier, input: 1, output: output, reasoning: reasoning, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0)
+    }
+
+    private static func commit(_ events: [UsageEvent], replaces: Bool = true, to store: UsageStore) throws {
+        let source = UsageSource.builtIn(home: URL(filePath: "/"))[0], log = UsageLog(source: source, id: "l", path: "/l", signature: try FileSignature(path: "/"))
+        try store.commit(LogReadResult(replacesAll: replaces, events: events, progress: LogProgress(path: "/l", parserVersion: 1)), for: log)
+    }
+
+    private static func lastChange(_ store: UsageStore) throws -> Int {
+        var seq = 0
+        try store.db.query("SELECT max(seq) FROM sync_changes") { seq = $0.int(0) }
+        return seq
+    }
+
+    /// 日志只是修改时间变了，原样重读一遍：什么都不登记。
+    @Test func rereadingAnUnchangedLogRegistersNothing() throws {
+        let pair = try Pair(), store = pair.usage
+        // 每个请求两行；有的列一直是空的。
+        let events = (0..<2000).map { Self.event("\($0 / 2)", ts: Int64($0), model: $0 % 6 == 0 ? nil : "m", output: $0) }
+        try store.setSync(enabled: true)
+        try Self.commit(events, to: store)
+        let before = try Self.lastChange(store)
+        try Self.commit(events, to: store)
+        #expect(try Self.lastChange(store) == before)
+    }
+
+    /// 重读时一条变了、一条没了：只登记这两条，对方也只收到这两条。
+    @Test func rereadingRegistersOnlyWhatChanged() async throws {
+        let pair = try Pair()
+        try pair.usage.setSync(enabled: true)
+        try await pair.history.setSync(enabled: true)
+        try pair.log("one", (0..<100).map { ("\($0)", 10) })
+        try await pair.pull(limit: 1000)
+        let before = try Self.lastChange(pair.usage)
+        try pair.log("one", (0..<100).filter { $0 != 7 }.map { ("\($0)", $0 == 50 ? 99 : 10) })
+        #expect(try Self.lastChange(pair.usage) == before + 2)
+        try await pair.pull(limit: 1000)
+        let rows = try pair.usageRows()
+        #expect(rows.count == 99 && rows["7"] == nil && rows["50"] == 99)
+    }
+
+    /// 空值和空值算一样，空值和有值算不一样。
+    @Test func emptyColumnsAreCompared() throws {
+        let pair = try Pair(), store = pair.usage
+        try store.setSync(enabled: true)
+        func changes(_ events: [UsageEvent]) throws -> Int {
+            let before = try Self.lastChange(store)
+            try Self.commit(events, to: store)
+            return try Self.lastChange(store) - before
+        }
+        #expect(try changes([Self.event("1")]) == 1)
+        #expect(try changes([Self.event("1")]) == 0)
+        for event in [Self.event("1", model: "m"), Self.event("1", model: "m", tier: "t"), Self.event("1", model: "m", tier: "t", reasoning: 0), Self.event("1", model: "m", tier: "t"), Self.event("1")] {
+            #expect(try changes([event]) == 1)
+            #expect(try changes([event]) == 0)
+            var saved: UsageEvent?
+            try store.forEachEvent(since: 0) { saved = $1 }
+            #expect(saved == event)
+        }
+    }
+
+    /// 随机的追加和整份替换：表里的结果和原来先删后插的写法一样。
+    @Test func theTableIsTheSameAsBefore() throws {
+        var random = SeededRandom(seed: 7)
+        let pair = try Pair(), store = pair.usage, old = try UsageStore(url: pair.home.appending(path: "old.sqlite"))
+        func dump(_ store: UsageStore) throws -> [String] {
+            var rows: [String] = []
+            try store.db.query("SELECT event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h FROM usage_events ORDER BY event_id") { row in
+                rows.append((0..<12).map { row.string($0) ?? "NULL" }.joined(separator: "|"))
+            }
+            return rows
+        }
+        for round in 0..<200 {
+            let events = (0..<Int.random(in: 0...12, using: &random)).map { _ in
+                Self.event("\(Int.random(in: 0..<8, using: &random))", ts: .random(in: 0..<5, using: &random), model: [nil, "a", "b"].randomElement(using: &random)!,
+                           tier: [nil, "t"].randomElement(using: &random)!, output: .random(in: 0..<3, using: &random), reasoning: [nil, 0, 1].randomElement(using: &random)!)
+            }
+            let replaces = Bool.random(using: &random)
+            try Self.commit(events, replaces: replaces, to: store)
+            if replaces { try old.db.run("DELETE FROM usage_events", []) }
+            for e in events {
+                let text: [SQLiteConnection.Value] = [.text(e.id), .int(e.ts), .text(e.sessionID), .text(e.project), .text(e.model), .text(e.serviceTier)]
+                let tokens: [SQLiteConnection.Value] = [.int(Int64(e.input)), .int(Int64(e.output)), .int(e.reasoning.map(Int64.init))]
+                let values = text + tokens + [.int(0), .int(0), .int(0)]
+                try old.db.run("""
+                INSERT INTO usage_events VALUES ('claude','l',?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT DO UPDATE SET session_id=excluded.session_id, project=excluded.project, model=excluded.model,
+                    service_tier=excluded.service_tier, input=excluded.input, output=excluded.output, reasoning=excluded.reasoning,
+                    cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h
+                """, values)
+            }
+            #expect(try dump(store) == dump(old), "第 \(round) 轮")
         }
     }
 
@@ -764,6 +878,159 @@ struct SyncCenterTests {
         try await b.center.leave()
     }
 
+    private func lastAddresses(_ machine: Machine) throws -> [String: String] { try DeviceStore(url: machine.home.appending(path: "devices.sqlite")).lastAddresses() }
+
+    /// 自动发现的机器连上过一次以后，广播收不到也能自己连回来：本机重开、移除再恢复、对方退出再打开都一样。
+    @Test func theLastAddressIsEnough() async throws {
+        let a = try Machine("a"), b = try Machine("b"), code = SyncCode.generate(), idB = String(repeating: "b", count: 32)
+        try await a.center.join(code)
+        try await b.center.join(code)
+        let target = try await address(of: b)
+        a.center.discovered([idB: try #require(SyncCenter.endpoint(target))])
+        try await wait { a.center.links[idB] == .online }
+        #expect(try lastAddresses(a) == [idB: target])
+        #expect(a.center.devices.map(\.address) == [nil]) // 不当成手动输入的
+        a.center.discovered([:]) // 从这里起再也收不到它的广播
+
+        try await a.center.join(code)
+        try await wait { a.center.links[idB] == .online }
+
+        try await a.center.remove(idB)
+        a.center.pullNow()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(a.center.devices.isEmpty && a.center.links.isEmpty)
+        try await a.center.restore(idB)
+        try await wait { a.center.links[idB] == .online }
+
+        try await b.center.leave()
+        a.center.pullNow()
+        try await wait { a.center.links[idB] == nil } // 关着：算离线，不算出错
+        #expect(a.center.devices.map(\.id) == [idB])
+        try await b.center.join(code)
+        try await wait {
+            a.center.pullNow()
+            return a.center.links[idB] == .online
+        }
+        try await a.center.leave()
+        #expect(try lastAddresses(a).isEmpty)
+        try await b.center.leave()
+    }
+
+    /// 断开后马上重连，不等下一个 30 秒。
+    @Test func aDroppedConnectionIsRetriedAtOnce() async throws {
+        let a = try Machine("a"), b = try Machine("b"), code = SyncCode.generate(), idB = String(repeating: "b", count: 32)
+        try await a.center.join(code)
+        try await b.center.join(code)
+        a.center.discovered([idB: try #require(SyncCenter.endpoint(try await address(of: b)))])
+        try await wait { a.center.links[idB] == .online }
+        b.center.deviceName = "改名了" // 会断开所有连接
+        try await Task.sleep(for: .milliseconds(300))
+        let start = Date()
+        a.center.pullNow() // 只叫醒一次：发现断了，接着自己重连
+        try await wait { a.center.devices.map(\.name) == ["改名了"] }
+        #expect(Date().timeIntervalSince(start) < SyncCenter.pullInterval - 5)
+        try await a.center.leave()
+        try await b.center.leave()
+    }
+
+    /// 上次的地址后来成了别的机器的：忘掉它，也不会自己去连那台；手动输入的另外存着。
+    @Test func aLastAddressTakenByAnotherMachineIsForgotten() async throws {
+        let a = try Machine("a"), b = try Machine("b"), code = SyncCode.generate(), idB = String(repeating: "b", count: 32)
+        try await a.center.join(code)
+        try await b.center.join(code)
+        let target = try await address(of: b)
+        a.center.discovered([idB: try #require(SyncCenter.endpoint(target))])
+        try await wait { a.center.links[idB] == .online }
+        a.center.discovered([:])
+        try await b.center.leave()
+        try await Task.sleep(for: .milliseconds(200))
+        let c = try Machine("c", suite: b.suite) // 用同一个端口
+        try await c.center.join(code)
+        #expect(try await address(of: c) == target)
+        try await wait {
+            a.center.pullNow()
+            return try lastAddresses(a).isEmpty
+        }
+        #expect(a.center.devices.map(\.id) == [idB])
+        try await a.center.leave()
+        try await c.center.leave()
+    }
+
+    /// 自动发现时连的多半是本地链路地址，网卡名要能存下来再读回去。
+    @Test(arguments: ["[fe80::1%lo0]:52000", "[::1]:52000", "192.168.1.20:52000"]) func addressesSurviveBeingStored(address: String) throws {
+        guard case let .hostPort(host, port) = try #require(SyncCenter.endpoint(address)) else { throw SyncError.closed }
+        #expect((address.hasPrefix("[") ? "[\(host)]:\(port)" : "\(host):\(port)") == address)
+    }
+
+    /// 真的显示出来的设备页；`refresh` 让界面跟上变化，返回现在的画面。
+    private func showDevices(_ machine: Machine) throws -> (state: AppState, refresh: () async throws -> Data) {
+        let defaults = UserDefaults(suiteName: machine.suite)!
+        let quota = QuotaStore(defaults: defaults, directory: machine.home, historyStore: QuotaHistoryStore(databaseURL: machine.home.appending(path: "h.sqlite")))
+        let state = AppState(defaults: defaults, quotaStore: quota, usageSources: UsageSourceConfig(), usageDatabaseURL: machine.home.appending(path: "usage.sqlite"),
+                             devicesDatabaseURL: machine.home.appending(path: "devices.sqlite"), sync: machine.center)
+        let hosting = NSHostingView(rootView: DevicesPane(state: state))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 1000), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        return (state, {
+            try await Task.sleep(for: .milliseconds(300))
+            window.contentView!.layoutSubtreeIfNeeded()
+            let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            return try #require(rep.representation(using: .png, properties: [:]))
+        })
+    }
+
+    /// 设备页开着时恢复一台：那一行消失，应用不能崩。
+    @Test func restoringWhileThePaneIsOpen() async throws {
+        let machine = try Machine("a"), idB = String(repeating: "b", count: 32)
+        try DeviceStore(url: machine.home.appending(path: "devices.sqlite")).apply(
+            SyncBatch(from: SyncPull(state: nil, usage: .start, history: .start)), from: SyncHello(id: idB, name: "B", os: "windows", app: "1", now: 0),
+            clockOffset: 0, address: nil, now: Date()) { true }
+        try await machine.center.join(.generate())
+        try await machine.center.remove(idB)
+        let (_, refresh) = try showDevices(machine), before = try await refresh()
+        #expect(machine.center.removed == [idB: "B"])
+        try await machine.center.restore(idB)
+        #expect(try await refresh() != before)
+        #expect(machine.center.removed.isEmpty)
+        try await machine.center.leave()
+    }
+
+    /// 设备页开着时去掉一个连不上的手动地址。
+    @Test func forgettingAnAddressWhileThePaneIsOpen() async throws {
+        let a = try Machine("a"), b = try Machine("b")
+        try await a.center.join(.generate())
+        try await b.center.join(.generate())
+        let target = try await address(of: b)
+        a.center.connect(to: target)
+        try await wait { if case .failed = a.center.addresses[target] { true } else { false } }
+        let (_, refresh) = try showDevices(a), before = try await refresh()
+        a.center.forget(address: target)
+        #expect(try await refresh() != before)
+        #expect(a.center.addresses.isEmpty)
+        try await a.center.leave()
+        try await b.center.leave()
+    }
+
+    /// 设备页开着时，发现了但还没同步过的电脑又消失了。
+    @Test func aNearbyMachineLeavingWhileThePaneIsOpen() async throws {
+        let a = try Machine("a"), b = try Machine("b"), idB = String(repeating: "b", count: 32)
+        try await a.center.join(.generate())
+        try await b.center.join(.generate())
+        a.center.discovered([idB: try #require(SyncCenter.endpoint(try await address(of: b)))])
+        try await wait { if case .failed = a.center.links[idB] { true } else { false } }
+        let (_, refresh) = try showDevices(a), before = try await refresh()
+        a.center.discovered([:])
+        try await wait {
+            a.center.pullNow()
+            return a.center.links.isEmpty
+        }
+        #expect(try await refresh() != before)
+        try await a.center.leave()
+        try await b.center.leave()
+    }
+
     /// 发出去的状态里没有目录、错误原文和用户起的来源 ID。
     @Test func theStateLeavesPrivateTextOut() throws {
         let source = QuotaSource(id: UUID(), providerID: "claude", nickname: "工作", regionID: nil, options: [:], toolPath: "/Users/someone/bin", root: "/Users/someone/.claude", addedAt: Date())
@@ -861,6 +1128,22 @@ struct MergedQuotaTests {
         #expect(card.staleAt == nil)
         let gone = try #require(merge([], [remote("r1", "claude", snapshot(30, at: now - 7200))], isOnline: false).first)
         #expect(gone.staleAt == now - 7200)
+    }
+
+    /// 合好的卡不写电脑；只在别处的、离线的、和别的电脑上的卡重名的才写。
+    @Test func onlyAmbiguousCardsSayWhereTheyAreFrom() throws {
+        func labeled(_ cards: [QuotaStore.Entry]) -> [Bool] { cards.map { $0.needsOrigin(among: cards) } }
+        let codex = local("codex", .init(snapshot: snapshot(1, at: now - 60, account: "c"))), claude = local("claude", .init(snapshot: snapshot(2, at: now)))
+        #expect(labeled([codex, claude]) == [false, false]) // 没打开同步
+        #expect(labeled(merge([codex, claude], [remote("r1", "codex", snapshot(1, at: now - 120, account: "c"))])) == [false, false])
+        // 两个 Claude 账号分在两台：两张都写。
+        #expect(labeled(merge([codex, claude], [remote("r1", "claude", snapshot(3, at: now, account: "y"))])) == [false, true, true])
+        // 起了不同的名字就分得清，只有本机没有的那张写。
+        #expect(labeled(merge([claude], [remote("r1", "claude", snapshot(3, at: now, account: "y"), title: "工作")])) == [false, true])
+        // 同一台上的两个账号，写了也分不清。
+        #expect(labeled(merge([claude, local("claude", .init(snapshot: snapshot(2, at: now, account: "z")))], [])) == [false, false])
+        // 合卡的结果来自离线的那台。
+        #expect(labeled(merge([codex], [remote("r1", "codex", snapshot(1, at: now, account: "c"))], isOnline: false)) == [true])
     }
 
     @Test func cardsCanBeGroupedByHand() throws {

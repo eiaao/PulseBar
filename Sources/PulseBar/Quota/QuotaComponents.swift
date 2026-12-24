@@ -106,6 +106,14 @@ enum QuotaFormat {
         return t("quota.updated.days", ["days": s / 86400])
     }
 
+    /// 离线卡片右上角用的短写法：`"3 小时前"`。
+    static func shortAgo(_ date: Date, now: Date) -> String {
+        let minutes = max(1, Int(now.timeIntervalSince(date) / 60))
+        if minutes < 60 { return t("quota.ago.minutes", ["minutes": minutes]) }
+        if minutes < 1440 { return t("quota.ago.hours", ["hours": minutes / 60]) }
+        return t("quota.ago.days", ["days": minutes / 1440])
+    }
+
     static func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
 }
 
@@ -299,54 +307,60 @@ struct ResetCreditCard: View {
 struct QuotaTile: View {
     let entry: QuotaStore.Entry
     let now: Date
+    /// 最下面写不写来自哪台电脑，见 `Entry.needsOrigin`。
+    var showsOrigin = false
 
     var body: some View {
         let snapshot = entry.state.snapshot
         let tight = snapshot?.tightestWindow
         let status = tight.map { QuotaStatus(remaining: $0.remainingPercent) }
+        // 离线机器的旧额度不再告警，和状态栏一致。
+        let alert = entry.staleAt == nil ? status.flatMap { $0 == .serious || $0 == .critical ? $0.color : nil } : nil
         VStack(alignment: .leading, spacing: 8) {
             header(snapshot: snapshot, status: status)
-            if let snapshot, !snapshot.windows.isEmpty {
-                let layout = snapshot.windowLayout
-                HStack(alignment: .center, spacing: 8) {
-                    ConcentricRings(windows: layout.ringWindows, brandID: entry.descriptor.brandID, size: 48, now: now)
-                    metricsColumn(layout: layout)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if let footnote = resetFootnote(layout: layout, tight: tight) {
-                    Text(footnote)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(Theme.textMuted)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-            } else if let merged = entry.merged, !merged.expired.isEmpty {
-                HStack(spacing: 7) {
-                    ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
-                    Text(t("quota.expired", ["device": merged.resultDevice?.title ?? ""])).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(4).minimumScaleFactor(0.9)
-                }
-            } else if let error = entry.state.error {
-                HStack(spacing: 7) {
-                    ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
-                    Text(error.text).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(4).minimumScaleFactor(0.9)
-                }
-            } else {
-                HStack(spacing: 7) {
-                    ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
-                    Text(t("quota.waitingFirstRefresh")).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
-                }
-            }
+            Group { content(snapshot: snapshot, tight: tight) }.staleDimmed(entry.staleAt != nil)
             Spacer(minLength: 0)
             footer(snapshot)
-            if let merged = entry.merged { DeviceBadge(merged: merged, staleAt: entry.staleAt) }
         }
-        .opacity(entry.staleAt == nil ? 1 : 0.55)
         .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .instrumentCard(accentGlow: status.map { $0 == .serious || $0 == .critical ? $0.color : nil } ?? nil, padding: 0, cornerRadius: 12)
+        .instrumentCard(accentGlow: alert, padding: 0, cornerRadius: 12)
         .overlay {
-            if let status, status == .serious || status == .critical {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(status.color.opacity(0.45), lineWidth: 1)
+            if let alert { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(alert.opacity(0.45), lineWidth: 1) }
+        }
+        .help(entry.merged?.deviceNames ?? "")
+    }
+
+    @ViewBuilder
+    private func content(snapshot: ProviderSnapshot?, tight: QuotaWindow?) -> some View {
+        if let snapshot, !snapshot.windows.isEmpty {
+            let layout = snapshot.windowLayout
+            HStack(alignment: .center, spacing: 8) {
+                ConcentricRings(windows: layout.ringWindows, brandID: entry.descriptor.brandID, size: 48, now: now)
+                metricsColumn(layout: layout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let footnote = resetFootnote(layout: layout, tight: tight) {
+                Text(footnote)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Theme.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+        } else if let merged = entry.merged, !merged.expired.isEmpty {
+            HStack(spacing: 7) {
+                ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
+                Text(t("quota.expired", ["device": merged.resultDevice?.title ?? ""])).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(4).minimumScaleFactor(0.9)
+            }
+        } else if let error = entry.state.error {
+            HStack(spacing: 7) {
+                ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
+                Text(error.text).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(4).minimumScaleFactor(0.9)
+            }
+        } else {
+            HStack(spacing: 7) {
+                ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
+                Text(t("quota.waitingFirstRefresh")).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
             }
         }
     }
@@ -369,10 +383,13 @@ struct QuotaTile: View {
             Spacer(minLength: 0)
             if entry.state.isFetching {
                 ProgressView().controlSize(.mini)
-            } else if entry.state.error != nil {
-                Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.amber)
-            } else if let status {
-                StatusChip(status: status, compact: true)
+            } else {
+                if entry.state.error != nil { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.amber) }
+                if let staleAt = entry.staleAt {
+                    StaleAge(at: staleAt, now: now)
+                } else if entry.state.error == nil, let status {
+                    StatusChip(status: status, compact: true)
+                }
             }
         }
     }
@@ -552,42 +569,54 @@ struct QuotaTile: View {
         }
     }
 
+    private var resetCount: Int { entry.state.snapshot?.resetCredits.reduce(0) { $0 + $1.count } ?? 0 }
+
+    /// 最下面一行：左边是电脑名或余额，右边是重置卡。重置卡在每张卡上位置和长度都一样，左边的让着它。
     @ViewBuilder
     private func footer(_ snapshot: ProviderSnapshot?) -> some View {
-        let resets = snapshot?.resetCredits.reduce(0) { $0 + $1.count } ?? 0
-        let balance = snapshot?.balances.first
-        if resets > 0 || balance != nil {
+        let balance = snapshot?.balances.first, origin = showsOrigin ? entry.merged : nil
+        // 左边写了电脑名，余额就往上放一行。
+        if origin != nil, let balance { balanceLabel(balance).staleDimmed(entry.staleAt != nil) }
+        if resetCount > 0 || balance != nil || origin != nil {
             HStack(spacing: 6) {
-                if let balance {
-                    // 放不下时先截名称；数值先占位置，还不够就缩小，不能截断，也不能把磁贴撑宽。
-                    HStack(spacing: 3) {
-                        Text(balance.label.text)
-                        RollingText(balance: balance.value.text).layoutPriority(1)
-                    }
-                    .minimumScaleFactor(0.65)
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(Theme.textMuted)
-                    .lineLimit(1)
-                    .layoutPriority(1)
+                if let origin {
+                    OriginLabel(merged: origin)
+                } else if let balance {
+                    balanceLabel(balance).layoutPriority(1)
                 }
                 Spacer(minLength: 0)
-                if resets > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "ticket.fill").font(.system(size: 8.5))
-                        RollingText(t("quota.resetCreditsCount", ["count": resets]), value: resets).font(.system(size: 9.5, weight: .bold))
-                    }
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(GeometryReader { proxy in
-                        ResetGlow(cornerRadius: proxy.size.height / 2,
-                                  border: [.systemPink, .systemYellow, .systemMint, .systemCyan, .systemPurple, .systemPink],
-                                  delay: Double(entry.descriptor.brandID.utf8.reduce(0) { $0 + Int($1) }))
-                    })
-                }
+                if resetCount > 0 { resetPill.staleDimmed(entry.staleAt != nil) }
             }
         }
+    }
+
+    /// 放不下时先截名称；数值先占位置，还不够就缩小，不能截断，也不能把磁贴撑宽。
+    private func balanceLabel(_ balance: Balance) -> some View {
+        HStack(spacing: 3) {
+            Text(balance.label.text)
+            RollingText(balance: balance.value.text).layoutPriority(1)
+        }
+        .minimumScaleFactor(0.65)
+        .font(.system(size: 9.5))
+        .foregroundStyle(Theme.textMuted)
+        .lineLimit(1)
+    }
+
+    private var resetPill: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "ticket.fill").font(.system(size: 8.5))
+            // 数字等宽：×1 和 ×2 一样长。
+            RollingText(t("quota.resetCreditsCount", ["count": resetCount]), value: resetCount).font(.system(size: 9.5, weight: .bold)).monospacedDigit()
+        }
+        .foregroundStyle(Theme.textPrimary)
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .background(GeometryReader { proxy in
+            ResetGlow(cornerRadius: proxy.size.height / 2,
+                      border: [.systemPink, .systemYellow, .systemMint, .systemCyan, .systemPurple, .systemPink],
+                      delay: Double(entry.descriptor.brandID.utf8.reduce(0) { $0 + Int($1) }))
+        })
     }
 }
 

@@ -37,7 +37,7 @@ struct QuotasTabView: View {
     // MARK: 总览
 
     private func overview(now: Date) -> some View {
-        let subs = state.subscriptionEntries
+        let entries = state.entries, subs = QuotaStore.subscriptions(entries)
         let columnCount = 2
         let rows = stride(from: 0, to: subs.count, by: columnCount).map { Array(subs[$0..<min($0 + columnCount, subs.count)]) }
         return ScrollView(.vertical, showsIndicators: false) {
@@ -48,7 +48,7 @@ struct QuotasTabView: View {
                     ForEach(rows, id: \.first!.id) { row in
                         GridRow {
                             ForEach(row) { entry in
-                                Button { open(entry.id) } label: { QuotaTile(entry: entry, now: now) }
+                                Button { open(entry.id) } label: { QuotaTile(entry: entry, now: now, showsOrigin: entry.needsOrigin(among: entries)) }
                                     .buttonStyle(TilePressStyle())
                             }
                             ForEach(row.count..<columnCount, id: \.self) { _ in Color.clear.gridCellUnsizedAxes(.vertical) }
@@ -56,7 +56,7 @@ struct QuotasTabView: View {
                     }
                 }
                 ForEach(state.balanceEntries) { entry in
-                    Button { open(entry.id) } label: { BalanceRow(entry: entry) }
+                    Button { open(entry.id) } label: { BalanceRow(entry: entry, now: now, showsOrigin: entry.needsOrigin(among: entries)) }
                         .buttonStyle(TilePressStyle())
                 }
                 Button { SettingsWindow.show(.quota) } label: {
@@ -103,6 +103,19 @@ struct QuotasTabView: View {
                     .fixedSize()
                 }
                 .buttonStyle(.plain)
+            }
+            // 合了几台电脑只在这里说一次，不在每张卡上重复。
+            if !state.sync.devices.isEmpty {
+                let count = state.sync.devices.count + 1
+                HStack(spacing: 3) {
+                    Image(systemName: DeviceIcon.several).font(.system(size: 9))
+                    Text("\(count)").font(.system(size: 10, weight: .medium)).monospacedDigit()
+                }
+                .foregroundStyle(Theme.textMuted)
+                .fixedSize()
+                .help(([state.sync.deviceName] + state.sync.devices.map(\.title)).joined(separator: t("common.listSeparator")))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(t("quota.devices", ["count": count]))
             }
         }
         .padding(.horizontal, 11)
@@ -151,24 +164,33 @@ private struct TilePressStyle: ButtonStyle {
 /// 余额类来源（DeepSeek）：一行，不画环。
 private struct BalanceRow: View {
     let entry: QuotaStore.Entry
+    let now: Date
+    let showsOrigin: Bool
 
     var body: some View {
         HStack(spacing: 9) {
             ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 24)
             VStack(alignment: .leading, spacing: 1) {
-                Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary)
-                if let merged = entry.merged { DeviceBadge(merged: merged, staleAt: entry.staleAt) }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1).layoutPriority(1)
+                    if showsOrigin, let merged = entry.merged { OriginLabel(merged: merged) }
+                }
                 Text((entry.state.error ?? entry.state.snapshot?.balances.first?.detail)?.text ?? t("quota.payAsYouGoBalance"))
                     .font(.system(size: 9.5)).foregroundStyle(entry.state.error == nil ? Theme.textMuted : Theme.amber).lineLimit(1)
             }
             Spacer()
             if entry.state.isFetching { ProgressView().controlSize(.mini) }
             if let balance = entry.state.snapshot?.balances.first {
-                RollingText(balance: balance.value.text).font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
-                    .opacity(entry.staleAt == nil ? 1 : 0.55)
+                VStack(alignment: .trailing, spacing: 0) {
+                    RollingText(balance: balance.value.text).font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(Theme.textPrimary)
+                        .staleDimmed(entry.staleAt != nil)
+                    if let staleAt = entry.staleAt { StaleAge(at: staleAt, now: now) }
+                }
+                .fixedSize()
             }
         }
         .instrumentCard(padding: 10, cornerRadius: 12)
+        .help(entry.merged?.deviceNames ?? "")
     }
 }
 
@@ -220,6 +242,7 @@ private struct QuotaDetailView: View {
                             VStack(spacing: 12) {
                                 ForEach(snapshot.windows) { WindowBar(window: $0, now: now) }
                             }
+                            .staleDimmed(entry.staleAt != nil)
                             .instrumentCard(padding: 12, cornerRadius: 12)
                         }
                         if entry.descriptor.kind == .subscription { trendCard }
@@ -294,9 +317,7 @@ private struct QuotaDetailView: View {
                 if let region = entry.regionName {
                     Text(region.text).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
                 }
-                if let merged = entry.merged, merged.isRemote || merged.devices.count > 1 {
-                    Text(merged.devices.map(\.title).joined(separator: t("common.listSeparator"))).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted).lineLimit(1).truncationMode(.middle)
-                }
+                if let merged = entry.merged, merged.devices.count > 1 || entry.needsOrigin(among: state.entries) { origin(merged) }
                 if let account = entry.state.snapshot?.account {
                     Text(account).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
                         .lineLimit(1).truncationMode(.middle).help(account)
@@ -314,6 +335,22 @@ private struct QuotaDetailView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
+    }
+
+    /// 几台的名字放得下就全写出来，放不下写台数。
+    private func origin(_ merged: MergedQuota) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if merged.devices.count > 1, !merged.isStale {
+                ViewThatFits(in: .horizontal) {
+                    Text(merged.deviceNames).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted).lineLimit(1)
+                    OriginLabel(merged: merged)
+                }
+            } else {
+                OriginLabel(merged: merged)
+            }
+            if let staleAt = entry.staleAt { StaleAge(at: staleAt, now: now) }
+        }
+        .help(merged.deviceNames)
     }
 
     private func navButton(_ symbol: String, _ delta: Int) -> some View {
@@ -352,6 +389,7 @@ private struct QuotaDetailView: View {
             .fixedSize(horizontal: false, vertical: true) // 否则高度不够时会缩小文字，而不是把卡片撑高
             Spacer(minLength: 0)
         }
+        .staleDimmed(entry.staleAt != nil)
         .instrumentCard(padding: 14, cornerRadius: 14)
     }
 
@@ -501,6 +539,7 @@ private struct QuotaDetailView: View {
                 }
             }
         }
+        .staleDimmed(entry.staleAt != nil)
         .instrumentCard(padding: 12, cornerRadius: 12)
     }
 
