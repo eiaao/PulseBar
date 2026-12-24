@@ -71,8 +71,8 @@ struct UsageTests {
         #"{"type":"assistant","timestamp":"\#(time)","sessionId":"\#(session)","cwd":"/p","message":{"id":"\#(id)","model":"claude-opus-5-5","usage":{"input_tokens":2,"output_tokens":\#(output),"cache_read_input_tokens":\#(read),"cache_creation_input_tokens":30,"cache_creation":{"ephemeral_5m_input_tokens":10,"ephemeral_1h_input_tokens":20}}}}"# + "\n"
     }
 
-    static func turn(_ id: String, _ model: String) -> String {
-        #"{"timestamp":"2026-12-20T10:00:00.000Z","type":"turn_context","payload":{"turn_id":"\#(id)","model":"\#(model)","cwd":"/p"}}"# + "\n"
+    static func turn(_ id: String, _ model: String, in directory: String = "/p") -> String {
+        #"{"timestamp":"2026-12-20T10:00:00.000Z","type":"turn_context","payload":{"turn_id":"\#(id)","model":"\#(model)","cwd":"\#(directory)"}}"# + "\n"
     }
 
     static func codex(_ id: String, turn: String) -> String {
@@ -210,6 +210,28 @@ struct UsageTests {
         try box.append(Self.codexLog, Self.turn("t2", "gpt-6-astra") + Self.codex("r3", turn: "t2"))
         try await box.scan()
         #expect(try box.events().mapValues(\.model) == ["r1": "gpt-6.1-sol", "r2": "gpt-6-astra", "r3": "gpt-6-astra"])
+    }
+
+    /// 用量先于这一轮的 `turn_context` 出现：目录和模型都等它来了再定，不管是同一次读到，还是下一轮才写进日志。
+    /// 记录里自带模型的，只补目录。
+    @Test(arguments: [false, true]) func codexWaitsForTheTurnsDirectory(hasModel: Bool) async throws {
+        let old = Self.turn("t1", "gpt-6.1-sol", in: "/old") + Self.codex("r1", turn: "t1"), new = Self.turn("t2", "gpt-6-astra", in: "/new")
+        var early = Self.codex("r2", turn: "t2")
+        if hasModel { early = early.replacing(#""turn_id":"t2""#, with: #""turn_id":"t2","model":"own""#) }
+        for isLater in [false, true] {
+            let box = try Sandbox()
+            try box.write(Self.codexLog, old + early + (isLater ? "" : new))
+            try await box.scan()
+            if isLater {
+                try box.append(Self.codexLog, new)
+                try await box.scan()
+            }
+            try box.append(Self.codexLog, Self.codex("r3", turn: "t2"))
+            try await box.scan()
+            let events = try box.events()
+            #expect(events.mapValues(\.project) == ["r1": "/old", "r2": "/new", "r3": "/new"])
+            #expect(events.mapValues(\.model) == ["r1": "gpt-6.1-sol", "r2": hasModel ? "own" : "gpt-6-astra", "r3": "gpt-6-astra"])
+        }
     }
 
     @Test func truncatedZstdFailsThenRecovers() async throws {

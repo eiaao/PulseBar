@@ -8,7 +8,7 @@ import Foundation
 struct UsageRollup {
     static let quarter: Int64 = 900_000
     /// 表结构、触发器、计价公式或项目的归法变了就加一，已有的合计会全部重算。
-    private static let version = 1
+    private static let version = 2
 
     enum Kind {
         /// `usage.sqlite`：同一请求可能在几份日志里，只算 token 最多的一份。
@@ -39,7 +39,7 @@ struct UsageRollup {
         try db.transaction("BEGIN IMMEDIATE") {
             guard try storedVersion() != current else { return } // 另一个连接刚做完
             try db.execute(definition)
-            try db.run("INSERT INTO \(schema).usage_rollup VALUES (?)", [.text(current)])
+            try db.run("INSERT INTO \(schema).usage_rollup VALUES (?, ?)", [.text(current), .int(Date().milliseconds)])
         }
     }
 
@@ -49,6 +49,15 @@ struct UsageRollup {
         if exists { try db.query("SELECT version FROM \(schema).usage_rollup") { version = $0.string(0) } }
         return version
     }
+
+    /// 合计每重算一批就加一。读取器据此发现合计被别的连接更新过。
+    func generation() throws -> Int64 {
+        var generation: Int64 = 0
+        try db.query("SELECT generation FROM \(schema).usage_rollup") { generation = Int64($0.int(0)) }
+        return generation
+    }
+
+    func advanceGeneration() throws { try db.execute("UPDATE \(schema).usage_rollup SET generation = generation + 1") }
 
     private var definition: String {
         let device = kind == .local ? "''" : "device"
@@ -65,7 +74,7 @@ struct UsageRollup {
         DROP TABLE IF EXISTS \(schema).usage_rollup;
         DROP TABLE IF EXISTS \(schema).usage_quarters;
         DROP TABLE IF EXISTS \(schema).usage_dirty;
-        CREATE TABLE \(schema).usage_rollup (version TEXT NOT NULL);
+        CREATE TABLE \(schema).usage_rollup (version TEXT NOT NULL, generation INTEGER NOT NULL);
         CREATE TABLE \(schema).usage_quarters (
             quarter INTEGER NOT NULL, device TEXT NOT NULL, source TEXT NOT NULL, n INTEGER NOT NULL,
             model TEXT, project TEXT, syncable INTEGER NOT NULL, requests INTEGER NOT NULL,

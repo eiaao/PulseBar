@@ -295,7 +295,55 @@ struct UsageRollupTests {
         try #require(rep.representation(using: .png, properties: [:])).write(to: URL(filePath: ProcessInfo.processInfo.environment["PB_RENDER_DIR"]!).appending(path: "projects-\(language).png"))
     }
 
+    /// 同一对库有两个读取器：一个重算过合计，另一个也要跟着更正，不能拿旧的更正去扣新的合计。
+    @Test func readersFollowEachOther() async throws {
+        let box = try Box(), other = Self.others[0], calendar = calendar("UTC")
+        let second = try UsageReader(databaseURL: box.database, devicesURL: box.home.appending(path: "devices.sqlite"))
+        var batch = SyncBatch(from: SyncPull(state: nil, usage: .start, history: .start))
+        batch.state = SyncState(scannedAt: 1, sources: [], usage: [.init(ref: "claude", kind: "claude", name: "Claude", brand: "claude", enabled: true, builtIn: true, wsl: false, asOf: 1)])
+        try box.devices.apply(batch, from: SyncHello(id: other, name: "Test", os: "macos", app: "1", now: Self.now.milliseconds), clockOffset: 0, address: nil, now: Self.now) { true }
+        let fleet = try box.fleet(), ts = Self.now.milliseconds - 1000
+        try box.usage.db.execute("INSERT INTO usage_events VALUES ('claude','a','same',\(ts),'s','/local','claude-opus-5-6',NULL,0,10,NULL,0,0,0)")
+        try box.devices.db.execute("INSERT INTO usage VALUES ('\(other)','claude','same',\(ts),'claude-opus-5-6',0,20,0,0,0)")
+        func check(_ reader: UsageReader, _ tokens: Int) async throws {
+            let summary = try await reader.summary(fleet, scannedAt: Self.now, now: Self.now, calendar: calendar)
+            #expect(summary.totals(last: 1).tokens == tokens && summary.rates?.current.tokens == tokens)
+            #expect(summary.projects(last: 1).map(\.project) == [.path("/local")] && summary.projects(last: 1).map(\.totals.tokens) == [tokens])
+        }
+        try await check(box.reader, 20)
+        for output in [5, 30, 7] {
+            try box.devices.db.execute("UPDATE usage SET output=\(output)")
+            try await check(second, max(10, output))
+            try await check(box.reader, max(10, output))
+        }
+    }
+
+    /// 日志里的空目录等于没写，升级前算好的也要改过来。
+    @Test func emptyDirectoryIsUnknown() async throws {
+        #expect(UsageProject.root(of: "") == nil)
+        let box = try Box(sync: false), ts = Self.now.milliseconds - 1000
+        try box.usage.db.execute("""
+        INSERT INTO usage_events VALUES ('claude','a','1',\(ts),'s','','claude-opus-5-6',NULL,0,10,NULL,0,0,0),('claude','a','2',\(ts),'s',NULL,'claude-opus-5-6',NULL,0,20,NULL,0,0,0)
+        """)
+        let summary = try await box.reader.summary(box.fleet(syncing: false), scannedAt: nil, now: Self.now, calendar: calendar("UTC"))
+        #expect(summary.projects(last: 1).map(\.project) == [.unknown] && summary.projects(last: 1).map(\.totals.tokens) == [30])
+    }
+
     // MARK: - 时区
+
+    /// 速率图标当地的 0、6、12、18 点，偏移不是整 10 分钟的时区也有。
+    @Test(arguments: ["UTC", "Asia/Kolkata", "Asia/Kathmandu", "Pacific/Chatham", "America/New_York"]) func rateAxisTimes(zone: String) throws {
+        let calendar = calendar(zone)
+        for hour in 0..<24 {
+            let rates = UsageRates(asOf: Self.now + Double(hour) * 3600), times = rates.axisTimes(calendar)
+            #expect((3...4).contains(times.count) && times == times.sorted())
+            for time in times {
+                let parts = calendar.dateComponents([.hour, .minute, .second], from: time)
+                #expect(parts.hour! % 6 == 0 && parts.minute == 0 && parts.second == 0)
+                #expect(time >= rates.buckets[4].start && time <= rates.buckets[139].start)
+            }
+        }
+    }
 
     private func calendar(_ zone: String) -> Calendar {
         var calendar = Calendar(identifier: .gregorian)

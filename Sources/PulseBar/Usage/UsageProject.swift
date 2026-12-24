@@ -11,9 +11,10 @@ enum UsageProject: Hashable, Sendable {
 
     var path: String? { if case let .path(path) = self { path } else { nil } }
 
-    /// Claude Code 建的工作树算在原项目里：`…/App/.claude/worktrees/fix/src` 就是 `…/App`。
+    /// Claude Code 建的工作树算在原项目里：`…/App/.claude/worktrees/fix/src` 就是 `…/App`。日志里写着空目录的，等于没写。
     static func root(of directory: String?) -> String? {
-        guard let directory, let worktree = directory.range(of: "/.claude/worktrees/"), worktree.lowerBound > directory.startIndex else { return directory }
+        guard let directory, !directory.isEmpty else { return nil }
+        guard let worktree = directory.range(of: "/.claude/worktrees/"), worktree.lowerBound > directory.startIndex else { return directory }
         return String(directory[..<worktree.lowerBound])
     }
 

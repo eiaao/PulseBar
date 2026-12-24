@@ -75,6 +75,14 @@ struct UsageRates: Equatable, Sendable {
         rows.values.sorted { ($0.totals.requests, $0.totals.tokens, $1.id) > ($1.totals.requests, $1.totals.tokens, $0.id) }
     }
 
+    /// 图上标哪些时刻：当地的 0、6、12、18 点。离两端太近的不标，免得被裁掉。
+    /// 不从 `buckets` 里挑：它们按 UTC 的整 10 分钟切，在 +5:45、+12:45 永远对不上当地的整点。
+    func axisTimes(_ calendar: Calendar) -> [Date] {
+        let shown = buckets[4].start...buckets[buckets.count - 5].start
+        let days = [shown.lowerBound, shown.upperBound].map(calendar.startOfDay)
+        return Set(days).sorted().flatMap { day in [0, 6, 12, 18].compactMap { calendar.date(bySettingHour: $0, minute: 0, second: 0, of: day) } }.filter(shown.contains)
+    }
+
     /// 近 24 小时最高的固定窗口；没有请求时为 nil。
     func peak(by value: (UsageRateTotals) -> Double) -> Bucket? {
         buckets.max { value($0.totals) < value($1.totals) }.flatMap { value($0.totals) > 0 ? $0 : nil }

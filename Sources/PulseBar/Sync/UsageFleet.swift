@@ -65,6 +65,8 @@ actor UsageReader {
     private var pricer = UsagePricer()
     /// 几台机器都有的请求要怎么更正合计，按参加统计的来源和它的工具种类存。这些请求没变就一直用。
     private var corrections: [[SyncMember: String?]: Correction] = [:]
+    /// `corrections` 对应 `devices.sqlite` 里的第几版合计。
+    private var generation: Int64 = 0
 
     private struct Correction {
         var parts: [UsagePart] = []
@@ -103,13 +105,26 @@ actor UsageReader {
             // 分批提交：第一次要算全部历史，不能让扫描和同步一直等着写。
             while try !rollup.dirty(limit: 1).isEmpty {
                 try store.db.transaction("BEGIN IMMEDIATE") {
+                    try dropOutdatedCorrections()
                     for item in try rollup.dirty(limit: 400) {
                         try rollup.recompute(item, pricer: &pricer)
                         if rollups.count > 1 { try findOverlaps(rollup, item) }
                     }
+                    if rollups.count > 1 {
+                        try rollups[1].advanceGeneration()
+                        generation = try rollups[1].generation()
+                    }
                 }
             }
         }
+        try dropOutdatedCorrections()
+    }
+
+    /// 别的连接重算过合计：变过的刻钟已经不在 `usage_dirty` 里，这里看不到变了什么，只能全部重来。
+    private func dropOutdatedCorrections() throws {
+        guard rollups.count > 1 else { return }
+        let latest = try rollups[1].generation()
+        if latest != generation { (corrections, generation) = ([:], latest) }
     }
 
     /// 这一刻钟里有没有别的机器也有的请求。

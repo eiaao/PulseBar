@@ -112,7 +112,7 @@ struct UsageRateCard: View {
         .chartXScale(domain: rates.buckets.first!.start...rates.buckets.last!.start.addingTimeInterval(window))
         .chartXSelection(value: $selectedTime)
         .chartXAxis {
-            AxisMarks(values: axisTimes) { value in
+            AxisMarks(values: rates.axisTimes(calendar)) { value in
                 if let date = value.as(Date.self) {
                     AxisValueLabel(anchor: .top) { axisLabel(time(date)) } // 默认写在刻度右侧，看着会偏
                 }
@@ -129,14 +129,6 @@ struct UsageRateCard: View {
         .frame(height: 78)
         .dataAnimation(value: rates.buckets)
         .dataAnimation(value: metric)
-    }
-
-    /// 0、6、12、18 点；离两端太近的不标，免得被裁掉。
-    private var axisTimes: [Date] {
-        rates.buckets.dropFirst(4).dropLast(4).map(\.start).filter {
-            let time = calendar.dateComponents([.hour, .minute], from: $0)
-            return time.hour! % 6 == 0 && time.minute == 0
-        }
     }
 
     private func axisLabel(_ text: String) -> some View {

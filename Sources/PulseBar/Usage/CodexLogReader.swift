@@ -1,6 +1,6 @@
 import Foundation
 
-/// Codex：`token_usage_record` 每次请求一条。模型常常不在记录里，要按 `turn_id` 找 `turn_context`。
+/// Codex：`token_usage_record` 每次请求一条。目录不在记录里，模型也常常不在，要按 `turn_id` 找 `turn_context`。
 enum CodexLogReader {
     /// 续读时需要恢复的上下文。
     private struct State: Codable {
@@ -59,7 +59,7 @@ enum CodexLogReader {
 
     /// 从头到某一行为止的读取结果。
     private struct Parser {
-        /// 用量先于模型信息出现时，下轮要退回到的位置。
+        /// 用量先于这一轮的 `turn_context` 出现时，下轮要退回到的位置。
         struct Checkpoint {
             let offset: Int64
             let state: State
@@ -70,7 +70,7 @@ enum CodexLogReader {
         var state: State
         var badLines: Int
         var events: [UsageEvent] = []
-        var waiting: [(checkpoint: Checkpoint, eventIndex: Int)] = []
+        var waiting: [(checkpoint: Checkpoint, eventIndex: Int, needsModel: Bool)] = []
         let decoder = JSONDecoder()
 
         mutating func line(_ line: UnsafeRawBufferPointer, at offset: Int64) {
@@ -91,7 +91,10 @@ enum CodexLogReader {
                 state.turnID = turn.turn_id
                 state.model = turn.model
                 state.cwd = turn.cwd ?? state.cwd
-                for item in waiting where item.checkpoint.turnID == turn.turn_id { events[item.eventIndex].model = turn.model }
+                for item in waiting where item.checkpoint.turnID == turn.turn_id {
+                    events[item.eventIndex].project = state.cwd
+                    if item.needsModel { events[item.eventIndex].model = turn.model }
+                }
                 waiting.removeAll { $0.checkpoint.turnID == turn.turn_id }
             case ("event_msg", "thread_settings_applied"):
                 state.serviceTier = try decoder.decode(Settings.self, from: data).payload.thread_settings.service_tier
@@ -109,8 +112,8 @@ enum CodexLogReader {
                     cacheRead: cached, cacheWrite5m: written, cacheWrite1h: 0
                 )
                 guard !event.isEmpty else { return }
-                if p.model == nil, p.turn_id != state.turnID {
-                    waiting.append((Checkpoint(offset: offset, state: state, badLines: badLines, turnID: p.turn_id), events.count))
+                if p.turn_id != state.turnID {
+                    waiting.append((Checkpoint(offset: offset, state: state, badLines: badLines, turnID: p.turn_id), events.count, p.model == nil))
                 }
                 events.append(event)
             default:
@@ -138,7 +141,7 @@ enum CodexLogReader {
         var splitter = LineSplitter(start: resume?.offset ?? 0)
         try file.read(from: splitter.consumed) { chunk in splitter.feed(chunk) { parser.line($0, at: $1) } }
 
-        // 还在等模型信息的用量先记在上一个模型名下，下轮从第一条这样的记录重读更正。
+        // 还在等 `turn_context` 的用量先记在上一轮的目录和模型名下，下轮从第一条这样的记录重读更正。
         let first = parser.waiting.first?.checkpoint
         progress.offset = first?.offset ?? splitter.consumed
         progress.badLines = first?.badLines ?? parser.badLines
