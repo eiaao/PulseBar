@@ -5,6 +5,19 @@ import SwiftUI
 import Testing
 @testable import PulseBar
 
+/// 每次都一样的随机数（SplitMix64）。
+struct SeededRandom: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
 /// 协议样本：`Tests/Fixtures/sync/` 由 reference.mjs 生成，Windows 版用同一份。
 func syncFixture<T: Decodable>(_ name: String, as type: T.Type = T.self) throws -> T {
     let url = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "Fixtures/sync/\(name).json")
@@ -284,6 +297,105 @@ struct SyncTests {
             var rows: [String: Int] = [:]
             try received.usageRows { rows[$1.id] = $1.output }
             return rows
+        }
+    }
+
+    // MARK: - 只登记真的变了的
+
+    /// 一条请求；`nil` 的列按需要给。
+    private static func event(_ id: String, ts: Int64 = 1, model: String? = nil, tier: String? = nil, output: Int = 1, reasoning: Int? = nil) -> UsageEvent {
+        UsageEvent(id: id, ts: ts, sessionID: "s", project: nil, model: model, serviceTier: tier, input: 1, output: output, reasoning: reasoning, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0)
+    }
+
+    private static func commit(_ events: [UsageEvent], replaces: Bool = true, to store: UsageStore) throws {
+        let source = UsageSource.builtIn(home: URL(filePath: "/"))[0], log = UsageLog(source: source, id: "l", path: "/l", signature: try FileSignature(path: "/"))
+        try store.commit(LogReadResult(replacesAll: replaces, events: events, progress: LogProgress(path: "/l", parserVersion: 1)), for: log)
+    }
+
+    private static func lastChange(_ store: UsageStore) throws -> Int {
+        var seq = 0
+        try store.db.query("SELECT max(seq) FROM sync_changes") { seq = $0.int(0) }
+        return seq
+    }
+
+    /// 日志只是修改时间变了，原样重读一遍：什么都不登记。
+    @Test func rereadingAnUnchangedLogRegistersNothing() throws {
+        let pair = try Pair(), store = pair.usage
+        // 每个请求两行；有的列一直是空的。
+        let events = (0..<2000).map { Self.event("\($0 / 2)", ts: Int64($0), model: $0 % 6 == 0 ? nil : "m", output: $0) }
+        try store.setSync(enabled: true)
+        try Self.commit(events, to: store)
+        let before = try Self.lastChange(store)
+        try Self.commit(events, to: store)
+        #expect(try Self.lastChange(store) == before)
+    }
+
+    /// 重读时一条变了、一条没了：只登记这两条，对方也只收到这两条。
+    @Test func rereadingRegistersOnlyWhatChanged() async throws {
+        let pair = try Pair()
+        try pair.usage.setSync(enabled: true)
+        try await pair.history.setSync(enabled: true)
+        try pair.log("one", (0..<100).map { ("\($0)", 10) })
+        try await pair.pull(limit: 1000)
+        let before = try Self.lastChange(pair.usage)
+        try pair.log("one", (0..<100).filter { $0 != 7 }.map { ("\($0)", $0 == 50 ? 99 : 10) })
+        #expect(try Self.lastChange(pair.usage) == before + 2)
+        try await pair.pull(limit: 1000)
+        let rows = try pair.usageRows()
+        #expect(rows.count == 99 && rows["7"] == nil && rows["50"] == 99)
+    }
+
+    /// 空值和空值算一样，空值和有值算不一样。
+    @Test func emptyColumnsAreCompared() throws {
+        let pair = try Pair(), store = pair.usage
+        try store.setSync(enabled: true)
+        func changes(_ events: [UsageEvent]) throws -> Int {
+            let before = try Self.lastChange(store)
+            try Self.commit(events, to: store)
+            return try Self.lastChange(store) - before
+        }
+        #expect(try changes([Self.event("1")]) == 1)
+        #expect(try changes([Self.event("1")]) == 0)
+        for event in [Self.event("1", model: "m"), Self.event("1", model: "m", tier: "t"), Self.event("1", model: "m", tier: "t", reasoning: 0), Self.event("1", model: "m", tier: "t"), Self.event("1")] {
+            #expect(try changes([event]) == 1)
+            #expect(try changes([event]) == 0)
+            var saved: UsageEvent?
+            try store.forEachEvent(since: 0) { saved = $1 }
+            #expect(saved == event)
+        }
+    }
+
+    /// 随机的追加和整份替换：表里的结果和原来先删后插的写法一样。
+    @Test func theTableIsTheSameAsBefore() throws {
+        var random = SeededRandom(seed: 7)
+        let pair = try Pair(), store = pair.usage, old = try UsageStore(url: pair.home.appending(path: "old.sqlite"))
+        func dump(_ store: UsageStore) throws -> [String] {
+            var rows: [String] = []
+            try store.db.query("SELECT event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h FROM usage_events ORDER BY event_id") { row in
+                rows.append((0..<12).map { row.string($0) ?? "NULL" }.joined(separator: "|"))
+            }
+            return rows
+        }
+        for round in 0..<200 {
+            let events = (0..<Int.random(in: 0...12, using: &random)).map { _ in
+                Self.event("\(Int.random(in: 0..<8, using: &random))", ts: .random(in: 0..<5, using: &random), model: [nil, "a", "b"].randomElement(using: &random)!,
+                           tier: [nil, "t"].randomElement(using: &random)!, output: .random(in: 0..<3, using: &random), reasoning: [nil, 0, 1].randomElement(using: &random)!)
+            }
+            let replaces = Bool.random(using: &random)
+            try Self.commit(events, replaces: replaces, to: store)
+            if replaces { try old.db.run("DELETE FROM usage_events", []) }
+            for e in events {
+                let text: [SQLiteConnection.Value] = [.text(e.id), .int(e.ts), .text(e.sessionID), .text(e.project), .text(e.model), .text(e.serviceTier)]
+                let tokens: [SQLiteConnection.Value] = [.int(Int64(e.input)), .int(Int64(e.output)), .int(e.reasoning.map(Int64.init))]
+                let values = text + tokens + [.int(0), .int(0), .int(0)]
+                try old.db.run("""
+                INSERT INTO usage_events VALUES ('claude','l',?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT DO UPDATE SET session_id=excluded.session_id, project=excluded.project, model=excluded.model,
+                    service_tier=excluded.service_tier, input=excluded.input, output=excluded.output, reasoning=excluded.reasoning,
+                    cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h
+                """, values)
+            }
+            #expect(try dump(store) == dump(old), "第 \(round) 轮")
         }
     }
 
