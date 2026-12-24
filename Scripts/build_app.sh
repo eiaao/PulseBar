@@ -39,6 +39,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSLocalNetworkUsageDescription</key><string>PulseBar syncs quotas and usage directly with your other computers on the local network.</string>
+    <key>NSBonjourServices</key><array><string>_pulsebar._tcp</string></array>
 </dict>
 </plist>
 PLIST

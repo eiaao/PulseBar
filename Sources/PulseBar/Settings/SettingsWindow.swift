@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, quota, usage
+    case general, quota, usage, devices
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return "gearshape"
         case .quota: return "gauge.with.dots.needle.67percent"
         case .usage: return "chart.bar.xaxis"
+        case .devices: return "laptopcomputer.and.arrow.down"
         }
     }
 }
@@ -83,6 +84,7 @@ struct SettingsView: View {
                 case .general: GeneralPane(state: state, openQuota: { router.pane = .quota })
                 case .quota: QuotaSourcesPane(store: state.quotaStore, usage: state.usageSources, editing: $router.editingQuota)
                 case .usage: UsageSourcesPane(state: state)
+                case .devices: DevicesPane(state: state)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -142,6 +144,7 @@ struct SettingsView: View {
         case .general: return 0
         case .quota: return state.quotaStore.entries.filter { $0.state.error != nil }.count
         case .usage: return state.usageSources.all().filter { state.usageProblem($0) != nil }.count
+        case .devices: return state.sync.problem == nil ? 0 : 1
         }
     }
 }

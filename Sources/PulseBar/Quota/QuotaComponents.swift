@@ -320,6 +320,11 @@ struct QuotaTile: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
+            } else if let merged = entry.merged, merged.isExpired {
+                HStack(spacing: 7) {
+                    ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
+                    Text(t("quota.expired", ["device": merged.resultDevice?.title ?? ""])).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(4).minimumScaleFactor(0.9)
+                }
             } else if let error = entry.state.error {
                 HStack(spacing: 7) {
                     ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
@@ -333,6 +338,7 @@ struct QuotaTile: View {
             }
             Spacer(minLength: 0)
             footer(snapshot)
+            if let merged = entry.merged { DeviceBadge(merged: merged) }
         }
         .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

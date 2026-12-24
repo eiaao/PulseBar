@@ -6,6 +6,28 @@ struct UsageTabView: View {
     @State private var hoveredDay: UsageDay?
     @State private var collapsed: Set<String> = []
 
+    /// 看全部电脑，还是其中一台。
+    private var devicePicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip(t("usage.allDevices"), symbol: "square.stack.3d.up", scope: .all)
+                chip(state.sync.deviceName, symbol: DeviceIcon.symbol("macos"), scope: .device(state.sync.me))
+                ForEach(state.sync.devices) { chip($0.title, symbol: DeviceIcon.symbol($0.os), scope: .device($0.id)) }
+            }
+        }
+    }
+
+    private func chip(_ title: String, symbol: String, scope: UsageMerge.Scope) -> some View {
+        let selected = state.usageScope == scope
+        return Button { state.usageScope = scope } label: {
+            Label(title, systemImage: symbol).font(.system(size: 10, weight: selected ? .semibold : .regular)).lineLimit(1)
+                .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(Capsule().fill(selected ? Theme.cyan.opacity(0.18) : Theme.ink(0.05)))
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     var body: some View {
         let count = state.selectedRange.dayCount
         let days = state.usage.daily(last: count)
@@ -38,6 +60,8 @@ struct UsageTabView: View {
                     )
                     .frame(width: 168)
                 }
+
+                if state.sync.isOn, !state.sync.devices.isEmpty { devicePicker }
 
                 // 关键数字
                 HStack(spacing: 8) {

@@ -112,6 +112,12 @@ actor UsageReader {
         for item in UsageMerge.deduplicated(items) where item.row.ts >= since && item.row.ts < until { body(item.member, item.row.event) }
     }
 
+    func unsyncableRequests() throws -> Int {
+        var count = 0
+        try store.forEachEvent(since: 0) { if !SyncUsageRow(source: "", event: $1).isValid { count += 1 } }
+        return count
+    }
+
     /// 别的机器上一个额度来源的历史。
     func history(_ member: SyncMember, since: Date) throws -> HistoryMerge.Source {
         HistoryMerge.Source(member: member, samples: try devices().samples(device: member.device, source: member.ref).map(QuotaSample.init).filter { $0.lastAt >= since },

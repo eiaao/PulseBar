@@ -157,6 +157,7 @@ private struct BalanceRow: View {
             ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                if let merged = entry.merged { DeviceBadge(merged: merged) }
                 Text((entry.state.error ?? entry.state.snapshot?.balances.first?.detail)?.text ?? t("quota.payAsYouGoBalance"))
                     .font(.system(size: 9.5)).foregroundStyle(entry.state.error == nil ? Theme.textMuted : Theme.amber).lineLimit(1)
             }
@@ -206,6 +207,12 @@ private struct QuotaDetailView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
                     if let error = entry.state.error { errorCard(error) }
+                    if let merged = entry.merged {
+                        if let problem = merged.localProblem {
+                            note(t("quota.localProblem", ["reason": problem, "device": merged.resultDevice?.title ?? ""]), symbol: "exclamationmark.triangle.fill", tint: Theme.amber)
+                        }
+                        if merged.isExpired { note(t("quota.expired", ["device": merged.resultDevice?.title ?? ""]), symbol: "clock.arrow.circlepath", tint: Theme.textSecondary) }
+                    }
                     if let snapshot {
                         if !snapshot.windows.isEmpty { hero(snapshot) }
                         if !snapshot.windows.isEmpty {
@@ -224,6 +231,7 @@ private struct QuotaDetailView: View {
                                 now: now
                             )
                         }
+                        if let trend, trend.shares.count > 1 { deviceShares(trend) }
                         if !snapshot.resetCredits.isEmpty { resetCards(snapshot.resetCredits) }
                         if !snapshot.balances.isEmpty { balances(snapshot.balances) }
                         if entry.descriptor.kind == .balance { trendCard }
@@ -285,12 +293,16 @@ private struct QuotaDetailView: View {
                 if let region = entry.regionName {
                     Text(region.text).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
                 }
+                if let merged = entry.merged, merged.isRemote || merged.devices.count > 1 {
+                    Text(merged.devices.map(\.title).joined(separator: t("common.listSeparator"))).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted).lineLimit(1).truncationMode(.middle)
+                }
                 if let account = entry.state.snapshot?.account {
                     Text(account).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
                         .lineLimit(1).truncationMode(.middle).help(account)
                 }
             }
             Spacer()
+            if entry.merged != nil { groupMenu }
             if siblings.count > 1, let index {
                 Text("\(index + 1)/\(siblings.count)").font(.system(size: 9.5, design: .monospaced)).foregroundStyle(Theme.textMuted)
                 HStack(spacing: 2) {
@@ -499,8 +511,10 @@ private struct QuotaDetailView: View {
                 if let wait = QuotaFormat.until(entry.state.retryAt, now: now) {
                     Text(t("quota.retryIn", ["duration": wait])).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                 }
-                Button(t("quota.handleError")) { SettingsWindow.show(.quota, editingQuota: entry.id) }
-                    .controlSize(.small)
+                if entry.merged?.isRemote != true {
+                    Button(t("quota.handleError")) { SettingsWindow.show(.quota, editingQuota: entry.id) }
+                        .controlSize(.small)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -513,11 +527,19 @@ private struct QuotaDetailView: View {
         let wait = QuotaFormat.until(entry.state.retryAt, now: now)
         let locked = wait != nil
         return HStack {
-            Text(t("quota.footer", [
-                "updated": QuotaFormat.ago(entry.state.snapshot?.fetchedAt, now: now), "count": entry.effectiveRefreshMinutes,
-            ]))
+            let updated = QuotaFormat.ago(entry.state.snapshot?.fetchedAt, now: now)
+            // 只在别的机器上、又还没读到过额度的卡片，也不归本机刷新。
+            let device = entry.merged.flatMap { $0.resultDevice ?? ($0.isRemote ? $0.devices[0] : nil) }
+            Text(device.map { t("quota.footerDevice", ["updated": updated, "device": $0.title]) }
+                ?? t("quota.footer", ["updated": updated, "count": entry.effectiveRefreshMinutes]))
                 .font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
             Spacer()
+            if entry.merged?.isRemote != true { refreshButton(wait: wait, locked: locked) }
+        }
+        .padding(.top, 2)
+    }
+
+    private func refreshButton(wait: String?, locked: Bool) -> some View {
             Button {
                 Task { await store.refresh(entry.id, force: true) }
             } label: {
@@ -532,8 +554,60 @@ private struct QuotaDetailView: View {
             .foregroundStyle(locked ? Theme.textMuted : Theme.textSecondary)
             .disabled(locked || entry.state.isFetching)
             .help(locked ? t("quota.refreshLocked") : t("quota.refreshNow"))
+    }
+
+    private func note(_ text: String, symbol: String, tint: Color) -> some View {
+        Label(text, systemImage: symbol).font(.system(size: 10.5)).foregroundStyle(tint).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// 自动归卡认不出或认错时，手动合并、拆开。
+    private var groupMenu: some View {
+        let others = state.entries.filter { $0.id != entry.id && $0.source.providerID == entry.source.providerID }
+        return Menu {
+            ForEach(others) { other in
+                Button(t("quota.mergeWith", ["source": [other.title, other.merged?.devices.map(\.title).joined(separator: t("common.listSeparator"))].compactMap { $0 }.joined(separator: " · ")])) {
+                    state.group(entry, with: other)
+                }
+            }
+            if (entry.merged?.members.count ?? 0) > 1 { Button(t("quota.split")) { state.group(entry, with: nil) } }
+            if entry.merged?.members.contains(where: { state.quotaGroups[$0] != nil }) == true { Button(t("quota.autoGroup")) { state.resetGroup(entry) } }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 9, weight: .bold)).frame(width: 20, height: 20)
         }
-        .padding(.top, 2)
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22).foregroundStyle(Theme.textSecondary)
+        .help(t("quota.group")).accessibilityLabel(t("quota.group"))
+    }
+
+    /// 近 30 天这个订阅的 token，各台电脑各占多少。
+    private func deviceShares(_ trend: QuotaTrendData) -> some View {
+        let total = max(1, trend.shares.values.reduce(0, +)), brand = ProviderBrands.brand(for: entry.descriptor.brandID).accent
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(t("quota.shares")).font(.system(size: 11.5, weight: .bold)).foregroundStyle(Theme.textPrimary)
+                Spacer()
+                Text(t("quota.sharesDetail")).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
+            }
+            ForEach((entry.merged?.devices ?? []).filter { trend.shares[$0.id] != nil }.sorted { trend.shares[$0.id]! > trend.shares[$1.id]! }) { device in
+                let tokens = trend.shares[device.id]!, share = Double(tokens) / Double(total)
+                VStack(spacing: 3) {
+                    HStack(spacing: 5) {
+                        Image(systemName: DeviceIcon.symbol(device.os)).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
+                        Text(device.title).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                        Spacer()
+                        Text("\(MetricFormat.tokens(tokens)) · \(QuotaFormat.percent(share * 100))").font(.system(size: 10.5, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.textPrimary)
+                    }
+                    GeometryReader { space in
+                        Capsule().fill(Theme.ink(0.08)).overlay(alignment: .leading) { Capsule().fill(brand).frame(width: max(3, space.size.width * share)) }
+                    }
+                    .frame(height: 4)
+                }
+            }
+            if !trend.waitingFor.isEmpty {
+                Text(t("quota.waitingFor", ["devices": trend.waitingFor.joined(separator: t("common.listSeparator"))])).font(.system(size: 9.5)).foregroundStyle(Theme.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .instrumentCard(padding: 12, cornerRadius: 12)
     }
 }
 

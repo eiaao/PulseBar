@@ -149,7 +149,7 @@ final class AppState {
 
         quotaStore.onChange = { [weak self] in self?.onMenuBarNeedsUpdate?() }
         self.sync.localState = { [weak self] in self?.localSyncState ?? SyncState(scannedAt: nil, sources: [], usage: []) }
-        self.sync.onChange = { [weak self] in self?.reloadUsageSoon() }
+        self.sync.onChange = { [weak self] in self?.devicesChanged() }
     }
 
     func start() {
@@ -278,6 +278,17 @@ final class AppState {
     }
 
     // MARK: - 几台机器
+
+    /// 内容超出协议限制、没有同步的请求数，显示在设备页。
+    func unsyncableRequests() async -> Int {
+        do { return try await usageEngine().reader.unsyncableRequests() } catch { return 0 } // 只是提示，库读不了时别处已经报错
+    }
+
+    private func devicesChanged() {
+        // 正在看的那台被移除了，或者退出了同步。
+        if case let .device(id) = usageScope, id != sync.me || !sync.isOn, !sync.devices.contains(where: { $0.id == id }) { usageScope = .all }
+        reloadUsageSoon()
+    }
 
     /// 参加统计的全部用量来源。
     private var fleet: UsageFleet {

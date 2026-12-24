@@ -20,6 +20,13 @@ struct GeneralPane: View {
                 }
             }
             StatusBarItemsEditor(state: state, openQuota: openQuota)
+            if state.sync.isOn {
+                SettingsGroup(title: t("settings.pane.devices")) {
+                    SettingsRow(title: t("devices.statusBar"), detail: t("devices.statusBarDetail")) {
+                        Toggle(t("devices.statusBar"), isOn: $state.statusBarLocalOnly).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                }
+            }
             if state.statusBarItems.contains(where: { $0.kind == .quota && $0.isOn }) {
                 SettingsGroup(title: t("settings.rings.group")) {
                     SettingsRow(title: t("settings.rings.count"), detail: t("settings.rings.countDetail")) {

@@ -27,6 +27,8 @@ struct ClaudeProvider: QuotaProvider {
                              detail: LocalizedMessage("provider.claude.file.detail")),
             AccessDisclosure(kind: .keychain, title: LocalizedMessage("provider.claude.keychain.title", ["item": ClaudeProvider.keychainService(root)]),
                              detail: LocalizedMessage("provider.claude.keychain.detail")),
+            AccessDisclosure(kind: .file, title: LocalizedMessage("provider.claude.file.title", ["path": QuotaPaths.abbreviate(ClaudeProvider.accountPath(root))]),
+                             detail: LocalizedMessage("provider.claude.account.detail")),
             AccessDisclosure(kind: .command, title: LocalizedMessage("provider.claude.version.title"),
                              detail: LocalizedMessage("provider.claude.version.detail")),
             AccessDisclosure(kind: .network, title: LocalizedMessage("provider.claude.network.title"),
