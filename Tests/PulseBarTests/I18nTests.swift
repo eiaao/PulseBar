@@ -534,7 +534,8 @@ import Testing
                 let image = try render(amount, merged)
                 #expect(image.width == 372, "\(language) \(amount) 把磁贴撑宽了")
                 // 末位换一个字，画面不变就说明末位被截掉了。
-                let changed = try render(amount.dropLast() + (amount.last!.isNumber ? "8" : "X"), merged)
+                let last = try #require(amount.last)
+                let changed = try render(amount.dropLast() + (last.isNumber ? "8" : "X"), merged)
                 #expect(image.dataProvider?.data != changed.dataProvider?.data, "\(language) \(amount) 没有显示完整")
             }
         }
