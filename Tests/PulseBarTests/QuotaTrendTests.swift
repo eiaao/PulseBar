@@ -548,6 +548,19 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         #expect(f.state.usage.days.last == date("2026-12-22T00:00:00Z"))
     }
 
+    /// 用量页只看某个项目时，额度详情里的 token 仍是全部项目的。
+    @Test func pickingAProjectLeavesTheTrendAlone() async throws {
+        let now = date("2026-12-21T03:00:00Z"), f = try await fixture(at: now)
+        func tokens() async throws -> [Int] {
+            await f.state.loadTrend(for: f.entry, now: now, calendar: utc)
+            return try #require(f.state.trends[f.entry.id]?.usage["weekly"]).values.map(\.tokens)
+        }
+        #expect(try await tokens() == [137, 137])
+        f.state.usageProject = .path("/elsewhere")
+        for _ in 0..<500 where f.state.usage.totals(last: 126).tokens != 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try await tokens() == [137, 137])
+    }
+
     private func render(_ view: some View) -> Data? {
         let hosting = NSHostingView(rootView: view.frame(width: 408, height: 460))
         hosting.frame = NSRect(x: 0, y: 0, width: 408, height: 460)

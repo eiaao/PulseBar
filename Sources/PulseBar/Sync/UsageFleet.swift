@@ -278,19 +278,24 @@ actor UsageReader {
         return result
     }
 
-    func summary(_ fleet: UsageFleet, scope: UsageMerge.Scope = .all, scannedAt: Date?, now: Date, calendar: Calendar) throws -> UsageSummary {
+    /// `project`：每日、模型和速率只算这一个项目；各项目的合计不受它影响。
+    func summary(_ fleet: UsageFleet, scope: UsageMerge.Scope = .all, project: UsageProject? = nil, scannedAt: Date?, now: Date, calendar: Calendar) throws -> UsageSummary {
         let days = UsageSummary.days(endingAt: now, calendar: calendar), starts = days.map(\.milliseconds)
-        var cells: [UsageSummary.Key: UsageTotals] = [:]
+        var cells: [UsageSummary.Key: UsageTotals] = [:], projectCells: [UsageSummary.ProjectKey: UsageTotals] = [:]
         try forEachPart(fleet, scope, from: starts[0], edges: starts) { part in
             // 按每天真实的零点划分，夏令时切换日的 23 或 25 小时也正确；时钟回拨等造成的“未来”记录归今天。
             let day = starts.partitioningIndex { $0 > part.ts } - 1
+            if day >= starts.count - UsageSummary.projectDays { projectCells[UsageSummary.ProjectKey(day: day, project: part.project), default: UsageTotals()] += part.totals }
+            guard project == nil || project == part.project else { return }
             cells[UsageSummary.Key(day: day, source: fleet.sources[part.member]!.display, model: part.model), default: UsageTotals()] += part.totals
         }
         var rates = scannedAt.map(UsageRates.init(asOf:))
         if let range = rates?.range {
-            try forEachEvent(fleet, scope, from: range.lowerBound, to: range.upperBound) { member, event, _ in rates!.add(event, source: fleet.sources[member]!.display) }
+            try forEachEvent(fleet, scope, from: range.lowerBound, to: range.upperBound) { member, event, own in
+                if project == nil || project == own { rates!.add(event, source: fleet.sources[member]!.display) }
+            }
         }
-        return UsageSummary(days: days, cells: cells.filter { $0.value.tokens != 0 }, rates: rates, context: DayContext(now: now, calendar: calendar))
+        return UsageSummary(days: days, cells: cells.filter { $0.value.tokens != 0 }, projectCells: projectCells.filter { $0.value.tokens != 0 }, rates: rates, context: DayContext(now: now, calendar: calendar))
     }
 
     /// 各时间段的合计，顺序和 `spans` 一致；各段可以重叠。

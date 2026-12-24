@@ -5,6 +5,8 @@ struct UsageTabView: View {
     @Bindable var state: AppState
     @State private var hoveredDay: UsageDay?
     @State private var collapsed: Set<String> = []
+    @State private var showsAllProjects = false
+    private static let projectRows = 6
 
     /// 看全部电脑，还是其中一台。
     private var devicePicker: some View {
@@ -62,6 +64,9 @@ struct UsageTabView: View {
                 }
 
                 if state.sync.isOn, !state.sync.devices.isEmpty { devicePicker }
+
+                let projects = state.usage.projects(last: count)
+                if let selected = state.usageProject { filterBar(projects.first { $0.project == selected } ?? UsageProjectRow(project: selected, name: selected.path.map { ($0 as NSString).lastPathComponent }, totals: UsageTotals())) }
 
                 // 关键数字
                 HStack(spacing: 8) {
@@ -230,6 +235,8 @@ struct UsageTabView: View {
                     .instrumentCard(padding: 12, cornerRadius: 12)
                 }
 
+                if !projects.isEmpty { projectCard(projects) }
+
                 Button { SettingsWindow.show(.usage) } label: {
                     Label(t("usage.manageSources"), systemImage: "slider.horizontal.3")
                         .font(.system(size: 10.5, weight: .medium))
@@ -243,6 +250,69 @@ struct UsageTabView: View {
             .padding(.vertical, 12)
         }
         .environment(\.calendar, state.calendar)
+    }
+
+    /// 正只看一个项目：上面的数字都是它的，在最上面写明，点一下回到全部。
+    private func filterBar(_ row: UsageProjectRow) -> some View {
+        Button { state.usageProject = nil } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal.decrease.circle.fill").font(.system(size: 11)).foregroundStyle(Theme.cyan)
+                Text(t("usage.projects.only", ["project": row.title])).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 4)
+                Text(t("usage.projects.clear")).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.cyan).fixedSize()
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.cyan.opacity(0.12)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverTip(row.tip)
+    }
+
+    /// 点一行只看这个项目，再点一次回到全部。
+    private func projectCard(_ rows: [UsageProjectRow]) -> some View {
+        let most = Double(max(rows[0].totals.tokens, 1))
+        // 选中的那行即使排在后面也要看得见。
+        let shown = showsAllProjects ? rows : rows.enumerated().filter { $0.offset < Self.projectRows || $0.element.project == state.usageProject }.map(\.element)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(t("usage.projects.title"))
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .tracking(0.8)
+                    .foregroundStyle(Theme.textMuted)
+                Spacer()
+                Text(t("usage.breakdown.columns"))
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Theme.textMuted)
+            }
+            .padding(.bottom, 4)
+            ForEach(shown) { row in
+                let isSelected = state.usageProject == row.project
+                Button { state.usageProject = isSelected ? nil : row.project } label: {
+                    RankRow(title: row.title, totals: row.totals, ratio: Double(row.totals.tokens) / most, accent: Theme.cyan, isDimmed: state.usageProject != nil && !isSelected) {
+                        Image(systemName: row.project.symbol).font(.system(size: 10)).foregroundStyle(isSelected ? Theme.cyan : Theme.textMuted).frame(width: 16)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .hoverTip(row.tip)
+            }
+            // 别的电脑的用量在总计里，但不知道是哪个项目。
+            if rows.contains(where: { $0.project == .remote }) {
+                Text(t("usage.project.remoteHint")).font(.system(size: 9)).foregroundStyle(Theme.textMuted).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+            }
+            if rows.count > Self.projectRows {
+                Button { showsAllProjects.toggle() } label: {
+                    Text(showsAllProjects ? t("usage.projects.showLess") : t("usage.projects.showAll", ["count": rows.count]))
+                        .font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.textSecondary)
+                        .frame(maxWidth: .infinity).padding(.top, 4).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .instrumentCard(padding: 12, cornerRadius: 12)
     }
 
     private func sourceHeader(_ group: UsageSourceGroup) -> some View {
@@ -413,13 +483,30 @@ private struct ModelRankRow: View {
     let showsSource: Bool
 
     var body: some View {
-        let brand = ProviderBrands.brand(for: row.source.brandID)
-        let ratio = min(1.0, max(0.02, row.totals.cost / maxCost))
-
-        HStack(spacing: 8) {
+        RankRow(
+            title: showsSource && !row.source.isBuiltIn ? "\(row.title) · \(row.source.name)" : row.title,
+            totals: row.totals, ratio: row.totals.cost / maxCost, accent: ProviderBrands.brand(for: row.source.brandID).accent
+        ) {
             if showsSource { ProviderLogoBadge(providerID: row.source.brandID, size: 18) }
+        }
+    }
+}
 
-            Text(showsSource && !row.source.isBuiltIn ? "\(row.title) · \(row.source.name)" : row.title)
+/// 名字、token 和费用，底色的长短表示占多少。
+private struct RankRow<Icon: View>: View {
+    let title: String
+    let totals: UsageTotals
+    let ratio: Double
+    let accent: Color
+    var isDimmed = false
+    @ViewBuilder let icon: Icon
+
+    var body: some View {
+        let ratio = min(1.0, max(0.02, ratio))
+        HStack(spacing: 8) {
+            icon
+
+            Text(title)
                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
@@ -427,8 +514,9 @@ private struct ModelRankRow: View {
 
             Spacer()
 
-            UsageAmounts(totals: row.totals)
+            UsageAmounts(totals: totals)
         }
+        .opacity(isDimmed ? 0.45 : 1)
         .padding(.horizontal, 8)
         .padding(.vertical, 5.5)
         .background(
@@ -437,12 +525,22 @@ private struct ModelRankRow: View {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(Theme.ink(0.025))
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(brand.accent.opacity(0.13))
+                        .fill(accent.opacity(isDimmed ? 0.05 : 0.13))
                         .frame(width: geo.size.width * CGFloat(ratio))
                         .dataAnimation(value: ratio)
                 }
             }
         )
+    }
+}
+
+private extension UsageProject {
+    var symbol: String {
+        switch self {
+        case .path: "folder"
+        case .unknown: "questionmark.folder"
+        case .remote: "laptopcomputer"
+        }
     }
 }
 

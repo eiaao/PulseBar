@@ -76,22 +76,33 @@ struct UsageSummary: Sendable {
         let model: String?
     }
 
+    struct ProjectKey: Hashable, Sendable {
+        let day: Int
+        let project: UsageProject
+    }
+
+    /// 按项目看的最长范围。
+    static let projectDays = 30
     static let weekCount = 18
     static let dayCount = weekCount * 7
     static let empty = UsageSummary(days: [], cells: [:])
 
     /// 每天的本地零点，从旧到新。
     let days: [Date]
+    /// 选了某个项目时，只含这个项目的。
     let cells: [Key: UsageTotals]
+    /// 近 30 天每个项目的，总是含全部项目。
+    let projectCells: [ProjectKey: UsageTotals]
     /// 本次启动还没扫描完一轮时为 nil。
     let rates: UsageRates?
     /// 按哪天、哪个时区分的天；还没统计过时为 nil。
     let context: DayContext?
 
-    init(days: [Date], cells: [Key: UsageTotals], rates: UsageRates? = nil, context: DayContext? = nil) {
+    init(days: [Date], cells: [Key: UsageTotals], projectCells: [ProjectKey: UsageTotals] = [:], rates: UsageRates? = nil, context: DayContext? = nil) {
         self.context = context
         self.days = days
         self.cells = cells
+        self.projectCells = projectCells
         self.rates = rates
     }
 
@@ -133,6 +144,17 @@ struct UsageSummary: Sendable {
             rows[row.id, default: row].totals += totals
         }
         return rows.values.sorted { ($0.totals.cost, $0.totals.tokens, $1.id) > ($1.totals.cost, $1.totals.tokens, $0.id) }
+    }
+
+    /// 各个项目，token 多的在前。没有目录的也单独成行，加起来等于总计。
+    func projects(last count: Int) -> [UsageProjectRow] {
+        var totals: [UsageProject: UsageTotals] = [:]
+        for (key, value) in projectCells where key.day >= days.count - count { totals[key.project, default: UsageTotals()] += value }
+        // 名字按 30 天里的全部项目定，换时间范围时不会变。
+        let names = UsageProject.names(Set(projectCells.keys.map(\.project)).compactMap(\.path))
+        return totals.map { project, totals in
+            UsageProjectRow(project: project, name: project.path.flatMap { names[$0] }, totals: totals)
+        }.sorted { ($0.totals.tokens, $0.totals.cost, $1.name ?? "") > ($1.totals.tokens, $1.totals.cost, $0.name ?? "") }
     }
 
     /// 先分来源再分模型，两层都按 `models(last:)` 的规则排。

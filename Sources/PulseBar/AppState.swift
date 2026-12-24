@@ -37,7 +37,15 @@ final class AppState {
     private var carouselIndex = 0
     /// 用量页看全部机器还是某一台。
     var usageScope = UsageMerge.Scope.all {
-        didSet { if usageScope != oldValue { reloadUsageSoon() } }
+        didSet {
+            guard usageScope != oldValue else { return }
+            usageProject = nil // 另一台上多半没有这个项目
+            reloadUsageSoon()
+        }
+    }
+    /// 用量页只看某个项目；nil 表示全部。
+    var usageProject: UsageProject? {
+        didSet { if usageProject != oldValue { reloadUsageSoon() } }
     }
 
     // MARK: - 用户设置
@@ -282,13 +290,13 @@ final class AppState {
 
     private func reloadUsage(_ reader: UsageReader, now: Date = Date(), calendar: Calendar? = nil) async throws {
         let calendar = calendar ?? self.calendar
-        let fleet = fleet, scope = usageScope, statusScope: UsageMerge.Scope = statusBarLocalOnly && fleet.isSyncing ? .device(sync.me) : .all
+        let fleet = fleet, scope = usageScope, project = usageProject, statusScope: UsageMerge.Scope = statusBarLocalOnly && fleet.isSyncing ? .device(sync.me) : .all
         usageStatus = try await reader.status()
-        let shown = try await reader.summary(fleet, scope: scope, scannedAt: scannedAt(scope), now: now, calendar: calendar)
-        let status = scope == statusScope ? shown : try await reader.summary(fleet, scope: statusScope, scannedAt: scannedAt(statusScope), now: now, calendar: calendar)
+        let shown = try await reader.summary(fleet, scope: scope, project: project, scannedAt: scannedAt(scope), now: now, calendar: calendar)
+        let status = scope == statusScope && project == nil ? shown : try await reader.summary(fleet, scope: statusScope, scannedAt: scannedAt(statusScope), now: now, calendar: calendar)
         guard fleet.devices == self.fleet.devices else { return } // 期间移除了机器，后面那次会更新
         statusUsage = status
-        if scope == usageScope { usage = shown } // 期间又切换了的话，后面那次会更新
+        if scope == usageScope, project == usageProject { usage = shown } // 期间又切换了的话，后面那次会更新
         usageRevision &+= 1
         onMenuBarNeedsUpdate?()
     }
@@ -455,7 +463,8 @@ final class AppState {
         // 过了零点或换了时区：用量也从请求的 UTC 时间重新分天，和额度用同一套零点。
         if usage.context != data.context { try await reloadUsage(reader, now: now, calendar: calendar) }
         // 有别的机器时，要先定下这张卡的范围再去重，不能从总合计里挑。
-        let isShared = fleet.hasRemote(in: .all) || usageScope != .all, scope = UsageMerge.Scope.members(sources)
+        // 用量页正只看某一台、某个项目时，也不能用。
+        let isShared = fleet.hasRemote(in: .all) || usageScope != .all || usageProject != nil, scope = UsageMerge.Scope.members(sources)
         let summary = isShared ? try await reader.summary(fleet, scope: scope, scannedAt: nil, now: now, calendar: calendar) : usage
         let displays = isShared ? nil : Set(sources.map { fleet.sources[$0]!.display.id })
         if fleet.hasRemote(in: scope) {

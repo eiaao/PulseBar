@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import PulseBar
 
@@ -33,6 +35,12 @@ extension DeviceStore {
     }
 }
 
+private func + (a: UsageTotals, b: UsageTotals) -> UsageTotals {
+    var sum = a
+    sum += b
+    return sum
+}
+
 struct UsageRollupTests {
     static let me = String(repeating: "b", count: 32), others = [String(repeating: "a", count: 32), String(repeating: "c", count: 32)]
     static let now = Date(milliseconds: 1_798_000_000_000)
@@ -63,7 +71,7 @@ struct UsageRollupTests {
     }
 
     /// 从明细直接算：先定范围，再去重，最后分天。
-    static func reference(_ box: Box, _ fleet: UsageFleet, _ scope: UsageMerge.Scope, from: Int64 = 0, to: Int64 = .max) throws -> [(member: SyncMember, event: UsageEvent)] {
+    static func reference(_ box: Box, _ fleet: UsageFleet, _ scope: UsageMerge.Scope) throws -> [(member: SyncMember, event: UsageEvent)] {
         var items: [UsageMerge.Item] = []
         try box.usage.forEachEvent(since: 0) { id, event in
             guard let member = fleet.locals[id], scope.contains(member) else { return }
@@ -76,7 +84,20 @@ struct UsageRollupTests {
                 if let source = fleet.sources[member], scope.contains(member) { items.append(.init(member: member, kind: source.kind, row: row)) }
             }
         }
-        return UsageMerge.deduplicated(items).map { ($0.member, $0.row.event) }.filter { $0.1.ts >= from && $0.1.ts < to }
+        return UsageMerge.deduplicated(items).map { ($0.member, $0.row.event) }
+    }
+
+    /// 每条请求算在哪个项目里：本机有这条请求就按本机日志写的，没有就是别的电脑的。
+    static func project(_ box: Box, _ fleet: UsageFleet, _ scope: UsageMerge.Scope) throws -> (SyncMember, UsageEvent) -> UsageProject {
+        var mine: [SyncMember: [String: UsageProject]] = [:]
+        try box.usage.forEachEvent(since: 0) { id, event in
+            guard let member = fleet.locals[id], scope.contains(member), !fleet.isSyncing || SyncUsageRow(source: member.ref, event: event).isValid else { return }
+            mine[member, default: [:]][event.id] = event.project.map(UsageProject.path) ?? .unknown
+        }
+        return { member, event in
+            let source = member.device == fleet.me ? member : fleet.sources[member]!.kind.map { SyncMember(device: fleet.me, ref: $0) } ?? member
+            return mine[source]?[event.id] ?? .remote
+        }
     }
 
     static func same(_ a: UsageTotals, _ b: UsageTotals) -> Bool {
@@ -99,6 +120,25 @@ struct UsageRollupTests {
         #expect(summary.cells.keys == cells.keys, "\(note)")
         for (key, totals) in cells { #expect(same(summary.cells[key] ?? UsageTotals(), totals), "\(note) \(key)") }
         #expect(summary.rates == rates, "\(note)")
+
+        // 各项目加起来等于总计；只看一个项目时，正好是它的那些请求。
+        let project = try project(box, fleet, scope), recent = all.filter { $0.event.ts >= summary.days[UsageSummary.dayCount - 30].milliseconds }
+        for count in [1, 7, 30] {
+            let rows = summary.projects(last: count)
+            #expect(same(rows.reduce(into: UsageTotals()) { $0 += $1.totals }, summary.totals(last: count)), "\(note)")
+            #expect(rows.map(\.totals.tokens) == rows.map(\.totals.tokens).sorted(by: >))
+        }
+        let expected = Dictionary(recent.map { (project($0.member, $0.event), pricer.totals(of: $0.event)) }) { $0 + $1 }.filter { $0.value.tokens > 0 }
+        let rows = summary.projects(last: 30)
+        #expect(Set(rows.map(\.project)) == Set(expected.keys), "\(note)")
+        for row in rows { #expect(same(row.totals, expected[row.project] ?? UsageTotals()), "\(note) \(row.project)") }
+        if let picked = rows.last?.project {
+            let only = try await box.reader.summary(fleet, scope: scope, project: picked, scannedAt: now, now: now, calendar: calendar)
+            #expect(same(only.totals(last: 30), expected[picked]!) && only.projectCells == summary.projectCells, "\(note)")
+            var rates = UsageRates(asOf: now)
+            for (member, event) in all where project(member, event) == picked { rates.add(event, source: fleet.sources[member]!.display) }
+            #expect(only.rates == rates, "\(note)")
+        }
 
         let edges = [now.milliseconds - 3_000_001, now.milliseconds - 900_000 * 3, now.milliseconds - 1_700_000, now.milliseconds - 5]
         let spans = zip(edges, edges.dropFirst()).map { $0..<$1 } + [edges[0]..<edges[3], 0..<edges[1], edges[2]..<Int64.max]
@@ -199,6 +239,60 @@ struct UsageRollupTests {
                 if midnight.milliseconds % UsageRollup.quarter != 0 { Issue.record("\(identifier) \(midnight)"); break }
             }
         }
+    }
+
+    // MARK: - 项目
+
+    @Test func projectNamesAreShortUntilTheyClash() {
+        let names = UsageProject.names(["/Users/me/shop/web", "/Users/me/blog/web", "/Users/me/api", "/Users/me", "/", "/x/blog/web", "/web"], home: "/Users/me")
+        #expect(names == ["/Users/me/shop/web": "shop/web", "/Users/me/blog/web": "me/blog/web", "/x/blog/web": "x/blog/web", "/Users/me/api": "api", "/Users/me": "~", "/": "/", "/web": "/web"])
+        #expect(UsageProject.root(of: "/a/App/.claude/worktrees/fix/src") == "/a/App")
+        #expect(UsageProject.root(of: "/a/App/src") == "/a/App/src")
+        #expect(UsageProject.root(of: nil) == nil)
+    }
+
+    /// 只看一个项目时，额度详情里的 token、状态栏和面板顶部的今天都不受影响。
+    @MainActor @Test func pickingAProjectChangesOnlyTheUsagePage() async throws {
+        let suite = "pb-test-\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: suite)), box = try Box(sync: false)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try add(box, [Date()], output: 5)
+        try box.usage.db.run("INSERT INTO usage_events VALUES ('agy','l','x',?,'s',NULL,'m',NULL,0,7,NULL,0,0,0)", [.int(Date().milliseconds)])
+        let state = AppState(defaults: defaults, quotaStore: QuotaStore(defaults: defaults, directory: box.home), usageSources: UsageSourceConfig(), usageDatabaseURL: box.database)
+        func wait(_ tokens: Int) async throws {
+            for _ in 0..<500 where state.usage.totals(last: 1).tokens != tokens { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(state.usage.totals(last: 1).tokens == tokens)
+            #expect(state.statusUsage.totals(last: 1).tokens == 12)
+            #expect(state.usage.projects(last: 1).map(\.project) == [.unknown, .path("/p")])
+        }
+        state.timeZoneID = "UTC" // 触发第一次合计
+        try await wait(12)
+        state.usageProject = .path("/p")
+        try await wait(5)
+        state.usageProject = .unknown
+        try await wait(7)
+        state.usageScope = .device(state.sync.me)
+        #expect(state.usageProject == nil)
+        try await wait(12)
+    }
+
+    /// 设 `PB_RENDER_DIR` 时把带远端部分的项目卡片画成图，看各语种放不放得下。
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["PB_RENDER_DIR"] != nil), arguments: Catalog.languages) func rendersProjects(language: String) throws {
+        I18n.shared.preview(language)
+        defer { I18n.shared.preview(nil) }
+        let state = AppState.isolated(try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")))
+        state.usage = UsageSummary(days: UsageSummary.days(endingAt: Date(), calendar: .current), cells: [:], projectCells: [
+            .init(day: 125, project: .path("/a/web")): UsageTotals(input: 123_400_000, cost: 1234), .init(day: 125, project: .remote): UsageTotals(input: 91_200_000, cost: 912, unpricedTokens: 5),
+            .init(day: 125, project: .unknown): UsageTotals(input: 700_000, cost: 1),
+        ])
+        state.selectedRange = .today
+        state.usageProject = .path("/a/web")
+        let hosting = NSHostingView(rootView: UsageTabView(state: state).background(Theme.canvasTop).environment(\.colorScheme, .dark).frame(width: 408, height: 860))
+        hosting.frame = NSRect(x: 0, y: 0, width: 408, height: 860)
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.layoutSubtreeIfNeeded()
+        let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        try #require(rep.representation(using: .png, properties: [:])).write(to: URL(filePath: ProcessInfo.processInfo.environment["PB_RENDER_DIR"]!).appending(path: "projects-\(language).png"))
     }
 
     // MARK: - 时区

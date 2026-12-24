@@ -9,9 +9,58 @@ enum UsageProject: Hashable, Sendable {
     /// 别的电脑同步来的：协议不传项目。
     case remote
 
+    var path: String? { if case let .path(path) = self { path } else { nil } }
+
     /// Claude Code 建的工作树算在原项目里：`…/App/.claude/worktrees/fix/src` 就是 `…/App`。
     static func root(of directory: String?) -> String? {
         guard let directory, let worktree = directory.range(of: "/.claude/worktrees/"), worktree.lowerBound > directory.startIndex else { return directory }
         return String(directory[..<worktree.lowerBound])
+    }
+
+    /// 界面上的短名：路径的最后一段；几个项目重名时往上多带几段，直到分得清，例如 `shop/web` 和 `blog/web`。
+    static func names(_ paths: [String], home: String = NSHomeDirectory()) -> [String: String] {
+        var names: [String: String] = [:]
+        var pending = paths.filter { $0 != home }.map { (path: $0, parts: $0.split(separator: "/")) }
+        for path in paths where path == home { names[path] = "~" }
+        var depth = 1
+        while !pending.isEmpty {
+            let groups = Dictionary(grouping: pending) { $0.parts.suffix(depth).joined(separator: "/") }
+            pending = []
+            for (name, items) in groups {
+                for item in items {
+                    if item.parts.count < depth || item.parts.isEmpty { names[item.path] = item.path } // 整条路径都用上了
+                    else if items.count == 1 { names[item.path] = name }
+                    else { pending.append(item) }
+                }
+            }
+            depth += 1
+        }
+        return names
+    }
+}
+
+/// 一个项目在一段时间里的用量。
+struct UsageProjectRow: Identifiable, Equatable, Sendable {
+    let project: UsageProject
+    /// 目录的短名；没有目录的为空，由界面写明原因。
+    let name: String?
+    var totals: UsageTotals
+    var id: UsageProject { project }
+
+    @MainActor var title: String {
+        switch project {
+        case .path: name ?? ""
+        case .unknown: t("usage.project.unknown")
+        case .remote: t("usage.project.remote")
+        }
+    }
+
+    /// 悬停时的说明：完整路径，或者为什么没有项目。
+    @MainActor var tip: String {
+        switch project {
+        case let .path(path): (path as NSString).abbreviatingWithTildeInPath
+        case .unknown: t("usage.project.unknownHint")
+        case .remote: t("usage.project.remoteHint")
+        }
     }
 }

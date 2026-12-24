@@ -142,11 +142,21 @@ enum Snapshotter {
         save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("usage_7d.png"))
         // 弹窗高度固定，下半部分单独截全。
         save(UsageTabView(state: state).background(Theme.canvasTop), to: outputDirectory.appendingPathComponent("usage_7d_full.png"),
-             size: NSSize(width: 408, height: 1300))
+             size: NSSize(width: 408, height: 1560))
 
         // 3. 用量页：30 天
         state.selectedRange = .thirtyDays
         save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("usage_30d.png"))
+        // 只看用量最多的那个项目
+        if let project = state.usage.projects(last: 30).first?.project {
+            state.usageProject = project
+            await state.refreshUsage()
+            save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("usage_project.png"))
+            save(UsageTabView(state: state).background(Theme.canvasTop), to: outputDirectory.appendingPathComponent("usage_project_full.png"),
+                 size: NSSize(width: 408, height: 1560))
+            state.usageProject = nil
+            await state.refreshUsage()
+        }
 
         save(QuotaSourcesPane(store: state.quotaStore, usage: state.usageSources, editing: .constant(nil), query: "openai").background(Theme.canvasTop),
              to: outputDirectory.appendingPathComponent("settings_quota_search.png"), size: NSSize(width: 552, height: 400))
