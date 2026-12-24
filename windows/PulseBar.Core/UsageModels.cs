@@ -9,7 +9,8 @@ public enum LogKind { Claude, Codex, Agy }
 public sealed record UsageSource(string Id, LogKind Kind, string Name, string BrandId, string Root, bool Custom = false)
 {
     [System.Text.Json.Serialization.JsonIgnore] public string? Distro { get; } = Wsl.DistroOf(Root);
-    public const int ParserVersion = 1;
+    /// 解析规则改变时加一：现存日志会整份重读并替换旧结果。Codex 的目录和模型按各轮 `turn_context` 归属。
+    public int ParserVersion => Kind == LogKind.Codex ? 3 : 1;
 }
 
 /// 一次模型请求。各项 token 互不重叠，相加就是总量；Reasoning 是 Output 的一部分。
@@ -43,6 +44,8 @@ public record struct UsageTotals(long Input, long Output, long CacheRead, long C
     public readonly long Tokens => Input + Output + CacheRead + CacheWrite;
     public static UsageTotals operator +(UsageTotals a, UsageTotals b) =>
         new(a.Input + b.Input, a.Output + b.Output, a.CacheRead + b.CacheRead, a.CacheWrite + b.CacheWrite, a.Cost + b.Cost, a.Unpriced + b.Unpriced);
+    /// 用来从合计里扣掉重复的一份。
+    public readonly UsageTotals Negate() => new(-Input, -Output, -CacheRead, -CacheWrite, -Cost, -Unpriced);
     public readonly UsageTotals DividedBy(double n)
     {
         long Part(long v) => (long)Math.Round(v / n, MidpointRounding.AwayFromZero);

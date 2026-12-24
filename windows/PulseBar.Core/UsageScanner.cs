@@ -59,7 +59,7 @@ public sealed class UsageScanner(UsageStore store)
             foreach (var log in logs)
             {
                 var known = states.TryGetValue(log.Id, out var state);
-                if (!rereadAll && known && !state.Failed && state.Progress.ParserVersion == UsageSource.ParserVersion && state.Progress.Path == log.Path
+                if (!rereadAll && known && !state.Failed && state.Progress.ParserVersion == log.Source.ParserVersion && state.Progress.Path == log.Path
                     && state.Progress.Signature?.SameContent(log.Signature) == true) continue;
                 jobs.Add((log, known && !rereadAll ? state.Progress : null));
             }

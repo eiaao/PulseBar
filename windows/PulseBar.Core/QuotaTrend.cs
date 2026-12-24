@@ -66,6 +66,8 @@ public sealed class QuotaTrend
     /// 相邻两次记录隔得比这久，曲线断开；又跨过零点的，当天标“含离线期间”。
     public static readonly TimeSpan OfflineGap = TimeSpan.FromMinutes(30);
     public const int DayCount = 30;
+    /// 按统计时区分天；换时区重算即可。
+    readonly TimeZoneInfo zone;
 
     /// 同一段内连线，不同段之间断开。
     public readonly record struct Point(DateTimeOffset At, double Value, int Segment);
@@ -83,9 +85,10 @@ public sealed class QuotaTrend
     /// 近 7 天平均每天花费；只有按量付费用。
     public double DailySpend { get; private set; }
 
-    QuotaTrend(DateTimeOffset now) => Days = [.. DayStarts(now).Select(d => new Day { Date = d })];
+    QuotaTrend(DateTimeOffset now, TimeZoneInfo zone) { this.zone = zone; Days = [.. DayStarts(now, zone).Select(d => new Day { Date = d })]; }
 
-    public static DateTime[] DayStarts(DateTimeOffset now) => [.. Enumerable.Range(0, DayCount).Select(i => now.LocalDateTime.Date.AddDays(i - DayCount + 1))];
+    public static DateTime[] DayStarts(DateTimeOffset now, TimeZoneInfo zone) =>
+        [.. Enumerable.Range(0, DayCount).Select(i => TimeZoneInfo.ConvertTime(now, zone).Date.AddDays(i - DayCount + 1))];
 
     // MARK: 逐条重放
 
@@ -141,12 +144,12 @@ public sealed class QuotaTrend
     // MARK: 额度
 
     /// `usageAsOf`：本机用量统计到什么时候，之后的 token 还没入库。
-    public static QuotaTrend? Quota(IReadOnlyList<QuotaSample> samples, DateTimeOffset now, DateTimeOffset? usageAsOf)
+    public static QuotaTrend? Quota(IReadOnlyList<QuotaSample> samples, DateTimeOffset now, TimeZoneInfo zone, DateTimeOffset? usageAsOf)
     {
         var steps = Replay(samples);
         if (steps.Count == 0) return null;
-        var trend = new QuotaTrend(now) { Latest = steps[^1].Sample.Value };
-        var left = new DateTimeOffset(trend.Days[0].Date);
+        var trend = new QuotaTrend(now, zone) { Latest = steps[^1].Sample.Value };
+        var left = Start(trend.Days[0].Date, zone);
         var segment = 0;
         foreach (var step in steps)
         {
@@ -199,12 +202,12 @@ public sealed class QuotaTrend
 
     /// 同一币种的余额，每个系列是其中一笔（充值、赠送或总额）。厂商有时给分项、有时只给总额，两种不能相加。
     /// 下降算花费，上升算充值：相邻两次形式相同时各笔分开算；形式变了就只能比总额。
-    public static QuotaTrend? Balance(IReadOnlyList<List<QuotaSample>> series, DateTimeOffset now)
+    public static QuotaTrend? Balance(IReadOnlyList<List<QuotaSample>> series, DateTimeOffset now, TimeZoneInfo zone)
     {
         var times = series.SelectMany(s => s).SelectMany(s => new[] { s.FirstAt, s.LastAt }).Distinct().Order().ToList();
         if (times.Count == 0) return null;
-        var trend = new QuotaTrend(now);
-        var left = new DateTimeOffset(trend.Days[0].Date);
+        var trend = new QuotaTrend(now, zone);
+        var left = Start(trend.Days[0].Date, zone);
         var next = new int[series.Count];
         var segment = 0;
         (DateTimeOffset At, Dictionary<int, QuotaSample> Rows)? previous = null;
@@ -235,18 +238,22 @@ public sealed class QuotaTrend
             previous = (at, rows);
         }
         var week = trend.Days[^7..];
-        var from = new DateTimeOffset(week[0].Date);
+        var from = Start(week[0].Date, zone);
         trend.DailySpend = week.Sum(d => d.Amount) / Math.Max(1, (now - (times[0] > from ? times[0] : from)).TotalDays);
         return trend;
     }
 
     void AddToDay(DateTimeOffset at, DateTimeOffset? previousAt, bool changed, Action<Day> change)
     {
-        var local = at.LocalDateTime;
+        var local = TimeZoneInfo.ConvertTime(at, zone).DateTime;
         if (Days.LastOrDefault(d => d.Date <= local) is not { } day) return; // 比图上最早一天还早
         change(day);
-        if (changed && previousAt is { } p && at - p > OfflineGap && p.LocalDateTime.Date != local.Date) day.Offline = true;
+        if (changed && previousAt is { } p && at - p > OfflineGap && TimeZoneInfo.ConvertTime(p, zone).DateTime.Date != local.Date) day.Offline = true;
     }
+
+    /// 图上某一天的当地零点是什么绝对时刻。
+    static DateTimeOffset Start(DateTime date, TimeZoneInfo zone) =>
+        DateTimeOffset.FromUnixTimeMilliseconds(UsageSummary.StartUtc(date, zone));
 
     /// 每次刷新都变的来源一个月有几万个点。同一段里 20 分钟内只留首尾，图上看不出差别。
     void Append(Point p)
@@ -281,12 +288,12 @@ public sealed class QuotaDetails
     public List<string> WaitingFor { get; set; } = [];
     public Msg? Error { get; set; }
 
-    public void Fill(Dictionary<string, List<QuotaSample>> samples, DateTimeOffset now, DateTimeOffset? usageAsOf)
+    public void Fill(Dictionary<string, List<QuotaSample>> samples, DateTimeOffset now, TimeZoneInfo zone, DateTimeOffset? usageAsOf)
     {
         foreach (var (id, rows) in samples)
-            if (rows[0].Unit == QuotaSample.Percent && QuotaTrend.Quota(rows, now, usageAsOf) is { } trend) Windows[id] = trend;
+            if (rows[0].Unit == QuotaSample.Percent && QuotaTrend.Quota(rows, now, zone, usageAsOf) is { } trend) Windows[id] = trend;
         Money = [.. samples.Values.Where(s => s[0].Unit != QuotaSample.Percent).GroupBy(s => s[0].Unit)
-            .Select(g => (Currency: g.Key, Trend: QuotaTrend.Balance([.. g], now)!)).OrderByDescending(m => m.Trend.Latest > 0).ThenBy(m => m.Currency, StringComparer.Ordinal)];
+            .Select(g => (Currency: g.Key, Trend: QuotaTrend.Balance([.. g], now, zone)!)).OrderByDescending(m => m.Trend.Latest > 0).ThenBy(m => m.Currency, StringComparer.Ordinal)];
     }
 }
 

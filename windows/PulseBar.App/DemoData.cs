@@ -70,21 +70,21 @@ static class DemoData
                     var final = ends[i] >= windows[i].ResetsAt!.Value.AddMinutes(-1);
                     var steps = (final ? now - ends[i].AddSeconds(-windows[i].DurationSeconds!.Value) : TimeSpan.FromSeconds(windows[i].DurationSeconds!.Value)).TotalMinutes / 25;
                     var target = final ? windows[i].UsedPercent : 45 + 15 * (ends[i].Day % 4);
-                    if (at.LocalDateTime.Hour is >= 9 or < 1) used[i] = Math.Min(final ? windows[i].UsedPercent : 100, used[i] + target / Math.Max(1, steps) * (0.4 + 1.9 * random.NextDouble()));
+                    if (at.Wall().Hour is >= 9 or < 1) used[i] = Math.Min(final ? windows[i].UsedPercent : 100, used[i] + target / Math.Max(1, steps) * (0.4 + 1.9 * random.NextDouble()));
                     if (at.AddMinutes(25) > now) used[i] = windows[i].UsedPercent;
                 }
-                if (at.LocalDateTime.Hour is >= 9 and < 23) money -= random.NextDouble() * 0.23;
+                if (at.Wall().Hour is >= 9 and < 23) money -= random.NextDouble() * 0.23;
                 if (at.AddMinutes(25) > now) money = Math.Min(money, 86.4);
                 history.Record(source.Id, source.Provider, new(null, at) { Windows = [.. windows.Select((w, i) => w with { UsedPercent = used[i], ResetsAt = ends[i] })], Amounts = source.Info.IsBalance ? [new("CNY", "topped_up", money)] : [] }, at);
             }
             var (cycles, brief) = history.Overview(source.Id, windows, now);
-            d = new() { Days = QuotaTrend.DayStarts(now), Cycles = cycles, Short = brief };
-            d.Fill(history.Load(source.Id, now), now, now);
+            d = new() { Days = QuotaTrend.DayStarts(now, Clock.Zone), Cycles = cycles, Short = brief };
+            d.Fill(history.Load(source.Id, now), now, Clock.Zone, now);
         }
         foreach (var suffix in new[] { "", "-wal", "-shm" }) System.IO.File.Delete(path + suffix);
         if (source.UsageSources is [var link])
         {
-            var usage = Usage();
+            var usage = Usage(false);
             foreach (var id in windows.Select(w => (string?)w.Id).Append(null))
                 if (usage.Daily(new HashSet<string> { link }, m => UsageLink.Includes(m, source.Provider, id)) is { Count: > 0 } daily) d.Usage[id ?? ""] = daily;
             foreach (var (id, trend) in d.Windows) if (trend.Span is { Gain: > 5 }) d.PerPoint[id] = new(120_000, 38_000, 5_600_000, 70_000, 4.1, 0);
@@ -95,30 +95,40 @@ static class DemoData
         return details[source.Id] = d;
     }
 
-    public static UsageSummary Usage()
+    public static UsageSummary Usage(bool shared)
     {
         var random = new Random(7);
-        var days = Enumerable.Range(0, UsageSummary.DayCount).Select(i => DateTime.Today.AddDays(i - UsageSummary.DayCount + 1)).ToArray();
+        var days = Enumerable.Range(0, UsageSummary.DayCount).Select(i => Clock.Today.AddDays(i - UsageSummary.DayCount + 1)).ToArray();
         (UsageSource Source, string Model, double Share)[] models = [(claude, "claude-opus-5-6", 1), (claude, "claude-sonnet-5-6", 0.35), (claude, "claude-haiku-5-5", 0.12), (codex, "gpt-6.2-astra", 0.5), (codex, "gpt-6.1-terra", 0.4), (wsl, "glm-5.4", 0.25)];
-        Dictionary<(int, UsageSource, string?), UsageTotals> cells = [];
+        Dictionary<UsageSummary.CellKey, UsageTotals> cells = [];
+        // 演示项目：两个重名的 web、一个主目录下的，没有写目录的，有别的电脑时再加上它们的。各项目加起来就是总计。
+        List<(UsageProject Project, double Share)> projects = [(UsageProject.Folder(@"D:\work\shop\web"), 0.4), (UsageProject.Folder(@"D:\work\blog\web"), 0.25), (UsageProject.Folder(@"D:\work\api"), shared ? 0.1 : 0.25), (UsageProject.Unknown, 0.1)];
+        if (shared) projects.Add((UsageProject.Remote, 0.15));
+        Dictionary<UsageSummary.ProjectKey, UsageTotals> projectCells = [];
         for (var d = 0; d < days.Length; d++)
         {
             var busy = random.NextDouble() < 0.06 ? 0 : (0.25 + 0.75 * d / days.Length) * (days[d].DayOfWeek is DayOfWeek.Sunday or DayOfWeek.Saturday ? 0.3 : 0.5 + random.NextDouble());
             foreach (var (source, model, share) in models)
             {
-                var k = busy * share * 1e6;
-                if (k > 0) cells[(d, source, model)] = UsagePricing.Totals(new("", 0, "", null, model, null, (long)(5.2 * k), (long)(1.6 * k), null, (long)(250 * k), (long)(3.2 * k), 0));
+                foreach (var (project, part) in projects)
+                {
+                    var k = busy * share * part * 1e6;
+                    if (k <= 0) continue;
+                    var totals = UsagePricing.Totals(new("", 0, "", null, model, null, (long)(5.2 * k), (long)(1.6 * k), null, (long)(250 * k), (long)(3.2 * k), 0));
+                    cells[new(d, source, model)] = cells.GetValueOrDefault(new(d, source, model)) + totals;
+                    if (d >= days.Length - UsageSummary.ProjectDays) projectCells[new(d, project)] = projectCells.GetValueOrDefault(new(d, project)) + totals;
+                }
             }
         }
         var now = DateTimeOffset.Now;
-        var rates = new UsageRates(now);
+        var rates = new UsageRates(now, Clock.Zone);
         for (var minute = 0; minute < 24 * 60; minute++)
-            if (now.AddMinutes(-minute).LocalDateTime.Hour is >= 8 or < 1 && random.NextDouble() < 0.75)
+            if (now.AddMinutes(-minute).Wall().Hour is >= 8 or < 1 && random.NextDouble() < 0.75)
                 for (var n = random.Next(1, 7); n > 0; n--)
                 {
                     var (source, model, _) = models[random.Next(models.Length)];
                     rates.Add(new("", now.AddMinutes(-minute).ToUnixTimeMilliseconds(), "", null, model, null, 6000, 3000, null, 240000, 0, 0), source);
                 }
-        return new(days, cells, rates);
+        return new(days, cells, projectCells, rates, DayContext.Of(now, Clock.Zone));
     }
 }

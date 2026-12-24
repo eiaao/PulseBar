@@ -162,7 +162,7 @@ sealed class QuotaEditor
             DockPanel.SetDock(box, Dock.Left);
             rows.Add(new DockPanel { Children = { box, UI.V(2, Sheets.Wrap(d.Title.Text, 11.5, Theme.TextPrimary, FontWeights.Medium), Sheets.Hint(d.Detail.Text)) } });
         }
-        if (existing?.ConsentedAt is { } at) rows.Add(Sheets.Hint(t("quotaSources.editor.consentedAt", ("date", at.LocalDateTime.ToString("g", I18n.Culture)))));
+        if (existing?.ConsentedAt is { } at) rows.Add(Sheets.Hint(t("quotaSources.editor.consentedAt", ("date", at.Wall().ToString("g", I18n.Culture)))));
         return UI.Box(UI.V(10, [.. rows]), Theme.Ink(0.04), new(12), 10, Theme.Ink(0.08));
     }
 

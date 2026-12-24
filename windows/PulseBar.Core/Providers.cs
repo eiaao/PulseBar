@@ -151,7 +151,7 @@ readonly record struct HttpReply(int Status, byte[] Body, string Host, DateTimeO
     {
         >= 200 and < 300 => JsonDocument.Parse(Body),
         401 or 403 => throw new ProviderException(authHint),
-        429 => throw new ProviderException(Msg.Of("error.rateLimited", ("time", RetryAt.LocalDateTime.ToString("HH:mm", CultureInfo.InvariantCulture))), RetryAt),
+        429 => throw new ProviderException(Msg.Of("error.rateLimited", ("time", RetryAt.Wall().ToString("HH:mm", CultureInfo.InvariantCulture))), RetryAt),
         _ => throw new ProviderException(Msg.Of("error.http", ("host", Host), ("status", Status))),
     };
 }

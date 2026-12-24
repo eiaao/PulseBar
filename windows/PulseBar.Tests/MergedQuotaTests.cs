@@ -96,7 +96,7 @@ public sealed class MergedQuotaTests : ChineseTests
     [Fact] public void UsageAddsUpAcrossMachines()
     {
         var (usage, devices) = (Path.Combine(Temp(), "usage.sqlite"), Path.Combine(Temp(), "devices.sqlite"));
-        var ts = DateTimeOffset.Now.AddHours(-1).ToUnixTimeMilliseconds();
+        var ts = now.AddHours(-1).ToUnixTimeMilliseconds();
         using (new UsageStore(usage)) { }
         void Add(string source, string log, string id, long at, long output) { using var db = Sql.Open(usage); db.Run("INSERT INTO usage_events VALUES (?1,?2,?3,?4,'s',NULL,'claude-opus-5-6',NULL,0,?5,NULL,0,0,0)", source, log, id, at, output); }
         Add("claude", "l", "1", ts, 10);
@@ -112,13 +112,13 @@ public sealed class MergedQuotaTests : ChineseTests
             store.Apply(batch, new(other, "Mac", "macos", "1", 0), 0, null, null, now, default);
             fleet.Add(store.Devices().Single(), builtIn);
         }
-        UsageReader reader = new(usage, devices);
-        long Tokens(UsageMerge.Scope scope) => reader.Summary(fleet, scope, null).Totals(2).Tokens;
+        using UsageReader reader = new(usage, devices);
+        long Tokens(UsageMerge.Scope scope) => reader.Summary(fleet, scope, null, now, TimeZoneInfo.Local).Totals(2).Tokens;
         Eq("全部", Tokens(UsageMerge.Scope.All), 10 + 25 + 30 + 40);
         Eq("各台", (Tokens(new(me)), Tokens(new(other))), (30L, 95L));
         Eq("几个来源", Tokens(new(Members: new HashSet<SyncMember> { new(me, "claude"), new(other, "claude") })), 65);
         Eq("占比", reader.Shares(fleet, UsageMerge.Scope.All, 0, _ => true).OrderBy(s => s.Key).Select(s => s.Value), new[] { 10L, 95 });
-        Eq("同一种内置来源归到一行", reader.Summary(fleet, UsageMerge.Scope.All, null).Groups(2).Select(g => g.Source.Name).Order(StringComparer.Ordinal), new[] { "Claude Code", "GLM · Mac" });
+        Eq("同一种内置来源归到一行", reader.Summary(fleet, UsageMerge.Scope.All, null, now, TimeZoneInfo.Local).Groups(2).Select(g => g.Source.Name).Order(StringComparer.Ordinal), new[] { "Claude Code", "GLM · Mac" });
 
         // 本机两份日志里的同一请求，时间分在边界两边：先去重再按时间筛。
         Add("codex", "x", "dup", ts - 100, 10);
@@ -128,7 +128,7 @@ public sealed class MergedQuotaTests : ChineseTests
         Eq("只看前半", reader.Totals([new(0, ts, _ => true)], fleet, codex)[0].Tokens, 0L);
         // 不合规的请求：打开同步后本机也不算，设备页写明有几条。
         Add("claude", "l", new string('9', 201), ts, 1000);
-        Eq("不合规的", (Tokens(new(me)) - 20, reader.Unsyncable(), reader.Summary(new(me, builtIn), UsageMerge.Scope.All, null).Totals(2).Tokens), (30L, 1, 1050L));
+        Eq("不合规的", (Tokens(new(me)) - 20, reader.Unsyncable(), reader.Summary(new(me, builtIn), UsageMerge.Scope.All, null, now, TimeZoneInfo.Local).Totals(2).Tokens), (30L, 1, 1050L));
     }
 
     /// 对方发来这一版不认识的窗口名：按时长起名。

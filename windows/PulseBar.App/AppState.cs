@@ -26,6 +26,8 @@ sealed class Settings
     public int RefreshMinutes { get; set; } = 2;
     /// 为空表示跟随系统。
     public string? Language { get; set; }
+    /// 统计按哪个时区分天，IANA 名称；为空表示跟随系统。
+    public string? TimeZone { get; set; }
     /// 为空表示不用快捷键。
     public HotKey? HotKey { get; set; } = HotKey.Standard;
     public SyncSettings Sync { get; set; } = new();
@@ -83,6 +85,7 @@ sealed class AppState : ISyncHost
         states = LoadCache<QuotaState>(CachePath);
         usageAsOf = LoadCache<DateTimeOffset>(AsOfPath);
         I18n.Use(settings.Language);
+        Clock.Use(settings.TimeZone);
         Carousel = new(this);
         Sync = new(SyncId.ThisDevice(), settings.Sync, new CredentialSyncCode(directory == DefaultDirectory ? "sync-code" : "sync-code-" + SyncId.Hash(directory)[..8]), UsagePath, DevicesPath, this, typeof(AppState).Assembly.GetName().Version!.ToString(3));
         Sync.Changed += () => dispatcher.InvokeAsync(() => { if (Sync.Revision != syncRevision) DevicesChanged(); Changed?.Invoke(); });
@@ -192,9 +195,26 @@ sealed class AppState : ISyncHost
     {
         if (scope == UsageScope) return;
         UsageScope = scope;
+        UsageProject = null; // 另一台上多半没有这个项目
         Changed?.Invoke();
         _ = TotalUsage();
     }
+
+    /// 用量页只看某个项目；null 表示全部。
+    public UsageProject? UsageProject { get; private set; }
+    public void ShowProject(UsageProject? project)
+    {
+        if (project is not null ? project.Equals(UsageProject) : UsageProject is null) return;
+        UsageProject = project;
+        Changed?.Invoke();
+        _ = TotalUsage();
+    }
+
+    /// 统计按哪个时区分天，IANA 名称；为空表示跟随系统。
+    public string? TimeZoneId { get => settings.TimeZone; set { settings.TimeZone = value; Save(); ClockChanged(); } }
+
+    /// 换了时区，或者系统的时间、时区变了：从中间合计重新分天，不用重新扫描。
+    public void ClockChanged() { Clock.Use(settings.TimeZone); Changed?.Invoke(); _ = TotalUsage(); }
 
     public bool StripLocalOnly { get => settings.StripLocalOnly; set { settings.StripLocalOnly = value; Save(); Changed?.Invoke(); _ = TotalUsage(); } }
 
@@ -253,19 +273,19 @@ sealed class AppState : ISyncHost
             do
             {
                 totalAgain = false;
-                var (fleet, scope) = (Fleet(), UsageScope);
+                var (fleet, scope, project) = (Fleet(), UsageScope, UsageProject);
                 var strip = settings.StripLocalOnly && fleet.IsSyncing ? new(Sync.Me) : UsageMerge.Scope.All;
-                var (at, stripAt) = (ScannedAt(scope), ScannedAt(strip));
+                var (at, stripAt, now, zone) = (ScannedAt(scope), ScannedAt(strip), DateTimeOffset.Now, Clock.Zone);
                 var (shown, total) = await Task.Run(() =>
                 {
-                    var one = usageReader.Summary(fleet, scope, at);
-                    var two = scope == strip ? one : usageReader.Summary(fleet, strip, stripAt);
+                    var one = usageReader.Summary(fleet, scope, at, now, zone, project);
+                    var two = scope == strip && project is null ? one : usageReader.Summary(fleet, strip, stripAt, now, zone);
                     Trim();
                     return (one, two);
                 });
                 if (!fleet.Devices.All(d => d == Sync.Me || Sync.Devices.Any(x => x.Id == d))) continue; // 期间移除了电脑，下一遍会更新
                 StripUsage = total;
-                if (scope == UsageScope) Usage = shown;
+                if (scope == UsageScope && Equals(project, UsageProject)) Usage = shown;
                 usageRevision++;
                 Changed?.Invoke();
             } while (totalAgain);
@@ -556,14 +576,14 @@ sealed class AppState : ISyncHost
         if (Demo) return DemoData.Details(entry);
         var fleet = Fleet();
         var linked = LinkedUsage(entry, fleet);
-        var key = $"{historyRevision}|{usageRevision}|{DateTime.Today:d}|{TimeZoneInfo.Local.BaseUtcOffset}|{string.Join(',', linked.Order())}|{string.Join(',', entry.Merged?.Members ?? [])}";
+        var key = $"{historyRevision}|{usageRevision}|{Clock.Today:d}|{Clock.Zone.Id}|{string.Join(',', linked.Order())}|{string.Join(',', entry.Merged?.Members ?? [])}";
         var known = details.GetValueOrDefault(id);
         if (known.Key != key)
         {
             details[id] = (key, known.Data);
             _ = LoadDetails(entry, fleet, linked, key);
         }
-        return known.Data?.Days[^1] == DateTime.Today ? known.Data : null; // 刚过零点时等重算好再画
+        return known.Data?.Days[^1] == Clock.Today ? known.Data : null; // 刚过零点时等重算好再画
     }
 
     public void ForgetDetails() { watched = null; details.Clear(); }
@@ -587,8 +607,9 @@ sealed class AppState : ISyncHost
     async Task LoadDetails(QuotaEntry entry, UsageFleet fleet, HashSet<SyncMember> linked, string key)
     {
         var (source, now, windows, asOf) = (entry.Source, DateTimeOffset.Now, entry.HistoryWindows, UsageAsOf(entry, fleet, linked));
-        // 有别的电脑时，要先定下这张卡的范围再去重，不能从总合计里挑。
-        var shared = fleet.HasRemote(UsageMerge.Scope.All) || UsageScope != UsageMerge.Scope.All;
+        var zone = Clock.Zone;
+        // 有别的电脑时，要先定下这张卡的范围再去重，不能从总合计里挑；用量页正只看某一台、某个项目时，也不能用。
+        var shared = fleet.HasRemote(UsageMerge.Scope.All) || UsageScope != UsageMerge.Scope.All || UsageProject is not null;
         var (usage, waiting) = (Usage, Waiting(fleet, linked));
         var mine = Added.ToDictionary(e => new SyncMember(Sync.Me, SyncId.Source(Sync.Me, e.Id)), e => e.Id);
         QuotaDetails data;
@@ -606,28 +627,28 @@ sealed class AppState : ISyncHost
                         else if (m.Device != Sync.Me && devices.History(m) is var theirs) sources.Add(theirs with { Samples = [.. theirs.Samples.Where(s => s.IsKept(now))] });
                     var curves = HistoryMerge.Samples(sources, now);
                     var (cycles, brief) = HistoryMerge.Overview(sources, curves, source.Provider, windows, now);
-                    d = new() { Days = QuotaTrend.DayStarts(now), Cycles = cycles, Short = brief };
-                    d.Fill(curves, now, asOf);
+                    d = new() { Days = QuotaTrend.DayStarts(now, zone), Cycles = cycles, Short = brief };
+                    d.Fill(curves, now, zone, asOf);
                 }
                 else
                 {
                     var (cycles, brief) = h.Overview(source.Id, windows, now);
-                    d = new() { Days = QuotaTrend.DayStarts(now), Cycles = cycles, Short = brief };
-                    d.Fill(h.Load(source.Id, now), now, asOf);
+                    d = new() { Days = QuotaTrend.DayStarts(now, zone), Cycles = cycles, Short = brief };
+                    d.Fill(h.Load(source.Id, now), now, zone, asOf);
                 }
                 if (linked.Count == 0) return d;
                 UsageMerge.Scope scope = new(Members: linked);
-                if (shared) usage = usageReader.Summary(fleet, scope, null);
+                if (shared) usage = usageReader.Summary(fleet, scope, null, now, zone);
                 if (fleet.HasRemote(scope))
                 {
-                    d.Shares = usageReader.Shares(fleet, scope, new DateTimeOffset(d.Days[0]).ToUnixTimeMilliseconds(), m => UsageLink.Includes(m, source.Provider, null));
+                    d.Shares = usageReader.Shares(fleet, scope, UsageSummary.StartUtc(d.Days[0], zone), m => UsageLink.Includes(m, source.Provider, null));
                     d.WaitingFor = waiting;
                 }
-                if (usage.Today == d.Days[^1]) AddUsage(d, source.Provider, windows, fleet, scope, shared ? null : [.. linked.Select(m => fleet.Sources[m].Display.Id)], usage);
+                if (usage.Context == DayContext.Of(now, zone)) AddUsage(d, source.Provider, windows, fleet, scope, shared ? null : [.. linked.Select(m => fleet.Sources[m].Display.Id)], usage);
                 return d;
             });
         }
-        catch (Exception e) when (Expected(e)) { data = new() { Days = QuotaTrend.DayStarts(now), Error = Msg.From(e) }; }
+        catch (Exception e) when (Expected(e)) { data = new() { Days = QuotaTrend.DayStarts(now, zone), Error = Msg.From(e) }; }
         if (details.GetValueOrDefault(source.Id).Key != key) return; // 期间又有新的一轮，或者面板已经收起
         details[source.Id] = (key, data);
         Changed?.Invoke();
@@ -698,7 +719,7 @@ sealed class AppState : ISyncHost
         var startedAt = DateTimeOffset.Now;
         var scanner = new UsageScanner(store);
         var unreadable = scanner.Scan(sources, running, (done, total) => progress.Report((done, total)), all);
-        return (unreadable, store.Status(), startedAt, scanner.Listed);
+        return (unreadable, usageReader.Status(), startedAt, scanner.Listed);
     }
 
     /// 合计会产生几万个临时对象，每次结束就把内存还给系统。
@@ -724,7 +745,7 @@ sealed class AppState : ISyncHost
     public static AppState CreateDemo(string directory, bool shared)
     {
         var state = new AppState(directory) { Demo = true, demoEntries = DemoData.Entries(), demoUsage = DemoData.Sources(), demoDevices = shared ? DemoData.Devices() : null, LastUpdated = DateTimeOffset.Now };
-        state.Usage = state.StripUsage = DemoData.Usage();
+        state.Usage = state.StripUsage = DemoData.Usage(shared);
         return state;
     }
 }

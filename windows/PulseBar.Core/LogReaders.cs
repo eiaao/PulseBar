@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -22,8 +23,8 @@ sealed class OpenLog : IDisposable
     public void Dispose() => file.Dispose();
 
     /// 续读：同一个文件、只变长、续读点前 1 KB 没变。
-    public bool CanResume(LogProgress? old, string path) =>
-        old is { Offset: > 0, Signature: { } before, TailHash: { } tail } && old.ParserVersion == UsageSource.ParserVersion && old.Path == path
+    public bool CanResume(LogProgress? old, string path, int parserVersion) =>
+        old is { Offset: > 0, Signature: { } before, TailHash: { } tail } && old.ParserVersion == parserVersion && old.Path == path
         && before.FileId == Signature.FileId && Signature.Size > before.Size && TailHash(old.Offset) == tail;
 
     public string TailHash(long offset)
@@ -139,7 +140,7 @@ static class ClaudeLogReader
     public static LogReadResult Read(UsageLog log, LogProgress? previous)
     {
         using var file = new OpenLog(log.Path);
-        var resume = file.CanResume(previous, log.Path) ? previous : null;
+        var resume = file.CanResume(previous, log.Path, log.Source.ParserVersion) ? previous : null;
         var bad = resume?.BadLines ?? 0;
         List<UsageEvent> events = [];
         var end = file.ReadLines(resume?.Offset ?? 0, (line, _) =>
@@ -148,7 +149,7 @@ static class ClaudeLogReader
             try { if (Parse(line) is { Tokens: > 0 } e) events.Add(e); }
             catch (Exception x) when (x is JsonException or FormatException or InvalidOperationException) { bad++; }
         });
-        return new(resume is null, events, new(log.Path, file.Signature, end, file.TailHash(end), null, bad, UsageSource.ParserVersion));
+        return new(resume is null, events, new(log.Path, file.Signature, end, file.TailHash(end), null, bad, log.Source.ParserVersion));
     }
 
     static UsageEvent? Parse(ReadOnlySpan<byte> line)
@@ -167,11 +168,21 @@ static class ClaudeLogReader
     }
 }
 
-/// `token_usage_record` 每次请求一条。模型常常不在记录里，要按 turn_id 找 turn_context。
+/// `token_usage_record` 每次请求一条。目录不在记录里，模型也常常不在，要按各自的 `turn_id` 找 `turn_context`。
+/// 几轮可能交错着写，续读状态里留着这份日志见过的每一轮。
 static class CodexLogReader
 {
-    record struct State(string? TurnId, string? Model, string? Cwd, string? ServiceTier);
-    record struct Waiting(long Offset, State State, int BadLines, string TurnId, int Index);
+    /// 续读时需要恢复的上下文。
+    /// 不可变：`Waiting` 要记住读到那一行之前的样子，后面读到的不能改到它。
+    sealed record State(State.Turn Latest, ImmutableDictionary<string, State.Turn> Turns, string? ServiceTier)
+    {
+        public sealed record Turn(string? Model, string? Cwd);
+        /// `Latest`：最近一次写明的，本轮的 `turn_context` 还没到时先用它。`Turns`：见过的每一轮，几轮可能交错着写，不能只留最近的。
+        public static readonly State Empty = new(new(null, null), ImmutableDictionary<string, Turn>.Empty, null);
+    }
+
+    /// 用量先于这一轮的 `turn_context` 出现时，下轮要退回到的位置。
+    sealed record Waiting(long Offset, State State, int BadLines, string TurnId, int Index, bool NeedsModel);
 
     sealed class Parser(State state, int bad)
     {
@@ -197,15 +208,17 @@ static class CodexLogReader
             var p = row.Get("payload") ?? throw new FormatException("payload");
             switch (row.Str("type"))
             {
-                case "session_meta": State.Cwd = p.Str("cwd"); break;
+                case "session_meta": State = State with { Latest = State.Latest with { Cwd = p.Str("cwd") } }; break;
                 case "turn_context":
                     var turn = p.Need("turn_id");
-                    State = State with { TurnId = turn, Model = p.Need("model"), Cwd = p.Str("cwd") ?? State.Cwd };
-                    foreach (var w in Waiting.Where(w => w.TurnId == turn)) Events[w.Index] = Events[w.Index] with { Model = State.Model };
+                    var latest = new State.Turn(p.Need("model"), p.Str("cwd") ?? State.Latest.Cwd);
+                    State = State with { Latest = latest, Turns = State.Turns.SetItem(turn, latest) };
+                    foreach (var w in Waiting.Where(w => w.TurnId == turn))
+                        Events[w.Index] = Events[w.Index] with { Project = latest.Cwd, Model = w.NeedsModel ? latest.Model : Events[w.Index].Model };
                     Waiting.RemoveAll(w => w.TurnId == turn);
                     break;
                 case "event_msg" when p.Str("type") == "thread_settings_applied":
-                    State.ServiceTier = (p.Get("thread_settings") ?? throw new FormatException("thread_settings")).Str("service_tier");
+                    State = State with { ServiceTier = (p.Get("thread_settings") ?? throw new FormatException("thread_settings")).Str("service_tier") };
                     break;
                 case "token_usage_record":
                     var u = p.Get("usage") ?? throw new FormatException("usage");
@@ -214,11 +227,12 @@ static class CodexLogReader
                     var input = (u.Int("input_tokens") ?? throw new FormatException("input_tokens")) - cached - written;
                     var output = u.Int("output_tokens") ?? throw new FormatException("output_tokens");
                     var model = p.Str("model");
-                    var e = new UsageEvent(p.Need("response_id"), Json.Milliseconds(row.Need("timestamp")), p.Need("session_id"), State.Cwd,
-                        model ?? State.Model, State.ServiceTier, input, output, u.Int("reasoning_output_tokens"), cached, written, 0);
                     var turnId = p.Need("turn_id");
+                    var known = State.Turns.GetValueOrDefault(turnId) ?? State.Latest;
+                    var e = new UsageEvent(p.Need("response_id"), Json.Milliseconds(row.Need("timestamp")), p.Need("session_id"), known.Cwd,
+                        model ?? known.Model, State.ServiceTier, input, output, u.Int("reasoning_output_tokens"), cached, written, 0);
                     if (e.Tokens == 0) return;
-                    if (model is null && turnId != State.TurnId) Waiting.Add(new(offset, State, Bad, turnId, Events.Count));
+                    if (!State.Turns.ContainsKey(turnId)) Waiting.Add(new(offset, State, Bad, turnId, Events.Count, model is null));
                     Events.Add(e);
                     break;
             }
@@ -230,16 +244,16 @@ static class CodexLogReader
         using var file = new OpenLog(log.Path);
         if (log.Path.EndsWith(".zst"))
         {
-            var whole = new Parser(default, 0);
+            var whole = new Parser(State.Empty, 0);
             file.ReadZstdLines(whole.Line);
-            return new(true, whole.Events, new(log.Path, file.Signature, 0, null, null, whole.Bad, UsageSource.ParserVersion));
+            return new(true, whole.Events, new(log.Path, file.Signature, 0, null, null, whole.Bad, log.Source.ParserVersion));
         }
-        var resume = file.CanResume(previous, log.Path) ? previous : null;
-        var parser = new Parser(resume?.ResumeState is { } s ? JsonSerializer.Deserialize<State>(s) : default, resume?.BadLines ?? 0);
+        var resume = file.CanResume(previous, log.Path, log.Source.ParserVersion) ? previous : null;
+        var parser = new Parser(resume?.ResumeState is { } s ? JsonSerializer.Deserialize<State>(s) ?? State.Empty : State.Empty, resume?.BadLines ?? 0);
         var end = file.ReadLines(resume?.Offset ?? 0, parser.Line);
-        // 还在等模型信息的用量先记在上一个模型名下，下轮从第一条这样的记录重读更正。
+        // 还在等 `turn_context` 的用量先记在上一轮的目录和模型名下，下轮从第一条这样的记录重读更正。
         var (offset, state, bad) = parser.Waiting is [var first, ..] ? (first.Offset, first.State, first.BadLines) : (end, parser.State, parser.Bad);
         return new(resume is null, parser.Events,
-            new(log.Path, file.Signature, offset, file.TailHash(offset), JsonSerializer.Serialize(state), bad, UsageSource.ParserVersion));
+            new(log.Path, file.Signature, offset, file.TailHash(offset), JsonSerializer.Serialize(state), bad, log.Source.ParserVersion));
     }
 }

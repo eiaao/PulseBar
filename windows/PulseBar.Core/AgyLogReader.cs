@@ -20,7 +20,7 @@ static class AgyLogReader
         // immutable 不加锁，读完要确认期间没有人写过。
         if (!wal && (File.Exists(log.Path + "-wal") || Signature(log.Path) != before)) throw new MsgException(Msg.Of("error.usage.changedWhileReading"));
         // 正在使用的库，主文件的状态不能代表已提交的内容，所以每轮都重读。
-        return new(true, events, new(log.Path, wal ? null : before, 0, null, null, bad, UsageSource.ParserVersion));
+        return new(true, events, new(log.Path, wal ? null : before, 0, null, null, bad, log.Source.ParserVersion));
     }
 
     static string Escape(string part) => part.Length == 2 && part[1] == ':' ? part : Uri.EscapeDataString(part);

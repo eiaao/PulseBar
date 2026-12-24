@@ -9,6 +9,9 @@ public sealed class UsageStore : IDisposable
 {
     readonly SqliteConnection db;
 
+    /// 用 `UsageReader` 常开的连接查来源状态，不再另开一个。
+    internal UsageStore(SqliteConnection connection) => db = connection;
+
     public UsageStore(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -85,7 +88,7 @@ public sealed class UsageStore : IDisposable
     public void RecordFailure(Msg message, UsageLog log) => Execute("""
         INSERT INTO scan_logs VALUES (?1,?2,?3,NULL,0,NULL,NULL,0,?4,?5)
         ON CONFLICT DO UPDATE SET last_error=excluded.last_error
-        """, log.Source.Id, log.Id, log.Path, UsageSource.ParserVersion, message.Encoded);
+        """, log.Source.Id, log.Id, log.Path, log.Source.ParserVersion, message.Encoded);
 
     /// 用户移除来源时，连同它的统计一起删。
     public void Delete(string source)
@@ -163,8 +166,14 @@ public sealed class UsageStore : IDisposable
     public Dictionary<string, SourceStatus> Status()
     {
         var latest = db.Rows("SELECT source, max(ts) FROM usage_events GROUP BY source", r => (r.GetString(0), r.Time(1))).ToDictionary(x => x.Item1, x => x.Item2);
+        return LogStatus().ToDictionary(s => s.Key, s => s.Value with { Latest = latest.GetValueOrDefault(s.Key) });
+    }
+
+    /// 只有扫描情况，不含最新一条请求的时间：那要读全部明细，`UsageReader.Status` 从合计里找。
+    internal Dictionary<string, SourceStatus> LogStatus()
+    {
         return db.Rows("SELECT source, count(*), sum(bad_lines), count(last_error), max(last_error) FROM scan_logs GROUP BY source",
-            r => (Id: r.GetString(0), Status: new SourceStatus(r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.Text(4) is { } e ? Msg.Decode(e) : null, latest.GetValueOrDefault(r.GetString(0)))))
+            r => (Id: r.GetString(0), Status: new SourceStatus(r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.Text(4) is { } e ? Msg.Decode(e) : null, null)))
             .ToDictionary(x => x.Id, x => x.Status);
     }
 }

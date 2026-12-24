@@ -40,6 +40,47 @@ public sealed class UsageTests : ChineseTests
         Eq("重新扫描不变", f.Tokens, 411L);
     }
 
+    static string Turn(string id, string model, string directory) => $$$"""{"timestamp":"2026-12-20T10:00:00.000Z","type":"turn_context","payload":{"turn_id":"{{{id}}}","model":"{{{model}}}","cwd":{{{JsonSerializer.Serialize(directory)}}}}}""" + "\n";
+    static string Used(string id, string turn, string? model = null) => $$$$"""{"timestamp":"2026-12-20T10:00:01.000Z","type":"token_usage_record","payload":{"response_id":"{{{{id}}}}","session_id":"s","turn_id":"{{{{turn}}}}"{{{{(model is null ? "" : $",\"model\":\"{model}\"")}}}},"usage":{"input_tokens":100,"cached_input_tokens":80,"output_tokens":9,"reasoning_output_tokens":4}}}""" + "\n";
+
+    /// 分两次写进同一份日志，每次写完扫描一遍；`again` 再整份重读一遍。返回每条请求的目录和模型。
+    static string Codex(string first, string then, bool again = false)
+    {
+        var root = Temp();
+        var log = Path.Combine(root, "sessions", "2026", "rollout-1.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+        var database = Path.Combine(Temp(), "u.sqlite");
+        using var store = new UsageStore(database);
+        void Scan(bool all) => new UsageScanner(store).Scan([new("codex", LogKind.Codex, "Codex", "codex", root)], noDistros, rereadAll: all);
+        File.WriteAllText(log, first);
+        Scan(false);
+        if (then != "") { File.AppendAllText(log, then); Scan(false); }
+        if (again) Scan(true);
+        using var db = Sql.Open(database);
+        return string.Join(" ", db.Rows("SELECT event_id, project, model FROM usage_events ORDER BY event_id", r => $"{r.GetString(0)}={r.Text(1)}:{r.Text(2)}"));
+    }
+
+    /// 用量先于这一轮的 `turn_context` 出现：目录和模型都等它来了再定，同一次读到还是下一轮才写进日志都一样。记录自带模型的只补目录。
+    [Theory] [InlineData(null)] [InlineData("own")]
+    public void CodexWaitsForTheTurnsDirectory(string? model)
+    {
+        string old = Turn("t1", "m1", @"C:\old") + Used("r1", "t1"), early = Used("r2", "t2", model), late = Turn("t2", "m2", @"C:\new"), after = Used("r3", "t2");
+        var want = $@"r1=C:\old:m1 r2=C:\new:{model ?? "m2"} r3=C:\new:m2";
+        Eq("一次读到", Codex(old + early + late + after, ""), want);
+        Eq("下一轮才到", Codex(old + early, late + after), want);
+        Eq("到之前先记在上一轮", Codex(old + early, ""), $@"r1=C:\old:m1 r2=C:\old:{model ?? "m1"}");
+    }
+
+    /// 几轮交错着写：每条用量按自己的 `turn_id` 归项目和模型，不管分几次读到、上下文先后怎么到。
+    [Fact] public void CodexTurnsDoNotMix()
+    {
+        string c1 = Turn("t1", "m1", "/one"), c2 = Turn("t2", "m2", "/two"), c3 = Turn("t3", "m3", "/three"), r2 = Used("r2", "t2"), r3 = Used("r3", "t3"), r4 = Used("r4", "t2");
+        foreach (var lines in new string[][] { [c1, r2, c2, c3, r3, r4], [c1, r2, r3, c3, c2, r4], [c1, r2, c3, c2, r3, r4], [c1, c2, c3, r2, r3, r4], [r3, c2, r2, c1, r4, c3] })
+            for (var cut = 0; cut <= lines.Length; cut++)
+                foreach (var again in new[] { false, true })
+                    Eq($"从第 {cut} 行分开", Codex(string.Concat(lines[..cut]), string.Concat(lines[cut..]), again), "r2=/two:m2 r3=/three:m3 r4=/two:m2");
+    }
+
     /// 报错要是当前语言的句子，不能是系统的英文或内部代号。
     [Fact] public void LockedLogIsExplainedThenRecovers()
     {
@@ -56,7 +97,7 @@ public sealed class UsageTests : ChineseTests
     /// 今天是固定的，换着起始日试，等于试遍一周里的每一天。
     [Fact] public void HeatmapStartsOnTheGivenDay()
     {
-        var summary = UsageSummary.Load(null, (_, _) => { });
+        var summary = new UsageSummary(UsageSummary.Days(DateTimeOffset.Now, TimeZoneInfo.Local), [], []);
         foreach (var first in Enum.GetValues<DayOfWeek>())
         {
             var weeks = summary.Weeks(first);

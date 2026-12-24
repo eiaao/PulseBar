@@ -91,8 +91,8 @@ static class Controls
         return button;
     }
 
-    /// 显示当前项，点开列出全部。
-    public static Button Menu(IReadOnlyList<string> items, int selected, Action<int> select, string name, double size = 12)
+    /// 显示当前项，点开列出全部；`drop` 不为空时由它来列。
+    public static Button Menu(IReadOnlyList<string> items, int selected, Action<int> select, string name, double size = 12, Action? drop = null)
     {
         var small = size < 11;
         var arrow = UI.Icon(Icons.Down, small ? 7 : 8, Theme.TextMuted);
@@ -100,7 +100,31 @@ static class Controls
             Theme.Ink(small ? 0.05 : 0.08), small ? new(8, 1.5, 7, 2.5) : new(10, 3.5, 9, 4.5), small ? 9 : 6, Theme.Hairline), () => { }, name);
         AutomationProperties.SetItemStatus(button, items.ElementAtOrDefault(selected) ?? "");
         (button.VerticalAlignment, button.HorizontalAlignment) = (VerticalAlignment.Center, HorizontalAlignment.Left);
-        button.Click += (_, _) => Drop(button, items, selected, select, size);
+        button.Click += (_, _) => { if (drop is null) Drop(button, items, selected, select, size); else drop(); };
+        return button;
+    }
+
+    /// 统计时区：跟随系统、UTC，四百多个地点先选大洲再选。
+    public static Button TimeZones(string? selected, Action<string?> select, string name)
+    {
+        var now = DateTimeOffset.Now;
+        string Title(string id) => id == "UTC" ? id : $"{id.Replace('_', ' ')} · {PulseBar.TimeZones.Offset(id, now)}";
+        var system = I18n.t("settings.timeZone.automatic", ("zone", PulseBar.TimeZones.System));
+        var regions = PulseBar.TimeZones.All.GroupBy(id => id.Split('/')[0]).ToList();
+        List<string> items = [system, "UTC", .. regions.Select(r => r.Key + " ›")];
+        var current = selected is null ? 0 : selected == "UTC" ? 1 : regions.FindIndex(r => r.Contains(selected)) is >= 0 and var at ? at + 2 : -1;
+        Button button = null!;
+        void Region(int index)
+        {
+            var region = regions[index];
+            List<string> zones = [.. region];
+            Drop(button, [.. zones.Select(id => Title(id)[(region.Key.Length + 1)..])], selected is null ? -1 : zones.IndexOf(selected), i => select(zones[i]), 12);
+        }
+        button = Menu([.. items, selected is null ? system : Title(selected)], items.Count, _ => { }, name, drop: () => Drop(button, items, current, i =>
+        {
+            if (i < 2) select(i == 0 ? null : "UTC");
+            else button.Dispatcher.InvokeAsync(() => Region(i - 2)); // 等第一层收起再展开
+        }, 12));
         return button;
     }
 

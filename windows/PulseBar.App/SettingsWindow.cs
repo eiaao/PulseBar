@@ -189,6 +189,7 @@ sealed partial class SettingsWindow : Window
         [
             Group(t("settings.language.group"), Row(t("settings.language.title"), t("win.language.detail"),
                 Controls.Menu([.. languages.Select(l => l is null ? t("settings.language.automatic", ("language", SelfName(SystemLanguage))) : SelfName(l))], Math.Max(0, Array.IndexOf(languages, state.Language)), i => state.Language = languages[i], t("settings.language.title")))),
+            Group(t("settings.timeZone.group"), Row(t("settings.timeZone.title"), t("settings.timeZone.detail"), Controls.TimeZones(state.TimeZoneId, id => state.TimeZoneId = id, t("settings.timeZone.title")))),
             Group(t("settings.appearance.group"),
                 Row(t("settings.appearance.title"), t("win.appearance.detail"),
                     Pick([t("appearance.system"), t("appearance.light"), t("appearance.dark")], state.Appearance switch { Appearance.System => 0, Appearance.Light => 1, _ => 2 }, 66,
@@ -439,7 +440,7 @@ sealed partial class SettingsWindow : Window
         if (state.UsageStatus.TryGetValue(s.Id, out var status))
         {
             parts.Add(t("usageSources.logs", ("count", status.Logs)));
-            if (status.Latest is { } at) parts.Add(t("usageSources.latest", ("date", at.LocalDateTime.ToString("MM'/'dd HH:mm"))));
+            if (status.Latest is { } at) parts.Add(t("usageSources.latest", ("date", at.Wall().ToString("MM'/'dd HH:mm"))));
         }
         else if (on) parts.Add(t(state.Scan is not null ? "usageSources.reading" : "usageSources.noLogs"));
         var control = UI.H(6, s.Custom ? UI.RoundButton(Icons.Edit, () => UsageEditor.Open(this, state, s), t("usageSources.editHint")) : null,

@@ -100,12 +100,12 @@ public sealed class HistoryTests : ChineseTests
         using (var b = new Box())
         {
             double[] u = [0, 40, 60, 60]; for (var i = 0; i < 4; i++) b.See(u[i], s.AddMinutes(10 * i), s.AddDays(4).AddHours(Math.Max(0, i - 1) * 4));
-            var t = QuotaTrend.Quota(b.Rows(s), s.AddMinutes(50), null)!;
+            var t = QuotaTrend.Quota(b.Rows(s), s.AddMinutes(50), TimeZoneInfo.Local, null)!;
             Eq("重置漂移", $"{Amounts(t)} {t.Resets.Count}", "12-14:60 0");
         }
         using (var b = new Box())
         {
-            b.See(30, s, r); b.See(30, s.AddMinutes(30), r); b.See(30, s.AddMinutes(30).AddHours(25), r); var t = QuotaTrend.Quota(b.Rows(s), s.AddDays(2), null)!;
+            b.See(30, s, r); b.See(30, s.AddMinutes(30), r); b.See(30, s.AddMinutes(30).AddHours(25), r); var t = QuotaTrend.Quota(b.Rows(s), s.AddDays(2), TimeZoneInfo.Local, null)!;
             Eq("断开", $"{b.Rows(s).Count} {string.Join(",", t.Points.Select(p => p.Segment))} {Amounts(t)}", "2 0,0,1 ");
         }
     }
@@ -120,59 +120,59 @@ public sealed class HistoryTests : ChineseTests
                 t = s.AddSeconds(k * 600 + 30); if (k % 1008 == 0 || k == 1500) used = 0;
                 used += k * 7919 % 13 / 100.0; b.See(Math.Max(0, used + (k % 17 == 0 ? -.4 : 0)), t, s.AddSeconds(Week * (k / 1008 + 1) + k % 3));
             }
-            var trend = QuotaTrend.Quota(b.Rows(t), t, null)!; var c = b.Cyc(t);
+            var trend = QuotaTrend.Quota(b.Rows(t), t, TimeZoneInfo.Local, null)!; var c = b.Cyc(t);
             Eq("三周周期", $"{c.Count} {c.Sum(x => x.ResetUses)}", "4 1");
             foreach (var x in c.Where(x => x.Total > 0)) Eq("各天之和 " + x.Start, Math.Abs(trend.Days.Where(d => d.Date >= x.Start.LocalDateTime.AddHours(-1) && d.Date < x.End.LocalDateTime.AddHours(-1)).Sum(d => d.Amount) - x.Total) <= .1, true);
         }
         var r = L("2026-12-16 12:00");
         using (var b = new Box())
         {
-            b.See(50, r.AddMinutes(-20), r); b.See(60, r.AddMinutes(-10), r); b.See(55, r.AddMinutes(10), r.AddDays(7)); var t = QuotaTrend.Quota(b.Rows(r), r.AddSeconds(700), null)!;
+            b.See(50, r.AddMinutes(-20), r); b.See(60, r.AddMinutes(-10), r); b.See(55, r.AddMinutes(10), r.AddDays(7)); var t = QuotaTrend.Quota(b.Rows(r), r.AddSeconds(700), TimeZoneInfo.Local, null)!;
             Eq("新周期从零", $"{Amounts(t)} {t.Resets.Single() == r} {t.Points.Select(p => p.Segment).Distinct().Count()}", "12-16:65 True 2");
         }
         var s0 = L("2026-12-16 00:00");
         using (var b = new Box())
         {
-            double[] u = [10, 80, 5, 25]; for (var i = 0; i < 4; i++) b.See(u[i], s0.AddMinutes(10 * i), s0.AddDays(7)); var t = QuotaTrend.Quota(b.Rows(s0), s0.AddMinutes(50), null)!;
+            double[] u = [10, 80, 5, 25]; for (var i = 0; i < 4; i++) b.See(u[i], s0.AddMinutes(10 * i), s0.AddDays(7)); var t = QuotaTrend.Quota(b.Rows(s0), s0.AddMinutes(50), TimeZoneInfo.Local, null)!;
             Eq("重置卡保留", $"{Amounts(t)} {t.Resets.Single() == s0.AddMinutes(20)}", "12-16:95 True");
         }
         using (var b = new Box())
         {
-            var s = L("2026-12-16 23:35"); double[] u = [40, 50, 42, 50, 51, 43]; for (var i = 0; i < 6; i++) b.See(u[i], s.AddMinutes(10 * i), s.AddDays(7)); var t = QuotaTrend.Quota(b.Rows(s), s.AddHours(1), null)!;
+            var s = L("2026-12-16 23:35"); double[] u = [40, 50, 42, 50, 51, 43]; for (var i = 0; i < 6; i++) b.See(u[i], s.AddMinutes(10 * i), s.AddDays(7)); var t = QuotaTrend.Quota(b.Rows(s), s.AddHours(1), TimeZoneInfo.Local, null)!;
             Eq("抖动", $"{Amounts(t)} {t.Resets.Count}", "12-16:10 12-17:1 0");
         }
         using (var b = new Box())
         {
-            var s = L("2026-12-16 22:00"); var q = s.AddDays(4); b.See(10, s, q); b.See(12, s.AddHours(1), q); b.See(30, s.AddHours(12), q); b.See(31, s.AddHours(12).AddMinutes(10), q); var t = QuotaTrend.Quota(b.Rows(s), s.AddHours(13), null)!;
+            var s = L("2026-12-16 22:00"); var q = s.AddDays(4); b.See(10, s, q); b.See(12, s.AddHours(1), q); b.See(30, s.AddHours(12), q); b.See(31, s.AddHours(12).AddMinutes(10), q); var t = QuotaTrend.Quota(b.Rows(s), s.AddHours(13), TimeZoneInfo.Local, null)!;
             Eq("离线", $"{Amounts(t)} {string.Join(",", t.Days.Where(d => d.Offline).Select(d => d.Date.Day))} {string.Join(",", t.Points.Select(p => p.Segment))}", "12-16:2 12-17:19 17 0,1,2,2");
         }
         if (TimeZoneInfo.Local.Id == "Pacific Standard Time") using (var b = new Box())
         {
             var q = Iso("2026-11-05T00:00:00Z"); b.See(1, Iso("2026-11-01T06:30:00Z")!.Value, q); b.See(4, Iso("2026-11-01T07:30:00Z")!.Value, q); b.See(9, Iso("2026-11-02T07:30:00Z")!.Value, q); b.See(16, Iso("2026-11-02T08:30:00Z")!.Value, q);
             var at = Iso("2026-11-03T20:00:00Z")!.Value;
-            Eq("25 小时的一天", QuotaTrend.Quota(b.Rows(at), at, null)!.Days[^4..].Select(d => d.Amount), new[] { 0.0, 8, 7, 0 });
+            Eq("25 小时的一天", QuotaTrend.Quota(b.Rows(at), at, TimeZoneInfo.Local, null)!.Days[^4..].Select(d => d.Amount), new[] { 0.0, 8, 7, 0 });
         }
         Forecast F(int hours, double per, double? resetIn, double from = 0)
         {
             DateTimeOffset s = L("2026-12-14 00:00"), end = s.AddHours(hours);
-            return QuotaTrend.Quota([.. Enumerable.Range(0, hours + 1).Select(h => new QuotaSample("w", "percent", s.AddHours(h), s.AddHours(h), from + h * per, resetIn is { } x ? end.AddSeconds(x) : null, Week))], end, null)!.Forecast;
+            return QuotaTrend.Quota([.. Enumerable.Range(0, hours + 1).Select(h => new QuotaSample("w", "percent", s.AddHours(h), s.AddHours(h), from + h * per, resetIn is { } x ? end.AddSeconds(x) : null, Week))], end, TimeZoneInfo.Local, null)!.Forecast;
         }
         Eq("预测", new object[] { F(5, 1, 86400).Kind, F(48, .5, 2 * 86400), F(48, 1, 4 * 86400), F(48, 1, 86400, 52).Kind, F(48, 1, -60).Kind, F(48, 0, null).Kind }, new object[] { ForecastKind.Collecting, new Forecast(ForecastKind.AtReset, Percent: 48), new Forecast(ForecastKind.RunsOut, L("2026-12-18 04:00")), ForecastKind.Full, ForecastKind.Stale, ForecastKind.Idle });
         using (var b = new Box())
         {
             b.See(50, r.AddMinutes(-10), r); b.See(2, r.AddMinutes(10), r.AddDays(7)); b.See(6, r.AddMinutes(20), r.AddDays(7)); b.See(9, r.AddMinutes(30), r.AddDays(7));
-            Eq("1% 范围", QuotaTrend.Quota(b.Rows(r), r.AddSeconds(2000), r.AddMinutes(25))!.Span == new QuotaTrend.Range(r, r.AddMinutes(25), 6), true);
+            Eq("1% 范围", QuotaTrend.Quota(b.Rows(r), r.AddSeconds(2000), TimeZoneInfo.Local, r.AddMinutes(25))!.Span == new QuotaTrend.Range(r, r.AddMinutes(25), 6), true);
         }
         using (var b = new Box())
         {
             DateTimeOffset f = L("2026-11-25 12:00"), s = f.AddDays(21), seen = s.AddDays(1), at = seen.AddSeconds(700); b.See(50, f.AddDays(-1), f); b.See(20, seen, s.AddDays(7)); b.See(26, seen.AddMinutes(10), s.AddDays(7));
-            var t = QuotaTrend.Quota(b.Rows(seen), at, at)!;
+            var t = QuotaTrend.Quota(b.Rows(seen), at, TimeZoneInfo.Local, at)!;
             Eq("跳过几周", $"{t.Resets.Single() == s} {t.Span == new QuotaTrend.Range(s, seen.AddMinutes(10), 26)} {Amounts(t)} {t.Days.Any(d => d.Offline)}", "True True 12-17:26 True");
         }
         using (var b = new Box())
         {
             DateTimeOffset f = L("2026-11-25 12:00"), seen = f.AddDays(14), at = seen.AddSeconds(700); b.See(50, f.AddMinutes(-10), f, dur: null); b.See(20, seen, seen.AddDays(7), dur: null); b.See(26, seen.AddMinutes(10), seen.AddDays(7), dur: null);
-            var t = QuotaTrend.Quota(b.Rows(at), at, at)!;
+            var t = QuotaTrend.Quota(b.Rows(at), at, TimeZoneInfo.Local, at)!;
             Eq("未知起点", $"{t.Resets.Single() == seen} {t.Span == new QuotaTrend.Range(seen, seen.AddMinutes(10), 6)}", "True True");
         }
     }
@@ -188,7 +188,7 @@ public sealed class HistoryTests : ChineseTests
                 if (g.Next(3) == 0) used += g.Next(6); if (g.Next(60) == 0) used = 0; reset = reset.AddSeconds((g.Next(5) - 2) * (g.Next(2) == 0 ? 3600 : 7));
                 DateTimeOffset? a = g.Next(10) == 0 ? null : reset; b.See(used, t, a); raw.Add(new("weekly", "percent", t, t, used, a, Week));
             }
-            var m = b.Rows(t); QuotaTrend x = QuotaTrend.Quota(raw, t, t)!, y = QuotaTrend.Quota(m, t, t)!;
+            var m = b.Rows(t); QuotaTrend x = QuotaTrend.Quota(raw, t, TimeZoneInfo.Local, t)!, y = QuotaTrend.Quota(m, t, TimeZoneInfo.Local, t)!;
             Eq($"合并等价 {seed}", $"{m.Count < raw.Count} {Amounts(y)} {string.Join(",", y.Resets.Select(q => q.ToUnixTimeMilliseconds()))} {y.Span?.Start.ToUnixTimeMilliseconds()} {y.Span?.End.ToUnixTimeMilliseconds()} {y.Span?.Gain} {y.Forecast.Kind}", $"True {Amounts(x)} {string.Join(",", x.Resets.Select(q => q.ToUnixTimeMilliseconds()))} {x.Span?.Start.ToUnixTimeMilliseconds()} {x.Span?.End.ToUnixTimeMilliseconds()} {x.Span?.Gain} {x.Forecast.Kind}");
         }
     }
@@ -197,7 +197,7 @@ public sealed class HistoryTests : ChineseTests
     {
         var s = L("2026-12-16 10:00");
         void Put(Box b, DateTimeOffset at, params (string, double)[] parts) => b.H.Record("d", "deepseek", new(null, at) { Amounts = [.. parts.Select(p => new BalanceAmount(p.Item1 == "u" ? "USD" : "CNY", p.Item1 == "u" ? "total" : p.Item1, p.Item2))] }, at);
-        List<(string Currency, QuotaTrend Trend)> Get(Box b, DateTimeOffset at) { var d = new QuotaDetails { Days = QuotaTrend.DayStarts(at) }; d.Fill(b.H.Load("d", at), at, null); return d.Money; }
+        List<(string Currency, QuotaTrend Trend)> Get(Box b, DateTimeOffset at) { var d = new QuotaDetails { Days = QuotaTrend.DayStarts(at, TimeZoneInfo.Local) }; d.Fill(b.H.Load("d", at), at, TimeZoneInfo.Local, null); return d.Money; }
         using (var b = new Box())
         {
             (double, double)[] v = [(10, 5), (8, 5), (58, 4), (55, 4)]; for (var i = 0; i < 4; i++) Put(b, s.AddMinutes(10 * i), ("topped_up", v[i].Item1), ("granted", v[i].Item2));

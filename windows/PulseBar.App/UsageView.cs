@@ -10,8 +10,9 @@ namespace PulseBar;
 sealed class UsageView(AppState state, PopoverView view)
 {
     static readonly (string Key, int Days)[] ranges = [("today", 1), ("sevenDays", 7), ("thirtyDays", 30)];
+    const int ProjectRows = 6;
     int range = 1;
-    bool showTpm;
+    bool showTpm, showsAllProjects;
     readonly HashSet<string> collapsed = [];
 
     public FrameworkElement Build()
@@ -21,14 +22,85 @@ sealed class UsageView(AppState state, PopoverView view)
         var totals = usage.Totals(count);
         var days = usage.Daily(count);
         var models = usage.Models(count);
+        var projects = usage.Projects(count);
+        var selected = SelectedProject(projects);
         var bar = UI.Segmented([.. ranges.Select(r => (t("usage.range." + r.Key), (string?)null))], range, i => { range = i; view.Render(); }, 10);
         bar.Width = 146;
         var title = UI.H(6, UI.Text(t("usage.title"), 9.5, Theme.TextMuted, FontWeights.Bold, mono: true),
             state.Scan is { Total: > 20 } scan ? UI.Text(t("usage.scanning", ("done", scan.Done), ("total", scan.Total)), 9.5, Theme.Amber, FontWeights.SemiBold) : null);
-        return UI.V(10, UI.Between(title, bar), state.Devices.Count > 0 ? DevicePicker() : null, KeyNumbers(totals, days, key), Trend(days, models, key), usage.Rates is { } rates ? RateCard(rates) : null,
+        return UI.V(10, UI.Between(title, bar), state.Devices.Count > 0 ? DevicePicker() : null, selected is not null ? FilterBar(selected) : null,
+            KeyNumbers(totals, days, key), Trend(days, models, key), usage.Rates is { } rates ? RateCard(rates) : null,
             UI.Columns(6, Tile(t("usage.input"), totals.Input), Tile(t("usage.output"), totals.Output), Tile(t("usage.cacheRead"), totals.CacheRead), Tile(t("usage.cacheWrite"), totals.CacheWrite)),
             HeatmapCard(usage), models.Count == 0 ? null : Breakdown(usage, count, models),
+            projects.Count > 0 ? ProjectCard(projects) : null,
             QuotasView.Link(t("usage.manageSources"), () => view.OpenSettings(SettingsPane.Usage)));
+    }
+
+    /// 正在看的那一行；项目页里按短名兜底。
+    UsageProjectRow? SelectedProject(List<UsageProjectRow> projects)
+    {
+        if (state.UsageProject is not { } selected) return null;
+        return projects.FirstOrDefault(p => p.Project.Equals(selected))
+            ?? new(selected, selected.Path is { } path ? System.IO.Path.GetFileName(path.TrimEnd('\\', '/')) : null, new());
+    }
+
+    /// 正只看一个项目：上面的数字都是它的，在最上面写明，点一下回到全部。
+    FrameworkElement FilterBar(UsageProjectRow row)
+    {
+        var chip = UI.H(6, UI.Icon(Icons.Globe, 11, Theme.Cyan), UI.Text(t("usage.projects.only", ("project", row.Title)), 11, Theme.TextPrimary, FontWeights.SemiBold),
+            UI.Text(t("usage.projects.clear"), 10, Theme.Cyan, FontWeights.Medium));
+        var bar = UI.Button(UI.Box(chip, Theme.Fade(Theme.Cyan, 0.12), new(10, 6, 10, 6), 8), () => state.ShowProject(null), row.Tip);
+        bar.HorizontalAlignment = HorizontalAlignment.Stretch;
+        return bar;
+    }
+
+    /// 各个项目的用量，点一行只看这个项目，再点一次回到全部。
+    FrameworkElement ProjectCard(List<UsageProjectRow> projects)
+    {
+        var most = Math.Max(1, projects[0].Totals.Tokens);
+        // 选中的那行即使排在后面也要看得见。
+        List<UsageProjectRow> shown = showsAllProjects ? projects : [.. projects.Where((p, i) => i < ProjectRows || p.Project.Equals(state.UsageProject))];
+        List<UIElement> parts =
+        [
+            UI.Between(UI.Text(t("usage.projects.title"), 9.5, Theme.TextMuted, FontWeights.Bold, mono: true), UI.Text(t("usage.breakdown.columns"), 9, Theme.TextMuted, FontWeights.Bold, mono: true)),
+        ];
+        foreach (var row in shown)
+        {
+            var isSelected = row.Project.Equals(state.UsageProject);
+            var icon = UI.Icon(row.Project.Path is not null ? Icons.Folder : row.Project.IsRemote ? Icons.Globe : Icons.Question, 10, isSelected ? Theme.Cyan : Theme.TextMuted);
+            icon.Width = 16;
+            parts.Add(ProjectRow(row, icon, isSelected, row.Totals.Tokens / most));
+        }
+        if (projects.Any(p => p.Project.IsRemote))
+        {
+            var hint = UI.Text(t("usage.project.remoteHint"), 9, Theme.TextMuted);
+            hint.TextWrapping = TextWrapping.Wrap;
+            hint.Margin = new(0, 4, 0, 0);
+            parts.Add(hint);
+        }
+        if (projects.Count > ProjectRows)
+        {
+            var more = UI.Button(UI.Text(showsAllProjects ? t("usage.projects.showLess") : t("usage.projects.showAll", ("count", projects.Count)), 10, Theme.TextSecondary, FontWeights.Medium),
+                () => { showsAllProjects = !showsAllProjects; view.Render(); }, t(showsAllProjects ? "usage.projects.showLess" : "usage.projects.showAll", ("count", projects.Count)));
+            more.HorizontalAlignment = HorizontalAlignment.Center;
+            parts.Add(more);
+        }
+        return UI.Card(UI.V(4, [.. parts]));
+    }
+
+    /// 名字、token 和费用，底色的长短表示占多少；暗一点的表示现在没看它。
+    FrameworkElement ProjectRow(UsageProjectRow row, FrameworkElement icon, bool isSelected, double ratio)
+    {
+        ratio = Math.Clamp(ratio, 0.02, 1);
+        var fill = new Grid { ColumnDefinitions = { new() { Width = new(ratio, GridUnitType.Star) }, new() { Width = new(1 - ratio, GridUnitType.Star) } } };
+        fill.Children.Add(new Border { CornerRadius = new(6), Background = Theme.Fade(Theme.Cyan, isSelected ? 0.2 : 0.1).Brush() });
+        var title = UI.Text(row.Title, 10.5, Theme.TextPrimary, FontWeights.SemiBold);
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        var content = UI.Between(UI.Lead(8, icon, title), Amounts(row.Totals));
+        content.Margin = new(8, 5, 8, 5);
+        var line = new Grid { Children = { fill, content } };
+        if (state.UsageProject is not null && !isSelected) line.Opacity = 0.6;
+        return UI.Button(line, () => state.ShowProject(isSelected ? null : row.Project), row.Tip);
     }
 
     /// 看全部电脑，还是其中一台。
@@ -125,7 +197,7 @@ sealed class UsageView(AppState state, PopoverView view)
         }
         var color = showTpm ? Theme.Cyan : Theme.Emerald;
         var caption = UI.Text(t("rates.last24Hours"), 9.5, Theme.TextMuted, FontWeights.Medium);
-        var labels = Enumerable.Range(4, UsageRates.BucketCount - 8).Where(i => rates.Start(i) is { Minute: 0 } s && s.Hour % 6 == 0).ToDictionary(i => i, i => Time(rates.Start(i)));
+        var labels = rates.AxisTimes();
         var chart = new BarChart([.. rates.Buckets.Select(b => Value(showTpm, b))], labels, showTpm ? Metric.AxisTokens : v => v.ToString("0.##"), Theme.Fade(color, 0.9).Brush(), 1.8, 0.6, i =>
         {
             caption.Text = i is { } n ? $"{DayTime(rates.Start(n))}–{Time(rates.Start(n).AddMinutes(UsageRates.WindowMinutes))} · {Format(showTpm, Value(showTpm, rates.Buckets[n]))} {(showTpm ? "TPM" : "RPM")}" : t("rates.last24Hours");

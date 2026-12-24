@@ -182,7 +182,7 @@ sealed class PopoverView : Border
     {
         TextBlock Label(string s, Color c) => UI.Text(s, 9.5, c, FontWeights.SemiBold, mono: true);
         var left = UI.H(5, Label(t("popover.active", ("count", state.Entries.Count)), Theme.TextSecondary), Label("·", Theme.TextMuted),
-            Label(state.LastUpdated is { } at && !state.Demo ? t("popover.synced", ("time", at.LocalDateTime.ToString("HH:mm:ss"))) : "PULSEBAR", Theme.TextMuted));
+            Label(state.LastUpdated is { } at && !state.Demo ? t("popover.synced", ("time", at.Wall().ToString("HH:mm:ss"))) : "PULSEBAR", Theme.TextMuted));
         var quit = UI.Button(UI.Box(UI.H(3, UI.Icon(Icons.Power, 9.5, Theme.TextSecondary), UI.Text(t("popover.quit"), 10, Theme.TextSecondary, FontWeights.Medium)),
             Theme.Ink(0.045), new(7, 2.5, 7, 2.5), 10, Theme.Hairline), () => Application.Current.Shutdown(), t("popover.quit"));
         var footer = UI.Between(left, quit);

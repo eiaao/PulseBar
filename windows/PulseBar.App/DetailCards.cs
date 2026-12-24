@@ -105,7 +105,7 @@ static class TrendCard
                 { Height = 84, Band = true, Marks = metric is "quota" or "spend" ? [.. bars.Select(b => b.Quota?.Offline == true)] : [] });
             }
 
-            var hasReset = trend?.Resets.Any(r => r.LocalDateTime >= bars[0].Date) == true;
+            var hasReset = trend?.Resets.Any(r => r.Wall() >= bars[0].Date) == true;
             var hasOffline = metric is "quota" or "spend" && bars.Any(b => b.Quota?.Offline == true);
             List<UIElement?> notes = [];
             if (hasReset || hasOffline)
@@ -184,11 +184,11 @@ sealed class LevelChart(QuotaTrend trend, DateTime[] days, Color accent, double 
         const double left = BarChart.Left, top = 5;
         double width = ActualWidth - left, height = ActualHeight - top - 4, slot = width / days.Length;
         var from = days[0];
-        double X(DateTimeOffset at) => left + (at.LocalDateTime - from).TotalDays * slot;
+        double X(DateTimeOffset at) => left + (at.Wall() - from).TotalDays * slot;
         // 起点在图外的那一段从左边界画起。
-        var before = trend.Points.LastOrDefault(p => p.At.LocalDateTime < from);
-        var shown = trend.Points.Where(p => p.At.LocalDateTime >= from).ToList();
-        if (before != default && shown.Count > 0 && shown[0].Segment == before.Segment) shown.Insert(0, before with { At = new(from) });
+        var before = trend.Points.LastOrDefault(p => p.At.Wall() < from);
+        var shown = trend.Points.Where(p => p.At.Wall() >= from).ToList();
+        if (before != default && shown.Count > 0 && shown[0].Segment == before.Segment) shown.Insert(0, before with { At = DateTimeOffset.FromUnixTimeMilliseconds(UsageSummary.StartUtc(from, Clock.Zone)) });
         var highest = shown.Select(p => p.Value).DefaultIfEmpty().Max();
         var limit = least > 0 ? Math.Max(least, highest) : Math.Max(highest * 1.1, 0.01);
         var step = least > 0 ? limit / 2 : BarChart.Step(limit);
@@ -222,7 +222,7 @@ sealed class LevelChart(QuotaTrend trend, DateTime[] days, Color accent, double 
             dc.DrawGeometry(null, pen, Path(false));
         }
         var line = new Pen(Theme.Ink(0.45).Brush(), 1) { DashStyle = new([3, 2], 0) };
-        foreach (var reset in trend.Resets.Where(r => r.LocalDateTime >= from)) dc.DrawLine(line, new(X(reset), top), new(X(reset), top + height));
+        foreach (var reset in trend.Resets.Where(r => r.Wall() >= from)) dc.DrawLine(line, new(X(reset), top), new(X(reset), top + height));
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -257,7 +257,7 @@ static class HistoryCard
         return UI.Card(UI.V(10, [title, .. brief ? Rounds(view, data, history!, accent) : Cycles(view, data, summary!, accent)]));
     }
 
-    static string Date(DateTimeOffset d) => d.LocalDateTime.ToString("MM'/'dd");
+    static string Date(DateTimeOffset d) => d.Wall().ToString("MM'/'dd");
 
     /// 左边：悬停的那一期，没悬停时是概况；右边：有多个额度池时的选择菜单。
     static (Grid Row, Action<int?> Hover) Caption(PopoverView view, string idle, List<(string Id, string Label)> windows, string selected, Func<int, string> describe)
@@ -275,7 +275,7 @@ static class HistoryCard
         {
             var r = h.Rounds[i];
             var text = t("history.short.round." + (r.Closed ? "closed" : "open") + (r.ResetUses > 0 ? "WithResets" : ""),
-                ("range", $"{Date(r.Start)} {r.Start.LocalDateTime:HH:mm}–{r.End.LocalDateTime:HH:mm}"), ("percent", Metric.Percent(r.Total)), ("resets", r.ResetUses));
+                ("range", $"{Date(r.Start)} {r.Start.Wall():HH:mm}–{r.End.Wall():HH:mm}"), ("percent", Metric.Percent(r.Total)), ("resets", r.ResetUses));
             return data.Rounds.TryGetValue(r.Id, out var u) ? $"{text} · {Metric.Tokens(u.Tokens)} · {Metric.Cost(u)}" : text;
         }
         var (caption, hover) = Caption(view, t("history.short.caption", ("count", h.Rounds.Count)), [.. data.Short.Select(s => (s.Window, s.Label.Text))], h.Window, Describe);

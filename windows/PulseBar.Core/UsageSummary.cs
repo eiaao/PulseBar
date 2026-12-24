@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace PulseBar;
 
 public sealed record UsageDay(DateTime Date, UsageTotals Totals);
@@ -6,6 +8,15 @@ public sealed record UsageModelRow(UsageSource Source, string? Model, UsageTotal
     public string Title => Model ?? I18n.t("usage.unknownModel");
 }
 public sealed record UsageGroup(UsageSource Source, List<UsageModelRow> Models, UsageTotals Totals);
+
+/// 按哪天、哪个时区分的天。两份数据的这个值相同，才能放在一起画。
+public readonly record struct DayContext(DateTime Today, string Zone)
+{
+    public static DayContext Of(DateTimeOffset now, TimeZoneInfo zone) => new(TimeZoneInfo.ConvertTime(now, zone).Date, zone.Id);
+}
+
+/// 一段用量：一条请求，或者一刻钟里同一来源、模型、项目的合计。
+public sealed record UsagePart(SyncMember Member, long Ts, string? Model, UsageProject Project, UsageTotals Totals);
 
 public record struct RateTotals(int Requests, long Tokens, long Fresh)
 {
@@ -21,20 +32,43 @@ public sealed class UsageRates
     public const int WindowMinutes = 10, BucketCount = 24 * 60 / WindowMinutes;
     const long WindowMs = WindowMinutes * 60_000;
     readonly long asOfMs, first;
+    readonly TimeZoneInfo zone;
     readonly Dictionary<(UsageSource, string?), RateTotals> rows = [];
 
     public DateTime AsOf { get; }
     public RateTotals[] Buckets { get; } = new RateTotals[BucketCount];
     public RateTotals Current { get; private set; }
 
-    public UsageRates(DateTimeOffset asOf)
+    public UsageRates(DateTimeOffset asOf, TimeZoneInfo zone)
     {
-        AsOf = asOf.LocalDateTime;
+        this.zone = zone;
+        AsOf = TimeZoneInfo.ConvertTime(asOf, zone).DateTime;
         asOfMs = asOf.ToUnixTimeMilliseconds();
         first = asOfMs / WindowMs - BucketCount + 1;
     }
 
-    public DateTime Start(int bucket) => DateTimeOffset.FromUnixTimeMilliseconds((first + bucket) * WindowMs).LocalDateTime;
+    /// 要数的请求在哪段时间里，UTC 毫秒。
+    public (long From, long To) Range => (first * WindowMs, asOfMs + 1);
+
+    public DateTime Start(int bucket) => TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds((first + bucket) * WindowMs), zone).DateTime;
+
+    /// 图上标哪些时刻：当地的 0、6、12、18 点。离两端太近的不标，免得被裁掉。
+    /// 不从 `Buckets` 里挑：它们按 UTC 的整 10 分钟切，在 +5:45、+12:45 永远对不上当地的整点。
+    public Dictionary<int, string> AxisTimes()
+    {
+        var shown = (Start(4), Start(BucketCount - 5));
+        var days = new[] { shown.Item1, shown.Item2 }.Select(d => d.Date).Distinct();
+        var wanted = days.SelectMany(day => new[] { 0, 6, 12, 18 }.Select(hour => day.AddHours(hour)))
+            .Where(t => t >= shown.Item1 && t <= shown.Item2)
+            .Select(TimeAt).Where(p => p is not null).ToDictionary(p => p!.Value.Index, p => p!.Value.Text);
+        return wanted;
+    }
+
+    (int Index, string Text)? TimeAt(DateTime local)
+    {
+        var index = (int)(UsageSummary.StartUtc(local, zone) / WindowMs - first);
+        return index < 4 || index > BucketCount - 5 ? null : (index, local.Hour == 0 ? local.ToString("MM'/'dd") : local.ToString("HH:mm"));
+    }
 
     public void Add(UsageEvent e, UsageSource source)
     {
@@ -56,35 +90,52 @@ public sealed class UsageRates
     }
 }
 
-/// 最近 18 周的用量，最后一天是今天。按本机时区分天，费用现算，都不入库。
+/// 最近 18 周的用量，最后一天是今天。按统计时区分天，费用从合计里来，不再逐条现算。
 public sealed class UsageSummary
 {
-    public const int WeekCount = 18, DayCount = WeekCount * 7;
-    public static readonly UsageSummary Empty = new([], [], null);
+    public const int WeekCount = 18, DayCount = WeekCount * 7, ProjectDays = 30;
+    public static readonly UsageSummary Empty = new([], [], []);
+
+    public sealed record CellKey(int Day, UsageSource Source, string? Model);
+    public sealed record ProjectKey(int Day, UsageProject Project);
 
     readonly DateTime[] days;
-    readonly Dictionary<(int Day, UsageSource Source, string? Model), UsageTotals> cells;
+    readonly Dictionary<CellKey, UsageTotals> cells;
+    readonly Dictionary<ProjectKey, UsageTotals> projectCells;
     public UsageRates? Rates { get; }
+    /// 按哪天、哪个时区分的天；还没统计过时为空。
+    public DayContext? Context { get; }
     public bool IsEmpty => days.Length == 0;
 
-    public UsageSummary(DateTime[] days, Dictionary<(int, UsageSource, string?), UsageTotals> cells, UsageRates? rates) =>
-        (this.days, this.cells, Rates) = (days, cells, rates);
+    public UsageSummary(DateTime[] days, Dictionary<CellKey, UsageTotals> cells, Dictionary<ProjectKey, UsageTotals> projectCells, UsageRates? rates = null, DayContext? context = null)
+        => (this.days, this.cells, this.projectCells, Rates, Context) = (days, cells, projectCells, rates, context);
 
-    /// `read` 给出某一刻以后去重过的全部请求，已关闭的来源不在里面。
-    public static UsageSummary Load(DateTimeOffset? scannedAt, Action<long, Action<UsageSource, UsageEvent>> read)
+    /// 最近 18 周每天的当地零点，从旧到新，最后一天是今天。
+    public static DateTime[] Days(DateTimeOffset now, TimeZoneInfo zone, int count = DayCount)
     {
-        var days = Enumerable.Range(0, DayCount).Select(i => DateTime.Today.AddDays(i - DayCount + 1)).ToArray();
-        var starts = days.Select(d => new DateTimeOffset(d).ToUnixTimeMilliseconds()).ToArray();
-        var rates = scannedAt is { } at ? new UsageRates(at) : null;
-        Dictionary<(int, UsageSource, string?), UsageTotals> cells = [];
-        read(starts[0], (source, e) =>
+        var today = TimeZoneInfo.ConvertTime(now, zone).Date;
+        return [.. Enumerable.Range(0, count).Select(i => today.AddDays(i - count + 1))];
+    }
+
+    /// 当地时间换算成 UTC 毫秒，主要用来求每天的零点。夏令时跳过的时刻取跳过之后的那一刻，重复的时刻取先到的那次，
+    /// 所以零点换时间的地方（贝鲁特、亚速尔群岛）一天也是从头算起。
+    public static long StartUtc(DateTime local, TimeZoneInfo zone)
+    {
+        var at = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
+        while (zone.IsInvalidTime(at)) at = at.AddMinutes(15);
+        return new DateTimeOffset(at, zone.IsAmbiguousTime(at) ? zone.GetAmbiguousTimeOffsets(at).Max() : zone.GetUtcOffset(at)).Ms();
+    }
+
+    /// 排好序的数组里，第一个满足条件的位置；都不满足时是数组长度。
+    internal static int PartitioningIndex(long[] sorted, long ts)
+    {
+        int low = 0, high = sorted.Length;
+        while (low < high)
         {
-            rates?.Add(e, source);
-            var day = Array.BinarySearch(starts, e.Ts);
-            var key = (day < 0 ? ~day - 1 : day, source, e.Model);
-            cells[key] = cells.GetValueOrDefault(key) + UsagePricing.Totals(e);
-        });
-        return new(days, cells, rates);
+            var middle = (low + high) / 2;
+            if (sorted[middle] > ts) high = middle; else low = middle + 1;
+        }
+        return low;
     }
 
     public UsageDay[] Daily(int last)
@@ -113,9 +164,24 @@ public sealed class UsageSummary
         .Select(g => new UsageModelRow(g.Key.Source, g.Key.Model, g.Aggregate(new UsageTotals(), (sum, c) => sum + c.Value)))
         .OrderByDescending(r => r.Totals.Cost).ThenByDescending(r => r.Totals.Tokens).ThenBy(r => r.Title).ToList();
 
+    /// 各个项目，token 多的在前。没有目录的也单独成行，加起来等于总计。
+    public List<UsageProjectRow> Projects(int last)
+    {
+        Dictionary<UsageProject, UsageTotals> totals = [];
+        foreach (var (key, value) in projectCells.Where(c => c.Key.Day >= days.Length - last)) totals[key.Project] = totals.GetValueOrDefault(key.Project) + value;
+        // 名字按 30 天里的全部项目定，换时间范围时不会变。
+        var names = UsageProject.Names(projectCells.Keys.Select(k => k.Project));
+        return [.. totals.Select(pair => new UsageProjectRow(pair.Key, names.GetValueOrDefault(pair.Key), pair.Value))
+            .OrderByDescending(r => r.Totals.Tokens).ThenByDescending(r => r.Totals.Cost).ThenBy(r => r.Title)];
+    }
+
     public List<UsageGroup> Groups(int last) => Models(last).GroupBy(m => m.Source)
         .Select(g => new UsageGroup(g.Key, [.. g], g.Aggregate(new UsageTotals(), (sum, m) => sum + m.Totals)))
         .OrderByDescending(g => g.Totals.Cost).ThenByDescending(g => g.Totals.Tokens).ToList();
+
+    internal Dictionary<CellKey, UsageTotals> AllCells => cells;
+    internal Dictionary<ProjectKey, UsageTotals> AllProjectCells => projectCells;
+    internal DateTime[] AllDays => days;
 
     /// 热力图：一列一周，从 `first` 排起；本周还没到的日子为 null。
     public UsageDay?[][] Weeks(DayOfWeek first)
@@ -125,6 +191,7 @@ public sealed class UsageSummary
         UsageDay?[] shown = [.. Daily((WeekCount - 1) * 7 + into), .. new UsageDay?[7 - into]];
         return shown.Chunk(7).ToArray();
     }
+
 }
 
 public static class Metric
