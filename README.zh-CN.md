@@ -4,9 +4,8 @@
 
 查看各家 AI 编程工具还剩多少额度，用掉了多少 token。macOS 上常驻菜单栏，Windows 上贴在屏幕边缘，还能把几台电脑合在一起看。
 
-<!-- 待补：宣传视频上线后，把这张图链接过去。 -->
 <p align="center">
-  <img src="docs/screenshots/video-cover.jpg" width="720" alt="在代码编辑器上打开 PulseBar，显示六家厂商的剩余额度">
+  <img src="docs/screenshots/zh-CN/promo.gif" width="800" alt="30 秒看懂 PulseBar：菜单栏和面板里的剩余额度、预计何时用完、token 用量，以及两台电脑在局域网里同步">
 </p>
 
 <p align="center">

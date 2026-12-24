@@ -4,9 +4,8 @@
 
 Shows how much quota you have left across your AI coding tools, and how many tokens you have used. It lives in the menu bar on macOS and at the edge of the screen on Windows, and can combine several computers.
 
-<!-- TODO: link this image to the promo video once it is hosted. -->
 <p align="center">
-  <img src="docs/screenshots/video-cover.jpg" width="720" alt="PulseBar open over a code editor, showing the quota left for six providers">
+  <img src="docs/screenshots/en/promo.gif" width="800" alt="30-second tour of PulseBar: quota left in the menu bar and panel, a run-out forecast, token usage, and two computers syncing over the local network">
 </p>
 
 <p align="center">
