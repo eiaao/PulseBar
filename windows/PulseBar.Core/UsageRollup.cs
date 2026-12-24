@@ -20,7 +20,8 @@ public sealed class UsageRollup
     /// 一刻钟的毫秒数。
     public const long Quarter = 900_000;
     /// 表结构、触发器、计价公式或项目的归法变了就加一，已有的合计会全部重算。
-    public const int Version = 2;
+    /// 3：第 2 版收到同步来的时间更正时，旧刻钟的合计没有重算，要整个重来（macOS 版没有这个问题，不用跟着加）。
+    public const int Version = 3;
 
     /// `local`：`usage.sqlite`，同一请求可能在几份日志里，只算 token 最多的一份。`remote`：`devices.sqlite`，发送方已经去过重。
     public enum Kind { Local, Remote }

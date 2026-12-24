@@ -264,6 +264,24 @@ public sealed class UsageRollupTests : ChineseTests
         Assert.Equal((0, 0, 0), Receive(null, 0));
     }
 
+    /// 第 2 版写同步来的更正时用 REPLACE，旧刻钟的合计会一直多着；明细是对的。升级后要自己重算好，不用清库。
+    [Fact]
+    public void RebuildsTotalsLeftWrongByTheOldVersion()
+    {
+        using var box = new Box();
+        var batch = new SyncBatch(new(null, new(null, 0), new(null, 0)));
+        batch.Add(new("h", new(now.Ms(), [], [new SyncState.UsagePart("claude", "claude", "Claude", "claude", true, true, false, 1)]), new("u", [new SyncUsageRow("claude", "same", now.Ms() - 7_200_000, "claude-opus-5-6", 0, 10, 0, 0, 0)], [], 1, false), new("h", [], [], 1, false)));
+        box.Devices.Apply(batch, new(other, "Test", "macos", "1", 0), 0, null, null, now, default);
+        long Total() { using var reader = new UsageReader(box.Database, box.DevicesPath); return reader.Summary(box.Fleet(), UsageMerge.Scope.All, now, now, TimeZoneInfo.Utc).Totals(7).Tokens; }
+        Assert.Equal(10, Total());
+        using (var db = Sql.Open(box.DevicesPath)) db.Run("INSERT OR REPLACE INTO usage VALUES (?1,'claude','same',?2,'claude-opus-5-6',0,25,0,0,0)", other, now.Ms() - 1000);
+        Assert.Equal(35, Total()); // 旧版留下的错
+        foreach (var path in new[] { box.Database, box.DevicesPath })
+            using (var db = Sql.Open(path)) db.Run("UPDATE usage_rollup SET version = '2 ' || substr(version, instr(version, ' ') + 1)");
+        Assert.Equal(25, Total());
+        Assert.Equal(25, Total());
+    }
+
     /// 同一对库有两个读取器：一个重算过合计，另一个也要跟着更正，不能拿旧的更正去扣新的合计。
     [Fact]
     public void ReadersFollowEachOther()
