@@ -72,7 +72,7 @@ final class SyncCenter {
 
     init(
         me: String = SyncID.thisDevice, defaults: UserDefaults = .standard, secrets: any SyncCodeStorage = KeychainSyncCode(),
-        usageURL: URL = UsageStore.defaultURL, devicesURL: URL = DeviceStore.defaultURL, history: QuotaHistoryStore, discovers: Bool = true
+        usageURL: URL, devicesURL: URL, history: QuotaHistoryStore, discovers: Bool = true
     ) {
         self.me = me
         self.defaults = defaults

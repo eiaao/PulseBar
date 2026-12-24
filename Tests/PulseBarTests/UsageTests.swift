@@ -7,6 +7,14 @@ import SwiftUI
 import Testing
 @testable import PulseBar
 
+extension AppState {
+    /// 数据都放在临时目录，不碰真实的库：默认路径下，光是读一次用量就会升级它。
+    static func isolated(_ defaults: UserDefaults) -> AppState {
+        let home = FileManager.default.temporaryDirectory.appending(path: "pb-state-\(UUID().uuidString)")
+        return AppState(defaults: defaults, quotaStore: QuotaStore(defaults: defaults, directory: home), usageSources: UsageSourceConfig(), usageDatabaseURL: home.appending(path: "usage.sqlite"))
+    }
+}
+
 /// 每个测试在临时目录里搭一个假的家目录，跑真正的扫描器，再查去重后的结果。
 struct UsageTests {
     final class Sandbox {
@@ -39,9 +47,9 @@ struct UsageTests {
             try await UsageScanner(databaseURL: database).scan(config.enabled(home: home), rereadAll: rereadAll)
         }
 
-        func summary() throws -> UsageSummary {
-            let now = try Date("2026-12-21T20:00:00Z", strategy: .iso8601)
-            return try UsageSummary(store: UsageStore(url: database), sources: config.enabled(home: home), now: now, calendar: .current)
+        func summary(now: Date = Date(timeIntervalSince1970: 1_797_883_200), calendar: Calendar = .current) async throws -> UsageSummary { // 2026-12-21T20:00:00Z
+            let reader = try UsageReader(databaseURL: database, devicesURL: home.appending(path: "db/devices.sqlite"))
+            return try await reader.summary(UsageFleet(me: "me", local: config.enabled(home: home)), scannedAt: nil, now: now, calendar: calendar)
         }
 
         func add(_ path: String, name: String = "") throws {
@@ -344,7 +352,7 @@ struct UsageTests {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
         let now = try Date("2026-12-21T20:00:00Z", strategy: .iso8601)
-        let summary = try UsageSummary(store: UsageStore(url: box.database), sources: box.config.enabled(home: box.home), now: now, calendar: calendar)
+        let summary = try await box.summary(now: now, calendar: calendar)
         let days = summary.daily(last: 2).map(\.totals)
         #expect(days[0].tokens == 137)
         #expect(days[1].tokens == 274)
@@ -363,11 +371,11 @@ struct UsageTests {
             Self.claude("m1").replacing("claude-opus-5-5", with: "glm-5.3") + Self.claude("m2", output: 1).replacing("claude-opus-5-5", with: "glm-5.4"))
         try box.add(".glm-claude", name: " GLM ")
         try await box.scan()
-        let groups = try box.summary().groups(last: 7)
+        let groups = try await box.summary().groups(last: 7)
         #expect(groups.map(\.source.name) == ["GLM", "Claude Code"])
         #expect(groups.map { $0.models.map(\.model) } == [["glm-5.3", "glm-5.4"], ["glm-5.3"]])
         #expect(groups.map(\.totals.tokens) == [137 + 133, 137])
-        #expect(try box.summary().totals(last: 7).tokens == 137 * 2 + 133)
+        #expect(try await box.summary().totals(last: 7).tokens == 137 * 2 + 133)
     }
 
     @Test func disabledSourceIsNeitherReadNorShownButKept() async throws {
@@ -378,10 +386,10 @@ struct UsageTests {
         try box.append(Self.claudeLog, Self.claude("m2"))
         try await box.scan()
         #expect(try box.events().count == 1)
-        #expect(try box.summary().groups(last: 7).isEmpty)
+        #expect(try await box.summary().groups(last: 7).isEmpty)
         box.config.disabled = []
         try await box.scan()
-        #expect(try box.summary().totals(last: 7).tokens == 274)
+        #expect(try await box.summary().totals(last: 7).tokens == 274)
     }
 
     @Test func removingSourceDeletesOnlyItsOwnResults() async throws {
@@ -446,14 +454,14 @@ struct UsageTests {
     }
 
     /// 每列从每周第一天排起，今天落在最后一列对应的星期上，之后留空。
-    @Test(arguments: [1, 2]) func heatmapAlignsWeekdays(firstWeekday: Int) throws {
+    @Test(arguments: [1, 2]) func heatmapAlignsWeekdays(firstWeekday: Int) async throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")! // 期间跨夏令时
         calendar.firstWeekday = firstWeekday
         for offset in 0..<7 {
             let now = try Date("2026-12-20T20:00:00Z", strategy: .iso8601).addingTimeInterval(Double(offset) * 86400)
             let box = try Sandbox()
-            let summary = try UsageSummary(store: UsageStore(url: box.database), sources: [], now: now, calendar: calendar)
+            let summary = try await box.summary(now: now, calendar: calendar)
             let weeks = summary.weeks(calendar: calendar)
             #expect(weeks.count == 18)
             for week in weeks {
@@ -540,7 +548,7 @@ struct HotKeyTests {
         let suite = "pb-test-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let state = AppState(defaults: defaults)
+        let state = AppState.isolated(defaults)
         #expect(state.hotKey == .standard)
         let rare = HotKey(keyCode: UInt32(kVK_F19), modifiers: UInt32(controlKey | optionKey | cmdKey), keyName: "F19")
         #expect(state.setHotKey(rare) == nil)
@@ -549,9 +557,9 @@ struct HotKeyTests {
         #expect(RegisterEventHotKey(taken.keyCode, taken.modifiers, EventHotKeyID(signature: 9, id: 9), GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &other) == noErr)
         defer { UnregisterEventHotKey(other) }
         #expect(state.setHotKey(taken) == HotKeyError.usedByOtherApp(taken).message)
-        #expect(AppState(defaults: defaults).hotKey == rare)
+        #expect(AppState.isolated(defaults).hotKey == rare)
         #expect(state.setHotKey(nil) == nil)
-        #expect(AppState(defaults: defaults).hotKey == nil)
+        #expect(AppState.isolated(defaults).hotKey == nil)
     }
 
     /// 系统真的把按键事件交给处理函数。
@@ -575,7 +583,7 @@ struct StatusBarTests {
         let suite = "pb-test-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let state = AppState(defaults: defaults)
+        let state = AppState.isolated(defaults)
         #expect(state.statusBarItems.map(\.kind) == [.quota, .tokens, .tpm, .rpm])
         #expect(state.statusBarItems == StatusBarItem.standard)
 
@@ -583,7 +591,7 @@ struct StatusBarTests {
             StatusBarItem(kind: .rpm), StatusBarItem(kind: .quota, isOn: false), StatusBarItem(kind: .tokens), StatusBarItem(kind: .tpm, isOn: false),
         ]
         #expect(state.statusStrip == [.metric(value: "—", name: "RPM"), .metric(value: "—", name: t("statusBar.today"))]) // 还没统计
-        #expect(AppState(defaults: defaults).statusBarItems == state.statusBarItems)
+        #expect(AppState.isolated(defaults).statusBarItems == state.statusBarItems)
 
         state.statusBarItems = state.statusBarItems.map { StatusBarItem(kind: $0.kind, isOn: false) }
         #expect(state.statusStrip.isEmpty)
@@ -591,7 +599,7 @@ struct StatusBarTests {
 
     /// 数值和用量页同源。
     @Test func metricsMatchUsagePage() throws {
-        let state = AppState(defaults: try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")))
+        let state = AppState.isolated(try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")))
         let now = Date()
         var rates = UsageRates(asOf: now)
         let ts = Int64(now.timeIntervalSince1970 * 1000)
@@ -678,11 +686,11 @@ struct AppearanceTests {
         let suite = "pb-test-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let state = AppState(defaults: defaults)
+        let state = AppState.isolated(defaults)
         #expect(state.appearanceMode == .system)
         #expect(state.appearanceMode.appearance == nil)
         state.appearanceMode = .light
-        #expect(AppState(defaults: defaults).appearanceMode == .light)
+        #expect(AppState.isolated(defaults).appearanceMode == .light)
     }
 }
 
@@ -723,7 +731,8 @@ struct SampleScan {
         print("SAMPLE scan", try await clock.measure { _ = try await scanner.scan(sources) })
         print("SAMPLE unchanged", try await clock.measure { _ = try await scanner.scan(sources) })
         let store = try UsageStore(url: database)
-        print("SAMPLE summary", try clock.measure { _ = try UsageSummary(store: store, sources: sources, now: Date(), calendar: .current) })
+        let reader = try UsageReader(databaseURL: database, devicesURL: database.appendingPathExtension("devices"))
+        print("SAMPLE summary", try await clock.measure { _ = try await reader.summary(UsageFleet(me: "me", local: sources), scannedAt: nil, now: Date(), calendar: .current) })
         print("SAMPLE status", try store.status())
     }
 }

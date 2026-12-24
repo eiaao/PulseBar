@@ -1,0 +1,203 @@
+import Foundation
+import Testing
+@testable import PulseBar
+
+/// 不用合计、每次都从全部明细算的写法，拿来核对 `UsageRollup`。
+extension UsageStore {
+    /// 去重后的请求：同一请求取 token 最多的一份，相同时按日志名取第一份。
+    func forEachEvent(since ts: Int64, until end: Int64 = .max, _ body: (String, UsageEvent) -> Void) throws {
+        try db.query("""
+        SELECT source, event_id, ts, session_id, project, model, service_tier,
+               input, output, reasoning, cache_read, cache_write_5m, cache_write_1h
+        FROM (SELECT *, row_number() OVER (
+                  PARTITION BY source, event_id
+                  ORDER BY input + output + cache_read + cache_write_5m + cache_write_1h DESC, log_id) AS pick
+              FROM usage_events)
+        WHERE pick = 1 AND ts >= ? AND ts < ?
+        """, [.int(ts), .int(end)]) { row in
+            body(row.string(0)!, UsageEvent(
+                id: row.string(1)!, ts: Int64(row.int(2)), sessionID: row.string(3)!, project: row.string(4),
+                model: row.string(5), serviceTier: row.string(6),
+                input: row.int(7), output: row.int(8), reasoning: row.optionalInt(9),
+                cacheRead: row.int(10), cacheWrite5m: row.int(11), cacheWrite1h: row.int(12)
+            ))
+        }
+    }
+}
+
+extension DeviceStore {
+    func usageRows(_ body: (_ device: String, SyncUsageRow) -> Void) throws {
+        try db.query("SELECT device, source, event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h FROM usage") {
+            body($0.string(0)!, SyncUsageRow(source: $0.string(1)!, event: UsageEvent(tokens: $0, first: 2, project: nil)))
+        }
+    }
+}
+
+struct UsageRollupTests {
+    static let me = String(repeating: "b", count: 32), others = [String(repeating: "a", count: 32), String(repeating: "c", count: 32)]
+    static let now = Date(milliseconds: 1_798_000_000_000)
+
+    /// 本机的库，加上两台别的机器。
+    final class Box {
+        let home = FileManager.default.temporaryDirectory.appending(path: "pb-rollup-\(UUID().uuidString)")
+        let usage: UsageStore
+        let devices: DeviceStore
+        let reader: UsageReader
+        var database: URL { home.appending(path: "usage.sqlite") }
+
+        init(sync: Bool = true) throws {
+            usage = try UsageStore(url: home.appending(path: "usage.sqlite"))
+            devices = try DeviceStore(url: sync ? home.appending(path: "devices.sqlite") : home.appending(path: "unused.sqlite"))
+            reader = try UsageReader(databaseURL: home.appending(path: "usage.sqlite"), devicesURL: home.appending(path: "devices.sqlite"))
+        }
+        deinit { try? FileManager.default.removeItem(at: home) }
+
+        func fleet(syncing: Bool = true, disabled: Set<String> = []) throws -> UsageFleet {
+            let builtIn = UsageSource.builtIn(home: home)
+            var fleet = UsageFleet(me: me, local: builtIn.filter { !disabled.contains($0.id) })
+            guard syncing else { return fleet }
+            fleet.isSyncing = true
+            for device in try devices.devices() { fleet.add(device, builtIn: builtIn) }
+            return fleet
+        }
+    }
+
+    /// 从明细直接算：先定范围，再去重，最后分天。
+    static func reference(_ box: Box, _ fleet: UsageFleet, _ scope: UsageMerge.Scope, from: Int64 = 0, to: Int64 = .max) throws -> [(member: SyncMember, event: UsageEvent)] {
+        var items: [UsageMerge.Item] = []
+        try box.usage.forEachEvent(since: 0) { id, event in
+            guard let member = fleet.locals[id], scope.contains(member) else { return }
+            let row = SyncUsageRow(source: member.ref, event: event)
+            if !fleet.isSyncing || row.isValid { items.append(.init(member: member, kind: fleet.sources[member]!.kind, row: row)) }
+        }
+        if fleet.isSyncing {
+            try box.devices.usageRows { device, row in
+                let member = SyncMember(device: device, ref: row.source)
+                if let source = fleet.sources[member], scope.contains(member) { items.append(.init(member: member, kind: source.kind, row: row)) }
+            }
+        }
+        return UsageMerge.deduplicated(items).map { ($0.member, $0.row.event) }.filter { $0.1.ts >= from && $0.1.ts < to }
+    }
+
+    static func same(_ a: UsageTotals, _ b: UsageTotals) -> Bool {
+        abs(a.cost - b.cost) < 1e-9 && UsageTotals(input: a.input, output: a.output, cacheRead: a.cacheRead, cacheWrite: a.cacheWrite, unpricedTokens: a.unpricedTokens)
+            == UsageTotals(input: b.input, output: b.output, cacheRead: b.cacheRead, cacheWrite: b.cacheWrite, unpricedTokens: b.unpricedTokens)
+    }
+
+    /// 合计、速率、任意时间段和各台占比，都和从明细算的一样。
+    static func check(_ box: Box, _ fleet: UsageFleet, _ scope: UsageMerge.Scope, _ note: String) async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Kathmandu")!
+        let summary = try await box.reader.summary(fleet, scope: scope, scannedAt: now, now: now, calendar: calendar)
+        let all = try reference(box, fleet, scope)
+        var pricer = UsagePricer(), cells: [UsageSummary.Key: UsageTotals] = [:], rates = UsageRates(asOf: now)
+        for (member, event) in all where event.ts >= summary.days[0].milliseconds {
+            let day = summary.days.lastIndex { $0.milliseconds <= event.ts }!, source = fleet.sources[member]!.display
+            cells[.init(day: day, source: source, model: event.model), default: UsageTotals()] += pricer.totals(of: event)
+            rates.add(event, source: source)
+        }
+        #expect(summary.cells.keys == cells.keys, "\(note)")
+        for (key, totals) in cells { #expect(same(summary.cells[key] ?? UsageTotals(), totals), "\(note) \(key)") }
+        #expect(summary.rates == rates, "\(note)")
+
+        let edges = [now.milliseconds - 3_000_001, now.milliseconds - 900_000 * 3, now.milliseconds - 1_700_000, now.milliseconds - 5]
+        let spans = zip(edges, edges.dropFirst()).map { $0..<$1 } + [edges[0]..<edges[3], 0..<edges[1], edges[2]..<Int64.max]
+        let totals = try await box.reader.totals(of: spans.map { UsageStore.Span(range: $0) { $0 != "b" } }, fleet, scope: scope)
+        for (span, total) in zip(spans, totals) {
+            let expected = all.filter { span.contains($0.event.ts) && $0.event.model != "b" }.reduce(into: UsageTotals()) { $0 += pricer.totals(of: $1.event) }
+            #expect(same(total, expected), "\(note) \(span)")
+        }
+        let shares = Dictionary(all.map { ($0.member.device, SyncUsageRow(source: "", event: $0.event).tokens) }, uniquingKeysWith: +).filter { $0.value > 0 }
+        #expect(try await box.reader.shares(fleet, scope: scope, since: 0) { _ in true } == shares, "\(note)")
+    }
+
+    /// 随机地追加、整份重读、更正时间和模型、删来源、收到别的机器的数据、移除机器；每一步之后，合计都要和从明细重新算的一样。
+    @Test(arguments: 0..<6) func matchesTheRawRequestsAfterEveryChange(seed: Int) async throws {
+        var random = SeededRandom(seed: UInt64(seed))
+        let box = try Box(), builtIn = UsageSource.builtIn(home: box.home), models = [nil, "claude-opus-5-6", "gpt-6.2-sol", "b"], custom = "0123456789abcdef"
+        func event(_ id: Int) -> UsageEvent {
+            UsageEvent(
+                id: id == 0 ? String(repeating: "长", count: 201) : "\(id)", // 太长的不能同步
+                ts: Self.now.milliseconds - (Bool.random(using: &random) ? Int64.random(in: -10...4_000_000, using: &random) : Int64.random(in: 0...20_000_000_000, using: &random)),
+                sessionID: "s", project: [nil, "/a", "/b"].randomElement(using: &random)!, model: models.randomElement(using: &random)!,
+                input: [1, 200_000, 300_000].randomElement(using: &random)!, output: .random(in: 0...2, using: &random), cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0
+            )
+        }
+        for step in 0..<60 {
+            switch Int.random(in: 0..<10, using: &random) {
+            case 0..<5:
+                let source = builtIn.randomElement(using: &random)!, id = "log\(Int.random(in: 0..<3, using: &random))"
+                let events = (0..<Int.random(in: 0...8, using: &random)).map { _ in event(.random(in: 0..<20, using: &random)) }
+                let log = UsageLog(source: source, id: id, path: "/x", signature: FileSignature(encoded: "1:1:1")!)
+                try box.usage.commit(LogReadResult(replacesAll: .random(using: &random), events: events, progress: LogProgress(path: "/x", parserVersion: 1)), for: log)
+            case 5: try box.usage.delete(sourceID: builtIn.randomElement(using: &random)!.id)
+            case 6: try box.devices.remove(Self.others.randomElement(using: &random)!)
+            default:
+                let device = Self.others.randomElement(using: &random)!
+                _ = try box.devices.restore(device)
+                var batch = SyncBatch(from: try box.devices.nextPull(from: device))
+                batch.usage.replaces = Int.random(in: 0..<5, using: &random) == 0
+                batch.stateHash = "h"
+                // 有一台多一个自动发现的同类来源（WSL），另一台多一个自己添加的目录。
+                batch.state = SyncState(scannedAt: 1, sources: [], usage: builtIn.map { .init(ref: $0.id, kind: $0.kind.rawValue, name: $0.name, brand: $0.brandID, enabled: true, builtIn: true, wsl: false, asOf: 1) }
+                    + [.init(ref: custom, kind: "claude", name: "x", brand: "zai", enabled: true, builtIn: device == Self.others[0], wsl: true, asOf: 1)])
+                batch.usage.changes = (0..<Int.random(in: 0...12, using: &random)).map { _ in
+                    let source = (builtIn.map(\.id) + [custom]).randomElement(using: &random)!, id = Int.random(in: 1..<20, using: &random)
+                    return Int.random(in: 0..<4, using: &random) == 0 ? .delete(SyncUsageKey(source: source, id: "\(id)")) : .put(SyncUsageRow(source: source, event: event(id)))
+                }
+                try box.devices.apply(batch, from: SyncHello(id: device, name: device, os: "macos", app: "1", now: 0), clockOffset: 0, address: nil, now: Self.now) { true }
+            }
+            // 有时隔几步才读一次，有时换个范围读。
+            guard Int.random(in: 0..<3, using: &random) > 0 else { continue }
+            let fleet = try box.fleet(disabled: Bool.random(using: &random) ? [] : ["codex"])
+            let picked = Set(fleet.sources.keys.sorted().filter { _ in Bool.random(using: &random) })
+            for scope in [UsageMerge.Scope.all, .device(Self.me), .device(Self.others[0]), .members(picked)] { try await Self.check(box, fleet, scope, "\(seed)/\(step) \(scope)") }
+            if step % 7 == 0 { try await Self.check(box, box.fleet(syncing: false), .all, "\(seed)/\(step) 没有同步") }
+        }
+        // 重新建一遍，结果不变。
+        try box.usage.db.execute("UPDATE usage_rollup SET version = 'old'")
+        let fresh = try UsageReader(databaseURL: box.database, devicesURL: box.home.appending(path: "devices.sqlite")), fleet = try box.fleet()
+        let before = try await box.reader.summary(fleet, scannedAt: nil, now: Self.now, calendar: .current).totals(last: 126)
+        #expect(Self.same(try await fresh.summary(fleet, scannedAt: nil, now: Self.now, calendar: .current).totals(last: 126), before))
+    }
+
+    /// 从现有的库升级：`PB_SAMPLE_SUPPORT` 指向一个目录，里面是真实 `usage.sqlite`、`devices.sqlite` 的副本（会被改写）。
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PB_SAMPLE_SUPPORT"] != nil)) func upgradesACopyOfRealDatabases() async throws {
+        let home = URL(filePath: ProcessInfo.processInfo.environment["PB_SAMPLE_SUPPORT"]!), clock = ContinuousClock()
+        let store = try UsageStore(url: home.appending(path: "usage.sqlite")), devices = try DeviceStore(url: home.appending(path: "devices.sqlite"))
+        let builtIn = UsageSource.builtIn(home: home), now = Date()
+        var fleet = UsageFleet(me: Self.me, local: builtIn)
+        fleet.isSyncing = true
+        for device in try devices.devices() { fleet.add(device, builtIn: builtIn) }
+        let reader = try UsageReader(databaseURL: home.appending(path: "usage.sqlite"), devicesURL: home.appending(path: "devices.sqlite"))
+        print("SAMPLE first", try await clock.measure { _ = try await reader.summary(fleet, scannedAt: now, now: now, calendar: .current) })
+        print("SAMPLE again", try await clock.measure { _ = try await reader.summary(fleet, scannedAt: now, now: now, calendar: .current) })
+        for scope in [UsageMerge.Scope.all, .device(Self.me)] {
+            let summary = try await reader.summary(fleet, scope: scope, scannedAt: now, now: now, calendar: .current)
+            var items: [UsageMerge.Item] = [], pricer = UsagePricer()
+            try store.forEachEvent(since: 0) { id, event in
+                if let member = fleet.locals[id] { items.append(.init(member: member, kind: fleet.sources[member]!.kind, row: SyncUsageRow(source: member.ref, event: event))) }
+            }
+            if scope == .all { try devices.usageRows { device, row in
+                let member = SyncMember(device: device, ref: row.source)
+                if let source = fleet.sources[member] { items.append(.init(member: member, kind: source.kind, row: row)) }
+            } }
+            let kept = UsageMerge.deduplicated(items.filter(\.row.isValid)).filter { $0.row.ts >= summary.days[0].milliseconds }
+            let expected = kept.reduce(into: UsageTotals()) { $0 += pricer.totals(of: $1.row.event) }, actual = summary.totals(last: UsageSummary.dayCount)
+            #expect(expected.tokens > 0 && actual.tokens == expected.tokens && actual.unpricedTokens == expected.unpricedTokens && abs(actual.cost - expected.cost) < 1e-6)
+            print("SAMPLE \(scope == .all ? "all" : "local"): \(kept.count) requests, equal")
+        }
+    }
+
+    /// 任何现行时区的零点、任何夏令时切换，都落在 UTC 的整刻钟上，所以按刻钟存的合计换了时区也能准确分天。
+    @Test func everyMidnightIsOnAQuarter() {
+        for identifier in TimeZone.knownTimeZoneIdentifiers {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: identifier)!
+            for day in stride(from: 1_704_067_200, to: 1_861_920_000, by: 86_400) { // 2024 到 2028 年
+                let midnight = calendar.startOfDay(for: Date(timeIntervalSince1970: Double(day)))
+                if midnight.milliseconds % UsageRollup.quarter != 0 { Issue.record("\(identifier) \(midnight)"); break }
+            }
+        }
+    }
+}

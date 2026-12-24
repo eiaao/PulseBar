@@ -559,7 +559,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
 
     /// 刚过零点、刚换时区时手上还是旧数据：显示加载中，不能崩溃，也不能把旧的一天当成今天。
     @Test(arguments: ["claude", "deepseek"]) func staleTrendIsNotDrawn(provider: String) throws {
-        let now = Date(), state = AppState(defaults: try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")))
+        let now = Date(), state = AppState.isolated(try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")))
         let isBalance = provider == "deepseek"
         var snapshot = ProviderSnapshot(fetchedAt: now)
         if !isBalance { snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 30, resetsAt: nil, duration: week)] }
@@ -670,14 +670,14 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         try box.write(".claude/projects/p/fork.jsonl", UsageTests.claude("a", session: "s2", at: "2026-12-20T10:00:00.000Z"))
         try await box.scan()
         let isClaude: @Sendable (String?) -> Bool = { UsageLink.includes(model: $0, providerID: "claude", windowID: "weekly") }
-        let day = try box.summary().daily(sources: ["claude"], calendar: .current, includes: isClaude)
+        let day = try await box.summary().daily(sources: ["claude"], calendar: .current, includes: isClaude)
         #expect(day.values.map(\.tokens) == [137 * 2])
-        #expect(try box.summary().daily(sources: ["claude"], calendar: .current) { UsageLink.includes(model: $0, providerID: "glm", windowID: nil) }.values.map(\.tokens) == [137])
-        #expect(try box.summary().daily(sources: ["codex"], calendar: .current) { _ in true }.isEmpty)
+        #expect(try await box.summary().daily(sources: ["claude"], calendar: .current) { UsageLink.includes(model: $0, providerID: "glm", windowID: nil) }.values.map(\.tokens) == [137])
+        #expect(try await box.summary().daily(sources: ["codex"], calendar: .current) { _ in true }.isEmpty)
 
         let ten = date("2026-12-20T10:00:00Z").milliseconds, noon = date("2026-12-20T12:00:00Z").milliseconds
         let fleet = UsageFleet(me: "me", local: box.config.enabled(home: box.home))
-        let totals = try await UsageReader(databaseURL: box.database).totals(of: [
+        let totals = try await UsageReader(databaseURL: box.database, devicesURL: box.home.appending(path: "devices.sqlite")).totals(of: [
             UsageStore.Span(range: ten..<noon, includes: isClaude), UsageStore.Span(range: ten..<(noon + 1), includes: isClaude),
             UsageStore.Span(range: ten..<(noon + 1), includes: { _ in true }),
         ], fleet, scope: .members([SyncMember(device: "me", ref: "claude")]))

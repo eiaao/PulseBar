@@ -1,6 +1,6 @@
 import Foundation
 
-/// `usage.sqlite`：每份日志各存各的结果，查询时按请求 ID 去重。设计见 docs/local-usage.md。
+/// `usage.sqlite`：每份日志各存各的结果，查询时按请求 ID 去重（见 `UsageRollup`）。设计见 docs/local-usage.md。
 final class UsageStore {
     static var defaultURL: URL {
         QuotaPaths.support.appending(path: "usage.sqlite")
@@ -120,26 +120,6 @@ final class UsageStore {
         return states
     }
 
-    /// 去重后的请求：同一请求取 token 最多的一份，相同时按日志名取第一份。
-    func forEachEvent(since ts: Int64, until end: Int64 = .max, _ body: (String, UsageEvent) -> Void) throws {
-        try db.query("""
-        SELECT source, event_id, ts, session_id, project, model, service_tier,
-               input, output, reasoning, cache_read, cache_write_5m, cache_write_1h
-        FROM (SELECT *, row_number() OVER (
-                  PARTITION BY source, event_id
-                  ORDER BY input + output + cache_read + cache_write_5m + cache_write_1h DESC, log_id) AS pick
-              FROM usage_events WHERE ts >= ? AND ts < ?)
-        WHERE pick = 1
-        """, [.int(ts), .int(end)]) { row in
-            body(row.string(0)!, UsageEvent(
-                id: row.string(1)!, ts: Int64(row.int(2)), sessionID: row.string(3)!, project: row.string(4),
-                model: row.string(5), serviceTier: row.string(6),
-                input: row.int(7), output: row.int(8), reasoning: row.optionalInt(9),
-                cacheRead: row.int(10), cacheWrite5m: row.int(11), cacheWrite1h: row.int(12)
-            ))
-        }
-    }
-
     /// 一段时间内、模型符合条件的用量；`range` 是 UTC 毫秒。
     struct Span: Sendable {
         let range: Range<Int64>
@@ -151,6 +131,7 @@ final class UsageStore {
         var badLines = 0
         var failures = 0
         var lastError: LocalizedMessage?
+        /// 由 `UsageReader` 填。
         var latestEvent: Date?
     }
 
@@ -160,9 +141,6 @@ final class UsageStore {
             result[row.string(0)!] = SourceStatus(
                 logs: row.int(1), badLines: row.int(2), failures: row.int(3), lastError: row.string(4).map(LocalizedMessage.init(encoded:))
             )
-        }
-        try db.query("SELECT source, max(ts) FROM usage_events GROUP BY source") { row in
-            result[row.string(0)!]?.latestEvent = Date(timeIntervalSince1970: Double(row.int(1)) / 1000)
         }
         return result
     }

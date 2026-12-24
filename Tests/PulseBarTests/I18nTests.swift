@@ -455,7 +455,7 @@ import Testing
     }
 
     private func makeState() throws -> AppState {
-        AppState(defaults: try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")))
+        AppState.isolated(try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")))
     }
 
     @Test(arguments: SettingsPane.allCases) func settingsWindow(pane: SettingsPane) throws {

@@ -69,8 +69,6 @@ struct SyncDevice: Equatable, Identifiable, Sendable {
 
 /// `devices.sqlite`：别的机器的数据，每行带设备 ID。本机的两个库里只有本机的数据。
 final class DeviceStore {
-    static var defaultURL: URL { QuotaPaths.support.appending(path: "devices.sqlite") }
-
     let db: SQLiteConnection
 
     init(url: URL) throws {
@@ -102,6 +100,7 @@ final class DeviceStore {
             PRIMARY KEY (device, source, id)
         ) WITHOUT ROWID;
         """)
+        try UsageRollup(db: db, kind: .remote).prepare()
     }
 
     // MARK: - 设备
@@ -147,7 +146,7 @@ final class DeviceStore {
     func remove(_ device: String) throws {
         try db.transaction("BEGIN IMMEDIATE") {
             try db.run("INSERT OR REPLACE INTO removed_devices SELECT id, coalesce(alias, name), address FROM devices WHERE id=?", [.text(device)])
-            for table in ["usage", "samples", "cycles"] { try db.run("DELETE FROM \(table) WHERE device=?", [.text(device)]) }
+            for table in ["usage", "usage_quarters", "samples", "cycles"] { try db.run("DELETE FROM \(table) WHERE device=?", [.text(device)]) }
             try db.run("DELETE FROM devices WHERE id=?", [.text(device)])
         }
     }
@@ -173,7 +172,7 @@ final class DeviceStore {
     /// 退出同步：别的机器的数据、地址和已移除名单都不留。
     func clear() throws {
         try db.transaction("BEGIN IMMEDIATE") {
-            for table in ["usage", "samples", "cycles", "devices", "removed_devices", "last_addresses"] { try db.execute("DELETE FROM \(table)") }
+            for table in ["usage", "usage_quarters", "samples", "cycles", "devices", "removed_devices", "last_addresses"] { try db.execute("DELETE FROM \(table)") }
         }
     }
 
@@ -197,7 +196,11 @@ final class DeviceStore {
             for change in batch.usage.changes {
                 switch change {
                 case let .put(r):
-                    try db.run("INSERT OR REPLACE INTO usage VALUES (?,?,?,?,?,?,?,?,?,?)", [
+                    // 不用 REPLACE：它悄悄删掉旧行，触发器看不到旧的时间。
+                    try db.run("""
+                    INSERT INTO usage VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET ts=excluded.ts, model=excluded.model, input=excluded.input, output=excluded.output,
+                        cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h
+                    """, [
                         .text(id), .text(r.source), .text(r.id), .int(r.ts), .text(r.model), .int(Int64(r.input)), .int(Int64(r.output)),
                         .int(Int64(r.cacheRead)), .int(Int64(r.cacheWrite5m)), .int(Int64(r.cacheWrite1h)),
                     ])
@@ -226,15 +229,6 @@ final class DeviceStore {
     }
 
     // MARK: - 读
-
-    func usageRows(since: Int64 = 0, until: Int64 = .max, _ body: (_ device: String, SyncUsageRow) -> Void) throws {
-        try db.query("SELECT device, source, event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h FROM usage WHERE ts >= ? AND ts < ?", [.int(since), .int(until)]) {
-            body($0.string(0)!, SyncUsageRow(source: $0.string(1)!, event: UsageEvent(
-                id: $0.string(2)!, ts: Int64($0.int(3)), sessionID: "", model: $0.string(4),
-                input: $0.int(5), output: $0.int(6), cacheRead: $0.int(7), cacheWrite5m: $0.int(8), cacheWrite1h: $0.int(9)
-            )))
-        }
-    }
 
     func samples(device: String, source: String) throws -> [SyncSample] {
         var rows: [SyncSample] = []

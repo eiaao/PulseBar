@@ -122,14 +122,14 @@ final class AppState {
     init(
         defaults: UserDefaults = .standard, quotaStore: QuotaStore? = nil,
         usageSources: UsageSourceConfig = .load(), usageDatabaseURL: URL = UsageStore.defaultURL,
-        devicesDatabaseURL: URL = DeviceStore.defaultURL, sync: SyncCenter? = nil
+        sync: SyncCenter? = nil
     ) {
         self.defaults = defaults
         self.usageSources = usageSources
         let quotaStore = quotaStore ?? QuotaStore()
         self.quotaStore = quotaStore
         self.usageDatabaseURL = usageDatabaseURL
-        self.devicesDatabaseURL = devicesDatabaseURL
+        devicesDatabaseURL = usageDatabaseURL.deletingLastPathComponent().appending(path: "devices.sqlite") // 两个库总是放在一起
         self.sync = sync ?? SyncCenter(defaults: defaults, usageURL: usageDatabaseURL, devicesURL: devicesDatabaseURL, history: quotaStore.historyStore)
         statusBarLocalOnly = defaults.bool(forKey: "pb.statusBarLocalOnly")
         usageAsOf = defaults.dictionary(forKey: Self.usageAsOfKey) as? [String: Date] ?? [:]

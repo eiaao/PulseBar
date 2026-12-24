@@ -818,8 +818,7 @@ struct SyncCenterTests {
         var batch = SyncBatch(from: SyncPull(state: nil, usage: .start, history: .start))
         batch.state = SyncState(scannedAt: nil, sources: [SyncState.Source(ref: "r", provider: "glm", site: "china", account: nil, title: nil, links: [], error: nil, snapshot: nil)], usage: [])
         try devices.apply(batch, from: SyncHello(id: idB, name: "B", os: "windows", app: "1", now: 0), clockOffset: 0, address: nil, now: now) { true }
-        let state = AppState(defaults: defaults, quotaStore: quota, usageSources: UsageSourceConfig(), usageDatabaseURL: machine.home.appending(path: "usage.sqlite"),
-                             devicesDatabaseURL: machine.home.appending(path: "devices.sqlite"), sync: machine.center)
+        let state = AppState(defaults: defaults, quotaStore: quota, usageSources: UsageSourceConfig(), usageDatabaseURL: machine.home.appending(path: "usage.sqlite"), sync: machine.center)
         #expect(state.entries.count == 2) // 没打开同步：和以前一样
         try await state.sync.join(.generate())
         #expect(state.entries.map(\.source.providerID) == ["claude", "glm"]) // 同一台上的同一账号也只有一张
@@ -966,8 +965,7 @@ struct SyncCenterTests {
     private func showDevices(_ machine: Machine) throws -> (state: AppState, refresh: () async throws -> Data) {
         let defaults = UserDefaults(suiteName: machine.suite)!
         let quota = QuotaStore(defaults: defaults, directory: machine.home, historyStore: QuotaHistoryStore(databaseURL: machine.home.appending(path: "h.sqlite")))
-        let state = AppState(defaults: defaults, quotaStore: quota, usageSources: UsageSourceConfig(), usageDatabaseURL: machine.home.appending(path: "usage.sqlite"),
-                             devicesDatabaseURL: machine.home.appending(path: "devices.sqlite"), sync: machine.center)
+        let state = AppState(defaults: defaults, quotaStore: quota, usageSources: UsageSourceConfig(), usageDatabaseURL: machine.home.appending(path: "usage.sqlite"), sync: machine.center)
         let hosting = NSHostingView(rootView: DevicesPane(state: state))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 1000), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -1367,16 +1365,15 @@ struct MergedQuotaTests {
             try await Task.sleep(for: .milliseconds(400))
             var found = Set<String>()
             for offset in scrolls {
-                if offset > 0 {
-                    func scroller(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scroller).first }
-                    let scroll = try #require(scroller(hosting))
-                    scroll.contentView.scroll(to: NSPoint(x: 0, y: offset * (scroll.documentView!.frame.height - scroll.contentView.bounds.height)))
-                    scroll.reflectScrolledClipView(scroll.contentView)
-                    try await Task.sleep(for: .milliseconds(300))
-                }
+                func scroller(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scroller).first }
+                let scroll = try #require(scroller(hosting))
                 try hover(hosting, at: NSPoint(x: 1, y: 1), enters: true)
                 // 最小的目标是快慢标记，10 × 20。
                 for y in stride(from: 4, to: 560, by: 15) {
+                    // 每行都重新滚到位：每日变化读好后，下面的内容会往下移。
+                    scroll.contentView.scroll(to: NSPoint(x: 0, y: offset * max(0, scroll.documentView!.frame.height - scroll.contentView.bounds.height)))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                    settle()
                     for x in stride(from: 4, to: 408, by: 8) {
                         try hover(hosting, at: hosting.convert(NSPoint(x: x, y: y), to: nil))
                         settle()
@@ -1392,9 +1389,10 @@ struct MergedQuotaTests {
         let pace = t("quota.pace.expected", ["percent": Int((300_000.0 / 604_800 * 100).rounded())])
         let detail = try await tips(PopoverRootView(state: state, quotaSelection: mine.id), scrolls: [0, 1])
         #expect(detail == header.union(["Machine a", "someone@example.com", pace, t("quota.back"), t("quota.previous"), t("quota.next"), t("quota.group"), t("quota.refreshNow")]))
-        state.selectedTab = .usage
-        state.usage = UsageSummary(days: [], cells: [:], rates: UsageRates(asOf: Date()))
-        let usage = try await tips(PopoverRootView(state: state), scrolls: [0.4])
+        let alone = AppState.isolated(try #require(UserDefaults(suiteName: machine.suite))) // 没有同步，用量不会中途重算
+        alone.selectedTab = .usage
+        alone.usage = UsageSummary(days: [], cells: [:], rates: UsageRates(asOf: Date()))
+        let usage = try await tips(PopoverRootView(state: alone), scrolls: [0.4])
         #expect(usage == header.union([t("rates.asOfHint")]))
         try await machine.center.leave()
     }
@@ -1422,8 +1420,7 @@ struct MergedQuotaTests {
         try await machine.center.join(.generate())
         let defaults = try #require(UserDefaults(suiteName: machine.suite))
         let quota = QuotaStore(defaults: defaults, directory: machine.home, historyStore: QuotaHistoryStore(databaseURL: machine.home.appending(path: "h.sqlite")))
-        return (machine, AppState(defaults: defaults, quotaStore: quota, usageSources: UsageSourceConfig(), usageDatabaseURL: machine.home.appending(path: "usage.sqlite"),
-                                  devicesDatabaseURL: machine.home.appending(path: "devices.sqlite"), sync: machine.center))
+        return (machine, AppState(defaults: defaults, quotaStore: quota, usageSources: UsageSourceConfig(), usageDatabaseURL: machine.home.appending(path: "usage.sqlite"), sync: machine.center))
     }
 
     /// 把鼠标移动交给界面，不动真的鼠标。`enters`：从外面进来。

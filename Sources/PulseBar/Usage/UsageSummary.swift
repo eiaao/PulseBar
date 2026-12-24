@@ -18,6 +18,10 @@ struct UsageTotals: Equatable, Sendable {
         unpricedTokens == 0 ? .full : unpricedTokens == tokens ? .none : .partial
     }
 
+    mutating func negate() {
+        self = UsageTotals(input: -input, output: -output, cacheRead: -cacheRead, cacheWrite: -cacheWrite, cost: -cost, unpricedTokens: -unpricedTokens)
+    }
+
     static func += (lhs: inout UsageTotals, rhs: UsageTotals) {
         lhs.input += rhs.input
         lhs.output += rhs.output
@@ -91,31 +95,8 @@ struct UsageSummary: Sendable {
         self.rates = rates
     }
 
-    init(store: UsageStore, sources: [UsageSource], scannedAt: Date? = nil, now: Date, calendar: Calendar) throws {
-        let sources = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })
-        try self.init(scannedAt: scannedAt, now: now, calendar: calendar) { since, body in
-            try store.forEachEvent(since: since) { id, event in
-                if let source = sources[id] { body(source, event) } // 已关闭的来源不算
-            }
-        }
-    }
-
-    /// `events` 给出某一刻以后去重过的全部请求。
-    init(scannedAt: Date?, now: Date, calendar: Calendar, events: (_ since: Int64, (UsageSource, UsageEvent) -> Void) throws -> Void) throws {
-        let today = calendar.startOfDay(for: now)
-        let days = (0..<Self.dayCount).map { calendar.date(byAdding: .day, value: $0 - Self.dayCount + 1, to: today)! }
-        let starts = days.map { Int64($0.timeIntervalSince1970 * 1000) }
-        var cells: [Key: UsageTotals] = [:]
-        var rates = scannedAt.map(UsageRates.init(asOf:))
-        var pricer = UsagePricer()
-        try events(starts[0]) { source, event in
-            rates?.add(event, source: source)
-            // 按每天真实的零点划分，夏令时切换日的 23 或 25 小时也正确；时钟回拨等造成的“未来”记录归今天。
-            let day = starts.lastIndex { $0 <= event.ts }!
-            cells[Key(day: day, source: source, model: event.model), default: UsageTotals()] += pricer.totals(of: event)
-        }
-        self.init(days: days, cells: cells, rates: rates, context: DayContext(now: now, calendar: calendar))
-    }
+    /// 最近 18 周每天的零点，从旧到新，最后一天是今天。
+    static func days(endingAt now: Date, calendar: Calendar) -> [Date] { QuotaTrend.days(endingAt: now, count: dayCount, calendar: calendar) }
 
     func daily(last count: Int) -> [UsageDay] {
         var result = days.map { UsageDay(date: $0) }

@@ -55,6 +55,9 @@ struct UsageRates: Equatable, Sendable {
         buckets = (0..<Self.bucketCount).map { Bucket(start: Date(timeIntervalSince1970: Double((first + Int64($0)) * Self.windowMS) / 1000)) }
     }
 
+    /// 要数的请求在哪段时间里，UTC 毫秒。
+    var range: Range<Int64> { firstIndex * Self.windowMS..<asOfMS + 1 }
+
     mutating func add(_ event: UsageEvent, source: UsageSource) {
         guard event.ts <= asOfMS else { return }
         let index = Int(event.ts / Self.windowMS - firstIndex)

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// 标准 API 价（美元 / 百万 token）。只用来折算，不是账单；不含 Codex priority、ultrafast 档位的加价。
@@ -138,6 +139,9 @@ enum UsagePricing {
         "glm-4.5-flash": flat(0, 0, read: 0),
         "glm-4.5v": flat(0.6, 1.8, read: 0.11),
     ]
+
+    /// 价格表的指纹：存好的费用是按哪份价格算的，见 `UsageRollup`。
+    static let fingerprint = SHA256.hash(data: Data(prices.map { "\($0) \($1)" }.sorted().joined(separator: "\n").utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
 
     /// 没有价格时返回 nil，界面显示“未定价”。
     static func price(for model: String) -> Price? { prices[baseName(model)] }
