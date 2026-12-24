@@ -568,6 +568,18 @@ struct SyncTests {
         try await second.leave()
         #expect(!second.isOn)
 
+        // 旧库升级时别处正占着库：打开要等，界面不能跟着等。界面卡住的话，这里就轮不到放开，最后会超时报错。
+        let writer = try DeviceStore(url: pair.home.appending(path: "devices.sqlite"))
+        try writer.db.execute("UPDATE usage_rollup SET version = 'old'; BEGIN IMMEDIATE")
+        let waiting = center(), joining = Task { try await waiting.join(.generate()) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(waiting.port == nil)
+        try writer.db.execute("ROLLBACK")
+        try await joining.value
+        #expect(waiting.isOn && waiting.problem == nil)
+        // 打开到一半时退出，用的是同一份。
+        try await waiting.leave()
+
         // 启动恢复做到一半时退出：不能又连上。
         try await second.join(.generate())
         let third = center(), resuming = Task { await third.resume() }
@@ -1392,8 +1404,9 @@ struct MergedQuotaTests {
         let alone = AppState.isolated(try #require(UserDefaults(suiteName: machine.suite))) // 没有同步，用量不会中途重算
         alone.selectedTab = .usage
         alone.usage = UsageSummary(days: [], cells: [:], rates: UsageRates(asOf: Date()))
+        alone.lastError = LocalizedMessage("usage.unpriced")
         let usage = try await tips(PopoverRootView(state: alone), scrolls: [0.4])
-        #expect(usage == header.union([t("rates.asOfHint")]))
+        #expect(usage == header.union([t("rates.asOfHint"), t("popover.dismissError")]))
         try await machine.center.leave()
     }
 

@@ -8,12 +8,17 @@ private let start = try! Date("2026-12-20T14:00:00Z", strategy: .iso8601) // 周
 @MainActor
 private final class FakeNotifier: Notifier {
     var allowed = true
+    /// 等系统答复权限期间发生的事。
+    var whileAsking: () -> Void = {}
     var failure: LocalizedMessage?
     var bodies: [String] = []
 
     struct Failed: LocalizedMessageError { let message: LocalizedMessage }
 
-    func isAllowed() async -> Bool { allowed }
+    func isAllowed() async -> Bool {
+        whileAsking()
+        return allowed
+    }
     func requestPermission() async throws -> Bool { allowed }
     func send(title: String, body: String) async throws {
         if let failure { throw Failed(message: failure) }
@@ -78,7 +83,7 @@ private func moment(left percent: Double) -> Date { start.addingTimeInterval(wee
 struct QuotaAlertTests {
     @Test(arguments: [
         (70, 86, nil), (38, 71, .tooFast), (38, 50, nil), (33, 50, .tooFast), (40, 80, nil), (10, 36, .nearlyOut), (10, 20, .nearlyOut), (5, 14, nil),
-        (10, 19.9, nil), (10.1, 90, .tooFast), (39.9, 100, .tooFast), (0, 50, .nearlyOut),
+        (10, 19.9, nil), (10.1, 90, .tooFast), (0, 50, .nearlyOut), (39.9, 99.9, .tooFast), (39.9, 100, nil), (30, 100.6, nil), (8, 100, .nearlyOut),
     ] as [(Double, Double, QuotaAlerts.Kind?)])
     func rule(remaining: Double, timeLeft: Double, expected: QuotaAlerts.Kind?) {
         #expect(QuotaAlerts.kind(remaining: remaining, timeLeft: timeLeft) == expected)
@@ -149,6 +154,107 @@ struct QuotaAlertTests {
         #expect(sent.count == 1 && sent[0].split(separator: "\n").count == 2)
     }
 
+    // MARK: 时点
+
+    /// 剩余时间按要发的这一刻算：读到时还剩 20%，10 分钟后就不够了。恰好 20% 照发。
+    @Test func timeLeftIsMeasuredWhenSending() async {
+        let desk = Desk(), now = moment(left: 20), reading = Reading(remaining: 8)
+        #expect(await desk.see(entry(at: now, fetchedAt: now, reading), at: now.addingTimeInterval(600)) == [])
+        #expect(await desk.see(entry(at: now, fetchedAt: now.addingTimeInterval(-600), reading), at: now).count == 1)
+    }
+
+    /// 时钟往回调过，读数的时间在将来。
+    @Test func ignoresReadingsFromTheFuture() async {
+        let desk = Desk(), now = moment(left: 50)
+        #expect(await desk.see(entry(at: now, fetchedAt: now.addingTimeInterval(3600), Reading(remaining: 8)), at: now) == [])
+    }
+
+    /// 等系统答复权限期间关掉了提醒、额度变了、时间过了，都照答复之后的算。
+    @Test func checksAgainAfterWaitingForPermission() async {
+        let now = moment(left: 50)
+        var desk = Desk()
+        desk.notifier.whileAsking = { [desk] in desk.alerts.isOn = false }
+        #expect(await desk.see(entry(at: now, Reading(remaining: 8)), at: now) == [])
+
+        desk = Desk()
+        desk.notifier.whileAsking = { [desk] in desk.entries = [entry(at: now, Reading(remaining: 90))] }
+        #expect(await desk.see(entry(at: now, Reading(remaining: 8)), at: now) == [])
+
+        desk = Desk()
+        var clock = moment(left: 20)
+        desk.notifier.whileAsking = { clock += 60 }
+        desk.entries = [entry(at: clock, Reading(remaining: 8))]
+        await desk.alerts.check(now: clock)
+        #expect(desk.notifier.bodies == [])
+    }
+
+    // MARK: 周期
+
+    /// 周期刚开始，或者重置时间比一整周还远：没有过去的时间，算不出速度。剩余额度照样看。
+    @Test(arguments: [0, 3600.0]) func noSpeedBeforeTheCycleStarts(ahead: TimeInterval) async {
+        let desk = Desk(), resetsAt = start.addingTimeInterval(week + ahead)
+        #expect(await desk.see(entry(at: start, Reading(remaining: 30, resetsAt: resetsAt)), at: start) == [])
+        #expect(await desk.see(entry(at: start, Reading(remaining: 8, resetsAt: resetsAt)), at: start).count == 1)
+    }
+
+    /// 厂商校正重置时间，和额度历史一样算同一个周期；一次次小的校正加起来也是。
+    @Test(arguments: [[-7.0], [-30], [5, 10, 15, 20], [-5, -10, -15]]) func correctedResetTimeIsTheSameCycle(hours: [Double]) async {
+        let desk = Desk(), first = moment(left: 60)
+        #expect(await desk.see(entry(at: first, Reading(remaining: 8)), at: first).count == 1)
+        for (step, hour) in hours.enumerated() {
+            let now = first.addingTimeInterval(Double(step + 1) * 600), resetsAt = start.addingTimeInterval(week + hour * 3600)
+            desk.restart()
+            #expect(await desk.see(entry(at: now, Reading(remaining: 8, resetsAt: resetsAt)), at: now) == [])
+        }
+    }
+
+    // MARK: 哪些算周额度、怎么合并
+
+    /// Cursor 的月度账期只有 7 天时，还是月度额度。
+    @Test func shortMonthlyCycleIsNotWeekly() throws {
+        let now = try Date("2027-01-03T00:00:00Z", strategy: .iso8601)
+        let data = Data(#"{"membershipType":"pro","billingCycleStart":"2027-01-01T00:00:00.000Z","billingCycleEnd":"2027-01-08T00:00:00.000Z","individualUsage":{"plan":{"totalPercentUsed":95}}}"#.utf8)
+        let snapshot = try GrokBotProvider().parse(data, now: now)
+        #expect(snapshot.windows.map(\.duration) == [week])
+        let item = QuotaStore.Entry(source: QuotaSource(id: codex, providerID: "grokbot", options: [:], addedAt: now), provider: ProviderRegistry.provider("grokbot")!,
+                                    state: QuotaStore.SourceState(snapshot: snapshot), effectiveRefreshMinutes: 2)
+        #expect(QuotaAlerts.pending([item], sent: [:], now: now) == [])
+    }
+
+    /// 同一个账号加了两遍：同一次重置只说一次，两个来源先后刷新也一样。
+    @Test func sameProviderSameResetIsOneAlert() async {
+        let now = moment(left: 50), other = UUID()
+        var desk = Desk()
+        #expect(await desk.see(entry(at: now, Reading(remaining: 7)), entry(other, at: now, Reading(remaining: 6)), at: now).map { $0.split(separator: "\n").count } == [1])
+        #expect(await desk.see(entry(at: now, Reading(remaining: 7)), entry(other, at: now, Reading(remaining: 6)), at: now) == [])
+
+        desk = Desk()
+        #expect(await desk.see(entry(at: now, Reading(remaining: 33)), entry(other, at: now, Reading(remaining: 90)), at: now).count == 1)
+        #expect(await desk.see(entry(at: now, Reading(remaining: 90)), entry(other, at: now, Reading(remaining: 33)), at: now) == [])
+        #expect(await desk.see(entry(at: now, Reading(remaining: 90)), entry(other, at: now, Reading(remaining: 9)), at: now).count == 1) // 更急的还要说
+    }
+
+    /// 两个账号的重置时间不同，各提醒各的；不同厂商同时重置也是。
+    @Test func otherAccountsAndProvidersAreSeparate() async {
+        let desk = Desk(), now = moment(left: 50)
+        let later = Reading(remaining: 6, resetsAt: start.addingTimeInterval(week + 86400))
+        let sent = await desk.see(entry(at: now, Reading(remaining: 6)), entry(UUID(), at: now, later), entry(codex, "codex", at: now, Reading(remaining: 6)), at: now)
+        #expect(sent.map { $0.split(separator: "\n").count } == [3])
+    }
+
+    /// 提醒记录读不出来：照常启动，重新记，留下原样的一份并写明。
+    @Test func unreadableRecordStartsOver() async {
+        let desk = Desk(), now = moment(left: 50), broken = Data("not json".utf8)
+        desk.defaults.set(broken, forKey: "pb.weeklyAlertsSent")
+        desk.restart()
+        #expect(desk.alerts.problem?.key == "settings.alerts.recordLost")
+        #expect(desk.defaults.data(forKey: "pb.weeklyAlertsSent.broken") == broken)
+        #expect(await desk.see(entry(at: now, Reading(remaining: 5)), at: now).count == 1)
+        desk.restart()
+        #expect(desk.alerts.problem == nil)
+        #expect(await desk.see(entry(at: now, Reading(remaining: 5)), at: now) == [])
+    }
+
     /// 没发出去的不算提醒过。
     @Test func retriesWhatWasNotSent() async {
         let desk = Desk(), now = moment(left: 50), low = entry(at: now, Reading(remaining: 5))
@@ -157,7 +263,7 @@ struct QuotaAlertTests {
         #expect(desk.alerts.isDenied)
         (desk.notifier.allowed, desk.notifier.failure) = (true, .verbatim("boom"))
         #expect(await desk.see(low, at: now) == [])
-        #expect(desk.alerts.problem == .verbatim("boom"))
+        #expect(desk.alerts.problem == LocalizedMessage("settings.alerts.failed", ["reason": .verbatim("boom") as LocalizedMessage]))
         desk.notifier.failure = nil
         #expect(await desk.see(low, at: now).count == 1)
         #expect(desk.alerts.problem == nil && !desk.alerts.isDenied)

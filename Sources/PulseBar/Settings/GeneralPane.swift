@@ -58,7 +58,7 @@ struct GeneralPane: View {
                         }
                     }
                 } else if state.alerts.isOn, let problem = state.alerts.problem {
-                    SettingsProblem(text: t("settings.alerts.failed", ["reason": problem])) {}
+                    SettingsProblem(text: problem.text) {}
                 }
             }
             appGroup

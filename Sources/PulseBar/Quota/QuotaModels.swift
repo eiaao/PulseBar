@@ -14,6 +14,12 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
 
     var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
 
+    /// 周额度。厂商标的种类和长度都要对得上：Cursor 的月度账期也可能只有 7 天。
+    var isWeekly: Bool {
+        guard let duration, label.key.hasSuffix(".weekly") else { return false }
+        return (6 * 86400...8 * 86400).contains(duration)
+    }
+
     func pace(now: Date = Date()) -> PaceInfo? {
         guard let duration, duration > 0, let resetsAt else { return nil }
         let left = resetsAt.timeIntervalSince(now)

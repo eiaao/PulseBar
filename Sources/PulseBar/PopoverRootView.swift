@@ -194,6 +194,7 @@ struct PopoverRootView: View {
                     .foregroundStyle(Theme.textMuted)
             }
             .buttonStyle(.plain)
+            .hoverTip(t("popover.dismissError"), isLabel: true)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 7)

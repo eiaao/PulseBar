@@ -147,16 +147,7 @@ struct QuotaCycleProgress: Equatable, Sendable {
         let tolerance = Self.anchorTolerance(for: duration)
 
         if let oldReset = resetsAt, let newReset = incomingReset {
-            let delta = newReset.timeIntervalSince(oldReset)
-            if abs(delta) <= tolerance {
-                return true
-            }
-            if delta > tolerance {
-                // 重置时间明显往后推了（进入下一周/下一轮）
-                return false
-            }
-            // newReset 比 oldReset 明显更早（极少见：如换了套餐或重置点提前）：若旧重置点已过则换新周期，否则视为同周期修正
-            return now < newReset && abs(delta) < (duration ?? 7 * 86400) * 0.5
+            return Self.isSameCycle(oldReset, newReset, duration: duration, now: now)
         }
 
         // 新返回暂时没带 resetsAt，但旧记录有：只要当前时间还没越过旧重置点（留 2 分钟缓冲），仍在同一周期
@@ -184,6 +175,16 @@ struct QuotaCycleProgress: Equatable, Sendable {
             return false
         }
         return true
+    }
+
+    /// 同一个窗口两次给出的重置时间，说的是不是同一个周期。周额度提醒也用它。
+    static func isSameCycle(_ old: Date, _ new: Date, duration: TimeInterval?, now: Date) -> Bool {
+        let delta = new.timeIntervalSince(old), tolerance = anchorTolerance(for: duration)
+        if abs(delta) <= tolerance { return true }
+        // 明显往后推了：进入下一周、下一轮
+        if delta > tolerance { return false }
+        // 明显更早（极少见：如换了套餐或重置点提前）：若旧重置点已过则换新周期，否则视为同周期修正
+        return now < new && abs(delta) < (duration ?? 7 * 86400) * 0.5
     }
 
     static func anchorTolerance(for duration: TimeInterval?) -> TimeInterval {
