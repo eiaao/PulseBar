@@ -2,9 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# UNIVERSAL=1：同时支持 Apple 芯片和 Intel，发布用。
+ARCHS=()
+if [ -n "${UNIVERSAL:-}" ]; then ARCHS=(--arch arm64 --arch x86_64); fi
+
 echo "==> Building PulseBar (release)"
-swift build -c release --product PulseBar
-BIN="$(swift build -c release --show-bin-path)/PulseBar"
+swift build -c release --product PulseBar ${ARCHS[@]+"${ARCHS[@]}"}
+BIN="$(swift build -c release --show-bin-path ${ARCHS[@]+"${ARCHS[@]}"})/PulseBar"
 
 APP="dist/PulseBar.app"
 rm -rf "$APP"
@@ -18,6 +22,8 @@ cp -a Resources/logos/. "$APP/Contents/Resources/logos/"
 
 # Bundle translations (loaded by Sources/PulseBar/I18n/Catalog.swift)
 cp Resources/i18n/*.json "$APP/Contents/Resources/i18n/"
+
+cp LICENSE THIRD-PARTY-NOTICES.txt "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -74,7 +80,9 @@ echo "==> Translations verified"
 SIGN_ID="${SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F\" '/Apple Development:/ { print $2; exit }' || true)}"
 if [ -n "$SIGN_ID" ]; then
   echo "==> Signing with: $SIGN_ID"
-  codesign --force --options runtime --sign "$SIGN_ID" "$APP"
+  # 公证要求带时间戳。
+  case "$SIGN_ID" in "Developer ID"*) TIMESTAMP=--timestamp ;; *) TIMESTAMP=--timestamp=none ;; esac
+  codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_ID" "$APP"
 else
   echo "==> Ad-hoc signing"
   codesign --force --sign - "$APP"
