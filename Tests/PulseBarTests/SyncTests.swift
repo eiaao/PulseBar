@@ -186,6 +186,55 @@ struct SyncTests {
         #expect(split.map { $0.members.map(\.ref) } == [["1", "3"], ["2"]])
     }
 
+    // MARK: - 历史
+
+    struct Row: Decodable {
+        let device, ref, series, unit: String?, first, last: Int64, value: Double?, resetsAt: Int64?, duration: Double?
+        let id: Int64?, window: String?, total, peak: Double?, resets, samples: Int?, closed: Bool?, incomplete: Bool?, tokens: [Int64]?
+
+        /// 样本里没有单位，由系列名得出。
+        var sample: SyncSample {
+            let unit = series!.hasPrefix("balance:") ? String(series!.split(separator: ":")[1]) : QuotaReading.percentUnit
+            return SyncSample(source: ref ?? "", series: series!, unit: unit, first: first, last: last, value: value!, resetsAt: resetsAt, duration: duration)
+        }
+        var cycle: SyncCycle {
+            SyncCycle(source: ref!, id: id!, window: window!, label: LocalizedMessage("window.weekly"), duration: duration, resetsAt: resetsAt, first: first, last: last,
+                      total: total!, peak: peak!, resets: resets!, samples: samples!, closed: closed!)
+        }
+    }
+
+    private func sources(samples: [Row], cycles: [Row] = []) -> [HistoryMerge.Source] {
+        var result: [SyncMember: HistoryMerge.Source] = [:]
+        func member(_ row: Row) -> SyncMember { SyncMember(device: row.device!, ref: row.ref!) }
+        for row in samples { result[member(row), default: .init(member: member(row))].samples.append(QuotaSample(row.sample)) }
+        for row in cycles { result[member(row), default: .init(member: member(row))].cycles.append(row.cycle) }
+        return Array(result.values)
+    }
+
+    @Test func historySamplesMatchTheSamples() throws {
+        struct Case: Decodable { let name: String, rows, merged: [Row] }
+        for sample in try syncFixture("samples-merge", as: [Case].self) {
+            let expected = Dictionary(grouping: sample.merged.map { QuotaSample($0.sample) }, by: \.seriesID)
+            #expect(HistoryMerge.samples(sources(samples: sample.rows)) == expected, "\(sample.name)")
+        }
+    }
+
+    @Test func historyCyclesMatchTheSamples() throws {
+        struct Case: Decodable { let name: String, rows, samples, merged: [Row] }
+        for sample in try syncFixture("cycles-merge", as: [Case].self) {
+            let all = sources(samples: sample.samples, cycles: sample.rows), curves = HistoryMerge.samples(all)
+            for window in Set(sample.rows.map { $0.window! }) {
+                let merged = HistoryMerge.cycles(window, sources: all, curve: curves[window] ?? [])
+                let expected = sample.merged.filter { $0.window == window }.map { row in
+                    func date(_ time: Int64) -> Date { Date(milliseconds: Int(time)) }
+                    return HistoryMerge.Cycle(resetsAt: row.resetsAt.map(date), duration: row.duration, first: date(row.first), last: date(row.last), total: row.total!, peak: row.peak!,
+                                              resets: row.resets!, closed: row.closed!, incomplete: row.incomplete!, tokens: date(row.tokens![0])..<date(row.tokens![1]))
+                }
+                #expect(merged == expected, "\(sample.name)")
+            }
+        }
+    }
+
     // MARK: - 发送和接收
 
     /// 一台机器的两个库，加上另一台的接收库。

@@ -186,7 +186,7 @@ struct QuotaCycleProgress: Equatable, Sendable {
         return true
     }
 
-    private static func anchorTolerance(for duration: TimeInterval?) -> TimeInterval {
+    static func anchorTolerance(for duration: TimeInterval?) -> TimeInterval {
         guard let duration, duration > 0 else { return 6 * 3600 }
         if duration <= 12 * 3600 { return 20 * 60 }      // 5h 窗口：±20 分钟容差
         if duration <= 36 * 3600 { return 2 * 3600 }     // 日窗口：±2 小时容差
@@ -350,14 +350,11 @@ final class QuotaHistoryStore: @unchecked Sendable {
         }
     }
 
-    static func isShortWindow(_ window: QuotaWindow) -> Bool {
-        if let d = window.duration, d > 0, d <= 24 * 3600 { return true }
-        return window.id == "5h" || window.id.hasSuffix("-5h")
-    }
+    static func isShortWindow(_ window: QuotaWindow) -> Bool { isShortWindow(id: window.id, duration: window.duration) }
 
-    private static func isShortRecord(_ record: QuotaCycleRecord) -> Bool {
-        if let d = record.duration, d > 0, d <= 24 * 3600 { return true }
-        return record.windowID == "5h" || record.windowID.hasSuffix("-5h")
+    static func isShortWindow(id: String, duration: TimeInterval?) -> Bool {
+        if let duration, duration > 0, duration <= 24 * 3600 { return true }
+        return id == "5h" || id.hasSuffix("-5h")
     }
 
     private func updateActiveRecord(_ active: QuotaCycleRecord, incoming: QuotaWindow, used: Double, now: Date, db: SQLiteConnection) throws {
@@ -450,7 +447,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
         for wID in orderedWindowIDs {
             let records = fetchRecords(sourceID: sourceKey, windowID: wID, limit: Self.maxClosedLongCycles + 2)
             guard let latest = records.first else { continue }
-            if currentWindows.first(where: { $0.id == wID }).map(Self.isShortWindow) ?? Self.isShortRecord(latest) {
+            if currentWindows.first(where: { $0.id == wID }).map(Self.isShortWindow) ?? Self.isShortWindow(id: wID, duration: latest.duration) {
                 short.append(makeShortHistory(windowID: wID, recordsDesc: records, now: now))
             } else {
                 summaries.append(makeSummary(windowID: wID, recordsDesc: records, chartLimit: chartLimit, now: now))
