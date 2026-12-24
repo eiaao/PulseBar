@@ -165,6 +165,7 @@ static class Program
             Store(drawing, content.RenderSize, name);
         }
         foreach (var pane in Enum.GetValues<SettingsPane>()) Shot("settings-" + pane.ToString().ToLowerInvariant(), () => window.Go(pane));
+        Shot("settings-general-end", () => { window.Go(SettingsPane.General); window.ScrollToEnd(); });
         Shot("settings-quota-search", () => window.Go(SettingsPane.Quota, "openai"));
         foreach (var id in new[] { "claude", "glm", "antigravity", "grokbot" }) Shot("add-" + id, () => QuotaEditor.Open(window, state, ProviderInfo.All.First(p => p.Id == id), null));
         Shot("add-usage", () => UsageEditor.Open(window, state, null));

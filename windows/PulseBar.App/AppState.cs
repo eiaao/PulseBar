@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime;
 using System.Text.Json;
@@ -35,6 +37,8 @@ sealed class Settings
     public bool StripLocalOnly { get; set; }
     /// 用户手动合并或拆开的卡片，只存在本机：“设备 来源” → 归卡用的键。
     public Dictionary<string, string> QuotaGroups { get; set; } = [];
+    public AlertSettings Alerts { get; set; } = new();
+    public UpdateSettings Updates { get; set; } = new();
 }
 
 /// 所有状态都在界面线程上读写；扫描、请求和读历史在后台跑。
@@ -72,12 +76,26 @@ sealed class AppState : ISyncHost
     public Dictionary<string, SourceStatus> UsageStatus { get; private set; } = [];
     public Msg? Error { get; set; }
     public DateTimeOffset? LastUpdated { get; private set; }
-    public bool Demo { get; init; }
+    public bool Demo { get; }
     public bool Refreshing => states.Values.Any(s => s.Fetching);
 
-    public AppState(string directory)
+    static string Version { get; } = typeof(AppState).Assembly.GetName().Version!.ToString(3);
+    /// 登录时打开、检查更新、周额度提醒，都在配置窗口的“通用”页里。
+    public LoginItem Login { get; }
+    public UpdateChecker Updates { get; }
+    public QuotaAlerts Alerts { get; }
+    void SaveAndRedraw() { Save(); Changed?.Invoke(); }
+
+    /// 用浏览器打开网页，或者打开系统设置里的某一页（`ms-settings:`）。
+    public void Open(string address)
     {
-        this.directory = directory;
+        try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose(); }
+        catch (Win32Exception e) { Error = Msg.From(e); Changed?.Invoke(); }
+    }
+
+    public AppState(string directory, bool demo = false)
+    {
+        (this.directory, Demo) = (directory, demo);
         settings = Load();
         settings.Strip = settings.Strip.Checked();
         settings.RefreshMinutes = Math.Clamp(settings.RefreshMinutes, MinMinutes, MaxMinutes);
@@ -87,10 +105,15 @@ sealed class AppState : ISyncHost
         I18n.Use(settings.Language);
         Clock.Use(settings.TimeZone);
         Carousel = new(this);
-        Sync = new(SyncId.ThisDevice(), settings.Sync, new CredentialSyncCode(directory == DefaultDirectory ? "sync-code" : "sync-code-" + SyncId.Hash(directory)[..8]), UsagePath, DevicesPath, this, typeof(AppState).Assembly.GetName().Version!.ToString(3));
+        Sync = new(SyncId.ThisDevice(), settings.Sync, new CredentialSyncCode(directory == DefaultDirectory ? "sync-code" : "sync-code-" + SyncId.Hash(directory)[..8]), UsagePath, DevicesPath, this, Version);
         Sync.Changed += () => dispatcher.InvokeAsync(() => { if (Sync.Revision != syncRevision) DevicesChanged(); Changed?.Invoke(); });
         usageReader = new(UsagePath, DevicesPath);
-        timer.Tick += (_, _) => { RefreshQuotas(false); if (Age(usageTriedAt) >= TimeSpan.FromMinutes(RefreshMinutes)) _ = RefreshUsage(); };
+        // 演示和测试实例不发真通知，也不碰这台电脑的登录项。
+        var isReal = directory == DefaultDirectory && !demo;
+        Login = new(isReal ? new RunKeyLogin(Environment.ProcessPath!) : new MemoryLogin());
+        Alerts = new(settings.Alerts, isReal ? new ToastNotifier(directory) : new SilentNotifier(), () => Added, SaveAndRedraw);
+        Updates = new(settings.Updates, AppVersion.Parse(Version)!, SaveAndRedraw);
+        timer.Tick += (_, _) => { RefreshQuotas(false); _ = Updates.CheckIfDue(DateTimeOffset.Now); if (Age(usageTriedAt) >= TimeSpan.FromMinutes(RefreshMinutes)) _ = RefreshUsage(); };
     }
 
     // MARK: 存取
@@ -172,7 +195,7 @@ sealed class AppState : ISyncHost
 
     static TimeSpan Age(DateTimeOffset? at) => at is { } t ? DateTimeOffset.Now - t : TimeSpan.MaxValue;
 
-    public void Start() { timer.Start(); Refresh(false); _ = Resume(); }
+    public void Start() { timer.Start(); Refresh(false); _ = Updates.CheckIfDue(DateTimeOffset.Now); _ = Resume(); }
 
     async Task Resume() { await Sync.Resume(); await IdentifyAccounts(); }
 
@@ -504,7 +527,14 @@ sealed class AppState : ISyncHost
 
     // MARK: 刷新额度
 
-    void RefreshQuotas(bool force) { foreach (var q in settings.Quotas.ToList()) _ = RefreshQuota(q.Id, force); }
+    void RefreshQuotas(bool force) => _ = RefreshAll(force);
+
+    /// 每个来源各自刷新；都有结果以后看一次要不要提醒，没有到时间的也看。
+    async Task RefreshAll(bool force)
+    {
+        await Task.WhenAll([.. settings.Quotas.Select(q => q.Id).ToList().Select(id => RefreshQuota(id, force))]);
+        await Alerts.Check();
+    }
 
     /// 手动刷新可以跳过间隔，但被限流后的等待时间始终遵守。
     public async Task RefreshQuota(string id, bool force)
@@ -744,7 +774,7 @@ sealed class AppState : ISyncHost
     /// `shared`：加上另外几台电脑。
     public static AppState CreateDemo(string directory, bool shared)
     {
-        var state = new AppState(directory) { Demo = true, demoEntries = DemoData.Entries(), demoUsage = DemoData.Sources(), demoDevices = shared ? DemoData.Devices() : null, LastUpdated = DateTimeOffset.Now };
+        var state = new AppState(directory, demo: true) { demoEntries = DemoData.Entries(), demoUsage = DemoData.Sources(), demoDevices = shared ? DemoData.Devices() : null, LastUpdated = DateTimeOffset.Now };
         state.Usage = state.StripUsage = DemoData.Usage(shared);
         return state;
     }

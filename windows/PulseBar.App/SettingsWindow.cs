@@ -76,6 +76,8 @@ sealed partial class SettingsWindow : Window
             else Close();
         };
         Deactivated += (_, _) => StopRecording();
+        // 从系统设置回来时重新看一眼：登录项和通知权限都可能改过。没变就不重搭，免得打断正在按下的按钮。
+        Activated += (_, _) => { if (state.Login.Refresh() | state.Alerts.UpdatePermission()) Render(); };
         Closed += async (_, _) =>
         {
             StopRecording();
@@ -94,6 +96,9 @@ sealed partial class SettingsWindow : Window
         Render();
         if (to == SettingsPane.Devices) _ = CountSkipped();
     }
+
+    /// 截图用：看放不下的下半页。
+    public void ScrollToEnd() => scroll.ScrollToEnd();
 
     /// 字号按这个窗口所在屏幕取整；面板有自己的倍数，用完还原。
     void Scaled(Action build)
@@ -214,9 +219,37 @@ sealed partial class SettingsWindow : Window
         }
         if (state.IsSyncing)
             groups.Add(Group(t("settings.pane.devices"), Row(t("devices.statusBar"), t("devices.statusBarDetail"), UI.Switch(t("devices.statusBar"), state.StripLocalOnly, () => state.StripLocalOnly = !state.StripLocalOnly))));
+        var (alerts, login, updates) = (state.Alerts, state.Login, state.Updates);
+        groups.Add(Group(t("settings.alerts.group"),
+            Row(t("settings.alerts.title"), t("settings.alerts.detail"), UI.Switch(t("settings.alerts.title"), alerts.IsOn, () => _ = alerts.Set(!alerts.IsOn))),
+            !alerts.IsOn ? null : alerts.IsDenied ? Trouble(t("settings.alerts.denied"), "ms-settings:notifications") : alerts.Problem is { } problem ? Warning(problem.Text) : null));
+        groups.Add(Group(t("settings.app.group"),
+            Row(t("settings.login.title"), t("settings.login.detail"), UI.Switch(t("settings.login.title"), login.Status == LoginStatus.On, () => { login.Set(login.Status != LoginStatus.On); Render(); })),
+            login.Status == LoginStatus.Blocked ? Trouble(t("settings.login.needsApproval"), "ms-settings:startupapps") : login.Problem is { } refused ? Warning(t("settings.login.failed", ("reason", refused.Text))) : null,
+            Row(t("settings.update.automatic"), t("settings.update.automaticDetail"), UI.Switch(t("settings.update.automatic"), updates.IsAutomatic, () => _ = updates.SetAutomatic(!updates.IsAutomatic))),
+            Row(t("settings.update.version", ("version", updates.Current.Text)), UpdateDetail(updates), UI.H(8, updates.Available is null ? null : Controls.Push(t("settings.update.download"), () => state.Open(UpdateChecker.DownloadPage), primary: true), CheckButton(updates))),
+            updates.Failure is { } failure ? Warning(t("settings.update.failed", ("reason", failure.Text))) : null));
         groups.Add(Group(t("settings.hotKey.group"), Row(t("settings.hotKey.title"), t("settings.hotKey.detail"), HotKeyRecorder())));
         groups.Add(Group(t("settings.refresh.group"), Row(t("settings.refresh.interval"), t("settings.refresh.detail"), Controls.Minutes(state.RefreshMinutes, m => state.RefreshMinutes = m!.Value, t("settings.refresh.interval")))));
         return (t("settings.general.subtitle"), bar, null, groups);
+    }
+
+    /// 要到系统设置里才能改的问题，给一个直接过去的按钮。
+    FrameworkElement Trouble(string text, string settings) => UI.Between(Warning(text), Controls.Push(t("settings.openSystemSettings"), () => state.Open(settings)), 16);
+
+    /// 只有查成的那次才说得出是不是最新，时间一起写上。
+    static string UpdateDetail(UpdateChecker updates)
+    {
+        if (updates.CheckedAt is not { } at) return t("settings.update.never");
+        var time = at.Wall().ToString("MM'/'dd HH':'mm");
+        return updates.Available is { } version ? t("settings.update.available", ("version", version.Text), ("time", time)) : t("settings.update.upToDate", ("time", time));
+    }
+
+    Button CheckButton(UpdateChecker updates)
+    {
+        var button = Controls.Push(t("settings.update.check"), () => { if (!state.Demo) _ = updates.Check(DateTimeOffset.Now); });
+        button.IsEnabled = !updates.Checking;
+        return button;
     }
 
     // MARK: 快捷键

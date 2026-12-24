@@ -188,7 +188,10 @@ sealed class PopoverView : Border
             Label(state.LastUpdated is { } at && !state.Demo ? t("popover.synced", ("time", at.Wall().ToString("HH:mm:ss"))) : "PULSEBAR", Theme.TextMuted));
         var quit = UI.Button(UI.Box(UI.H(3, UI.Icon(Icons.Power, 9.5, Theme.TextSecondary), UI.Text(t("popover.quit"), 10, Theme.TextSecondary, FontWeights.Medium)),
             Theme.Ink(0.045), new(7, 2.5, 7, 2.5), 10, Theme.Hairline), () => Application.Current.Shutdown(), t("popover.quit"), slow: true);
-        var footer = UI.Between(left, quit);
+        var update = state.Updates.Available is not { } version ? null
+            : UI.Button(UI.Box(UI.H(3, UI.Icon(Icons.Download, 9.5, Theme.Cyan), UI.Text(version.Text, 10, Theme.Cyan, FontWeights.Medium)), Theme.Fade(Theme.Cyan, 0.12), new(7, 2.5, 7, 2.5), 10, Theme.Fade(Theme.Cyan, 0.35)),
+                () => state.Open(UpdateChecker.DownloadPage), t("popover.update", ("version", version.Text)));
+        var footer = UI.Between(left, UI.H(6, update, quit));
         footer.Margin = new(14, 8, 14, 8);
         return footer;
     }
