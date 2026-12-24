@@ -279,8 +279,7 @@ struct OriginLabel: View {
         let device = merged.isStale ? merged.resultDevice : merged.devices.count == 1 ? merged.devices[0] : nil
         HStack(spacing: 3) {
             Image(systemName: device.map { DeviceIcon.symbol($0.os) } ?? DeviceIcon.several).font(.system(size: 8))
-            // 名字常常开头相同，截中间。
-            Text(device?.title ?? t("quota.devices", ["count": merged.devices.count])).lineLimit(1).truncationMode(.middle)
+            ScrollingText(text: device?.title ?? t("quota.devices", ["count": merged.devices.count]), size: 9.5, color: Theme.textMuted)
         }
         .font(.system(size: 9.5))
         .foregroundStyle(Theme.textMuted)

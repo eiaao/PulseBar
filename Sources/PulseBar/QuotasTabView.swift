@@ -46,12 +46,9 @@ struct QuotasTabView: View {
                 // 固定 2 列 Grid（而不是 LazyVGrid）：保证同一行的磁贴等高，且 7+ 个来源时也不折叠隐藏 5h/周双数值。
                 Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                     ForEach(rows, id: \.first!.id) { row in
-                        let labeled = Set(row.filter { $0.needsOrigin(among: entries) }.map(\.id))
                         GridRow {
                             ForEach(row) { entry in
-                                Button { open(entry.id) } label: {
-                                    QuotaTile(entry: entry, now: now, showsOrigin: labeled.contains(entry.id), reservesOrigin: !labeled.isEmpty)
-                                }
+                                Button { open(entry.id) } label: { QuotaTile(entry: entry, now: now, showsOrigin: entry.needsOrigin(among: entries)) }
                                     .buttonStyle(TilePressStyle())
                             }
                             ForEach(row.count..<columnCount, id: \.self) { _ in Color.clear.gridCellUnsizedAxes(.vertical) }
