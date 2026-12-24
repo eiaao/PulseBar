@@ -1229,6 +1229,24 @@ struct MergedQuotaTests {
         #expect(count(merge([mine], [remote("r1", "deepseek", balance(at: now - 60))])) == 1)
     }
 
+    /// 昵称太长时截昵称：台数照样看得全，金额和短昵称时在同一处、一样完整。
+    @Test func longNicknamesDoNotSqueezeTheMachineCount() throws {
+        func row(_ nickname: String) throws -> NSHostingView<AnyView> {
+            var mine = local("deepseek", .init(snapshot: balance(at: now)))
+            var source = mine.source
+            source.nickname = nickname
+            mine = QuotaStore.Entry(source: source, provider: mine.provider, state: mine.state, effectiveRefreshMinutes: 2)
+            let cards = merge([mine], [remote("r1", "deepseek", balance(at: now - 60))])
+            #expect(cards.count == 1 && cards[0].title == nickname)
+            return host(BalanceRow(entry: cards[0], now: now, showsOrigin: cards[0].needsOrigin(among: cards)), width: 380, height: 48)
+        }
+        let short = try row("大"), long = try row(String(repeating: "大", count: 22))
+        let label = try #require(labels(in: long).first), usual = try #require(labels(in: short).first)
+        #expect(label.bounds.width > 0 && label.bounds.width == usual.bounds.width && label.distance == 0)
+        let changed = try changes(pixels(short), pixels(long)), scale = CGFloat(try pixels(long).pixelsWide) / 380
+        #expect(!changed.isEmpty && changed.allSatisfy { CGFloat($0.x) / scale < 310 }) // 右边的金额没有变
+    }
+
     @Test func theTipListsEveryMachine() throws {
         let mine = local("codex", .init(snapshot: snapshot(1, at: now - 60, account: "c"))), theirs = [remote("r1", "codex", snapshot(1, at: now, account: "c"))]
         #expect(merge([mine], theirs).first?.merged?.originTip == "Mac · Windows-PC")
@@ -1248,9 +1266,9 @@ struct MergedQuotaTests {
     @Test func tipsStayInsideThePopover() {
         typealias Placement = HoverTip.Placement
         let page = CGSize(width: 408, height: 440), size = CGSize(width: 150, height: 26)
-        #expect(Placement.origin(of: size, near: CGRect(x: 25, y: 200, width: 84, height: 12), in: page) == CGPoint(x: 25, y: 200 - 5 - 26))
-        #expect(Placement.origin(of: size, near: CGRect(x: 25, y: 20, width: 84, height: 12), in: page) == CGPoint(x: 25, y: 32 + 5))
-        #expect(Placement.origin(of: size, near: CGRect(x: 380, y: 200, width: 20, height: 12), in: page) == CGPoint(x: 250, y: 169))
+        #expect(Placement.frame(of: size, near: CGRect(x: 25, y: 200, width: 84, height: 12), in: page).origin == CGPoint(x: 25, y: 200 - 5 - 26))
+        #expect(Placement.frame(of: size, near: CGRect(x: 25, y: 20, width: 84, height: 12), in: page).origin == CGPoint(x: 25, y: 32 + 5))
+        #expect(Placement.frame(of: size, near: CGRect(x: 380, y: 200, width: 20, height: 12), in: page).origin == CGPoint(x: 250, y: 169))
     }
 
     /// 气泡画在滚动区上面，在字的上方，不会被裁掉。
@@ -1263,6 +1281,21 @@ struct MergedQuotaTests {
         let drawn = try changes(page(nil), page("Mac Mini · WORK")), scale = CGFloat(try page(nil).pixelsHigh) / 200
         let rows = drawn.map { CGFloat($0.y) / scale }
         #expect(try #require(rows.min()) < 80 && #require(rows.max()) < 100 + 4) // 只有淡淡的阴影碰到字
+    }
+
+    /// 名字又多又长时，气泡仍然整个在这一层里，不盖住下面的底栏；上下都放不下就省略末尾。
+    @Test(arguments: [(5, 40.0), (5, 220), (5, 400), (40, 220)]) func tallTipsStayInsideThePage(machines: Int, targetY: Double) throws {
+        let text = Array(repeating: SyncLimits.clipped(String(repeating: "会议室备用机-", count: 100)), count: machines).joined(separator: " · ")
+        final class Shown { var frame = CGRect.zero }
+        let shown = Shown()
+        let bubble = HoverTip.Placement(target: CGRect(x: 230, y: targetY, width: 84, height: 12)) {
+            HoverTip.Bubble(text: text).onGeometryChange(for: CGRect.self) { $0.frame(in: .named("page")) } action: { shown.frame = $0 }
+        }
+        _ = host(bubble.frame(width: 408, height: 440).coordinateSpace(.named("page")), width: 408, height: 440)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        #expect(shown.frame.height > 60)
+        #expect(CGRect(x: 0, y: 0, width: 408, height: 440).insetBy(dx: 7.5, dy: 7.5).contains(shown.frame), "\(shown.frame)")
+        #expect(shown.frame.maxY <= targetY || shown.frame.minY >= targetY + 12) // 也不盖住字
     }
 
     /// 真的额度页：应用没有激活时，移到“几台机器”上出现全部机器名，移开就没有。
@@ -1296,6 +1329,9 @@ struct MergedQuotaTests {
         try await expect("Mac Mini · WORK")
         NotificationCenter.default.post(name: NSPopover.didCloseNotification, object: nil)
         try await expect(nil)
+        // 重新打开时鼠标还在同一处：没有新的移入，动一下也要出现。
+        try hover(page, at: codex.convert(NSPoint(x: 8, y: 6), to: nil))
+        try await expect("Mac Mini · WORK")
         try await machine.center.leave()
     }
 

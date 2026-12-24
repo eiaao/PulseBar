@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// 鼠标移上去马上出现、移开马上消失的说明。
-/// 系统的 `.help` 只在应用处于激活状态时弹出，而菜单栏弹窗开着时应用常常没有激活；`onHover` 不受影响。
+/// 系统的 `.help` 只在应用处于激活状态时弹出，而菜单栏弹窗开着时应用常常没有激活；SwiftUI 的悬停事件不受影响。
 extension View {
     func hoverTip(_ text: String) -> some View { modifier(HoverTipSource(text: text)) }
 
@@ -27,8 +27,11 @@ private struct HoverTipSource: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle().inset(by: -4)) // 字很小，四周多留一点才好对准
-            .onHover { isHovered = $0 }
-            // 鼠标还停在上面时弹窗就关了，不会再有移出的事件；不清掉的话下次打开时气泡还在。
+            // 不用 onHover：弹窗关掉再打开时鼠标若还在原处，它不会再报一次移入。
+            .onContinuousHover { phase in
+                if case .active = phase { isHovered = true } else { isHovered = false }
+            }
+            // 鼠标还停在上面时弹窗就关了，不会有移出的事件；不清掉的话下次打开时气泡还在。
             .onReceive(NotificationCenter.default.publisher(for: NSPopover.didCloseNotification)) { _ in isHovered = false }
             .anchorPreference(key: HoverTip.Key.self, value: .bounds) { isHovered ? HoverTip(text: text, anchor: $0) : nil }
             .accessibilityHint(text)
@@ -59,7 +62,7 @@ struct HoverTip: Equatable {
         }
     }
 
-    /// 放在目标上方，免得被鼠标箭头盖住；上方放不下就放下方。左右不超出这一层，太长就换行。
+    /// 放在目标上方，免得被鼠标箭头盖住；上方放不下就放下方，都放不下就放宽敞的一边，省略末尾。四边都不超出这一层。
     struct Placement: Layout {
         static let margin: CGFloat = 8, gap: CGFloat = 5, maxWidth: CGFloat = 280
         let target: CGRect
@@ -67,16 +70,21 @@ struct HoverTip: Equatable {
         func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
 
         func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-            let limit = ProposedViewSize(width: min(Self.maxWidth, bounds.width - 2 * Self.margin), height: nil)
+            let width = min(Self.maxWidth, bounds.width - 2 * Self.margin)
             for bubble in subviews {
-                let origin = Self.origin(of: bubble.sizeThatFits(limit), near: target, in: bounds.size)
-                bubble.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y), proposal: limit)
+                let ideal = bubble.sizeThatFits(ProposedViewSize(width: width, height: nil))
+                let frame = Self.frame(of: ideal, near: target, in: bounds.size)
+                bubble.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + (frame.maxY <= target.minY ? frame.maxY : frame.minY)),
+                             anchor: frame.maxY <= target.minY ? .bottomLeading : .topLeading, proposal: ProposedViewSize(width: width, height: frame.height))
             }
         }
 
-        static func origin(of size: CGSize, near target: CGRect, in container: CGSize) -> CGPoint {
-            let above = target.minY - gap - size.height
-            return CGPoint(x: max(margin, min(target.minX, container.width - margin - size.width)), y: above >= margin ? above : target.maxY + gap)
+        static func frame(of ideal: CGSize, near target: CGRect, in container: CGSize) -> CGRect {
+            let above = target.minY - gap - margin, below = container.height - margin - target.maxY - gap
+            let isAbove = ideal.height <= above || (ideal.height > below && above >= below)
+            let height = min(ideal.height, isAbove ? above : below)
+            return CGRect(x: max(margin, min(target.minX, container.width - margin - ideal.width)), y: isAbove ? target.minY - gap - height : target.maxY + gap,
+                          width: ideal.width, height: height)
         }
     }
 }
