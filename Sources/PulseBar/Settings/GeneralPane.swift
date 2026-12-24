@@ -11,6 +11,9 @@ struct GeneralPane: View {
             SettingsGroup(title: t("settings.language.group")) {
                 SettingsRow(title: t("settings.language.title"), detail: t("settings.language.detail")) { languagePicker }
             }
+            SettingsGroup(title: t("settings.timeZone.group")) {
+                SettingsRow(title: t("settings.timeZone.title"), detail: t("settings.timeZone.detail")) { TimeZonePicker(state: state) }
+            }
             SettingsGroup(title: t("settings.appearance.group")) {
                 SettingsRow(title: t("settings.appearance.title"), detail: t("settings.appearance.detail")) {
                     Picker(t("settings.appearance.title"), selection: $state.appearanceMode) {
@@ -115,5 +118,44 @@ struct GeneralPane: View {
             ForEach(options, id: \.self) { Text(label($0)).tag($0) }
         }
         .labelsHidden().pickerStyle(.segmented).fixedSize()
+    }
+}
+
+/// 四百多个时区按大洲分成子菜单。名称是 IANA 的，不翻译。
+private struct TimeZonePicker: View {
+    @Bindable var state: AppState
+
+    private static let regions = Dictionary(grouping: TimeZone.knownTimeZoneIdentifiers.filter { $0.contains("/") }) { String($0.prefix { $0 != "/" }) }
+        .map { (name: $0.key, zones: $0.value.sorted()) }.sorted { $0.name < $1.name }
+
+    var body: some View {
+        Menu {
+            item(nil, title: system)
+            item("UTC", title: "UTC")
+            Divider()
+            ForEach(Self.regions, id: \.name) { region in
+                Menu(region.name) {
+                    ForEach(region.zones, id: \.self) { zone in
+                        item(zone, title: "\(zone.dropFirst(region.name.count + 1).replacing("_", with: " ")) · \(Self.offset(zone))")
+                    }
+                }
+            }
+        } label: {
+            Text(state.timeZoneID.map { $0 == "UTC" ? "UTC" : "\($0.replacing("_", with: " ")) · \(Self.offset($0))" } ?? system)
+        }
+        .fixedSize()
+        .accessibilityLabel(t("settings.timeZone.title"))
+    }
+
+    private var system: String { t("settings.timeZone.automatic", ["zone": TimeZone.current.identifier]) }
+
+    private func item(_ zone: String?, title: String) -> some View {
+        Toggle(title, isOn: Binding(get: { state.timeZoneID == zone }, set: { _ in state.timeZoneID = zone }))
+    }
+
+    /// 现在和 UTC 差多少，例如 `UTC+5:45`。
+    private static func offset(_ zone: String) -> String {
+        let minutes = (TimeZone(identifier: zone)?.secondsFromGMT() ?? 0) / 60
+        return String(format: "UTC%@%d", minutes < 0 ? "−" : "+", abs(minutes) / 60) + (minutes % 60 == 0 ? "" : String(format: ":%02d", abs(minutes) % 60))
     }
 }

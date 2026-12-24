@@ -90,7 +90,7 @@ struct QuotaTrendCard: View {
 
     var body: some View {
         // 刚过零点或刚换时区时，手上还是按旧零点分的天，等重新算好再画。
-        if data.context == DayContext(now: now, calendar: .current) {
+        if data.context == DayContext(now: now, calendar: state.calendar) {
             card(content)
         } else {
             VStack(alignment: .leading, spacing: 10) {
@@ -186,7 +186,7 @@ struct QuotaTrendCard: View {
     }
 
     private func summary(of bar: Bar, content: Content) -> String {
-        var parts = [Self.dayText(bar.date)]
+        var parts = [dayText(bar.date)]
         if let day = bar.quota {
             if let currency = content.currency {
                 parts.append(t("trend.day.spent", ["amount": Self.money(day.amount, currency)]))
@@ -303,7 +303,7 @@ struct QuotaTrendCard: View {
     // MARK: 图
 
     private func domain(_ bars: [Bar]) -> ClosedRange<Date> {
-        bars[0].date...Calendar.current.date(byAdding: .day, value: 1, to: bars.last!.date)!
+        bars[0].date...state.calendar.date(byAdding: .day, value: 1, to: bars.last!.date)!
     }
 
     private func levelChart(_ trend: QuotaTrend, content: Content, hovered: Bar?) -> some View {
@@ -382,7 +382,7 @@ struct QuotaTrendCard: View {
             // 30 天每 5 天标一次；今天贴着右边，标签会被裁掉，从昨天往回数。
             AxisMarks(values: content.bars.reversed().enumerated().filter { $0.offset % (range == .sevenDays ? 1 : 5) == (range == .sevenDays ? 0 : 1) }.map(\.element.middle)) { value in
                 if let date = value.as(Date.self) {
-                    AxisValueLabel(anchor: .top, collisionResolution: .disabled) { axisLabel(Self.dayText(date)) }
+                    AxisValueLabel(anchor: .top, collisionResolution: .disabled) { axisLabel(dayText(date)) }
                 }
             }
         }
@@ -402,7 +402,7 @@ struct QuotaTrendCard: View {
 
     /// 悬停的那天在两张图上一起加底色。
     private func highlight(_ bar: Bar) -> some ChartContent {
-        RectangleMark(xStart: .value("", bar.date), xEnd: .value("", Calendar.current.date(byAdding: .day, value: 1, to: bar.date)!))
+        RectangleMark(xStart: .value("", bar.date), xEnd: .value("", state.calendar.date(byAdding: .day, value: 1, to: bar.date)!))
             .foregroundStyle(Theme.ink(0.07))
     }
 
@@ -422,9 +422,7 @@ struct QuotaTrendCard: View {
 
     // MARK: 格式
 
-    private static func dayText(_ date: Date) -> String {
-        date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).locale(I18n.shared.locale))
-    }
+    private func dayText(_ date: Date) -> String { DateText.localized(date, .dateTime.month(.twoDigits).day(.twoDigits), state.calendar) }
 
     /// 每天常常只有零点几，保留一位小数。
     private static func points(_ value: Double) -> String { value > 0 && value < 10 ? String(format: "%.1f%%", value) : QuotaFormat.percent(value) }

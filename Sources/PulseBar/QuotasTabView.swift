@@ -29,6 +29,7 @@ struct QuotasTabView: View {
                 }
             }
         }
+        .environment(\.calendar, state.calendar)
     }
 
     /// 详情页左右切换的顺序 = 总览上的顺序。
@@ -216,7 +217,7 @@ private struct QuotaDetailView: View {
 
     private var trendKey: TrendKey {
         TrendKey(id: entry.id, quota: store.historyRevision, usage: state.usageRevision, sources: state.linkedUsageSources(entry), members: entry.merged?.members ?? [],
-                 context: DayContext(now: now, calendar: .current))
+                 context: DayContext(now: now, calendar: state.calendar))
     }
 
     private var index: Int? { siblings.firstIndex(of: entry.id) }

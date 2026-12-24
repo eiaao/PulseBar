@@ -48,6 +48,13 @@ final class AppState {
             onAppearanceChange?()
         }
     }
+    /// 统计按哪个时区分天，IANA 名称；nil 表示跟随系统。
+    var timeZoneID: String? {
+        didSet {
+            defaults.set(timeZoneID, forKey: Self.timeZoneKey)
+            reloadUsageSoon()
+        }
+    }
     /// 状态栏显示哪几项、按什么顺序。
     var statusBarItems: [StatusBarItem] {
         didSet {
@@ -109,6 +116,7 @@ final class AppState {
     }
     private static let usageAsOfKey = "pb.usageAsOf"
     private static let quotaGroupsKey = "pb.quotaGroups"
+    private static let timeZoneKey = "pb.timeZone"
     /// 已移除、统计还没删的来源。和扫描排队，免得正在跑的一轮又写回来。
     private var usageDeletions: [String] = []
     /// 上次设备列表里有哪几台。
@@ -137,6 +145,8 @@ final class AppState {
             let parts = item.key.split(separator: " ").map(String.init)
             groups[SyncMember(device: parts[0], ref: parts[1])] = item.value
         }
+        // 这台系统不认识的时区按跟随系统处理。
+        timeZoneID = defaults.string(forKey: Self.timeZoneKey).flatMap { TimeZone(identifier: $0) == nil ? nil : $0 }
         statusBarItems = StatusBarItem.load(from: defaults)
         appearanceMode = defaults.string(forKey: "pb.appearance").flatMap(AppearanceMode.init) ?? .system
         // 清除后存的是 JSON 的 null，和“从没设置过”区分开。
@@ -176,6 +186,17 @@ final class AppState {
                 await self?.refreshAll()
             }
         }
+        // 出差换了时区：跟随系统时，今天马上按新的零点重新算。
+        NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.reloadUsageSoon() }
+        }
+    }
+
+    /// 界面和统计都用它分天、写钟点。
+    var calendar: Calendar {
+        var calendar = Calendar.current
+        if let zone = timeZoneID.flatMap(TimeZone.init(identifier:)) { calendar.timeZone = zone }
+        return calendar
     }
 
     /// 用户点菜单栏图标打开弹窗时：额度按各自的间隔刷新，本机用量超过 8 秒没更新就重新读。
@@ -259,7 +280,8 @@ final class AppState {
         return engine
     }
 
-    private func reloadUsage(_ reader: UsageReader, now: Date = Date(), calendar: Calendar = .current) async throws {
+    private func reloadUsage(_ reader: UsageReader, now: Date = Date(), calendar: Calendar? = nil) async throws {
+        let calendar = calendar ?? self.calendar
         let fleet = fleet, scope = usageScope, statusScope: UsageMerge.Scope = statusBarLocalOnly && fleet.isSyncing ? .device(sync.me) : .all
         usageStatus = try await reader.status()
         let shown = try await reader.summary(fleet, scope: scope, scannedAt: scannedAt(scope), now: now, calendar: calendar)
@@ -379,7 +401,8 @@ final class AppState {
     }
 
     /// 读出记录并推算。读库和计算都不在主线程。
-    func loadTrend(for entry: QuotaStore.Entry, now: Date = Date(), calendar: Calendar = .current) async {
+    func loadTrend(for entry: QuotaStore.Entry, now: Date = Date(), calendar: Calendar? = nil) async {
+        let calendar = calendar ?? self.calendar
         var data = QuotaTrendData(now: now, calendar: calendar)
         do {
             if let merged = entry.merged, merged.needsMerge {

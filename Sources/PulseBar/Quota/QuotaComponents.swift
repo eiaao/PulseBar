@@ -724,6 +724,7 @@ struct QuotaCycleHistoryCard: View {
     @State private var pickedPeriod: Period?
     @State private var selectedWindowID: String?
     @State private var hoveredCycleID: Int64?
+    @Environment(\.calendar) private var calendar
 
     private var activeSummary: QuotaWindowHistorySummary? {
         summaries.first(where: { $0.windowID == selectedWindowID }) ?? summaries.first
@@ -861,7 +862,7 @@ struct QuotaCycleHistoryCard: View {
         let top = history.rounds.map(value).max() ?? 0
         // 用过重置卡的一轮可能超过 100%。
         let scaleMax = (usesTokens ? max(1, top) : max(100, top)) * (usesTokens || top > 100 ? 1.08 : 1)
-        let labels = Self.dayLabels(history.rounds)
+        let labels = dayLabels(history.rounds)
         return ZStack(alignment: .bottom) {
             referenceLine(percent: usesTokens ? top : 100, scaleMax: scaleMax, areaHeight: height,
                           label: usesTokens ? MetricFormat.tokens(Int(top)) : "100%", color: Theme.ink(usesTokens ? 0.4 : 0.18))
@@ -879,7 +880,7 @@ struct QuotaCycleHistoryCard: View {
     }
 
     /// 每天的第一轮标日期；离上一个标签不到三根柱子就不标，免得叠在一起。
-    private static func dayLabels(_ rounds: [QuotaCycleRecord]) -> [Int64: String] {
+    private func dayLabels(_ rounds: [QuotaCycleRecord]) -> [Int64: String] {
         var labels: [Int64: String] = [:]
         var previousDay = "", lastLabeled = -3
         for (index, round) in rounds.enumerated() {
@@ -896,20 +897,12 @@ struct QuotaCycleHistoryCard: View {
     private func roundText(_ round: QuotaCycleRecord) -> String {
         let kind = (round.isClosed ? "closed" : "open") + (round.resetCardUses > 0 ? "WithResets" : "")
         let summary = t("history.short.round.\(kind)", [
-            "range": "\(Self.shortDateLabel(for: round)) \(Self.hourMinute(round.startAt))–\(Self.hourMinute(round.endAt))",
+            "range": "\(shortDateLabel(for: round)) \(DateText.time(round.startAt, calendar))–\(DateText.time(round.endAt, calendar))",
             "percent": QuotaFormat.percent(round.totalUsedPercent), "resets": round.resetCardUses,
         ])
         guard let usage = roundUsage[round.id] else { return summary }
         return "\(summary) · \(MetricFormat.tokens(usage.tokens)) · \(MetricFormat.cost(usage))"
     }
-
-    private static func hourMinute(_ date: Date) -> String { hourMinuteFormatter.string(from: date) }
-
-    private static let hourMinuteFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
 
     // MARK: 三项核心指标
 
@@ -948,7 +941,7 @@ struct QuotaCycleHistoryCard: View {
             let peakSub: String = {
                 guard let peak = summary.peakCycle else { return t("history.noRecord") }
                 if peak.resetCardUses > 0 { return t("history.includesResets", ["count": peak.resetCardUses]) }
-                return peak.isClosed ? Self.shortDateLabel(for: peak) : t("history.\(unit).peakIsCurrent")
+                return peak.isClosed ? shortDateLabel(for: peak) : t("history.\(unit).peakIsCurrent")
             }()
             KPITile(
                 title: t("history.\(unit).peak"),
@@ -1021,7 +1014,7 @@ struct QuotaCycleHistoryCard: View {
                         cycleSlot(
                             cycle: cycle,
                             value: cycle.totalUsedPercent,
-                            label: cycle.isClosed ? Self.shortDateLabel(for: cycle) : t("history.\(Self.unit(of: summary)).axisCurrent"),
+                            label: cycle.isClosed ? shortDateLabel(for: cycle) : t("history.\(Self.unit(of: summary)).axisCurrent"),
                             scaleMax: scaleMax,
                             areaHeight: barAreaHeight
                         )
@@ -1160,31 +1153,25 @@ struct QuotaCycleHistoryCard: View {
 
     private func hoverSummaryText(_ cycle: QuotaCycleRecord, unit: String) -> String {
         let summary = t(cycle.resetCardUses > 0 ? "history.cycle.usedWithResets" : "history.cycle.used", [
-            "range": Self.rangeLabel(for: cycle, unit: unit), "percent": QuotaFormat.percent(cycle.totalUsedPercent), "resets": cycle.resetCardUses,
+            "range": rangeLabel(for: cycle, unit: unit), "percent": QuotaFormat.percent(cycle.totalUsedPercent), "resets": cycle.resetCardUses,
         ])
         return cycle.isIncompleteTail ? t("history.cycle.partial", ["summary": summary]) : summary
     }
 
-    private static let monthDayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "MM/dd"
-        return f
-    }()
-
-    private static func shortDateLabel(for cycle: QuotaCycleRecord) -> String {
+    private func shortDateLabel(for cycle: QuotaCycleRecord) -> String {
         let anchor = cycle.cycleStartAt ?? cycle.firstSeenAt
-        return monthDayFormatter.string(from: anchor)
+        return DateText.day(anchor, calendar)
     }
 
-    private static func rangeLabel(for cycle: QuotaCycleRecord, unit: String) -> String {
+    private func rangeLabel(for cycle: QuotaCycleRecord, unit: String) -> String {
         if !cycle.isClosed {
             if let start = cycle.cycleStartAt {
-                return t("history.\(unit).rangeSince", ["date": monthDayFormatter.string(from: start)])
+                return t("history.\(unit).rangeSince", ["date": DateText.day(start, calendar)])
             }
             return t("history.\(unit).rangeOpen")
         }
         let start = cycle.cycleStartAt ?? cycle.firstSeenAt
         let end = cycle.cycleResetAt ?? cycle.lastSeenAt
-        return "\(monthDayFormatter.string(from: start))–\(monthDayFormatter.string(from: end))"
+        return "\(DateText.day(start, calendar))–\(DateText.day(end, calendar))"
     }
 }

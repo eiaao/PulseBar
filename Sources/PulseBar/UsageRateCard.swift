@@ -20,6 +20,7 @@ struct UsageRateCard: View {
 
     @State private var metric = Metric.rpm
     @State private var selectedTime: Date?
+    @Environment(\.calendar) private var calendar
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -31,7 +32,7 @@ struct UsageRateCard: View {
                     .font(.system(size: 11.5, weight: .bold))
                     .foregroundStyle(Theme.textPrimary)
                 Spacer()
-                Text(t("rates.asOf", ["time": Self.time(rates.asOf)]))
+                Text(t("rates.asOf", ["time": time(rates.asOf)]))
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Theme.textMuted)
                     .hoverTip(t("rates.asOfHint"))
@@ -93,7 +94,7 @@ struct UsageRateCard: View {
     private var chartCaption: String {
         guard let bucket = selectedBucket else { return t("rates.last24Hours") }
         let end = bucket.start.addingTimeInterval(TimeInterval(UsageRates.windowMinutes * 60))
-        return "\(dayTime(bucket.start))–\(Self.time(end)) · \(metric.text(bucket.totals)) \(metric.rawValue)"
+        return "\(dayTime(bucket.start))–\(time(end)) · \(metric.text(bucket.totals)) \(metric.rawValue)"
     }
 
     private var chart: some View {
@@ -113,7 +114,7 @@ struct UsageRateCard: View {
         .chartXAxis {
             AxisMarks(values: axisTimes) { value in
                 if let date = value.as(Date.self) {
-                    AxisValueLabel(anchor: .top) { axisLabel(Self.time(date)) } // 默认写在刻度右侧，看着会偏
+                    AxisValueLabel(anchor: .top) { axisLabel(time(date)) } // 默认写在刻度右侧，看着会偏
                 }
             }
         }
@@ -133,7 +134,7 @@ struct UsageRateCard: View {
     /// 0、6、12、18 点；离两端太近的不标，免得被裁掉。
     private var axisTimes: [Date] {
         rates.buckets.dropFirst(4).dropLast(4).map(\.start).filter {
-            let time = Calendar.current.dateComponents([.hour, .minute], from: $0)
+            let time = calendar.dateComponents([.hour, .minute], from: $0)
             return time.hour! % 6 == 0 && time.minute == 0
         }
     }
@@ -159,14 +160,8 @@ struct UsageRateCard: View {
     }
 
     private func dayTime(_ date: Date) -> String {
-        Calendar.current.isDate(date, inSameDayAs: rates.asOf) ? Self.time(date) : t("rates.yesterdayAt", ["time": Self.time(date)])
+        calendar.isDate(date, inSameDayAs: rates.asOf) ? time(date) : t("rates.yesterdayAt", ["time": time(date)])
     }
 
-    private static func time(_ date: Date) -> String { formatter.string(from: date) }
-
-    private static let formatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
+    private func time(_ date: Date) -> String { DateText.time(date, calendar) }
 }

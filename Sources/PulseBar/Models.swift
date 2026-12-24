@@ -44,6 +44,35 @@ enum MenuBarWindow {
     }
 }
 
+// MARK: - 日期格式
+
+/// 日期和钟点都按 `calendar` 的时区写：它由“统计时区”决定，不一定是系统的。
+enum DateText {
+    /// `12/24`
+    static func day(_ date: Date, _ calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.month, .day], from: date)
+        return String(format: "%02d/%02d", parts.month!, parts.day!)
+    }
+
+    /// `14:05`
+    static func time(_ date: Date, _ calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", parts.hour!, parts.minute!)
+    }
+
+    /// `14:05:09`
+    static func timeWithSeconds(_ date: Date, _ calendar: Calendar) -> String {
+        time(date, calendar) + String(format: ":%02d", calendar.component(.second, from: date))
+    }
+
+    /// 按界面语言的习惯写。
+    @MainActor static func localized(_ date: Date, _ style: Date.FormatStyle, _ calendar: Calendar) -> String {
+        var style = style.locale(I18n.shared.locale)
+        style.timeZone = calendar.timeZone
+        return date.formatted(style)
+    }
+}
+
 // MARK: - 数字格式
 
 enum MetricFormat {

@@ -200,4 +200,60 @@ struct UsageRollupTests {
             }
         }
     }
+
+    // MARK: - 时区
+
+    private func calendar(_ zone: String) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: zone)!
+        return calendar
+    }
+
+    private func add(_ box: Box, _ times: [Date], output: Int = 1) throws {
+        for (n, time) in times.enumerated() {
+            try box.usage.db.run("INSERT INTO usage_events VALUES ('claude','l',?,?,'s','/p','m',NULL,0,?,NULL,0,0,0)", [.text("\(n)-\(output)"), .int(time.milliseconds), .int(Int64(output))])
+        }
+    }
+
+    /// 每半小时一条：换夏令时的那天有 23 或 25 小时，都算在当天。
+    @Test(arguments: [("America/New_York", "2026-11-01", 50), ("America/New_York", "2026-03-08", 46), ("Australia/Lord_Howe", "2026-04-05", 49), ("Asia/Kathmandu", "2026-04-05", 48)])
+    func daylightSavingDaysAreWhole(zone: String, day: String, requests: Int) async throws {
+        let box = try Box(sync: false), calendar = calendar(zone)
+        let start = try calendar.startOfDay(for: Date("\(day)T12:00:00Z", strategy: .iso8601)), end = calendar.date(byAdding: .day, value: 1, to: start)!
+        try add(box, stride(from: start.timeIntervalSince1970 - 86_400, to: end.timeIntervalSince1970 + 86_400, by: 1800).map { Date(timeIntervalSince1970: $0) })
+        let days = try await box.reader.summary(box.fleet(syncing: false), scannedAt: nil, now: end + 3600, calendar: calendar).daily(last: 2)
+        #expect(days[0].date == start && days[0].totals.output == requests)
+    }
+
+    /// +5:45 的零点是 UTC 18:15：前一毫秒算昨天。
+    @Test func daysAreExactInQuarterHourZones() async throws {
+        let box = try Box(sync: false), midnight = try Date("2026-12-21T18:15:00Z", strategy: .iso8601)
+        try add(box, [midnight.addingTimeInterval(-0.001)], output: 3)
+        try add(box, [midnight], output: 4)
+        func days(_ zone: String) async throws -> [Int] {
+            try await box.reader.summary(box.fleet(syncing: false), scannedAt: nil, now: midnight + 60, calendar: calendar(zone)).daily(last: 2).map(\.totals.output)
+        }
+        #expect(try await days("Asia/Kathmandu") == [3, 4])
+        #expect(try await days("Asia/Kolkata") == [0, 7])
+        #expect(try await days("UTC") == [0, 7])
+    }
+
+    /// 换了“统计时区”，不用重新扫描，今天和每日变化马上按新的零点算；重启后还在。
+    @MainActor @Test func theChosenZoneIsUsedAndRemembered() async throws {
+        let suite = "pb-test-\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState.isolated(defaults)
+        #expect(state.timeZoneID == nil && state.calendar.timeZone == .current)
+        for zone in ["Pacific/Kiritimati", "Pacific/Pago_Pago"] { // +14 和 −11，总有一个和系统的今天不同
+            state.timeZoneID = zone
+            for _ in 0..<500 where state.usage.context?.timeZone != zone { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(state.usage.context == DayContext(now: Date(), calendar: calendar(zone)) && state.statusUsage.context == state.usage.context)
+            #expect(state.usage.days.last == calendar(zone).startOfDay(for: Date()))
+        }
+        #expect(AppState.isolated(defaults).timeZoneID == "Pacific/Pago_Pago")
+        defaults.set("Mars/Olympus", forKey: "pb.timeZone")
+        #expect(AppState.isolated(defaults).timeZoneID == nil)
+        state.timeZoneID = nil
+        #expect(defaults.string(forKey: "pb.timeZone") == nil)
+    }
 }

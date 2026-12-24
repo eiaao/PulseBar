@@ -209,7 +209,7 @@ struct PopoverRootView: View {
                 Text("·")
                     .foregroundStyle(Theme.textMuted)
                 if let updated = state.lastUpdated {
-                    Text(t("popover.synced", ["time": Self.timeFormatter.string(from: updated)]))
+                    Text(t("popover.synced", ["time": DateText.timeWithSeconds(updated, state.calendar)]))
                         .foregroundStyle(Theme.textMuted)
                 } else {
                     Text("PULSEBAR")
@@ -245,10 +245,4 @@ struct PopoverRootView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
     }
-
-    private static let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss"
-        return f
-    }()
 }

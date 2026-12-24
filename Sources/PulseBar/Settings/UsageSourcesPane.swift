@@ -117,7 +117,7 @@ struct UsageSourcesPane: View {
             parts.append(t("usageSources.logs", ["count": status.logs]))
             if let latest = status.latestEvent {
                 parts.append(t("usageSources.latest", [
-                    "date": latest.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute().locale(I18n.shared.locale)),
+                    "date": DateText.localized(latest, .dateTime.month(.twoDigits).day(.twoDigits).hour().minute(), state.calendar),
                 ]))
             }
         } else if enabled {

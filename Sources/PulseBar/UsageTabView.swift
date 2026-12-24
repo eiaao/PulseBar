@@ -34,7 +34,7 @@ struct UsageTabView: View {
         let totals = state.usage.totals(last: count)
         let activeDays = days.filter { $0.totals.tokens > 0 }.count
         let models = state.usage.models(last: count)
-        let heatmap = state.usage.weeks(calendar: .current)
+        let heatmap = state.usage.weeks(calendar: state.calendar)
 
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 10) {
@@ -178,7 +178,7 @@ struct UsageTabView: View {
                         Spacer()
 
                         if let hoveredDay {
-                            Text("\(hoveredDay.date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).locale(I18n.shared.locale))) · \(MetricFormat.cost(hoveredDay.totals)) · \(MetricFormat.tokens(hoveredDay.totals.tokens))")
+                            Text("\(DateText.localized(hoveredDay.date, .dateTime.month(.twoDigits).day(.twoDigits), state.calendar)) · \(MetricFormat.cost(hoveredDay.totals)) · \(MetricFormat.tokens(hoveredDay.totals.tokens))")
                                 .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                                 .foregroundStyle(Theme.emerald)
                         } else {
@@ -242,6 +242,7 @@ struct UsageTabView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
         }
+        .environment(\.calendar, state.calendar)
     }
 
     private func sourceHeader(_ group: UsageSourceGroup) -> some View {
@@ -279,7 +280,7 @@ struct UsageTabView: View {
         } else {
             Chart(days) { day in
                 BarMark(
-                    x: .value(t("usage.chart.date"), day.date, unit: .day),
+                    x: .value(t("usage.chart.date"), day.date, unit: .day, calendar: state.calendar),
                     y: .value(t("usage.chart.cost"), day.totals.cost),
                     width: state.selectedRange == .sevenDays ? .fixed(22) : .fixed(7)
                 )
@@ -293,10 +294,16 @@ struct UsageTabView: View {
                 .cornerRadius(state.selectedRange == .sevenDays ? 4 : 2)
             }
             .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: state.selectedRange == .sevenDays ? 7 : 5)) { _ in
-                    AxisValueLabel(format: .dateTime.month(.twoDigits).day(.twoDigits).locale(I18n.shared.locale))
-                        .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Theme.textMuted)
+                // 刻度自己定，放在当天正中：自动的按系统时区的零点取，和柱子对不上。30 天每 5 天标一次，从昨天往回数，今天贴着右边会被裁掉。
+                let isWeek = state.selectedRange == .sevenDays
+                AxisMarks(values: days.reversed().enumerated().filter { isWeek || $0.offset % 5 == 1 }.map { $0.element.date.addingTimeInterval(12 * 3600) }) { value in
+                    if let date = value.as(Date.self) {
+                        AxisValueLabel(anchor: .top, collisionResolution: .disabled) {
+                            Text(DateText.localized(date, .dateTime.month(.twoDigits).day(.twoDigits), state.calendar))
+                                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                                .foregroundStyle(Theme.textMuted)
+                        }
+                    }
                 }
             }
             .chartYAxis {
@@ -452,6 +459,7 @@ private func heatmapCellColor(level: Int) -> Color {
 private struct ActivityHeatmapGrid: View {
     let weeks: [[UsageDay?]]
     @Binding var hoveredDay: UsageDay?
+    @Environment(\.calendar) private var calendar
 
     private static let cell: CGFloat = 16
     private static let gap: CGFloat = 3
@@ -488,16 +496,16 @@ private struct ActivityHeatmapGrid: View {
     }
 
     private func weekdayName(_ row: Int) -> String {
-        weeks.first?[row].map { $0.date.formatted(.dateTime.weekday(.narrow).locale(I18n.shared.locale)) } ?? ""
+        weeks.first?[row].map { DateText.localized($0.date, .dateTime.weekday(.narrow), calendar) } ?? ""
     }
 
     /// 换月的那一列标月份；第一列剩不到两周就换月时不标，免得和下一个挤在一起。
     private func monthName(_ index: Int) -> String {
         func month(_ index: Int) -> Int? {
-            weeks.indices.contains(index) ? weeks[index][0].map { Calendar.current.component(.month, from: $0.date) } : nil
+            weeks.indices.contains(index) ? weeks[index][0].map { calendar.component(.month, from: $0.date) } : nil
         }
         guard let first = weeks[index][0], index == 0 ? month(1) == month(0) : month(index - 1) != month(index) else { return "" }
-        return first.date.formatted(.dateTime.month(.abbreviated).locale(I18n.shared.locale))
+        return DateText.localized(first.date, .dateTime.month(.abbreviated), calendar)
     }
 
     private func square(_ day: UsageDay, level: Int) -> some View {
