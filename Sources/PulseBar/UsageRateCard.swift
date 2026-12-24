@@ -34,7 +34,7 @@ struct UsageRateCard: View {
                 Text(t("rates.asOf", ["time": Self.time(rates.asOf)]))
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Theme.textMuted)
-                    .help(t("rates.asOfHint"))
+                    .hoverTip(t("rates.asOfHint"))
             }
 
             HStack(alignment: .top, spacing: 8) {

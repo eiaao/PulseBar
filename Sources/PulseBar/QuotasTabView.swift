@@ -29,7 +29,6 @@ struct QuotasTabView: View {
                 }
             }
         }
-        .showsHoverTips()
     }
 
     /// 详情页左右切换的顺序 = 总览上的顺序。
@@ -303,7 +302,7 @@ private struct QuotaDetailView: View {
                 Image(systemName: "chevron.left").font(.system(size: 11, weight: .bold))
                     .frame(width: 24, height: 24).background(Circle().fill(Theme.ink(0.06)))
             }
-            .buttonStyle(.plain).foregroundStyle(Theme.textSecondary).help(t("quota.back"))
+            .buttonStyle(.plain).foregroundStyle(Theme.textSecondary).hoverTip(t("quota.back"), isLabel: true)
             ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 20)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 5) {
@@ -320,7 +319,7 @@ private struct QuotaDetailView: View {
                 if let merged = entry.merged, entry.needsOrigin(among: state.entries) { origin(merged) }
                 if let account = entry.state.snapshot?.account {
                     Text(account).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
-                        .lineLimit(1).truncationMode(.middle).help(account)
+                        .lineLimit(1).truncationMode(.middle).hoverTip(account, isLabel: true)
                 }
             }
             Spacer()
@@ -358,7 +357,7 @@ private struct QuotaDetailView: View {
                 .background(RoundedRectangle(cornerRadius: 5).fill(Theme.ink(0.05)))
         }
         .buttonStyle(.plain).foregroundStyle(Theme.textSecondary)
-        .help(delta < 0 ? t("quota.previous") : t("quota.next"))
+        .hoverTip(delta < 0 ? t("quota.previous") : t("quota.next"), isLabel: true)
     }
 
     private func hero(_ snapshot: ProviderSnapshot) -> some View {
@@ -592,7 +591,7 @@ private struct QuotaDetailView: View {
             .buttonStyle(.plain)
             .foregroundStyle(locked ? Theme.textMuted : Theme.textSecondary)
             .disabled(locked || entry.state.isFetching)
-            .help(locked ? t("quota.refreshLocked") : t("quota.refreshNow"))
+            .hoverTip(locked ? t("quota.refreshLocked") : t("quota.refreshNow"))
     }
 
     private func note(_ text: String, symbol: String, tint: Color) -> some View {
@@ -614,7 +613,7 @@ private struct QuotaDetailView: View {
             Image(systemName: "ellipsis").font(.system(size: 9, weight: .bold)).frame(width: 20, height: 20)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22).foregroundStyle(Theme.textSecondary)
-        .help(t("quota.group")).accessibilityLabel(t("quota.group"))
+        .hoverTip(t("quota.group"), isLabel: true)
     }
 
     /// 近 30 天这个订阅的 token，各台电脑各占多少。

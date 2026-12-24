@@ -306,9 +306,8 @@ struct StaleAge: View {
         .foregroundStyle(Theme.textSecondary)
         .lineLimit(1)
         .fixedSize()
-        .help("\(t("devices.offline")) · \(QuotaFormat.ago(at, now: now))")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(t("devices.offline")) · \(QuotaFormat.ago(at, now: now))")
+        .hoverTip("\(t("devices.offline")) · \(QuotaFormat.ago(at, now: now))", isLabel: true)
     }
 }
 

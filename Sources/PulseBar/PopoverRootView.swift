@@ -58,6 +58,7 @@ struct PopoverRootView: View {
             }
         }
         .frame(width: 408, height: 560)
+        .showsHoverTips()
         // 面板打开时系统会把焦点交给第一个可聚焦的控件并画蓝框；整个面板统一关掉，而不是逐个按钮关。
         .focusEffectDisabled()
         .usesInterfaceTypesetting()
@@ -140,7 +141,7 @@ struct PopoverRootView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(state.isRefreshing)
-                .help(t("popover.refresh"))
+                .hoverTip(t("popover.refresh"), isLabel: true)
 
                 Button { SettingsWindow.show() } label: {
                     Image(systemName: "gearshape")
@@ -154,8 +155,8 @@ struct PopoverRootView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .help(t("popover.settingsHint"))
                 .accessibilityLabel(t("popover.settings"))
+                .hoverTip(t("popover.settingsHint"))
             }
 
             GeekSegmentedBar(

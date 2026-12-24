@@ -1335,9 +1335,79 @@ struct MergedQuotaTests {
         try await machine.center.leave()
     }
 
-    /// 两台别的电脑：Codex 和 DeepSeek 是同一个账号，Claude 各用各的。
-    private func quotasPage() async throws -> (SyncCenterTests.Machine, AppState) {
-        let machine = try SyncCenterTests.Machine("a"), now = Date()
+    /// 整个弹窗里每一处说明，把鼠标移上去都要出来：系统的 `.help` 在没有激活的弹窗里不显示。
+    /// 设 `PB_REAL_POPOVER` 时放进真的 NSPopover（会在屏幕上闪一下）。
+    @Test func everyTipInThePopoverShows() async throws {
+        final class Shown { var tip: String? }
+        let mine = QuotaSource(id: UUID(), providerID: "claude", options: [:], addedAt: now)
+        var reading = snapshot(40, at: Date(), resetsAt: Date() + 300_000, account: "mine")
+        reading.account = "someone@example.com"
+        let (machine, state) = try await quotasPage(local: (mine, reading), syncedAt: Date() - 7200)
+
+        func settle() { RunLoop.main.run(mode: .default, before: .now) } // 让界面处理完这次移动
+        func tips(_ page: some View, scrolls: [CGFloat] = [0]) async throws -> Set<String> {
+            let shown = Shown(), size = NSRect(x: 0, y: 0, width: 408, height: 560)
+            let hosting = host(page.onPreferenceChange(HoverTip.Key.self) { tip in MainActor.assumeIsolated { shown.tip = tip?.text } }, width: 408, height: 560)
+            let window = NSWindow(contentRect: size, styleMask: [.borderless], backing: .buffered, defer: false), popover = NSPopover()
+            window.isReleasedWhenClosed = false
+            if ProcessInfo.processInfo.environment["PB_REAL_POPOVER"] == nil {
+                window.contentView = hosting
+            } else {
+                window.setContentSize(NSSize(width: 20, height: 20))
+                window.setFrameTopLeftPoint(NSPoint(x: 600, y: 900))
+                window.orderFrontRegardless()
+                popover.contentViewController = NSViewController()
+                popover.contentViewController!.view = hosting
+                popover.contentSize = size.size
+                popover.show(relativeTo: window.contentView!.bounds, of: window.contentView!, preferredEdge: .minY)
+                #expect(popover.isShown)
+            }
+            defer { popover.close(); window.close() }
+            #expect(!NSApp.isActive)
+            try await Task.sleep(for: .milliseconds(400))
+            var found = Set<String>()
+            for offset in scrolls {
+                if offset > 0 {
+                    func scroller(_ view: NSView) -> NSScrollView? { (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scroller).first }
+                    let scroll = try #require(scroller(hosting))
+                    scroll.contentView.scroll(to: NSPoint(x: 0, y: offset * (scroll.documentView!.frame.height - scroll.contentView.bounds.height)))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                    try await Task.sleep(for: .milliseconds(300))
+                }
+                try hover(hosting, at: NSPoint(x: 1, y: 1), enters: true)
+                // 最小的目标是快慢标记，10 × 20。
+                for y in stride(from: 4, to: 560, by: 15) {
+                    for x in stride(from: 4, to: 408, by: 8) {
+                        try hover(hosting, at: hosting.convert(NSPoint(x: x, y: y), to: nil))
+                        settle()
+                        if let tip = shown.tip { found.insert(tip) }
+                    }
+                }
+            }
+            return found
+        }
+        let header: Set = [t("popover.refresh"), t("popover.settingsHint")], ago = "\(t("devices.offline")) · \(QuotaFormat.ago(Date() - 7200, now: Date()))"
+        let overview = try await tips(PopoverRootView(state: state))
+        #expect(overview == header.union([ago, "Machine a", "Mac Mini", "WORK", "Mac Mini · WORK\nMac Mini · \(t("devices.offline"))", "Machine a · Mac Mini · WORK"]))
+        let pace = t("quota.pace.expected", ["percent": Int((300_000.0 / 604_800 * 100).rounded())])
+        let detail = try await tips(PopoverRootView(state: state, quotaSelection: mine.id), scrolls: [0, 1])
+        #expect(detail == header.union(["Machine a", "someone@example.com", pace, t("quota.back"), t("quota.previous"), t("quota.next"), t("quota.group"), t("quota.refreshNow")]))
+        state.selectedTab = .usage
+        state.usage = UsageSummary(days: [], cells: [:], rates: UsageRates(asOf: Date()))
+        let usage = try await tips(PopoverRootView(state: state), scrolls: [0.4])
+        #expect(usage == header.union([t("rates.asOfHint")]))
+        try await machine.center.leave()
+    }
+
+    /// 两台别的电脑：Codex 和 DeepSeek 是同一个账号，Claude 各用各的。`local`：本机的一个来源和它的额度。
+    private func quotasPage(local: (source: QuotaSource, snapshot: ProviderSnapshot)? = nil, syncedAt now: Date = Date()) async throws -> (SyncCenterTests.Machine, AppState) {
+        let machine = try SyncCenterTests.Machine("a")
+        if let local {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode([local.source]).write(to: machine.home.appending(path: "quota-sources.json"))
+            try encoder.encode([local.source.id: QuotaStore.SourceState(snapshot: local.snapshot)]).write(to: machine.home.appending(path: "quota-cache.json"))
+        }
         let store = try DeviceStore(url: machine.home.appending(path: "devices.sqlite"))
         for (letter, name, os) in [("b", "Mac Mini", "macos"), ("c", "WORK", "windows")] {
             var batch = SyncBatch(from: SyncPull(state: nil, usage: .start, history: .start))

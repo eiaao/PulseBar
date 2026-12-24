@@ -4,7 +4,8 @@ import SwiftUI
 /// 鼠标移上去马上出现、移开马上消失的说明。
 /// 系统的 `.help` 只在应用处于激活状态时弹出，而菜单栏弹窗开着时应用常常没有激活；SwiftUI 的悬停事件不受影响。
 extension View {
-    func hoverTip(_ text: String) -> some View { modifier(HoverTipSource(text: text)) }
+    /// `isLabel`：这句话就是控件的名字（只有图标的按钮等），旁白当名字读；否则当补充说明读。
+    func hoverTip(_ text: String, isLabel: Bool = false) -> some View { modifier(HoverTipSource(text: text, isLabel: isLabel)) }
 
     /// 说明画在这一层上面，不会被里面的滚动区裁掉，也不挡点击。
     func showsHoverTips() -> some View {
@@ -22,6 +23,7 @@ extension View {
 
 private struct HoverTipSource: ViewModifier {
     let text: String
+    let isLabel: Bool
     @State private var isHovered = false
 
     func body(content: Content) -> some View {
@@ -34,7 +36,8 @@ private struct HoverTipSource: ViewModifier {
             // 鼠标还停在上面时弹窗就关了，不会有移出的事件；不清掉的话下次打开时气泡还在。
             .onReceive(NotificationCenter.default.publisher(for: NSPopover.didCloseNotification)) { _ in isHovered = false }
             .anchorPreference(key: HoverTip.Key.self, value: .bounds) { isHovered ? HoverTip(text: text, anchor: $0) : nil }
-            .accessibilityHint(text)
+            .accessibilityLabel(text, isEnabled: isLabel)
+            .accessibilityHint(text, isEnabled: !isLabel)
     }
 }
 

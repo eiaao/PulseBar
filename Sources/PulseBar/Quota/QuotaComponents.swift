@@ -212,8 +212,9 @@ struct WindowBar: View {
                         RoundedRectangle(cornerRadius: 1).fill(Theme.ink())
                             .frame(width: 2, height: 12)
                             .shadow(color: Theme.shadow(0.6), radius: 1.5)
+                            // 要在 offset 之前：气泡跟着画出来的位置走。
+                            .hoverTip(t("quota.pace.expected", ["percent": Int((100 - pace.expectedUsedPercent).rounded())]))
                             .offset(x: max(0, min(w - 2, x - 1)))
-                            .help(t("quota.pace.expected", ["percent": Int((100 - pace.expectedUsedPercent).rounded())]))
                     }
                 }
             }
