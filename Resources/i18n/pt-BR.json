@@ -641,7 +641,7 @@
 
   "usage.allDevices": "Todos os computadores",
 
-  "quota.devices": "{count} computadores",
+  "quota.devices": "{count} máquinas",
   "quota.localProblem": "Este computador não conseguiu ler: {reason} Mostrando o resultado de “{device}”.",
   "quota.expired": "O horário de renovação passou. Aguardando “{device}”.",
   "quota.footerDevice": "{updated} · por “{device}”",

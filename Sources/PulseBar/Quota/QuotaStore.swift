@@ -34,15 +34,10 @@ final class QuotaStore {
         var historyWindows: [QuotaWindow] { (state.snapshot?.windows ?? []) + (merged?.expired ?? []) }
         /// 结果来自早已离线的机器时，它是什么时候读到的。
         var staleAt: Date? { merged?.isStale == true ? state.snapshot?.fetchedAt : nil }
-        /// 要不要写明来自哪台电脑：本机没有的、结果来自离线机器的，以及和别的电脑上的卡片重名的。其余的合卡和本机的卡不写。
+        /// 要不要写明来自哪台电脑：几台合成的、本机没有的、结果来自离线机器的，以及和别的电脑上的卡片重名的。其余本机的卡不写。
         func needsOrigin(among entries: [Entry]) -> Bool {
             guard let merged else { return false }
-            return merged.isRemote || merged.isStale || entries.contains { $0.title == title && $0.merged?.devices.map(\.id) != merged.devices.map(\.id) }
-        }
-        /// 几台电脑共用的合卡，要画小图标。已经写了“几台电脑”时不再重复。
-        func sharedOrigin(showsOrigin: Bool) -> MergedQuota? {
-            guard let merged, merged.devices.count > 1, !showsOrigin || merged.isStale else { return nil }
-            return merged
+            return merged.devices.count > 1 || merged.isRemote || merged.isStale || entries.contains { $0.title == title && $0.merged?.devices.map(\.id) != merged.devices.map(\.id) }
         }
         /// 最紧窗口的剩余百分比；没有窗口（余额类、出错）为 nil。
         var tightestRemaining: Double? { state.snapshot?.tightestWindow?.remainingPercent }

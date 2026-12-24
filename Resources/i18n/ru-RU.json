@@ -641,7 +641,7 @@
 
   "usage.allDevices": "Все компьютеры",
 
-  "quota.devices": "Компьютеров: {count}",
+  "quota.devices": "{count} ПК",
   "quota.localProblem": "Этот компьютер не смог прочитать: {reason} Показан результат с «{device}».",
   "quota.expired": "Время сброса прошло. Ожидаем обновления от «{device}».",
   "quota.footerDevice": "{updated} · с «{device}»",

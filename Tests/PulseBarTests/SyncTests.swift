@@ -1130,12 +1130,12 @@ struct MergedQuotaTests {
         #expect(gone.staleAt == now - 7200)
     }
 
-    /// 合好的卡不写电脑；只在别处的、离线的、和别的电脑上的卡重名的才写。
+    /// 只在本机的卡不写电脑；几台合成的、只在别处的、离线的、和别的电脑上的卡重名的才写。
     @Test func onlyAmbiguousCardsSayWhereTheyAreFrom() throws {
         func labeled(_ cards: [QuotaStore.Entry]) -> [Bool] { cards.map { $0.needsOrigin(among: cards) } }
         let codex = local("codex", .init(snapshot: snapshot(1, at: now - 60, account: "c"))), claude = local("claude", .init(snapshot: snapshot(2, at: now)))
         #expect(labeled([codex, claude]) == [false, false]) // 没打开同步
-        #expect(labeled(merge([codex, claude], [remote("r1", "codex", snapshot(1, at: now - 120, account: "c"))])) == [false, false])
+        #expect(labeled(merge([codex, claude], [remote("r1", "codex", snapshot(1, at: now - 120, account: "c"))])) == [true, false]) // 合卡
         // 两个 Claude 账号分在两台：两张都写。
         #expect(labeled(merge([codex, claude], [remote("r1", "claude", snapshot(3, at: now, account: "y"))])) == [false, true, true])
         // 起了不同的名字就分得清，只有本机没有的那张写。
@@ -1146,11 +1146,21 @@ struct MergedQuotaTests {
         #expect(labeled(merge([codex], [remote("r1", "codex", snapshot(1, at: now, account: "c"))], isOnline: false)) == [true])
     }
 
-    private func pixels(_ view: some View, width: CGFloat) throws -> NSBitmapImageRep {
-        let renderer = ImageRenderer(content: view.usesInterfaceTypesetting())
-        renderer.proposedSize = ProposedViewSize(width: width, height: nil)
-        return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+    private func host(_ view: some View, width: CGFloat, height: CGFloat) -> NSHostingView<AnyView> {
+        let hosting = NSHostingView(rootView: AnyView(view.usesInterfaceTypesetting()))
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        hosting.layoutSubtreeIfNeeded()
+        return hosting
     }
+
+    private func pixels(_ hosting: NSView) throws -> NSBitmapImageRep {
+        hosting.layoutSubtreeIfNeeded()
+        let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        return rep
+    }
+
+    private func labels(in view: NSView) -> [ScrollingTextView] { (view as? ScrollingTextView).map { [$0] } ?? view.subviews.flatMap(labels) }
 
     /// 两张图里不一样的像素。同样的内容每次渲染，抗锯齿可能差 1/255，不算变化。
     private func changes(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) throws -> [(x: Int, y: Int)] {
@@ -1164,54 +1174,199 @@ struct MergedQuotaTests {
         }
     }
 
-    /// 合卡的小图标在整张磁贴的左下角，和重置卡同一行；标题、圆环、额度、重置卡都不动，有没有重置卡图标都在同一处。
-    @Test func sharedCardsGetAMarkInTheBottomCorner() throws {
-        func tile(_ entry: QuotaStore.Entry, height: CGFloat? = 130) throws -> NSBitmapImageRep { try pixels(QuotaTile(entry: entry, now: now).frame(height: height), width: 186) }
-        let marks = try [0, 1].map { resets in
-            var reading = snapshot(30, at: now, resetsAt: now + 86400)
-            if resets > 0 { reading.resetCredits = [ResetCredit(label: LocalizedMessage("window.weekly"), count: resets, expiresAt: nil, refills: nil)] }
-            let mine = local("claude", .init(snapshot: reading))
-            let shared = try #require(merge([mine], [remote("r1", "claude", snapshot(30, at: now - 60))]).first)
-            #expect(shared.merged?.deviceNames == "Mac · Windows-PC")
-            let off = try tile(mine), alone = try tile(try #require(merge([mine], []).first))
-            #expect(try changes(off, alone).isEmpty) // 没开同步、只有一台：没有任何多出来的东西
-            if resets > 0 { #expect(try tile(mine, height: nil).size == tile(shared, height: nil).size) } // 重置卡那一行本来就有，磁贴不变高
-            let mark = try changes(off, tile(shared))
-            #expect(!mark.isEmpty)
-            #expect(mark.allSatisfy { (11..<11 + 16).contains($0.x) && (130 - 11 - 16..<130 - 11).contains($0.y) }) // 贴着左、下内边距
-            return mark
-        }
-        #expect(marks[0].map(\.y).min() == marks[1].map(\.y).min() && marks[0].map(\.y).max() == marks[1].map(\.y).max())
+    private func withResets(_ count: Int, _ base: ProviderSnapshot) -> ProviderSnapshot {
+        var result = base
+        if count > 0 { result.resetCredits = [ResetCredit(label: LocalizedMessage("window.weekly"), count: count, expiresAt: nil, refills: nil)] }
+        return result
     }
 
-    /// 余额行的小图标跟在名称后面：行高不变，logo、名称、金额都不动。
-    @Test func sharedBalanceRowsGetTheMarkToo() throws {
-        func reading(at: Date) -> ProviderSnapshot {
-            var result = ProviderSnapshot(fetchedAt: at)
-            result.balances = [Balance(label: .verbatim("CNY"), value: .verbatim("¥12.40"), detail: nil)]
-            result.accountKey = "x"
-            return result
+    /// 左下角的字宽度固定：不管有没有重置卡都在同一处；放不下就滚动。没开同步、只有一台时什么都不加。
+    @Test func originsSitInAFixedSlotInTheBottomCorner() throws {
+        func tile(_ entry: QuotaStore.Entry, among cards: [QuotaStore.Entry]) -> NSHostingView<AnyView> {
+            host(QuotaTile(entry: entry, now: now, showsOrigin: entry.needsOrigin(among: cards)).frame(width: 186, height: 130), width: 186, height: 130)
         }
-        let mine = local("deepseek", .init(snapshot: reading(at: now))), cards = merge([mine], [remote("r1", "deepseek", reading(at: now - 60))])
-        let shared = try #require(cards.first)
-        #expect(cards.count == 1 && !shared.needsOrigin(among: cards))
+        for resets in [0, 1] {
+            let mine = local("claude", .init(snapshot: withResets(resets, snapshot(30, at: now, resetsAt: now + 86400))))
+            #expect(labels(in: tile(mine, among: [mine])).isEmpty)
+            let alone = merge([mine], [])
+            #expect(labels(in: tile(alone[0], among: alone)).isEmpty)
 
-        func row(_ entry: QuotaStore.Entry) throws -> NSBitmapImageRep { try pixels(BalanceRow(entry: entry, now: now, showsOrigin: false), width: 380) }
-        let off = try row(mine), alone = try row(try #require(merge([mine], []).first))
-        #expect(try changes(off, alone).isEmpty)
-        let mark = try changes(off, row(shared))
-        #expect(!mark.isEmpty)
-        #expect(mark.allSatisfy { (10 + 24 + 9 + 40..<190).contains($0.x) && $0.y < off.pixelsHigh / 2 + 2 }) // 名称后面、上面一行
+            let merged = merge([mine], [remote("r1", "claude", snapshot(30, at: now - 60))])
+            #expect(merged.count == 1)
+            let page = tile(merged[0], among: merged), label = try #require(labels(in: page).first), frame = label.convert(label.bounds, to: page)
+            #expect(frame.minX == 11 && abs(frame.midY - (130 - 11 - 8)) < 1.5) // 贴着左内边距，和重置卡同一行
+            #expect(label.distance == 0)
+        }
+
+        // 同名的两张卡各写自己的电脑名，长的滚动，不挤重置卡。
+        let long = String(repeating: "很长的电脑名", count: 6)
+        let device = SyncDevice(id: other, name: long, os: "windows", app: "1", clockOffset: 0, state: SyncState(scannedAt: nil, sources: [remote("r1", "claude", withResets(1, snapshot(3, at: now, account: "y")))], usage: []))
+        let mine = local("claude", .init(snapshot: snapshot(2, at: now)))
+        let cards = QuotaMerger(me: me, localName: "Mac", devices: [device], links: [other: .online], overrides: [:], now: now).entries([mine], usageLinks: [:])
+        #expect(cards.count == 2)
+        let distances = try cards.map { card in
+            let label = try #require(labels(in: tile(card, among: cards)).first)
+            #expect(label.frame.width <= OriginLabel.width)
+            return label.distance
+        }
+        #expect(distances[0] == 0 && distances[1] > 0)
     }
 
-    /// 最下面已经写了“几台电脑”时不再画小图标；写的是离线那台的名字时照画。
-    @Test func theMarkIsNotRepeated() throws {
-        let mine = local("codex", .init(snapshot: snapshot(1, at: now - 60, account: "c")))
-        let online = try #require(merge([mine], [remote("r1", "codex", snapshot(1, at: now, account: "c"))]).first)
-        let offline = try #require(merge([mine], [remote("r1", "codex", snapshot(1, at: now, account: "c"))], isOnline: false).first)
-        #expect(online.sharedOrigin(showsOrigin: false) != nil && online.sharedOrigin(showsOrigin: true) == nil)
-        #expect(offline.sharedOrigin(showsOrigin: true) != nil)
-        #expect(mine.sharedOrigin(showsOrigin: false) == nil)
+    private func balance(at: Date) -> ProviderSnapshot {
+        var result = ProviderSnapshot(fetchedAt: at)
+        result.balances = [Balance(label: .verbatim("CNY"), value: .verbatim("¥12.40"), detail: nil)]
+        result.accountKey = "x"
+        return result
+    }
+
+    /// 余额行的合卡也写台数；没开同步、只有一台时不写。
+    @Test func sharedBalanceRowsSayHowManyMachines() throws {
+        func count(_ cards: [QuotaStore.Entry]) -> Int {
+            labels(in: host(BalanceRow(entry: cards[0], now: now, showsOrigin: cards[0].needsOrigin(among: cards)), width: 380, height: 48)).count
+        }
+        let mine = local("deepseek", .init(snapshot: balance(at: now)))
+        #expect(count([mine]) == 0 && count(merge([mine], [])) == 0)
+        #expect(count(merge([mine], [remote("r1", "deepseek", balance(at: now - 60))])) == 1)
+    }
+
+    /// 昵称太长时截昵称：台数照样看得全，金额和短昵称时在同一处、一样完整。
+    @Test func longNicknamesDoNotSqueezeTheMachineCount() throws {
+        func row(_ nickname: String) throws -> NSHostingView<AnyView> {
+            var mine = local("deepseek", .init(snapshot: balance(at: now)))
+            var source = mine.source
+            source.nickname = nickname
+            mine = QuotaStore.Entry(source: source, provider: mine.provider, state: mine.state, effectiveRefreshMinutes: 2)
+            let cards = merge([mine], [remote("r1", "deepseek", balance(at: now - 60))])
+            #expect(cards.count == 1 && cards[0].title == nickname)
+            return host(BalanceRow(entry: cards[0], now: now, showsOrigin: cards[0].needsOrigin(among: cards)), width: 380, height: 48)
+        }
+        let short = try row("大"), long = try row(String(repeating: "大", count: 22))
+        let label = try #require(labels(in: long).first), usual = try #require(labels(in: short).first)
+        #expect(label.bounds.width > 0 && label.bounds.width == usual.bounds.width && label.distance == 0)
+        let changed = try changes(pixels(short), pixels(long)), scale = CGFloat(try pixels(long).pixelsWide) / 380
+        #expect(!changed.isEmpty && changed.allSatisfy { CGFloat($0.x) / scale < 310 }) // 右边的金额没有变
+    }
+
+    @Test func theTipListsEveryMachine() throws {
+        let mine = local("codex", .init(snapshot: snapshot(1, at: now - 60, account: "c"))), theirs = [remote("r1", "codex", snapshot(1, at: now, account: "c"))]
+        #expect(merge([mine], theirs).first?.merged?.originTip == "Mac · Windows-PC")
+        // 显示的是离线那台的结果：卡上只写台数，悬停说明是哪台。
+        #expect(merge([mine], theirs, isOnline: false).first?.merged?.originTip == "Mac · Windows-PC\nWindows-PC · \(t("devices.offline"))")
+    }
+
+    @Test func machineCountsReadNaturally() {
+        let texts = Dictionary(uniqueKeysWithValues: Catalog.languages.map { ($0, LocalizedMessage("quota.devices", ["count": 2]).text(in: $0)) })
+        #expect(texts["zh-CN"] == "2 台机器" && texts["zh-TW"] == "2 台機器" && texts["en-US"] == "2 machines")
+        #expect(texts.values.allSatisfy { $0.contains("2") && !$0.contains("{") })
+        // 旁边有重置卡时左边只剩 70 多点：台数要不滚动就能看全。
+        for (language, text) in texts { #expect((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 9.5)]).width <= 70, "\(language)") }
+    }
+
+    /// 气泡放在上方，放不下时放下方；左右都不出界。
+    @Test func tipsStayInsideThePopover() {
+        typealias Placement = HoverTip.Placement
+        let page = CGSize(width: 408, height: 440), size = CGSize(width: 150, height: 26)
+        #expect(Placement.frame(of: size, near: CGRect(x: 25, y: 200, width: 84, height: 12), in: page).origin == CGPoint(x: 25, y: 200 - 5 - 26))
+        #expect(Placement.frame(of: size, near: CGRect(x: 25, y: 20, width: 84, height: 12), in: page).origin == CGPoint(x: 25, y: 32 + 5))
+        #expect(Placement.frame(of: size, near: CGRect(x: 380, y: 200, width: 20, height: 12), in: page).origin == CGPoint(x: 250, y: 169))
+    }
+
+    /// 气泡画在滚动区上面，在字的上方，不会被裁掉。
+    @Test func theTipIsDrawnAboveItsTargetAndNotClipped() throws {
+        func page(_ tip: String?) throws -> NSBitmapImageRep {
+            let target = Color.clear.frame(width: 84, height: 12).anchorPreference(key: HoverTip.Key.self, value: .bounds) { anchor in tip.map { HoverTip(text: $0, anchor: anchor) } }
+            // 滚动区从 100 开始，气泡要伸到它外面。
+            return try pixels(host(ScrollView { target }.padding(.top, 100).frame(width: 200, height: 200).showsHoverTips(), width: 200, height: 200))
+        }
+        let drawn = try changes(page(nil), page("Mac Mini · WORK")), scale = CGFloat(try page(nil).pixelsHigh) / 200
+        let rows = drawn.map { CGFloat($0.y) / scale }
+        #expect(try #require(rows.min()) < 80 && #require(rows.max()) < 100 + 4) // 只有淡淡的阴影碰到字
+    }
+
+    /// 名字又多又长时，气泡仍然整个在这一层里，不盖住下面的底栏；上下都放不下就省略末尾。
+    @Test(arguments: [(5, 40.0), (5, 220), (5, 400), (40, 220)]) func tallTipsStayInsideThePage(machines: Int, targetY: Double) throws {
+        let text = Array(repeating: SyncLimits.clipped(String(repeating: "会议室备用机-", count: 100)), count: machines).joined(separator: " · ")
+        final class Shown { var frame = CGRect.zero }
+        let shown = Shown()
+        let bubble = HoverTip.Placement(target: CGRect(x: 230, y: targetY, width: 84, height: 12)) {
+            HoverTip.Bubble(text: text).onGeometryChange(for: CGRect.self) { $0.frame(in: .named("page")) } action: { shown.frame = $0 }
+        }
+        _ = host(bubble.frame(width: 408, height: 440).coordinateSpace(.named("page")), width: 408, height: 440)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        #expect(shown.frame.height > 60)
+        #expect(CGRect(x: 0, y: 0, width: 408, height: 440).insetBy(dx: 7.5, dy: 7.5).contains(shown.frame), "\(shown.frame)")
+        #expect(shown.frame.maxY <= targetY || shown.frame.minY >= targetY + 12) // 也不盖住字
+    }
+
+    /// 真的额度页：应用没有激活时，移到“几台机器”上出现全部机器名，移开就没有。
+    @Test func hoveringShowsTheTip() async throws {
+        final class Shown { var tip: String? }
+        let (machine, state) = try await quotasPage(), shown = Shown()
+        let page = host(QuotasTabView(state: state).onPreferenceChange(HoverTip.Key.self) { tip in MainActor.assumeIsolated { shown.tip = tip?.text } }, width: 408, height: 440)
+        // 不显示、不抢焦点的窗口：和菜单栏弹窗没有激活时一样。
+        let window = NSWindow(contentRect: page.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = page
+        func expect(_ tip: String?) async throws {
+            let deadline = Date().addingTimeInterval(20)
+            while shown.tip != tip, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(shown.tip == tip)
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        page.layoutSubtreeIfNeeded()
+        let all = labels(in: page)
+        #expect(!NSApp.isActive && !window.isKeyWindow)
+        #expect(all.count == 4) // Codex 合卡、两张 Claude、DeepSeek 合卡
+        let codex = try #require(all.first { $0.convert($0.bounds, to: page).minX > 204 }) // 右边那一列只有它
+        for label in [codex, all[3]] {
+            try hover(page, at: label.convert(NSPoint(x: 5, y: 5), to: nil), enters: label === codex)
+            try await expect("Mac Mini · WORK")
+            try hover(page, at: NSPoint(x: 204, y: 2))
+            try await expect(nil)
+        }
+        // 停在上面时弹窗关了：下次打开时气泡不能还在。
+        try hover(page, at: codex.convert(NSPoint(x: 5, y: 5), to: nil))
+        try await expect("Mac Mini · WORK")
+        NotificationCenter.default.post(name: NSPopover.didCloseNotification, object: nil)
+        try await expect(nil)
+        // 重新打开时鼠标还在同一处：没有新的移入，动一下也要出现。
+        try hover(page, at: codex.convert(NSPoint(x: 8, y: 6), to: nil))
+        try await expect("Mac Mini · WORK")
+        try await machine.center.leave()
+    }
+
+    /// 两台别的电脑：Codex 和 DeepSeek 是同一个账号，Claude 各用各的。
+    private func quotasPage() async throws -> (SyncCenterTests.Machine, AppState) {
+        let machine = try SyncCenterTests.Machine("a"), now = Date()
+        let store = try DeviceStore(url: machine.home.appending(path: "devices.sqlite"))
+        for (letter, name, os) in [("b", "Mac Mini", "macos"), ("c", "WORK", "windows")] {
+            var batch = SyncBatch(from: SyncPull(state: nil, usage: .start, history: .start))
+            batch.state = SyncState(scannedAt: nil, sources: [
+                remote("r1", "codex", withResets(1, snapshot(38, at: now, resetsAt: now + 200_000, account: "c"))),
+                remote("r2", "claude", snapshot(letter == "b" ? 20 : 61, at: now, resetsAt: now + 200_000, account: letter)),
+                remote("r3", "deepseek", balance(at: now)),
+            ], usage: [])
+            batch.stateHash = "h"
+            try store.apply(batch, from: SyncHello(id: String(repeating: letter, count: 32), name: name, os: os, app: "1", now: now.milliseconds), clockOffset: 0, address: nil, now: now) { true }
+        }
+        try await machine.center.join(.generate())
+        let defaults = try #require(UserDefaults(suiteName: machine.suite))
+        let quota = QuotaStore(defaults: defaults, directory: machine.home, historyStore: QuotaHistoryStore(databaseURL: machine.home.appending(path: "h.sqlite")))
+        return (machine, AppState(defaults: defaults, quotaStore: quota, usageSources: UsageSourceConfig(), usageDatabaseURL: machine.home.appending(path: "usage.sqlite"),
+                                  devicesDatabaseURL: machine.home.appending(path: "devices.sqlite"), sync: machine.center))
+    }
+
+    /// 把鼠标移动交给界面，不动真的鼠标。`enters`：从外面进来。
+    private func hover(_ page: NSView, at point: NSPoint, enters: Bool = false) throws {
+        let time = ProcessInfo.processInfo.systemUptime, window = page.window?.windowNumber ?? 0
+        if enters {
+            page.updateTrackingAreas()
+            let area = try #require(page.trackingAreas.first { $0.owner === page })
+            page.mouseEntered(with: try #require(NSEvent.enterExitEvent(with: .mouseEntered, location: point, modifierFlags: [], timestamp: time, windowNumber: window, context: nil,
+                                                                        eventNumber: 0, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil)))
+        }
+        page.mouseMoved(with: try #require(NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: time, windowNumber: window,
+                                                              context: nil, eventNumber: 0, clickCount: 0, pressure: 0)))
     }
 
     @Test func cardsCanBeGroupedByHand() throws {

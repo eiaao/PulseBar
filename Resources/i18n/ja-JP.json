@@ -641,7 +641,7 @@
 
   "usage.allDevices": "すべてのパソコン",
 
-  "quota.devices": "{count}台",
+  "quota.devices": "パソコン{count}台",
   "quota.localProblem": "このパソコンでは読み取れませんでした：{reason}「{device}」の結果を表示しています。",
   "quota.expired": "リセット時刻を過ぎました。「{device}」の更新を待っています。",
   "quota.footerDevice": "{updated} ·「{device}」が更新",

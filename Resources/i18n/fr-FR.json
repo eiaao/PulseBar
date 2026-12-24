@@ -641,7 +641,7 @@
 
   "usage.allDevices": "Tous les ordinateurs",
 
-  "quota.devices": "{count} ordinateurs",
+  "quota.devices": "{count} machines",
   "quota.localProblem": "Lecture impossible sur cet ordinateur : {reason} Résultat affiché : « {device} ».",
   "quota.expired": "Heure de réinitialisation passée. En attente de « {device} ».",
   "quota.footerDevice": "{updated} · par « {device} »",

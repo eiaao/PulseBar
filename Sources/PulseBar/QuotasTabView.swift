@@ -29,6 +29,7 @@ struct QuotasTabView: View {
                 }
             }
         }
+        .showsHoverTips()
     }
 
     /// 详情页左右切换的顺序 = 总览上的顺序。
@@ -104,7 +105,7 @@ struct QuotasTabView: View {
                 }
                 .buttonStyle(.plain)
             }
-            // 合了几台电脑只在这里说一次，不在每张卡上重复。
+            // 一共同步了几台电脑。
             if !state.sync.devices.isEmpty {
                 let count = state.sync.devices.count + 1
                 HStack(spacing: 3) {
@@ -113,9 +114,9 @@ struct QuotasTabView: View {
                 }
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize()
-                .help(([state.sync.deviceName] + state.sync.devices.map(\.title)).joined(separator: t("common.listSeparator")))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(t("quota.devices", ["count": count]))
+                .hoverTip(([state.sync.deviceName] + state.sync.devices.map(\.title)).joined(separator: " · "))
             }
         }
         .padding(.horizontal, 11)
@@ -172,9 +173,8 @@ struct BalanceRow: View {
             ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1).layoutPriority(1)
-                    if let shared = entry.sharedOrigin(showsOrigin: showsOrigin) { SharedMark(merged: shared) }
-                    if showsOrigin, let merged = entry.merged { OriginLabel(merged: merged) }
+                    Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                    if showsOrigin, let merged = entry.merged { OriginLabel(merged: merged).layoutPriority(1) } // 昵称太长时截昵称
                 }
                 Text((entry.state.error ?? entry.state.snapshot?.balances.first?.detail)?.text ?? t("quota.payAsYouGoBalance"))
                     .font(.system(size: 9.5)).foregroundStyle(entry.state.error == nil ? Theme.textMuted : Theme.amber).lineLimit(1)
@@ -191,7 +191,6 @@ struct BalanceRow: View {
             }
         }
         .instrumentCard(padding: 10, cornerRadius: 12)
-        .help(entry.merged?.deviceNames ?? "")
     }
 }
 
@@ -318,7 +317,7 @@ private struct QuotaDetailView: View {
                 if let region = entry.regionName {
                     Text(region.text).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
                 }
-                if let merged = entry.merged, merged.devices.count > 1 || entry.needsOrigin(among: state.entries) { origin(merged) }
+                if let merged = entry.merged, entry.needsOrigin(among: state.entries) { origin(merged) }
                 if let account = entry.state.snapshot?.account {
                     Text(account).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
                         .lineLimit(1).truncationMode(.middle).help(account)
@@ -347,11 +346,10 @@ private struct QuotaDetailView: View {
                     OriginLabel(merged: merged)
                 }
             } else {
-                OriginLabel(merged: merged)
+                OriginLabel(merged: merged, only: merged.resultDevice)
             }
             if let staleAt = entry.staleAt { StaleAge(at: staleAt, now: now) }
         }
-        .help(merged.deviceNames)
     }
 
     private func navButton(_ symbol: String, _ delta: Int) -> some View {

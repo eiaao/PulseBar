@@ -272,31 +272,24 @@ enum LocalAddress {
     }
 }
 
-/// 来自哪台电脑：一台时写名字，几台时写台数；结果来自离线的那台时写它的名字。
+/// 来自哪台电脑：一台时写名字，几台合成的写“几台机器”。宽度固定，放不下就滚动；悬停写出全部名字。
 struct OriginLabel: View {
+    static let width: CGFloat = 84
+
     let merged: MergedQuota
+    /// 几台合成的卡也只写这一台。
+    var only: MergedQuota.Device? = nil
 
     var body: some View {
-        let device = merged.isStale ? merged.resultDevice : merged.devices.count == 1 ? merged.devices[0] : nil
+        let device = only ?? (merged.devices.count == 1 ? merged.devices.first : nil)
         HStack(spacing: 3) {
-            Image(systemName: device.map { DeviceIcon.symbol($0.os) } ?? DeviceIcon.several).font(.system(size: 8))
+            if let device { Image(systemName: DeviceIcon.symbol(device.os)).font(.system(size: 8)) }
             ScrollingText(text: device?.title ?? t("quota.devices", ["count": merged.devices.count]), size: 9.5, color: Theme.textMuted)
         }
         .font(.system(size: 9.5))
         .foregroundStyle(Theme.textMuted)
-    }
-}
-
-/// 几台电脑共用的合卡上的小图标，和额度页顶部那一行用同一个；具体是哪几台，悬停时由整张卡的提示说明。
-struct SharedMark: View {
-    let merged: MergedQuota
-
-    var body: some View {
-        Image(systemName: DeviceIcon.several)
-            .font(.system(size: 8))
-            .foregroundStyle(Theme.textSecondary)
-            .fixedSize()
-            .accessibilityLabel(t("quota.devices", ["count": merged.devices.count]))
+        .frame(maxWidth: Self.width, alignment: .leading)
+        .hoverTip(merged.originTip)
     }
 }
 

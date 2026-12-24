@@ -328,7 +328,6 @@ struct QuotaTile: View {
         .overlay {
             if let alert { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(alert.opacity(0.45), lineWidth: 1) }
         }
-        .help(entry.merged?.deviceNames ?? "")
     }
 
     @ViewBuilder
@@ -571,23 +570,24 @@ struct QuotaTile: View {
 
     private var resetCount: Int { entry.state.snapshot?.resetCredits.reduce(0) { $0 + $1.count } ?? 0 }
 
-    /// 最下面一行：左边是合卡的小图标、电脑名或余额，右边是重置卡。重置卡在每张卡上位置和长度都一样，左边的让着它。
+    /// 最下面一行：左边是电脑名（几台合成的写台数）或余额，右边是重置卡。重置卡在每张卡上位置和长度都一样，左边的让着它。
     @ViewBuilder
     private func footer(_ snapshot: ProviderSnapshot?) -> some View {
-        let balance = snapshot?.balances.first, origin = showsOrigin ? entry.merged : nil, shared = entry.sharedOrigin(showsOrigin: showsOrigin)
-        let hasMachines = origin != nil || shared != nil
-        // 左边有小图标或电脑名，余额就往上放一行：挤在一起时长金额会被截断。
-        if hasMachines, let balance { balanceLabel(balance).staleDimmed(entry.staleAt != nil) }
-        if resetCount > 0 || balance != nil || hasMachines {
+        let balance = snapshot?.balances.first, origin = showsOrigin ? entry.merged : nil
+        // 左边写了电脑名，余额就往上放一行：挤在一起时长金额会被截断。
+        if origin != nil, let balance { balanceLabel(balance).staleDimmed(entry.staleAt != nil) }
+        if resetCount > 0 || balance != nil || origin != nil {
             HStack(spacing: 6) {
-                if let shared { SharedMark(merged: shared) }
-                if let origin { OriginLabel(merged: origin) }
-                if !hasMachines, let balance { balanceLabel(balance).layoutPriority(1) }
+                if let origin {
+                    OriginLabel(merged: origin)
+                } else if let balance {
+                    balanceLabel(balance).layoutPriority(1)
+                }
                 Spacer(minLength: 0)
                 if resetCount > 0 { resetPill.staleDimmed(entry.staleAt != nil) }
             }
-            // 和重置卡一样高：旁边的磁贴有没有重置卡，图标和电脑名都在同一条线上。
-            .frame(minHeight: hasMachines ? 16 : nil)
+            // 和重置卡一样高：旁边的磁贴有没有重置卡，电脑名都在同一条线上。
+            .frame(minHeight: origin == nil ? nil : 16)
         }
     }
 

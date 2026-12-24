@@ -29,6 +29,11 @@ struct MergedQuota: Equatable {
     var isStale: Bool { resultDevice?.isRecent == false }
     var isRemote: Bool { !devices.contains(where: \.isLocal) }
     var deviceNames: String { devices.map(\.title).joined(separator: " · ") }
+    /// 悬停时写的：全部机器名；几台里显示的是离线那台的结果时，另起一行说明是哪台。
+    @MainActor var originTip: String {
+        guard devices.count > 1, isStale, let resultDevice else { return deviceNames }
+        return "\(deviceNames)\n\(resultDevice.title) · \(t("devices.offline"))"
+    }
     /// 历史要不要和别的机器合并。
     var needsMerge: Bool { isRemote || members.count > 1 }
 }
