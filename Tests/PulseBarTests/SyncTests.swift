@@ -878,6 +878,90 @@ struct SyncCenterTests {
         try await b.center.leave()
     }
 
+    private func lastAddresses(_ machine: Machine) throws -> [String: String] { try DeviceStore(url: machine.home.appending(path: "devices.sqlite")).lastAddresses() }
+
+    /// 自动发现的机器连上过一次以后，广播收不到也能自己连回来：本机重开、移除再恢复、对方退出再打开都一样。
+    @Test func theLastAddressIsEnough() async throws {
+        let a = try Machine("a"), b = try Machine("b"), code = SyncCode.generate(), idB = String(repeating: "b", count: 32)
+        try await a.center.join(code)
+        try await b.center.join(code)
+        let target = try await address(of: b)
+        a.center.discovered([idB: try #require(SyncCenter.endpoint(target))])
+        try await wait { a.center.links[idB] == .online }
+        #expect(try lastAddresses(a) == [idB: target])
+        #expect(a.center.devices.map(\.address) == [nil]) // 不当成手动输入的
+        a.center.discovered([:]) // 从这里起再也收不到它的广播
+
+        try await a.center.join(code)
+        try await wait { a.center.links[idB] == .online }
+
+        try await a.center.remove(idB)
+        a.center.pullNow()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(a.center.devices.isEmpty && a.center.links.isEmpty)
+        try await a.center.restore(idB)
+        try await wait { a.center.links[idB] == .online }
+
+        try await b.center.leave()
+        a.center.pullNow()
+        try await wait { a.center.links[idB] == nil } // 关着：算离线，不算出错
+        #expect(a.center.devices.map(\.id) == [idB])
+        try await b.center.join(code)
+        try await wait {
+            a.center.pullNow()
+            return a.center.links[idB] == .online
+        }
+        try await a.center.leave()
+        #expect(try lastAddresses(a).isEmpty)
+        try await b.center.leave()
+    }
+
+    /// 断开后马上重连，不等下一个 30 秒。
+    @Test func aDroppedConnectionIsRetriedAtOnce() async throws {
+        let a = try Machine("a"), b = try Machine("b"), code = SyncCode.generate(), idB = String(repeating: "b", count: 32)
+        try await a.center.join(code)
+        try await b.center.join(code)
+        a.center.discovered([idB: try #require(SyncCenter.endpoint(try await address(of: b)))])
+        try await wait { a.center.links[idB] == .online }
+        b.center.deviceName = "改名了" // 会断开所有连接
+        try await Task.sleep(for: .milliseconds(300))
+        let start = Date()
+        a.center.pullNow() // 只叫醒一次：发现断了，接着自己重连
+        try await wait { a.center.devices.map(\.name) == ["改名了"] }
+        #expect(Date().timeIntervalSince(start) < SyncCenter.pullInterval - 5)
+        try await a.center.leave()
+        try await b.center.leave()
+    }
+
+    /// 上次的地址后来成了别的机器的：忘掉它，也不会自己去连那台；手动输入的另外存着。
+    @Test func aLastAddressTakenByAnotherMachineIsForgotten() async throws {
+        let a = try Machine("a"), b = try Machine("b"), code = SyncCode.generate(), idB = String(repeating: "b", count: 32)
+        try await a.center.join(code)
+        try await b.center.join(code)
+        let target = try await address(of: b)
+        a.center.discovered([idB: try #require(SyncCenter.endpoint(target))])
+        try await wait { a.center.links[idB] == .online }
+        a.center.discovered([:])
+        try await b.center.leave()
+        try await Task.sleep(for: .milliseconds(200))
+        let c = try Machine("c", suite: b.suite) // 用同一个端口
+        try await c.center.join(code)
+        #expect(try await address(of: c) == target)
+        try await wait {
+            a.center.pullNow()
+            return try lastAddresses(a).isEmpty
+        }
+        #expect(a.center.devices.map(\.id) == [idB])
+        try await a.center.leave()
+        try await c.center.leave()
+    }
+
+    /// 自动发现时连的多半是本地链路地址，网卡名要能存下来再读回去。
+    @Test(arguments: ["[fe80::1%lo0]:52000", "[::1]:52000", "192.168.1.20:52000"]) func addressesSurviveBeingStored(address: String) throws {
+        guard case let .hostPort(host, port) = try #require(SyncCenter.endpoint(address)) else { throw SyncError.closed }
+        #expect((address.hasPrefix("[") ? "[\(host)]:\(port)" : "\(host):\(port)") == address)
+    }
+
     /// 真的显示出来的设备页；`refresh` 让界面跟上变化，返回现在的画面。
     private func showDevices(_ machine: Machine) throws -> (state: AppState, refresh: () async throws -> Data) {
         let defaults = UserDefaults(suiteName: machine.suite)!

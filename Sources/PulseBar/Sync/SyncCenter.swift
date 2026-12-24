@@ -62,6 +62,8 @@ final class SyncCenter {
     private var endpoints: [String: NWEndpoint] = [:]
     /// 手动输入、已经知道是哪台机器的地址，键是设备 ID。
     private var known: [String: String] = [:]
+    /// 上次连上时的地址，键是设备 ID。对方的广播收不到时靠它；移除一台时留着，恢复后接着用。
+    private var last: [String: String] = [:]
     /// 每台机器只有一个拉取循环，键是设备 ID；还不知道是谁的手动地址各有一个探测循环，键是地址。
     private var tasks: [String: Task<Void, Never>] = [:]
     private var served: [ObjectIdentifier: (connection: SyncConnection, device: String?)] = [:]
@@ -127,8 +129,9 @@ final class SyncCenter {
         problem = nil
         let data = try openData(), mine = generation
         try await data.enable()
-        let list = try await data.list()
+        let list = try await data.list(), last = try await data.lastAddresses()
         guard mine == generation else { return } // 期间退出或又换了码
+        self.last = last
         show(list, hasNews: true)
         restart()
     }
@@ -156,7 +159,7 @@ final class SyncCenter {
         } catch {
             problem = LocalizedMessage(error)
         }
-        for device in devices { if let address = device.address { follow(device.id, address: address) } }
+        for device in devices { follow(device.id, address: device.address) }
     }
 
     private func stop() {
@@ -198,7 +201,7 @@ final class SyncCenter {
     func restore(_ id: String) async throws {
         let address = try await data?.restore(id)
         try await reload()
-        if address != nil || endpoints[id] != nil { follow(id, address: address) }
+        follow(id, address: address)
     }
 
     func rename(_ id: String, to name: String) async throws {
@@ -267,6 +270,7 @@ final class SyncCenter {
                 let (connection, peer) = try await open(endpoint)
                 connection.cancel()
                 guard !Task.isCancelled else { return }
+                guard peer.hello.id != me, removed[peer.hello.id] == nil else { throw SyncError.refused("removed") }
                 (tasks[address], addresses[address]) = (nil, nil)
                 return follow(peer.hello.id, address: address)
             } catch {
@@ -277,23 +281,43 @@ final class SyncCenter {
         }
     }
 
-    /// 自动发现的地址先试，不行再试手动输入的；断开后用最新的地址重连，直到一个地址都没有。
+    /// 可以试的地址，按这个顺序。
+    private enum Route: CaseIterable { case discovered, last, manual }
+
+    private func endpoint(of id: String, by route: Route) -> NWEndpoint? {
+        switch route {
+        case .discovered: endpoints[id]
+        case .last: last[id].flatMap(Self.endpoint)
+        case .manual: known[id] == last[id] ? nil : known[id].flatMap(Self.endpoint) // 一样就不用再试一遍
+        }
+    }
+
+    /// 每轮把能试的地址依次试一遍，直到一个都没有。连上过又断开的马上再试一次，其余每 30 秒一次：
+    /// 对方的广播可能收不到，系统再次查询的间隔会越来越长，不能只等它。
     private func pull(_ id: String) async {
+        var retriedAt = Date.distantPast
         while !Task.isCancelled {
-            guard endpoints[id] != nil || known[id] != nil else {
+            guard endpoints[id] != nil || last[id] != nil || known[id] != nil else {
                 (tasks[id], links[id]) = (nil, nil)
                 return
             }
-            for isManual in [false, true] {
+            var dropped = false
+            for route in Route.allCases where !dropped {
                 // 现取：试前一个的时候地址可能变了。
-                let address = isManual ? known[id] : nil
-                guard let endpoint = isManual ? address.flatMap(Self.endpoint) : endpoints[id] else { continue }
+                guard let endpoint = endpoint(of: id, by: route) else { continue }
                 do {
-                    try await exchange(with: id, at: endpoint, address: address)
+                    try await exchange(with: id, at: endpoint, by: route)
                 } catch {
                     guard !Task.isCancelled else { return }
-                    links[id] = .failed(Self.describe(error))
+                    dropped = links[id] == .online
+                    // 只剩上次的地址可试时，对方多半是关着，算离线，不算出错。
+                    links[id] = endpoints[id] == nil && known[id] == nil ? nil : .failed(Self.describe(error))
                 }
+            }
+            // 刚马上重试过又断了，就照常等，免得一直连了又断。
+            if dropped, Date().timeIntervalSince(retriedAt) > Self.pullInterval {
+                retriedAt = Date()
+                continue
             }
             await sleep(id)
         }
@@ -315,7 +339,6 @@ final class SyncCenter {
                 try await connection.send(SyncMessage(hello: self.hello()))
                 return try Self.checked(await connection.receive(SyncMessage.self))
             }
-            guard hello.id != me, removed[hello.id] == nil else { throw SyncError.refused("removed") }
             return (connection, Peer(hello: hello, clockOffset: Double(hello.now - Date().milliseconds) / 1000))
         } catch {
             connection.cancel()
@@ -324,18 +347,25 @@ final class SyncCenter {
     }
 
     /// 连上并一直拉，直到出错。
-    private func exchange(with id: String, at endpoint: NWEndpoint, address: String?) async throws {
+    private func exchange(with id: String, at endpoint: NWEndpoint, by route: Route) async throws {
         guard let data else { throw SyncError.closed }
+        let manual = known[id]
         let (connection, peer) = try await open(endpoint)
         defer { connection.cancel() }
         guard peer.hello.id == id else {
             // 这个地址现在是另一台机器的。
-            if let address {
-                if known[id] == address { known[id] = nil }
-                follow(peer.hello.id, address: address)
+            switch route {
+            case .discovered: break
+            case .last:
+                last[id] = nil
+                try await data.forgetLastAddress(of: id)
+            case .manual:
+                if known[id] == manual { known[id] = nil } // 期间可能又输入了新的
+                if peer.hello.id != me { follow(peer.hello.id, address: manual) }
             }
             throw SyncError.closed
         }
+        let reached = connection.address
         while !Task.isCancelled {
             let (ticket, pull) = try await data.begin(id)
             var batch = SyncBatch(from: pull)
@@ -349,9 +379,10 @@ final class SyncCenter {
                 if !reply.usage.more && !reply.history.more { break }
             }
             try Task.checkCancellation()
-            try await data.apply(batch, from: peer.hello, clockOffset: peer.clockOffset, address: known[id], ticket: ticket)
+            try await data.apply(batch, from: peer.hello, clockOffset: peer.clockOffset, address: known[id], lastAddress: reached, ticket: ticket)
             let list = try await data.list()
             try Task.checkCancellation()
+            if let reached { last[id] = reached }
             let cameOnline = links[id] != .online
             links[id] = .online
             show(list, hasNews: cameOnline || batch.hasNews)
