@@ -4,14 +4,14 @@ using System.Text;
 namespace PulseBar;
 
 /// 同步过的另一台机器。`Name` 是对方报的名字，本机改过名就用 `Alias`；`ClockOffset` 是对方的时钟减本机的，单位是秒。
-/// `Address` 是手动输入的地址，自动发现的为空；`LastAddress` 是上次连上的地址。
-public sealed record SyncDevice(string Id, string Name, string? Alias, string Os, string App, DateTimeOffset? SyncedAt, double ClockOffset, string? Address, string? LastAddress, SyncState? State)
+/// `Address` 是手动输入的地址，自动发现的为空。
+public sealed record SyncDevice(string Id, string Name, string? Alias, string Os, string App, DateTimeOffset? SyncedAt, double ClockOffset, string? Address, SyncState? State)
 {
     public string Title => Alias ?? Name;
 }
 
 /// `devices.sqlite`：别的机器的数据，每行带设备 ID；本机的两个库里只有本机的数据。
-/// 表结构和 macOS 版相同，只多了 `last_address`：重新连接时先试上次的地址，不用等系统发现。
+/// 表结构和 macOS 版相同。
 public sealed class DeviceStore : IDisposable
 {
     readonly SqliteConnection db;
@@ -25,9 +25,10 @@ public sealed class DeviceStore : IDisposable
             PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS devices (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, alias TEXT, os TEXT NOT NULL, app TEXT NOT NULL, synced_at INTEGER, clock_offset REAL NOT NULL, address TEXT,
-                state TEXT, state_hash TEXT, usage_store TEXT, usage_next INTEGER NOT NULL DEFAULT 0, history_store TEXT, history_next INTEGER NOT NULL DEFAULT 0, last_address TEXT
+                state TEXT, state_hash TEXT, usage_store TEXT, usage_next INTEGER NOT NULL DEFAULT 0, history_store TEXT, history_next INTEGER NOT NULL DEFAULT 0
             ) WITHOUT ROWID;
-            CREATE TABLE IF NOT EXISTS removed_devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT, last_address TEXT) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS removed_devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS last_addresses (device TEXT PRIMARY KEY, address TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS usage (
                 device TEXT NOT NULL, source TEXT NOT NULL, event_id TEXT NOT NULL, ts INTEGER NOT NULL, model TEXT,
                 input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL,
@@ -45,16 +46,14 @@ public sealed class DeviceStore : IDisposable
                 PRIMARY KEY (device, source, id)
             ) WITHOUT ROWID;
             """);
-        // 第一步的版本已经建过这张表，没有这一列。
-        if (db.Rows("SELECT 1 FROM pragma_table_info('removed_devices') WHERE name='last_address'", _ => 0).Count == 0) db.Run("ALTER TABLE removed_devices ADD COLUMN last_address TEXT");
     }
 
     public void Dispose() => db.Dispose();
 
     // MARK: 设备
 
-    public List<SyncDevice> Devices() => db.Rows("SELECT id, name, alias, os, app, synced_at, clock_offset, address, last_address, state FROM devices ORDER BY id",
-        r => new SyncDevice(r.GetString(0), r.GetString(1), r.Text(2), r.GetString(3), r.GetString(4), r.Time(5), r.GetDouble(6), r.Text(7), r.Text(8), r.Text(9) is { } state ? SyncJson.State(state) : null));
+    public List<SyncDevice> Devices() => db.Rows("SELECT id, name, alias, os, app, synced_at, clock_offset, address, state FROM devices ORDER BY id",
+        r => new SyncDevice(r.GetString(0), r.GetString(1), r.Text(2), r.GetString(3), r.GetString(4), r.Time(5), r.GetDouble(6), r.Text(7), r.Text(8) is { } state ? SyncJson.State(state) : null));
 
     /// 从上次收到的地方接着拉。
     public SyncPull NextPull(string device) => db.Rows("SELECT state_hash, usage_store, usage_next, history_store, history_next FROM devices WHERE id=?1",
@@ -63,33 +62,36 @@ public sealed class DeviceStore : IDisposable
     public bool IsRemoved(string device) => db.Rows("SELECT 1 FROM removed_devices WHERE id=?1", _ => 0, device).Count > 0;
     public Dictionary<string, string> Removed() => db.Rows("SELECT id, name FROM removed_devices", r => (Id: r.GetString(0), Name: r.GetString(1))).ToDictionary(r => r.Id, r => r.Name);
     public void Rename(string device, string? alias) => db.Run("UPDATE devices SET alias=?2 WHERE id=?1", device, alias);
-    public void ForgetLastAddress(string device) => db.Run("UPDATE devices SET last_address=NULL WHERE id=?1", device);
+    /// 每台上次连上的地址，对方的广播收不到时用。移除时也留着，恢复后接着用。
+    public Dictionary<string, string> LastAddresses() => db.Rows("SELECT device, address FROM last_addresses", r => (Id: r.GetString(0), Address: r.GetString(1))).ToDictionary(r => r.Id, r => r.Address);
+    /// 这个地址已经是别的机器的了。
+    public void ForgetLastAddress(string device) => db.Run("DELETE FROM last_addresses WHERE device=?1", device);
 
     /// 删掉它的全部数据，并且以后不再和它往来。
     public void Remove(string device, string name)
     {
         using var tx = db.BeginTransaction();
-        db.Run("INSERT OR REPLACE INTO removed_devices VALUES (?1, ?2, (SELECT address FROM devices WHERE id=?1), (SELECT last_address FROM devices WHERE id=?1))", device, name);
+        db.Run("INSERT OR REPLACE INTO removed_devices VALUES (?1, ?2, (SELECT address FROM devices WHERE id=?1))", device, name);
         foreach (var table in tables) db.Run($"DELETE FROM {table} WHERE device=?1", device);
         db.Run("DELETE FROM devices WHERE id=?1", device);
         tx.Commit();
     }
 
-    /// 返回以前手动输入的和上次连上的地址，恢复后接着用。
-    public (string? Address, string? LastAddress) Restore(string device)
+    /// 返回以前手动输入的地址，恢复后接着用。
+    public string? Restore(string device)
     {
-        var known = db.Rows("SELECT address, last_address FROM removed_devices WHERE id=?1", r => (r.Text(0), r.Text(1)), device).FirstOrDefault();
+        var known = db.Rows("SELECT address FROM removed_devices WHERE id=?1", r => r.Text(0), device).FirstOrDefault();
         db.Run("DELETE FROM removed_devices WHERE id=?1", device);
         return known;
     }
 
     static readonly string[] tables = ["usage", "samples", "cycles"];
 
-    /// 退出同步：别的机器的数据和已移除名单都不留。
+    /// 退出同步：别的机器的数据、地址和已移除名单都不留。
     public void Clear()
     {
         using var tx = db.BeginTransaction();
-        foreach (var table in (string[])[.. tables, "devices", "removed_devices"]) db.Run($"DELETE FROM {table}");
+        foreach (var table in (string[])[.. tables, "devices", "removed_devices", "last_addresses"]) db.Run($"DELETE FROM {table}");
         tx.Commit();
     }
 
@@ -101,11 +103,12 @@ public sealed class DeviceStore : IDisposable
         using var tx = db.BeginTransaction();
         stop.ThrowIfCancellationRequested();
         db.Run("""
-            INSERT INTO devices VALUES (?1,?2,NULL,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+            INSERT INTO devices VALUES (?1,?2,NULL,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
             ON CONFLICT DO UPDATE SET name=?2, os=?3, app=?4, synced_at=?5, clock_offset=?6, address=coalesce(?7, address), state=coalesce(?8, state), state_hash=?9,
-                usage_store=?10, usage_next=?11, history_store=?12, history_next=?13, last_address=?14
+                usage_store=?10, usage_next=?11, history_store=?12, history_next=?13
             """, from.Id, from.Name, from.Os, from.App, now.Ms(), clockOffset, address, batch.State is { } state ? Encoding.UTF8.GetString(SyncJson.Encode(state)) : null, batch.StateHash,
-            batch.Usage.Cursor.Store, batch.Usage.Cursor.After, batch.History.Cursor.Store, batch.History.Cursor.After, lastAddress);
+            batch.Usage.Cursor.Store, batch.Usage.Cursor.After, batch.History.Cursor.Store, batch.History.Cursor.After);
+        if (lastAddress is not null) db.Run("INSERT OR REPLACE INTO last_addresses VALUES (?1,?2)", from.Id, lastAddress);
         if (batch.Usage.Replaces) db.Run("DELETE FROM usage WHERE device=?1", from.Id);
         if (batch.History.Replaces) foreach (var table in tables[1..]) db.Run($"DELETE FROM {table} WHERE device=?1", from.Id);
 

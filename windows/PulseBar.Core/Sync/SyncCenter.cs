@@ -109,12 +109,16 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
     /// 同步过的机器，按设备 ID 排；和已移除的机器，设备 ID 到名字。
     public List<SyncDevice> Devices { get; private set; } = [];
     public Dictionary<string, string> Removed { get; private set; } = [];
-    /// 去每台机器拉数据的连接，键是设备 ID；不在里面表示还没有发现它。
+    /// 去每台机器拉数据的连接，键是设备 ID；离线的不在里面。
     public Dictionary<string, SyncLink> Links => session?.Puller?.Links ?? [];
     /// 手动输入、还没连通过的地址。
     public Dictionary<string, SyncLink> Addresses => session?.Puller?.Addresses ?? [];
+    /// 别的机器的数据或设备列表每变一次就加一；只是又同步了一次、内容没变时不加，不用重新合计用量。
+    public int Revision => revision;
+    int revision;
     /// 可能在任何线程上触发。
     public event Action? Changed;
+    void Updated() { Interlocked.Increment(ref revision); Changed?.Invoke(); }
 
     public string DeviceName => string.IsNullOrEmpty(settings.Name) ? Environment.MachineName : settings.Name;
     /// 现在连着本机的机器。
@@ -132,7 +136,7 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
             await Run(SyncCode.Parse(secrets.Read() ?? "") ?? throw SyncException.Invalid("code"));
         }
         catch (Exception e) when (Expected(e)) { Problem = Msg.From(e); }
-        Changed?.Invoke();
+        Updated();
     }
 
     /// 打开同步，或者换一个码。换码时先断开所有连接，已经收到的数据保留。
@@ -143,7 +147,7 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
         (settings.On, settings.Leaving) = (true, false);
         host.SaveSettings();
         await Run(code);
-        Changed?.Invoke();
+        Updated();
     }
 
     /// 数据清干净了才算退出；中途失败时仍是打开的，可以再退一次。
@@ -162,7 +166,7 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
         await host.History(h => { h.SetSync(false); return true; });
         (settings.On, settings.Leaving, Code, Problem, Devices, Removed) = (false, false, null, null, [], []);
         host.SaveSettings();
-        Changed?.Invoke();
+        Updated();
     }
 
     public async Task Rename(string name)
@@ -202,8 +206,8 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
         _ = Task.Run(() => Accept(s));
         Announce(s);
         // 停下以后才写完的一次拉取，不能再改这里的列表。
-        s.Puller = new(me, s.Group, devicesPath, Hello, () => { if (s == session) { Reload(); Changed?.Invoke(); } });
-        s.Puller.Start(Devices, Removed.Keys);
+        s.Puller = new(me, s.Group, devicesPath, Hello, () => { if (s == session) Changed?.Invoke(); }, news => { if (s == session) { Reload(); if (news) Updated(); } });
+        s.Puller.Start(Devices, Removed.Keys, await Task.Run(LastAddresses));
         Browse(s);
     }
 
@@ -214,6 +218,7 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
         catch (System.ComponentModel.Win32Exception e) { Problem = Msg.Of("error.sync.network", ("reason", e.Message)); }
     }
 
+    Dictionary<string, string> LastAddresses() { using var devices = new DeviceStore(devicesPath); return devices.LastAddresses(); }
     void Reload() { using var devices = new DeviceStore(devicesPath); (Devices, Removed) = (devices.Devices(), devices.Removed()); }
 
     SyncHello Hello() => new(me, SyncLimits.Clipped(DeviceName), "windows", app, DateTimeOffset.UtcNow.Ms());
@@ -228,22 +233,22 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
         puller.Remove(id);
         await Task.Run(() => { using (var devices = new DeviceStore(devicesPath)) devices.Remove(id, name); Reload(); });
         lock (s.Served) foreach (var (connection, hello) in s.Served) if (hello?.Id == id) connection.Dispose();
-        Changed?.Invoke();
+        Updated();
     }
 
     public async Task Restore(string id)
     {
-        var (address, last) = await Task.Run(() => { using var devices = new DeviceStore(devicesPath); return devices.Restore(id); });
+        var address = await Task.Run(() => { using var devices = new DeviceStore(devicesPath); return devices.Restore(id); });
         await Task.Run(Reload);
-        session?.Puller?.Restore(id, address, last);
-        Changed?.Invoke();
+        session?.Puller?.Restore(id, address, (await Task.Run(LastAddresses)).GetValueOrDefault(id));
+        Updated();
     }
 
     /// 只改本机上显示的名字；留空就用对方报的。
     public async Task Rename(string id, string name)
     {
         await Task.Run(() => { using (var devices = new DeviceStore(devicesPath)) devices.Rename(id, name.Trim() is { Length: > 0 } alias ? alias : null); Reload(); });
-        Changed?.Invoke();
+        Updated();
     }
 
     /// 手动输入的“地址:端口”。格式不对返回 false。

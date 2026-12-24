@@ -25,10 +25,28 @@ sealed class UsageView(AppState state, PopoverView view)
         bar.Width = 146;
         var title = UI.H(6, UI.Text(t("usage.title"), 9.5, Theme.TextMuted, FontWeights.Bold, mono: true),
             state.Scan is { Total: > 20 } scan ? UI.Text(t("usage.scanning", ("done", scan.Done), ("total", scan.Total)), 9.5, Theme.Amber, FontWeights.SemiBold) : null);
-        return UI.V(10, UI.Between(title, bar), KeyNumbers(totals, days, key), Trend(days, models, key), usage.Rates is { } rates ? RateCard(rates) : null,
+        return UI.V(10, UI.Between(title, bar), state.Devices.Count > 0 ? DevicePicker() : null, KeyNumbers(totals, days, key), Trend(days, models, key), usage.Rates is { } rates ? RateCard(rates) : null,
             UI.Columns(6, Tile(t("usage.input"), totals.Input), Tile(t("usage.output"), totals.Output), Tile(t("usage.cacheRead"), totals.CacheRead), Tile(t("usage.cacheWrite"), totals.CacheWrite)),
             HeatmapCard(usage), models.Count == 0 ? null : Breakdown(usage, count, models),
             QuotasView.Link(t("usage.manageSources"), () => view.OpenSettings(SettingsPane.Usage)));
+    }
+
+    /// 看全部电脑，还是其中一台。
+    WrapPanel DevicePicker()
+    {
+        var panel = new WrapPanel { Margin = new(0, 0, 0, -6) };
+        void Add(string title, string icon, UsageMerge.Scope scope)
+        {
+            var on = state.UsageScope == scope;
+            var color = on ? Theme.TextPrimary : Theme.TextSecondary;
+            var chip = UI.Button(UI.Box(UI.H(4, UI.Icon(icon, 10, color), UI.Text(title, 10, color, on ? FontWeights.SemiBold : null)), on ? Theme.Fade(Theme.Cyan, 0.18) : Theme.Ink(0.05), new(9, 3, 9, 4), 10), () => state.ShowUsage(scope), title);
+            (chip.Margin, chip.MaxWidth) = (new(0, 0, 6, 6), 190);
+            panel.Children.Add(chip);
+        }
+        Add(t("usage.allDevices"), Icons.Several, UsageMerge.Scope.All);
+        Add(state.Sync.DeviceName, Icons.Pc, new(state.Sync.Me));
+        foreach (var d in state.Devices) Add(d.Title, Origin.Icon(d.Os), new(d.Id));
+        return panel;
     }
 
     static Border Tile(string label, long tokens, string? sub = null, Color accent = default)

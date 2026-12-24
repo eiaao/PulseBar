@@ -344,7 +344,7 @@ public sealed class SyncTests : ChineseTests
         }
         Pull(default, Page("a", 2, true, Row("1", 10), Row("2", 20)), Page("a", 3, false, Row("3", 30)));
         Eq("收到", Rows(devices), "1=10 2=20 3=30");
-        Eq("设备", devices.Devices().Select(d => (d.Title, d.ClockOffset, d.LastAddress, d.SyncedAt, d.State!.ScannedAt)), new[] { ("Mini", -7.0, "1.2.3.4:5", (DateTimeOffset?)now, 1L) });
+        Eq("设备", devices.Devices().Select(d => (d.Title, d.ClockOffset, devices.LastAddresses()[d.Id], d.SyncedAt, d.State!.ScannedAt)), new[] { ("Mini", -7.0, "1.2.3.4:5", (DateTimeOffset?)now, 1L) });
         Eq("下次接着", devices.NextPull(sender), new SyncPull("s", new("a", 3), new("h", 0)));
         // 同一个键出现几次，以最后一次为准：先删后有是有，先有后删是没有。
         Pull(default, Page("a", 4, true, new SyncUsageKey("claude", "1"), Row("2", 21)), Page("a", 5, false, Row("1", 11), new SyncUsageKey("claude", "2")));
@@ -363,17 +363,19 @@ public sealed class SyncTests : ChineseTests
         Eq("改过的名字留着", devices.Devices()[0].Title, "书房");
         devices.Remove(sender, "书房");
         Eq("移除", (Rows(devices), devices.Devices().Count, devices.Removed()[sender], devices.NextPull(sender)), ("", 0, "书房", new SyncPull(null, start, start)));
-        Eq("恢复", (devices.Restore(sender), devices.IsRemoved(sender)), (((string?)null, (string?)"1.2.3.4:5"), false));
+        Eq("上次的地址留着，恢复后接着用", (devices.Restore(sender), devices.IsRemoved(sender), devices.LastAddresses()[sender]), ((string?)null, false, "1.2.3.4:5"));
     }
 
-    /// 第一步的版本建的库里没有 `last_address`。
-    [Fact] public void OldRemovedListIsUpgraded()
+    /// 合并周期要用全部百分比记录，不能只看最近 70 天，否则会漏掉重置卡；余额照旧。
+    [Fact] public void OldSamplesStillCountInCycles()
     {
-        var path = Path.Combine(Temp(), "devices.sqlite");
-        using (var db = Sql.Open(path)) db.Run("CREATE TABLE removed_devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT) WITHOUT ROWID; INSERT INTO removed_devices VALUES ('x', 'X', 'h:1')");
-        using (new DeviceStore(path)) { }
-        using var devices = new DeviceStore(path);
-        Eq("原来的还在", (devices.Removed()["x"], devices.Restore("x")), ("X", ((string?)"h:1", (string?)null)));
+        using var h = new QuotaHistory(Path.Combine(Temp(), "h.sqlite"));
+        var old = now.AddDays(-100);
+        foreach (var (hours, used) in new[] { (0, 20.0), (1, 90), (2, 40) })
+            h.Record("x", "deepseek", new(null, now) { Windows = [new("weekly", Msg.Of("window.weekly"), used, old.AddDays(5), 604_800)], Amounts = [new("CNY", "total", used)] }, old.AddHours(hours));
+        var source = h.MergeSource("x", new("a", "1"), now);
+        var cycle = HistoryMerge.Cycles("weekly", false, [source], HistoryMerge.Samples([source])["weekly"]).Single();
+        Eq("一直读到最早", (source.Samples.Count, source.Cycles.Count, cycle.Total, cycle.Resets), (3, 1, 130.0, 1L));
     }
 
     // MARK: 状态和账号
@@ -642,7 +644,7 @@ public sealed class SyncCenterTests : ChineseTests
         await a.Center.Resume();
         await Until("用上次的地址", () => Online(a, idB));
         await b.Center.Stop();
-        await Until("发现断开", () => !Online(a, idB), a.Center.PullNow);
+        await Until("关着算离线，不算出错", () => !a.Center.Links.ContainsKey(idB), a.Center.PullNow);
         Eq("数据留着", Pulled(a), "b1=10 b2=20");
         Write(b, "3", 30);
         b.Restart();
@@ -658,7 +660,7 @@ public sealed class SyncCenterTests : ChineseTests
 
         // 换码：两边的码不同就连不上，已经收到的留着；退出才清掉。
         await b.Center.Join(SyncCode.Generate());
-        await Until("码不同", () => a.Center.Links[idB].State == SyncLinkState.Failed, a.Center.PullNow);
+        await Until("码不同", () => !Online(a, idB), a.Center.PullNow);
         Eq("还在", Pulled(a), "b1=10 b2=20 b3=30");
         await a.Center.Leave();
         Eq("退出", (Pulled(a), a.Center.Devices.Count, a.Center.Links.Count), ("", 0, 0));
@@ -677,9 +679,11 @@ public sealed class SyncCenterTests : ChineseTests
         using (var d = new DeviceStore(a.Devices))
             d.Apply(new(new(null, new(null, 0), new(null, 0))), new(gone, "旧的", "macos", "1", 0), 0, null, $"127.0.0.1:{b.Center.Port}", DateTimeOffset.UtcNow, default);
         await a.Center.Join(code);
-        await Until("发现不是它", () => a.Center.Links.GetValueOrDefault(gone).State == SyncLinkState.Failed);
+        bool Forgotten() { using var d = new DeviceStore(a.Devices); return d.LastAddresses().Count == 0; }
+        await Until("忘掉这个地址", Forgotten);
         Eq("不收", Pulled(a), "");
-        using (var d = new DeviceStore(a.Devices)) Eq("地址丢掉", d.Devices().Single().LastAddress, null);
+        await Until("算离线", () => a.Center.Links.Count == 0);
+        Eq("也不去连那台新的", a.Center.Devices.Select(d => d.Id), new[] { gone });
         await a.Center.Leave();
         await b.Center.Leave();
     }

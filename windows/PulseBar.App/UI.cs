@@ -215,6 +215,13 @@ static class UI
     public static string Reset(DateTimeOffset? date, DateTimeOffset now) => date is null ? I18n.t("quota.reset.unknown")
         : Until(date, now) is { } left ? I18n.t("quota.reset.in", ("duration", left)) : I18n.t("quota.reset.soon");
 
+    /// 离线卡片右上角用的短写法。
+    public static string ShortAgo(DateTimeOffset date, DateTimeOffset now)
+    {
+        var minutes = Math.Max(1, (int)(now - date).TotalMinutes);
+        return minutes < 60 ? I18n.t("quota.ago.minutes", ("minutes", minutes)) : minutes < 1440 ? I18n.t("quota.ago.hours", ("hours", minutes / 60)) : I18n.t("quota.ago.days", ("days", minutes / 1440));
+    }
+
     public static string Ago(DateTimeOffset? date, DateTimeOffset now)
     {
         if (date is not { } d) return I18n.t("quota.updated.never");

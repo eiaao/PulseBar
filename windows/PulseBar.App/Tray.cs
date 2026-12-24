@@ -81,13 +81,13 @@ sealed class Tray : IDisposable
     /// 图标显示剩余最少的那个窗口；悬停文字列出全部。
     public void Update(AppState state)
     {
-        var tight = state.Entries.Select(e => e.State.Snapshot?.Tightest).OfType<QuotaWindow>().MinBy(w => w.Remaining);
-        List<string> lines = [.. state.Entries.Where(e => e.State.Snapshot?.Tightest is not null)
+        var tight = state.LiveEntries.Select(e => e.State.Snapshot?.Tightest).OfType<QuotaWindow>().MinBy(w => w.Remaining);
+        List<string> lines = [.. state.LiveEntries.Where(e => e.State.Snapshot?.Tightest is not null)
             .Select(e => $"{e.Source.Title}  " + string.Join(" · ", QuotaLayout.Build(e.State.Snapshot!.Windows).Primary.Take(2).Select(w => $"{w.Label.Short} {Metric.Percent(w.Remaining)}")))];
-        if (!state.Usage.IsEmpty)
+        if (!state.StripUsage.IsEmpty)
         {
-            var line = $"{I18n.t("statusBar.today")} {Metric.Tokens(state.Usage.Totals(1).Tokens)}";
-            if (state.Usage.Rates is { } r) line += $" · {Metric.Tokens(Math.Round(r.Current.Tpm))} TPM · {Metric.Rpm(r.Current.Rpm)} RPM";
+            var line = $"{I18n.t("statusBar.today")} {Metric.Tokens(state.StripUsage.Totals(1).Tokens)}";
+            if (state.StripUsage.Rates is { } r) line += $" · {Metric.Tokens(Math.Round(r.Current.Tpm))} TPM · {Metric.Rpm(r.Current.Rpm)} RPM";
             // 系统最多显示 127 个字，用量固定留在最后一行。
             while (lines.Count > 0 && string.Join("\n", lines).Length + line.Length + 1 > 127) lines.RemoveAt(lines.Count - 1);
             lines.Add(line);

@@ -31,8 +31,8 @@ sealed class PopoverView : Border
     /// 在顶栏空白处按下，用来拖动面板。
     public event Action? HeaderPressed;
     /// 打开配置窗口；不指定时停在上次那页，指定来源时直接编辑它。
-    public Action<SettingsPane?, QuotaSource?> SettingsRequested { get; set; } = (_, _) => { };
-    public void OpenSettings(SettingsPane? pane, QuotaSource? edit = null) => SettingsRequested(pane, edit);
+    public Action<SettingsPane?, string?> SettingsRequested { get; set; } = (_, _) => { };
+    public void OpenSettings(SettingsPane? pane, string? edit = null) => SettingsRequested(pane, edit);
     /// 详情页卡片里的选择，换来源时重置。
     public DetailChoices Choices { get; private set; } = new();
     DateTime shownAt;
@@ -113,19 +113,37 @@ sealed class PopoverView : Border
         if (account is not null) (account.MaxWidth, account.ToolTip) = (190, account.Text); // 太长时截短，鼠标停上去看全
         return Bar(UI.H(8, UI.RoundButton(Icons.Back, () => Show(Page.Quotas), t("quota.back")), UI.Badge(entry.Source.BrandId, 22),
                 UI.V(0, UI.H(5, UI.Text(entry.Source.Title, 13, Theme.TextPrimary, FontWeights.Bold), snapshot?.Plan is { } plan ? UI.Tag(plan) : null),
-                    entry.Source.Site is { } site ? UI.Text(site.Name.Text, 9.5, Theme.TextMuted) : null, account)),
-            UI.H(6, all.Count < 2 ? null : UI.Text($"{all.FindIndex(e => e.Source.Id == Detail) + 1}/{all.Count}", 9.5, Theme.TextMuted, mono: true),
+                    entry.Source.Site is { } site ? UI.Text(site.Name.Text, 9.5, Theme.TextMuted) : null,
+                    entry.Merged is { } merged && (merged.Devices.Count > 1 || entry.NeedsOrigin(all)) ? Origin.Line(entry, merged, Elapsed) : null, account)),
+            UI.H(6, GroupMenu(entry, all), all.Count < 2 ? null : UI.Text($"{all.FindIndex(e => e.Source.Id == Detail) + 1}/{all.Count}", 9.5, Theme.TextMuted, mono: true),
                 all.Count < 2 ? null : UI.RoundButton(Icons.Previous, () => Step(-1), t("quota.previous")), all.Count < 2 ? null : UI.RoundButton(Icons.Next, () => Step(1), t("quota.next")), PinButton()));
+    }
+
+    /// 自动归卡认不出或认错时，手动合并、拆开。
+    Button? GroupMenu(QuotaEntry entry, List<QuotaEntry> all)
+    {
+        if (entry.Merged is not { } merged) return null;
+        List<(string Title, Action Run)> items = [.. all.Where(e => e.Id != entry.Id && e.Source.Provider == entry.Source.Provider)
+            .Select(e => (t("quota.mergeWith", ("source", $"{e.Source.Title} · {e.Merged!.DeviceNames}")), (Action)(() => state.Group(entry, e))))];
+        if (merged.Members.Count > 1) items.Add((t("quota.split"), () => state.Group(entry, null)));
+        if (state.IsGrouped(entry)) items.Add((t("quota.autoGroup"), () => state.Ungroup(entry)));
+        if (items.Count == 0) return null;
+        Button menu = null!;
+        return menu = UI.RoundButton(Icons.More, () => Controls.Drop(menu, [.. items.Select(i => i.Title)], -1, i => items[i].Run(), 11), t("quota.group"));
     }
 
     FrameworkElement DetailFooter(QuotaEntry entry)
     {
         var now = DateTimeOffset.Now;
+        var updated = UI.Ago(entry.State.Snapshot?.FetchedAt, now);
+        // 只在别的电脑上、又还没读到过额度的卡片，也不归本机刷新。
+        var device = entry.Merged?.ResultDevice ?? (entry.IsRemote ? entry.Merged!.Devices[0] : null);
+        var source = UI.Text(device is null ? t("quota.footer", ("updated", updated), ("count", state.MinutesOf(entry.Source))) : t("quota.footerDevice", ("updated", updated), ("device", device.Title)), 9.5, Theme.TextMuted);
         var wait = UI.Until(entry.State.RetryAt, now);
         var refresh = UI.Button(UI.H(4, UI.Icon(Icons.Refresh, 10, Theme.TextSecondary), UI.Text(wait is null ? t("common.refresh") : t("quota.refreshIn", ("duration", wait)), 10, Theme.TextSecondary, FontWeights.Medium)),
-            () => _ = state.RefreshQuota(entry, true), t(wait is null ? "quota.refreshNow" : "quota.refreshLocked"));
+            () => _ = state.RefreshQuota(entry.Id, true), t(wait is null ? "quota.refreshNow" : "quota.refreshLocked"));
         refresh.IsEnabled = wait is null && !entry.State.Fetching;
-        var footer = UI.Between(UI.Text(t("quota.footer", ("updated", UI.Ago(entry.State.Snapshot?.FetchedAt, now)), ("count", state.MinutesOf(entry.Source))), 9.5, Theme.TextMuted), refresh);
+        var footer = UI.Between(source, entry.IsRemote ? new Border() : refresh);
         footer.Margin = new(14, 10, 14, 10);
         return footer;
     }
@@ -142,7 +160,7 @@ sealed class PopoverView : Border
         var busy = state.Refreshing || state.Scan is not null;
         var left = UI.H(6, logo, UI.H(1.4, [.. "PULSEBAR".Select(c => UI.Text(c.ToString(), 12, Theme.TextPrimary, FontWeights.Bold, mono: true))]), UI.Dot(busy ? Theme.Amber : Theme.Emerald));
         var today = UI.Box(UI.H(4, UI.Text(t("popover.today"), 8.5, Theme.TextMuted, FontWeights.Bold, mono: true),
-            UI.Text(state.Usage.IsEmpty ? "—" : Metric.Cost(state.Usage.Totals(1)), 11.5, Theme.Emerald, FontWeights.Bold, font: Theme.Number)),
+            UI.Text(state.StripUsage.IsEmpty ? "—" : Metric.Cost(state.StripUsage.Totals(1)), 11.5, Theme.Emerald, FontWeights.Bold, font: Theme.Number)),
             Theme.Fade(Theme.Emerald, 0.10), new(7, 3, 7, 3), 10, Theme.Fade(Theme.Emerald, 0.26));
         today.VerticalAlignment = VerticalAlignment.Center;
         var right = UI.H(8, today, UI.RoundButton(Icons.Refresh, () => state.Refresh(true), t("popover.refresh")), PinButton(), UI.RoundButton(Icons.Settings, () => OpenSettings(null), t("popover.settings")));

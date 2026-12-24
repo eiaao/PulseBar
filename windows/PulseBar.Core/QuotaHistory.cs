@@ -36,7 +36,7 @@ public sealed class QuotaHistory : IDisposable
     public const int ShortChartLimit = 20;
     const int LongLimit = 52, ShortLimit = 180;
     /// 图上最多看 30 天，再往前多读一个月周期，保证那时的周期是完整的。
-    static readonly TimeSpan lookback = TimeSpan.FromDays(70);
+    internal static readonly TimeSpan Lookback = TimeSpan.FromDays(70);
     /// 结束前这么久没看到、又没用满的周期，算平均时排除。
     internal static readonly TimeSpan IncompleteTail = TimeSpan.FromHours(36);
     readonly SqliteConnection db;
@@ -183,7 +183,7 @@ public sealed class QuotaHistory : IDisposable
             // 值变了一定是新的一行，不用读出整段历史。
             if (Samples(source, fresh.Series, null, 1) is [var last] && last.Value == fresh.Value)
             {
-                if (fresh.Unit == QuotaSample.Percent) merged = QuotaTrend.Merge(fresh, Samples(source, fresh.Series, now - lookback));
+                if (fresh.Unit == QuotaSample.Percent) merged = QuotaTrend.Merge(fresh, Samples(source, fresh.Series, now - Lookback));
                 // 上次刷新给的是另一种形式（总额或分项）时不能并，否则看不出中间换过。
                 else if (last.LastAt == seen[fresh.Unit]) merged = QuotaTrend.Merge(fresh, [last]);
             }
@@ -217,11 +217,17 @@ public sealed class QuotaHistory : IDisposable
                 SyncSampleKey s => db.Rows("SELECT unit, last_at, value, resets_at, duration_s FROM quota_samples WHERE source_id=?1 AND series_id=?2 AND first_at=?3",
                     r => new SyncSample(Ref(s.Source), s.Series, r.GetString(0), s.First, r.GetInt64(1), r.GetDouble(2), r.Time(3).Ms(), r.Real(4)), s.Source, s.Series, s.First).FirstOrDefault(x => x.IsValid),
                 SyncCycleKey c => db.Rows($"SELECT {columns} FROM quota_cycles WHERE id=?1", ReadCycle, c.Id)
-                    .Select(x => new SyncCycle(Ref(c.Source), x.Id, x.Window, x.Label, x.Duration, x.CycleReset.Ms(), x.FirstSeen.Ms(), x.LastSeen.Ms(), x.Total, x.Peak, x.ResetUses, x.Samples, x.Closed)).FirstOrDefault(x => x.IsValid),
+                    .Select(x => Shared(x, Ref(c.Source))).FirstOrDefault(x => x.IsValid),
                 _ => null,
             },
             key => key switch { SyncSampleKey s => s with { Source = Ref(s.Source) }, SyncCycleKey c => c with { Source = Ref(c.Source) }, _ => null });
     }
+
+    static SyncCycle Shared(QuotaCycle c, string source) => new(source, c.Id, c.Window, c.Label, c.Duration, c.CycleReset.Ms(), c.FirstSeen.Ms(), c.LastSeen.Ms(), c.Total, c.Peak, c.ResetUses, c.Samples, c.Closed);
+
+    /// 几台机器合并历史用的本机这一份。百分比的不限时间，否则较早的周期只能取各台记录里最大的，会漏掉重置卡；它每涨一点才多一行，一年也不多。
+    public HistoryMerge.Source MergeSource(string source, SyncMember member, DateTimeOffset now) => new(member, [.. Samples(source, null, null).Where(s => s.IsKept(now))],
+        [.. db.Rows($"SELECT {columns} FROM quota_cycles WHERE source_id=?1", ReadCycle, source).Select(c => Shared(c, member.Ref))]);
 
     // MARK: 查询
 
@@ -236,7 +242,7 @@ public sealed class QuotaHistory : IDisposable
     }
 
     /// 近期的原始变化点，按系列分组，从旧到新。
-    public Dictionary<string, List<QuotaSample>> Load(string source, DateTimeOffset now) => Samples(source, null, now - lookback).GroupBy(s => s.Series).ToDictionary(g => g.Key, g => g.ToList());
+    public Dictionary<string, List<QuotaSample>> Load(string source, DateTimeOffset now) => Samples(source, null, now - Lookback).GroupBy(s => s.Series).ToDictionary(g => g.Key, g => g.ToList());
 
     const string columns = """
         id, provider_id, window_id, window_label, duration_sec, cycle_start_at, cycle_reset_at, first_seen_at, last_seen_at,
@@ -248,12 +254,20 @@ public sealed class QuotaHistory : IDisposable
     /// 当前快照里的窗口排在前面，只剩历史记录的补在后面。
     public (List<CycleSummary> Cycles, List<ShortHistory> Short) Overview(string source, IReadOnlyList<QuotaWindow> windows, DateTimeOffset now)
     {
+        var ids = db.Rows("SELECT window_id FROM quota_cycles WHERE source_id=?1 GROUP BY window_id ORDER BY max(last_seen_at) DESC", r => r.GetString(0), source);
+        return Overview(ids, windows, now, id => db.Rows($"SELECT {columns} FROM quota_cycles WHERE source_id=?1 AND window_id=?2 ORDER BY is_closed, COALESCE(cycle_reset_at, last_seen_at) DESC, id DESC LIMIT ?3", ReadCycle, source, id, OverviewLimit));
+    }
+
+    internal const int OverviewLimit = LongLimit + 2;
+
+    /// `records` 给出一个窗口的各期：进行中的在最前，其余从新到旧。
+    internal static (List<CycleSummary> Cycles, List<ShortHistory> Short) Overview(IEnumerable<string> known, IReadOnlyList<QuotaWindow> windows, DateTimeOffset now, Func<string, List<QuotaCycle>> records)
+    {
         List<CycleSummary> cycles = [];
         List<ShortHistory> brief = [];
-        var ids = windows.Select(w => w.Id).Union(db.Rows("SELECT window_id FROM quota_cycles WHERE source_id=?1 GROUP BY window_id ORDER BY max(last_seen_at) DESC", r => r.GetString(0), source));
-        foreach (var id in ids)
+        foreach (var id in windows.Select(w => w.Id).Union(known))
         {
-            var rows = db.Rows($"SELECT {columns} FROM quota_cycles WHERE source_id=?1 AND window_id=?2 ORDER BY is_closed, COALESCE(cycle_reset_at, last_seen_at) DESC, id DESC LIMIT ?3", ReadCycle, source, id, LongLimit + 2);
+            var rows = records(id);
             if (rows.Count == 0) continue;
             if (windows.FirstOrDefault(w => w.Id == id)?.IsShort ?? rows[0].IsShort)
                 brief.Add(new(id, [.. rows.Take(ShortChartLimit).Reverse()], [.. rows.Where(r => r.End > now.AddDays(-7)).Reverse()]));

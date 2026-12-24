@@ -10,7 +10,7 @@ static class DemoData
         var now = DateTimeOffset.Now;
         QuotaWindow W(string id, string? name, double remaining, double hoursLeft, double hours) => new(id, QuotaWindow.LabelFor(hours * 3600, name is null ? null : Msg.Quoted(name)), 100 - remaining, now.AddHours(hoursLeft + 0.01), hours * 3600);
         QuotaEntry E(string id, string? plan, List<QuotaWindow> windows, List<ResetCredit>? resets = null, List<Balance>? balances = null) =>
-            new(new() { Id = id, Provider = id, UsageSources = id is "claude" or "codex" ? [id] : [] }, new() { Snapshot = new(plan, now) { Windows = windows, Resets = resets ?? [], Balances = balances ?? [] } });
+            new(new() { Id = id, Provider = id, UsageSources = id is "claude" or "codex" ? [id] : [] }, new() { Snapshot = new(plan, now) { AccountKey = id,  Windows = windows, Resets = resets ?? [], Balances = balances ?? [] } });
         return
         [
             E("claude", "MAX",
@@ -23,6 +23,25 @@ static class DemoData
             E("minimax", null, [W("MiniMax-M3-5h", "MiniMax-M3", 94, 4.39, 5), W("MiniMax-M3-weekly", "MiniMax-M3", 82, 134, 168)]),
             E("grokbot", null, [W("monthly", null, 88, 300, 720)]),
             E("deepseek", null, [], balances: [new(Msg.Of("provider.deepseek.balance"), "¥86.40", Msg.Of("provider.deepseek.toppedUp", ("amount", "¥86.40")))]),
+        ];
+    }
+
+    static readonly string mac = new('b', 32), old = new('c', 32);
+    public static Dictionary<string, SyncLink> Links => new() { [mac] = new(SyncLinkState.Online) };
+
+    /// 另外两台电脑：一台在线，一台离线三小时。
+    public static List<SyncDevice> Devices()
+    {
+        var now = DateTimeOffset.Now;
+        SyncState.QuotaPart Part(string provider, string? account, string? title, DateTimeOffset at, params (string Id, string Key, double Used, double HoursLeft, double Hours)[] windows) => new(provider, provider, "", account, title, provider == "claude" ? ["claude"] : [], null,
+            new(at.ToUnixTimeMilliseconds(), "PRO", [.. windows.Select(w => new SyncState.Window(w.Id, Msg.Of(w.Key), w.Used, now.AddHours(w.HoursLeft).ToUnixTimeMilliseconds(), w.Hours * 3600))], [], null, [], []));
+        SyncState State(params SyncState.QuotaPart[] parts) => new(now.ToUnixTimeMilliseconds(), [.. parts], [new("claude", "claude", "Claude Code", "claude", true, true, false, now.ToUnixTimeMilliseconds())]);
+        return
+        [
+            new(mac, "MacBook Pro", null, "macos", "1", now, 0, null, State(Part("claude", "claude", null, now.AddMinutes(-3), ("weekly", "window.weekly", 80, 28, 168)),
+                Part("codex", "other", null, now, ("primary", "window.fiveHour", 22, 3, 5), ("secondary", "window.weekly", 35, 90, 168)))),
+            new(old, "书房里那台很久没有打开的旧电脑", null, "windows", "1", now.AddHours(-3), 400, null, State(Part("kimi", "kimi-old", null, now.AddHours(-3), ("limit-18000", "window.fiveHour", 95, 1, 5), ("plan", "window.weekly", 91, 60, 168)),
+                Part("glm", "expired", null, now.AddHours(-3), ("5h", "window.fiveHour", 60, -1, 5)))),
         ];
     }
 
@@ -70,6 +89,8 @@ static class DemoData
             foreach (var (id, trend) in d.Windows) if (trend.Span is { Gain: > 5 }) d.PerPoint[id] = new(120_000, 38_000, 5_600_000, 70_000, 4.1, 0);
             foreach (var round in d.Short.SelectMany(s => s.Rounds)) d.Rounds[round.Id] = new((long)(round.Total * 6e4), (long)(round.Total * 2e4), (long)(round.Total * 2.6e6), 0, round.Total * 1.7, 0);
         }
+        if (entry.Merged is { Devices: { Count: > 1 } devices })
+            (d.Shares, d.WaitingFor) = (devices.Select((x, i) => (x.Id, Tokens: 4_200_000_000L / (i + 1))).ToDictionary(x => x.Id, x => x.Tokens), [devices[^1].Title]);
         return details[source.Id] = d;
     }
 

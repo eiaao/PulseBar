@@ -70,16 +70,15 @@ public sealed class UsageSummary
     public UsageSummary(DateTime[] days, Dictionary<(int, UsageSource, string?), UsageTotals> cells, UsageRates? rates) =>
         (this.days, this.cells, Rates) = (days, cells, rates);
 
-    public static UsageSummary Load(UsageStore store, IEnumerable<UsageSource> sources, DateTimeOffset? scannedAt)
+    /// `read` 给出某一刻以后去重过的全部请求，已关闭的来源不在里面。
+    public static UsageSummary Load(DateTimeOffset? scannedAt, Action<long, Action<UsageSource, UsageEvent>> read)
     {
         var days = Enumerable.Range(0, DayCount).Select(i => DateTime.Today.AddDays(i - DayCount + 1)).ToArray();
         var starts = days.Select(d => new DateTimeOffset(d).ToUnixTimeMilliseconds()).ToArray();
-        var known = sources.ToDictionary(s => s.Id);
         var rates = scannedAt is { } at ? new UsageRates(at) : null;
         Dictionary<(int, UsageSource, string?), UsageTotals> cells = [];
-        store.ForEachEvent(starts[0], (id, e) =>
+        read(starts[0], (source, e) =>
         {
-            if (!known.TryGetValue(id, out var source)) return; // 已关闭的来源
             rates?.Add(e, source);
             var day = Array.BinarySearch(starts, e.Ts);
             var key = (day < 0 ? ~day - 1 : day, source, e.Model);
@@ -95,12 +94,12 @@ public sealed class UsageSummary
         return days.Zip(totals, (d, v) => new UsageDay(d, v)).TakeLast(last).ToArray();
     }
 
-    /// 指定来源里符合条件的模型，每天合计多少；没有用量的日子不在里面。
-    public Dictionary<DateTime, UsageTotals> Daily(IReadOnlySet<string> sources, Func<string?, bool> includes)
+    /// 指定来源里符合条件的模型，每天合计多少；没有用量的日子不在里面。`sources` 为空时算全部来源。
+    public Dictionary<DateTime, UsageTotals> Daily(IReadOnlySet<string>? sources, Func<string?, bool> includes)
     {
         Dictionary<DateTime, UsageTotals> result = [];
         foreach (var (key, value) in cells)
-            if (sources.Contains(key.Source.Id) && includes(key.Model)) result[days[key.Day]] = result.GetValueOrDefault(days[key.Day]) + value;
+            if (sources?.Contains(key.Source.Id) != false && includes(key.Model)) result[days[key.Day]] = result.GetValueOrDefault(days[key.Day]) + value;
         return result;
     }
 

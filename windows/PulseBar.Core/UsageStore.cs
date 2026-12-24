@@ -111,11 +111,11 @@ public sealed class UsageStore : IDisposable
 
     static string? Text(SqliteDataReader r, int i) => r.Text(i);
 
-    /// 去重后的请求：同一请求取 token 最多的一份，相同时按日志名取第一份。
-    public void ForEachEvent(long since, Action<string, UsageEvent> body, long until = long.MaxValue)
+    /// 去重后的请求：同一请求取 token 最多的一份，相同时按日志名取第一份。请求 ID 有几万个，要和别的机器去重时才读。
+    public void ForEachEvent(long since, Action<string, UsageEvent> body, long until = long.MaxValue, bool ids = false)
     {
-        using var c = Command("""
-            SELECT source, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h
+        using var c = Command($"""
+            SELECT source, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, {(ids ? "event_id" : "''")}
             FROM (SELECT *, row_number() OVER (
                       PARTITION BY source, event_id
                       ORDER BY input + output + cache_read + cache_write_5m + cache_write_1h DESC, log_id) AS pick
@@ -131,22 +131,7 @@ public sealed class UsageStore : IDisposable
             return names.TryGetValue(s, out var known) ? known : names[s] = s;
         }
         while (r.Read())
-            body(Shared(0)!, new("", r.GetInt64(1), "", null, Shared(2), null, r.GetInt64(3), r.GetInt64(4), null, r.GetInt64(5), r.GetInt64(6), r.GetInt64(7)));
-    }
-
-    /// 各时间段的合计，顺序和 `spans` 一致；各段可以重叠，起止是 UTC 毫秒。
-    public UsageTotals[] Totals(IReadOnlyList<(long From, long To, Func<string?, bool> Includes)> spans, IReadOnlySet<string> sources)
-    {
-        var result = new UsageTotals[spans.Count];
-        if (spans.Count == 0) return result;
-        ForEachEvent(spans.Min(s => s.From), (source, e) =>
-        {
-            if (!sources.Contains(source)) return;
-            UsageTotals? totals = null;
-            for (var i = 0; i < spans.Count; i++)
-                if (e.Ts >= spans[i].From && e.Ts < spans[i].To && spans[i].Includes(e.Model)) result[i] += totals ??= UsagePricing.Totals(e);
-        }, spans.Max(s => s.To));
-        return result;
+            body(Shared(0)!, new(ids ? r.GetString(8) : "", r.GetInt64(1), "", null, Shared(2), null, r.GetInt64(3), r.GetInt64(4), null, r.GetInt64(5), r.GetInt64(6), r.GetInt64(7)));
     }
 
     /// 打开同步时登记变化，退出时删干净。

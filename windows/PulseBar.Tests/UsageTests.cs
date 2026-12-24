@@ -56,8 +56,7 @@ public sealed class UsageTests : ChineseTests
     /// 今天是固定的，换着起始日试，等于试遍一周里的每一天。
     [Fact] public void HeatmapStartsOnTheGivenDay()
     {
-        using var store = new UsageStore(Path.Combine(Temp(), "u.sqlite"));
-        var summary = UsageSummary.Load(store, [], null);
+        var summary = UsageSummary.Load(null, (_, _) => { });
         foreach (var first in Enum.GetValues<DayOfWeek>())
         {
             var weeks = summary.Weeks(first);

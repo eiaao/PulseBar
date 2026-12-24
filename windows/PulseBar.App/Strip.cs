@@ -51,7 +51,7 @@ sealed class StripCarousel
     }
 
     /// 有剩余百分比的来源，最紧的在前。
-    public List<QuotaEntry> Eligible => [.. state.Entries.Where(e => e.State.Snapshot?.Tightest is not null)];
+    public List<QuotaEntry> Eligible => [.. state.LiveEntries.Where(e => e.State.Snapshot?.Tightest is not null)];
     public bool Rotating => timer.IsEnabled;
 
     public void Update()
@@ -88,12 +88,12 @@ static class Strip
 
     public static string Title(StripKind kind) => kind switch { StripKind.Quota => t("statusBar.quota"), StripKind.Tokens => t("statusBar.tokens"), StripKind.Tpm => "TPM", _ => "RPM" };
 
-    /// 和用量页一致；还没统计出来时为“—”。
+    /// 还没统计出来时为“—”。
     public static string Value(AppState state, StripKind kind) => kind switch
     {
-        StripKind.Tokens => state.Usage.IsEmpty ? "—" : Metric.Tokens(state.Usage.Totals(1).Tokens),
-        StripKind.Tpm => state.Usage.Rates is { } r ? Metric.Tokens(Math.Round(r.Current.Tpm)) : "—",
-        _ => state.Usage.Rates is { } r ? Metric.Rpm(r.Current.Rpm) : "—",
+        StripKind.Tokens => state.StripUsage.IsEmpty ? "—" : Metric.Tokens(state.StripUsage.Totals(1).Tokens),
+        StripKind.Tpm => state.StripUsage.Rates is { } r ? Metric.Tokens(Math.Round(r.Current.Tpm)) : "—",
+        _ => state.StripUsage.Rates is { } r ? Metric.Rpm(r.Current.Rpm) : "—",
     };
 
     /// `wide` 为横排一行，否则竖排一列。`turned` 表示刚换到下一组，新的一组滑入。

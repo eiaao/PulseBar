@@ -211,6 +211,8 @@ public sealed class SyncBatch(SyncPull from)
     public SyncState? State { get; private set; }
     public Part Usage { get; } = new(from.Usage);
     public Part History { get; } = new(from.History);
+    /// 收到的内容和已有的不同，不只是又同步了一次。
+    public bool HasNews => State is not null || Usage.Replaces || History.Replaces || Usage.Changes.Count + History.Changes.Count > 0;
 
     /// 接着要下一页时发的请求。
     public SyncPull Pull => new(StateHash, Usage.Cursor, History.Cursor);
@@ -310,6 +312,23 @@ public sealed record SyncState(long? ScannedAt, List<SyncState.QuotaPart> Source
             [.. s.Resets.Select(r => new Reset(r.Label, r.Count, r.ExpiresAt.Ms(), r.Refills))], s.ResetsReadAt.Ms(),
             [.. s.Balances.Select(b => new Money(b.Label, b.Value, b.Detail))],
             [.. s.Notes.Where(n => n.Key is not null && n.Args.Length == 0)]); // 原文和参数里可能带着系统或厂商的文字
+
+        /// 还原成本机的类型。余额的数值不在里面，历史另外同步。对方版本较新时，可能有这一版不认识的词条。
+        [JsonIgnore] public ProviderSnapshot Local
+        {
+            get
+            {
+                static DateTimeOffset? Date(long? time) => time is { } ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;
+                static Msg Known(Msg m) => m.IsKnown ? m : Msg.Of("sync.unknownText");
+                return new(Plan, Date(At)!.Value)
+                {
+                    Windows = [.. Windows.Select(w => new QuotaWindow(w.Id, w.Label.IsKnown ? w.Label : QuotaWindow.LabelFor(w.Duration), w.Used, Date(w.ResetsAt), w.Duration))],
+                    Resets = [.. Resets.Select(r => new ResetCredit(Known(r.Label), r.Count, Date(r.ExpiresAt), r.Refills is null ? null : Known(r.Refills)))], ResetsReadAt = Date(ResetsAt),
+                    Balances = [.. Balances.Select(b => new Balance(Known(b.Label), Known(b.Value), b.Detail is null ? null : Known(b.Detail)))],
+                    Notes = [.. Notes.Select(Known)],
+                };
+            }
+        }
     }
     /// 一个额度来源。
     public sealed record QuotaPart(string Ref, string Provider, string Site, string? Account, string? Title, List<string> Links, SyncFailure? Error, Snapshot? Snapshot)

@@ -53,6 +53,8 @@ public readonly record struct CycleProgress(DateTimeOffset FirstSeenAt, DateTime
 public sealed record QuotaSample(string Series, string Unit, DateTimeOffset FirstAt, DateTimeOffset LastAt, double Value, DateTimeOffset? ResetsAt, double? Duration)
 {
     public const string Percent = "percent";
+    /// 合并历史时要不要读：余额只画最近的图，不用更早的。
+    public bool IsKept(DateTimeOffset now) => Unit == Percent || LastAt >= now - QuotaHistory.Lookback;
 }
 
 public enum ForecastKind { Collecting, Stale, Full, RunsOut, AtReset, Idle }
@@ -273,6 +275,10 @@ public sealed class QuotaDetails
     public Dictionary<long, UsageTotals> Rounds { get; } = [];
     public List<CycleSummary> Cycles { get; init; } = [];
     public List<ShortHistory> Short { get; init; } = [];
+    /// 近 30 天各台机器的 token 数，键是设备 ID；只有本机时为空。
+    public Dictionary<string, long> Shares { get; set; } = [];
+    /// 用量比本机旧 30 分钟以上的机器。
+    public List<string> WaitingFor { get; set; } = [];
     public Msg? Error { get; set; }
 
     public void Fill(Dictionary<string, List<QuotaSample>> samples, DateTimeOffset now, DateTimeOffset? usageAsOf)

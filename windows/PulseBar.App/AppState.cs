@@ -6,22 +6,6 @@ using System.Windows.Threading;
 
 namespace PulseBar;
 
-/// 重启后先显示上次的额度。`Error` 是最近一次失败的原因，成功后清掉。
-sealed class QuotaState
-{
-    public ProviderSnapshot? Snapshot { get; set; }
-    public Msg? Error { get; set; }
-    /// 错误的种类，同步给别的机器用；原文里有目录名，不外传。
-    public SyncFailure? Failure { get; set; }
-    public DateTimeOffset? LastAttempt { get; set; }
-    public DateTimeOffset? RetryAt { get; set; }
-    [JsonIgnore] public bool Fetching { get; set; }
-    /// 这次刷新没能写进历史记录的原因。
-    [JsonIgnore] public Msg? RecordError { get; set; }
-}
-
-sealed record QuotaEntry(QuotaSource Source, QuotaState State);
-
 enum Appearance { Dark, Light, System }
 
 /// 存在 settings.json。
@@ -45,6 +29,10 @@ sealed class Settings
     /// 为空表示不用快捷键。
     public HotKey? HotKey { get; set; } = HotKey.Standard;
     public SyncSettings Sync { get; set; } = new();
+    /// 信息条和面板顶部的用量只算本机；默认合计各台电脑。
+    public bool StripLocalOnly { get; set; }
+    /// 用户手动合并或拆开的卡片，只存在本机：“设备 来源” → 归卡用的键。
+    public Dictionary<string, string> QuotaGroups { get; set; } = [];
 }
 
 /// 所有状态都在界面线程上读写；扫描、请求和读历史在后台跑。
@@ -65,10 +53,18 @@ sealed class AppState : ISyncHost
     readonly Dictionary<string, DateTimeOffset> usageAsOf;
     bool scanning, scanAgain, rereadAll;
     int historyRevision, usageRevision;
+    /// 重新合计用量时又来了新的，合计完再来一遍。
+    bool totaling, totalAgain;
+    /// 处理到设备数据的哪一版，和那时有哪几台。
+    int syncRevision;
+    HashSet<string> shownDevices = [];
 
     public event Action? Changed;
     public void Redraw() => Changed?.Invoke();
+    /// 用量页显示的用量，范围是 `UsageScope`。
     public UsageSummary Usage { get; private set; } = UsageSummary.Empty;
+    /// 信息条和面板顶部显示的用量，默认合计各台电脑。
+    public UsageSummary StripUsage { get; private set; } = UsageSummary.Empty;
     public (int Done, int Total)? Scan { get; private set; }
     public Dictionary<string, Msg> Unreadable { get; private set; } = [];
     public Dictionary<string, SourceStatus> UsageStatus { get; private set; } = [];
@@ -88,8 +84,9 @@ sealed class AppState : ISyncHost
         usageAsOf = LoadCache<DateTimeOffset>(AsOfPath);
         I18n.Use(settings.Language);
         Carousel = new(this);
-        Sync = new(SyncId.ThisDevice(), settings.Sync, new CredentialSyncCode(directory == DefaultDirectory ? "sync-code" : "sync-code-" + SyncId.Hash(directory)[..8]), UsagePath, Path.Combine(directory, "devices.sqlite"), this, typeof(AppState).Assembly.GetName().Version!.ToString(3));
-        Sync.Changed += () => dispatcher.InvokeAsync(() => Changed?.Invoke());
+        Sync = new(SyncId.ThisDevice(), settings.Sync, new CredentialSyncCode(directory == DefaultDirectory ? "sync-code" : "sync-code-" + SyncId.Hash(directory)[..8]), UsagePath, DevicesPath, this, typeof(AppState).Assembly.GetName().Version!.ToString(3));
+        Sync.Changed += () => dispatcher.InvokeAsync(() => { if (Sync.Revision != syncRevision) DevicesChanged(); Changed?.Invoke(); });
+        usageReader = new(UsagePath, DevicesPath);
         timer.Tick += (_, _) => { RefreshQuotas(false); if (Age(usageTriedAt) >= TimeSpan.FromMinutes(RefreshMinutes)) _ = RefreshUsage(); };
     }
 
@@ -99,6 +96,7 @@ sealed class AppState : ISyncHost
     string CachePath => Path.Combine(directory, "quota-cache.json");
     string HistoryPath => Path.Combine(directory, "quota-history.sqlite");
     string UsagePath => Path.Combine(directory, "usage.sqlite");
+    string DevicesPath => Path.Combine(directory, "devices.sqlite");
     string AsOfPath => Path.Combine(directory, "usage-as-of.json");
     static readonly JsonSerializerOptions indented = new() { WriteIndented = true };
 
@@ -179,6 +177,124 @@ sealed class AppState : ISyncHost
 
     public SyncCenter Sync { get; }
     readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+    readonly UsageReader usageReader;
+
+    /// 演示数据里的另外几台；为空就是真实的。
+    List<SyncDevice>? demoDevices;
+    public bool IsSyncing => demoDevices is not null || Sync.IsOn;
+    public List<SyncDevice> Devices => demoDevices ?? Sync.Devices;
+    /// 去每台拉数据的连接；离线的不在里面。
+    public Dictionary<string, SyncLink> DeviceLinks => demoDevices is null ? Sync.Links : DemoData.Links;
+
+    /// 用量页看全部电脑还是某一台。
+    public UsageMerge.Scope UsageScope { get; private set; } = UsageMerge.Scope.All;
+    public void ShowUsage(UsageMerge.Scope scope)
+    {
+        if (scope == UsageScope) return;
+        UsageScope = scope;
+        Changed?.Invoke();
+        _ = TotalUsage();
+    }
+
+    public bool StripLocalOnly { get => settings.StripLocalOnly; set { settings.StripLocalOnly = value; Save(); Changed?.Invoke(); _ = TotalUsage(); } }
+
+    /// 内容超出协议限制、没有同步的请求数，显示在设备页。只是提示，库读不了时别处已经报错。
+    public async Task<int> UnsyncableRequests()
+    {
+        try { return Demo ? 0 : await Task.Run(usageReader.Unsyncable); }
+        catch (Exception e) when (Expected(e)) { return 0; }
+    }
+
+    static bool Expected(Exception e) => e is MsgException or Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException;
+
+    /// 收到了别的电脑的数据，或者设备列表变了。
+    void DevicesChanged()
+    {
+        syncRevision = Sync.Revision;
+        var others = Sync.Devices.Select(d => d.Id).ToHashSet();
+        // 有电脑移除了：算好的数据里有它的，不能再显示。
+        if (!shownDevices.IsSubsetOf(others)) { (Usage, StripUsage) = (UsageSummary.Empty, UsageSummary.Empty); details.Clear(); }
+        shownDevices = others;
+        // 移除的电脑、退出以后的全部手动归卡都不留。键是“厂商 账号”或“设备 来源”，后一种可能指着移除的电脑。
+        bool Known(string text) => text.Split(' ')[0] is var owner && (owner == Sync.Me || others.Contains(owner));
+        var kept = settings.QuotaGroups.Where(g => Sync.IsOn && Known(g.Key) && (Known(g.Value) || ProviderInfo.All.Any(p => p.Id == g.Value.Split(' ')[0]))).ToDictionary();
+        if (kept.Count < settings.QuotaGroups.Count) { settings.QuotaGroups = kept; Save(); }
+        // 正在看的那台被移除了，或者退出了同步。
+        if (UsageScope.Device is { } shown && !(Sync.IsOn && shown == Sync.Me || others.Contains(shown))) UsageScope = UsageMerge.Scope.All;
+        _ = TotalUsage();
+    }
+
+    /// 参加统计的全部用量来源。
+    UsageFleet Fleet()
+    {
+        UsageFleet fleet = new(Sync.Me, AllUsage().Where(IsOn), usageAsOf) { IsSyncing = Sync.IsOn };
+        if (Sync.IsOn) foreach (var d in Sync.Devices) fleet.Add(d, [.. BuiltInUsage()]);
+        return fleet;
+    }
+
+    /// 当前速率算到什么时候：只看在线的电脑，取其中最早的，免得把还没收到的当成没有。
+    DateTimeOffset? ScannedAt(UsageMerge.Scope scope)
+    {
+        static DateTimeOffset? Of(SyncDevice d) => d.State?.ScannedAt is { } at ? DateTimeOffset.FromUnixTimeMilliseconds(at) : null;
+        var links = Sync.Links;
+        var online = Sync.Devices.Where(d => links.TryGetValue(d.Id, out var l) && l.State == SyncLinkState.Online).ToList();
+        if (scope.Device is { } id && id != Sync.Me) return online.Where(d => d.Id == id).Select(Of).FirstOrDefault();
+        return scope.Device is not null || usageAt is null ? usageAt : online.Select(Of).Append(usageAt).Min();
+    }
+
+    /// 不重新扫描，只重新合计：扫描完、收到别的电脑的数据、换了范围时。
+    async Task TotalUsage()
+    {
+        if (Demo) return;
+        if (totaling) { totalAgain = true; return; }
+        totaling = true;
+        try
+        {
+            do
+            {
+                totalAgain = false;
+                var (fleet, scope) = (Fleet(), UsageScope);
+                var strip = settings.StripLocalOnly && fleet.IsSyncing ? new(Sync.Me) : UsageMerge.Scope.All;
+                var (at, stripAt) = (ScannedAt(scope), ScannedAt(strip));
+                var (shown, total) = await Task.Run(() =>
+                {
+                    var one = usageReader.Summary(fleet, scope, at);
+                    var two = scope == strip ? one : usageReader.Summary(fleet, strip, stripAt);
+                    Trim();
+                    return (one, two);
+                });
+                if (!fleet.Devices.All(d => d == Sync.Me || Sync.Devices.Any(x => x.Id == d))) continue; // 期间移除了电脑，下一遍会更新
+                StripUsage = total;
+                if (scope == UsageScope) Usage = shown;
+                usageRevision++;
+                Changed?.Invoke();
+            } while (totalAgain);
+        }
+        catch (Exception e) when (Expected(e)) { Error = Msg.Of("usage.updateFailed", ("reason", Msg.From(e))); Changed?.Invoke(); }
+        finally { totaling = false; }
+    }
+
+    // MARK: 合并后的卡片
+
+    /// 让这张卡和另一张合成一张；`other` 为空表示拆开，每个来源各一张。
+    public void Group(QuotaEntry entry, QuotaEntry? other)
+    {
+        foreach (var m in entry.Merged?.Members ?? []) settings.QuotaGroups[Name(m)] = other?.Merged?.Key ?? Name(m);
+        // 对方那张卡也固定在这个键上：它以后认出了账号，自动归卡的键会变。
+        foreach (var m in other?.Merged?.Members ?? []) settings.QuotaGroups[Name(m)] = other!.Merged!.Key;
+        GroupsChanged();
+    }
+
+    /// 恢复成按账号自动归卡。
+    public void Ungroup(QuotaEntry entry)
+    {
+        foreach (var m in entry.Merged?.Members ?? []) settings.QuotaGroups.Remove(Name(m));
+        GroupsChanged();
+    }
+
+    public bool IsGrouped(QuotaEntry entry) => entry.Merged?.Members.Any(m => settings.QuotaGroups.ContainsKey(Name(m))) == true;
+    static string Name(SyncMember m) => $"{m.Device} {m.Ref}";
+    void GroupsChanged() { Save(); usageRevision++; Changed?.Invoke(); }
 
     public async Task JoinSync(SyncCode code) { await Sync.Join(code); await IdentifyAccounts(); }
 
@@ -303,7 +419,7 @@ sealed class AppState : ISyncHost
         SaveCache();
         Changed?.Invoke();
         if (snapshot is not null) _ = Record(new(source, state), snapshot);
-        else _ = RefreshQuota(new(source, state), true);
+        else _ = RefreshQuota(source.Id, true);
     }
 
     /// `secret` 为空表示不改 key。
@@ -317,7 +433,7 @@ sealed class AppState : ISyncHost
         State(source).RetryAt = null;
         Save();
         Changed?.Invoke();
-        _ = RefreshQuota(new(source, State(source)), true);
+        _ = RefreshQuota(source.Id, true);
     }
 
     public void SetMinutes(QuotaSource source, int? minutes)
@@ -341,25 +457,40 @@ sealed class AppState : ISyncHost
         _ = WithHistory(h => { h.Delete(source.Id); return true; });
     }
 
+    /// 回到用户设置里的那个来源：合并后的卡上可能是另一台起的名字。
+    public QuotaSource? Original(string id) => settings.Quotas.Find(q => q.Id == id);
+
     List<QuotaEntry>? demoEntries;
     List<UsageSource>? demoUsage;
 
     /// 已添加的来源，按添加顺序。
     public IEnumerable<QuotaEntry> Added => demoEntries ?? settings.Quotas.Select(s => new QuotaEntry(s, State(s)));
 
-    /// 订阅在前、剩余最少的在最前；只有余额的排在后面。
-    public List<QuotaEntry> Entries => [.. Added.OrderBy(e => e.Source.Info.IsBalance).ThenBy(e => e.State.Snapshot?.Tightest?.Remaining ?? 101)];
+    /// 额度页的卡片：同一账号只有一张，不管在几台电脑上；没打开同步时就是本机的来源。订阅在前、剩余最少的在最前；只有余额的排在后面。
+    public List<QuotaEntry> Entries => [.. Cards().OrderBy(e => e.Source.Info.IsBalance).ThenBy(e => e.State.Snapshot?.Tightest?.Remaining ?? 101)];
+
+    List<QuotaEntry> Cards()
+    {
+        List<QuotaEntry> mine = [.. Added];
+        if (!IsSyncing) return mine;
+        var groups = settings.QuotaGroups.ToDictionary(g => g.Key.Split(' ') is [var device, var source] ? new SyncMember(device, source) : default, g => g.Value);
+        return new QuotaMerger(Sync.Me, Sync.DeviceName, Devices, DeviceLinks, groups, DateTimeOffset.Now).Entries(mine, Links());
+    }
+
+    /// 信息条、细条和托盘图标看的卡片：所属电脑早就离线的，旧的低额度不能一直占着位置。
+    public List<QuotaEntry> LiveEntries => [.. Entries.Where(e => !e.IsRemote || e.Merged!.Devices.Any(d => d.IsRecent))];
 
     QuotaState State(QuotaSource s) => states.TryGetValue(s.Id, out var state) ? state : states[s.Id] = new();
 
     // MARK: 刷新额度
 
-    void RefreshQuotas(bool force) { foreach (var e in Entries) _ = RefreshQuota(e, force); }
+    void RefreshQuotas(bool force) { foreach (var q in settings.Quotas.ToList()) _ = RefreshQuota(q.Id, force); }
 
     /// 手动刷新可以跳过间隔，但被限流后的等待时间始终遵守。
-    public async Task RefreshQuota(QuotaEntry entry, bool force)
+    public async Task RefreshQuota(string id, bool force)
     {
-        var (source, state) = entry;
+        if (Original(id) is not { } source) return;
+        var state = State(source);
         if (Demo || state.Fetching || state.RetryAt > DateTimeOffset.Now || !force && Age(state.LastAttempt) < TimeSpan.FromMinutes(MinutesOf(source))) return;
         state.Fetching = true;
         Changed?.Invoke();
@@ -377,7 +508,7 @@ sealed class AppState : ISyncHost
         if (!settings.Quotas.Any(q => q.Id == source.Id && q.Root == source.Root)) return;
         SaveCache();
         Changed?.Invoke();
-        if (fresh is not null) await Record(entry, fresh);
+        if (fresh is not null) await Record(new(source, state), fresh);
     }
 
     // MARK: 历史和每日变化
@@ -401,17 +532,15 @@ sealed class AppState : ISyncHost
             // 写入期间来源可能被移除了，别留下没有主人的记录。
             if (settings.Quotas.All(q => q.Id != source.Id)) await WithHistory(h => { h.Delete(source.Id); return true; });
         }
-        catch (Exception e) when (e is MsgException or Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException) { state.RecordError = Msg.From(e); }
+        catch (Exception e) when (Expected(e)) { state.RecordError = Msg.From(e); }
         historyRevision++;
         if (watched == source.Id) Changed?.Invoke();
     }
 
     /// 关联到这个额度来源、而且开着的用量来源。
-    public HashSet<string> LinkedUsage(QuotaSource source)
-    {
-        var usage = AllUsage();
-        return [.. (Links(usage).GetValueOrDefault(source.Id) ?? []).Intersect(usage.Where(IsOn).Select(u => u.Id))];
-    }
+    public HashSet<SyncMember> LinkedUsage(QuotaEntry entry) => LinkedUsage(entry, Fleet());
+    HashSet<SyncMember> LinkedUsage(QuotaEntry entry, UsageFleet fleet) =>
+        [.. (entry.Merged?.Links ?? (Links().GetValueOrDefault(entry.Id) ?? []).Select(id => new SyncMember(Sync.Me, SyncId.Source(Sync.Me, id)))).Where(fleet.Sources.ContainsKey)];
 
     Dictionary<string, List<string>> Links(IReadOnlyList<UsageSource> usage) => UsageLink.Resolve([.. Added.Select(e => e.Source)], usage);
     public Dictionary<string, List<string>> Links(QuotaSource? adding = null) => UsageLink.Resolve([.. Added.Select(e => e.Source).Where(s => s.Id != adding?.Id), .. adding is null ? Array.Empty<QuotaSource>() : [adding]], AllUsage());
@@ -425,52 +554,96 @@ sealed class AppState : ISyncHost
     {
         var id = watched = entry.Source.Id;
         if (Demo) return DemoData.Details(entry);
-        var linked = LinkedUsage(entry.Source);
-        var key = $"{historyRevision}|{usageRevision}|{DateTime.Today:d}|{TimeZoneInfo.Local.BaseUtcOffset}|{string.Join(',', linked.Order())}";
+        var fleet = Fleet();
+        var linked = LinkedUsage(entry, fleet);
+        var key = $"{historyRevision}|{usageRevision}|{DateTime.Today:d}|{TimeZoneInfo.Local.BaseUtcOffset}|{string.Join(',', linked.Order())}|{string.Join(',', entry.Merged?.Members ?? [])}";
         var known = details.GetValueOrDefault(id);
         if (known.Key != key)
         {
             details[id] = (key, known.Data);
-            _ = LoadDetails(entry, linked, key);
+            _ = LoadDetails(entry, fleet, linked, key);
         }
         return known.Data?.Days[^1] == DateTime.Today ? known.Data : null; // 刚过零点时等重算好再画
     }
 
     public void ForgetDetails() { watched = null; details.Clear(); }
 
-    async Task LoadDetails(QuotaEntry entry, HashSet<string> linked, string key)
+    /// “1%”算到关联的各个用量来源里最早的那个；有一个还没统计过就不给，免得数字偏小。
+    DateTimeOffset? UsageAsOf(QuotaEntry entry, UsageFleet fleet, HashSet<SyncMember> linked)
     {
-        var (source, now, usage, asOf) = (entry.Source, DateTimeOffset.Now, Usage, usageAt);
-        var windows = entry.State.Snapshot?.Windows ?? [];
+        if (entry.Merged is null) return usageAt;
+        var times = linked.Select(m => fleet.Sources[m].AsOf).ToList();
+        return times.Contains(null) ? null : times.Min();
+    }
+
+    /// 用量比本机旧 30 分钟以上的电脑：合计还缺它们最近的部分。
+    List<string> Waiting(UsageFleet fleet, HashSet<SyncMember> linked)
+    {
+        var limit = (usageAt ?? DateTimeOffset.Now).AddMinutes(-30);
+        var late = linked.Where(m => m.Device != Sync.Me && !(fleet.Sources[m].AsOf >= limit)).Select(m => m.Device).ToHashSet();
+        return [.. Sync.Devices.Where(d => late.Contains(d.Id)).Select(d => d.Title)];
+    }
+
+    async Task LoadDetails(QuotaEntry entry, UsageFleet fleet, HashSet<SyncMember> linked, string key)
+    {
+        var (source, now, windows, asOf) = (entry.Source, DateTimeOffset.Now, entry.HistoryWindows, UsageAsOf(entry, fleet, linked));
+        // 有别的电脑时，要先定下这张卡的范围再去重，不能从总合计里挑。
+        var shared = fleet.HasRemote(UsageMerge.Scope.All) || UsageScope != UsageMerge.Scope.All;
+        var (usage, waiting) = (Usage, Waiting(fleet, linked));
+        var mine = Added.ToDictionary(e => new SyncMember(Sync.Me, SyncId.Source(Sync.Me, e.Id)), e => e.Id);
         QuotaDetails data;
         try
         {
             data = await WithHistory(h =>
             {
-                var (cycles, brief) = h.Overview(source.Id, windows, now);
-                var d = new QuotaDetails { Days = QuotaTrend.DayStarts(now), Cycles = cycles, Short = brief };
-                d.Fill(h.Load(source.Id, now), now, asOf);
-                if (linked.Count > 0 && usage.Today == d.Days[^1]) AddUsage(d, source.Provider, windows, linked, usage);
+                QuotaDetails d;
+                if (entry.Merged is { NeedsMerge: true } merged)
+                {
+                    using var devices = new DeviceStore(DevicesPath);
+                    List<HistoryMerge.Source> sources = [];
+                    foreach (var m in merged.Members)
+                        if (mine.TryGetValue(m, out var id)) sources.Add(h.MergeSource(id, m, now));
+                        else if (m.Device != Sync.Me && devices.History(m) is var theirs) sources.Add(theirs with { Samples = [.. theirs.Samples.Where(s => s.IsKept(now))] });
+                    var curves = HistoryMerge.Samples(sources, now);
+                    var (cycles, brief) = HistoryMerge.Overview(sources, curves, source.Provider, windows, now);
+                    d = new() { Days = QuotaTrend.DayStarts(now), Cycles = cycles, Short = brief };
+                    d.Fill(curves, now, asOf);
+                }
+                else
+                {
+                    var (cycles, brief) = h.Overview(source.Id, windows, now);
+                    d = new() { Days = QuotaTrend.DayStarts(now), Cycles = cycles, Short = brief };
+                    d.Fill(h.Load(source.Id, now), now, asOf);
+                }
+                if (linked.Count == 0) return d;
+                UsageMerge.Scope scope = new(Members: linked);
+                if (shared) usage = usageReader.Summary(fleet, scope, null);
+                if (fleet.HasRemote(scope))
+                {
+                    d.Shares = usageReader.Shares(fleet, scope, new DateTimeOffset(d.Days[0]).ToUnixTimeMilliseconds(), m => UsageLink.Includes(m, source.Provider, null));
+                    d.WaitingFor = waiting;
+                }
+                if (usage.Today == d.Days[^1]) AddUsage(d, source.Provider, windows, fleet, scope, shared ? null : [.. linked.Select(m => fleet.Sources[m].Display.Id)], usage);
                 return d;
             });
         }
-        catch (Exception e) when (e is MsgException or Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException) { data = new() { Days = QuotaTrend.DayStarts(now), Error = Msg.From(e) }; }
+        catch (Exception e) when (Expected(e)) { data = new() { Days = QuotaTrend.DayStarts(now), Error = Msg.From(e) }; }
         if (details.GetValueOrDefault(source.Id).Key != key) return; // 期间又有新的一轮，或者面板已经收起
         details[source.Id] = (key, data);
         Changed?.Invoke();
     }
 
-    void AddUsage(QuotaDetails d, string provider, List<QuotaWindow> windows, HashSet<string> linked, UsageSummary usage)
+    /// `usage` 里只看 `shown` 这几个来源；为空表示已经按范围筛过。
+    void AddUsage(QuotaDetails d, string provider, List<QuotaWindow> windows, UsageFleet fleet, UsageMerge.Scope scope, HashSet<string>? shown, UsageSummary usage)
     {
         foreach (var id in windows.Select(w => (string?)w.Id).Append(null))
-            if (usage.Daily(linked, m => UsageLink.Includes(m, provider, id)) is { Count: > 0 } daily) d.Usage[id ?? ""] = daily;
+            if (usage.Daily(shown, m => UsageLink.Includes(m, provider, id)) is { Count: > 0 } daily) d.Usage[id ?? ""] = daily;
         // 还要按时间段合计的 token：当前周期的“1%”，和 5 小时窗口的每一轮。
         var estimates = d.Windows.Where(w => w.Value.Span?.Gain >= QuotaDetails.MinimumGain).Select(w => (w.Key, Span: w.Value.Span!.Value)).ToList();
         var rounds = d.Short.Where(s => d.Usage.ContainsKey(s.Window)).SelectMany(s => s.Rounds.Concat(s.Recent).DistinctBy(r => r.Id)).ToList();
         if (estimates.Count + rounds.Count == 0) return;
-        (long, long, Func<string?, bool>) Span(DateTimeOffset from, DateTimeOffset to, string window) => (from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds(), m => UsageLink.Includes(m, provider, window));
-        using var store = new UsageStore(UsagePath);
-        var totals = store.Totals([.. estimates.Select(e => Span(e.Span.Start, e.Span.End, e.Key)), .. rounds.Select(r => Span(r.Start, r.End, r.Window))], linked);
+        UsageReader.Span Span(DateTimeOffset from, DateTimeOffset to, string window) => new(from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds(), m => UsageLink.Includes(m, provider, window));
+        var totals = usageReader.Totals([.. estimates.Select(e => Span(e.Span.Start, e.Span.End, e.Key)), .. rounds.Select(r => Span(r.Start, r.End, r.Window))], fleet, scope);
         for (var i = 0; i < estimates.Count; i++) if (totals[i].Tokens > 0) d.PerPoint[estimates[i].Key] = totals[i].DividedBy(estimates[i].Span.Gain);
         for (var i = 0; i < rounds.Count; i++) d.Rounds[rounds[i].Id] = totals[estimates.Count + i];
     }
@@ -500,15 +673,15 @@ sealed class AppState : ISyncHost
                 if (fresh.Count > 0) { settings.WslHomes.AddRange(fresh); Save(); }
                 var sources = AllUsage().Where(IsOn).ToList();
                 usageTriedAt = DateTimeOffset.Now;
-                (Usage, Unreadable, UsageStatus, var startedAt, var listed) = await Task.Run(() => ScanOnce(sources, deletions, running, progress, all));
+                (Unreadable, UsageStatus, var startedAt, var listed) = await Task.Run(() => ScanOnce(sources, deletions, running, progress, all));
                 usageAt = startedAt;
                 usageDeletions.RemoveAll(deletions.Contains);
                 foreach (var id in deletions) usageAsOf.Remove(id);
                 foreach (var id in listed) usageAsOf[id] = startedAt;
                 Write(AsOfPath, usageAsOf);
-                usageRevision++;
+                Error = null;
+                await TotalUsage();
             } while (scanAgain);
-            Error = null;
         }
         catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
         { Error = Msg.Of("usage.updateFailed", ("reason", Msg.From(e))); }
@@ -518,18 +691,21 @@ sealed class AppState : ISyncHost
     }
 
     /// 返回的时间是这轮开始的时刻：那之前的请求都已入库。
-    (UsageSummary, Dictionary<string, Msg>, Dictionary<string, SourceStatus>, DateTimeOffset, HashSet<string>) ScanOnce(List<UsageSource> sources, List<string> deletions, IReadOnlySet<string> running, IProgress<(int, int)> progress, bool all)
+    (Dictionary<string, Msg>, Dictionary<string, SourceStatus>, DateTimeOffset, HashSet<string>) ScanOnce(List<UsageSource> sources, List<string> deletions, IReadOnlySet<string> running, IProgress<(int, int)> progress, bool all)
     {
         using var store = new UsageStore(UsagePath);
         foreach (var id in deletions) store.Delete(id);
         var startedAt = DateTimeOffset.Now;
         var scanner = new UsageScanner(store);
         var unreadable = scanner.Scan(sources, running, (done, total) => progress.Report((done, total)), all);
-        var result = (UsageSummary.Load(store, sources, startedAt), unreadable, store.Status(), startedAt, scanner.Listed);
-        // 查询会产生几万个临时对象，每轮结束就把内存还给系统。
+        return (unreadable, store.Status(), startedAt, scanner.Listed);
+    }
+
+    /// 合计会产生几万个临时对象，每次结束就把内存还给系统。
+    static void Trim()
+    {
         GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
         GC.Collect(2, GCCollectionMode.Aggressive, true, true);
-        return result;
     }
 
     /// 已打开的来源有什么要处理的；没有问题为空。
@@ -544,10 +720,11 @@ sealed class AppState : ISyncHost
     // MARK: 演示数据
 
     /// 截图和看样式用：不读凭据、不读日志、不联网。数字和 macOS 版截图一致。
-    public static AppState CreateDemo(string directory)
+    /// `shared`：加上另外几台电脑。
+    public static AppState CreateDemo(string directory, bool shared)
     {
-        var state = new AppState(directory) { Demo = true, demoEntries = DemoData.Entries(), demoUsage = DemoData.Sources(), LastUpdated = DateTimeOffset.Now };
-        state.Usage = DemoData.Usage();
+        var state = new AppState(directory) { Demo = true, demoEntries = DemoData.Entries(), demoUsage = DemoData.Sources(), demoDevices = shared ? DemoData.Devices() : null, LastUpdated = DateTimeOffset.Now };
+        state.Usage = state.StripUsage = DemoData.Usage();
         return state;
     }
 }

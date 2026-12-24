@@ -42,7 +42,7 @@ static class TrendCard
         }
         else
         {
-            var windows = UsageLink.TrendWindows(entry.State.Snapshot?.Windows ?? [], source.Provider);
+            var windows = UsageLink.TrendWindows(entry.HistoryWindows, source.Provider);
             series = [.. windows.Select(w => (w.Id, w.Label.Text))];
             // 默认看主周额度；没有就看第一个长周期窗口。
             window = windows.FirstOrDefault(w => w.Id == choices.Series) ?? windows.FirstOrDefault(w => !w.Id.StartsWith("model:") && w.DurationSeconds is >= 6 * 86400 and <= 8 * 86400) ?? windows.FirstOrDefault();
@@ -53,7 +53,7 @@ static class TrendCard
         Bar[] bars = [.. data.Days.TakeLast(choices.Days).Select(d => new Bar(d, trend?.Days.FirstOrDefault(x => x.Date == d), usage.GetValueOrDefault(d)))];
         var total = bars.Aggregate(new UsageTotals(), (sum, b) => sum + b.Usage);
         string[] metrics = currency is not null ? trend is null ? [] : ["spend"] : [.. trend is null ? Array.Empty<string>() : ["quota"], .. hasUsage ? new[] { "tokens", "cost" } : []];
-        var canLink = UsageLink.Supported(source.Provider) && state.LinkedUsage(source).Count == 0;
+        var canLink = !entry.IsRemote && UsageLink.Supported(source.Provider) && state.LinkedUsage(entry).Count == 0;
         var accent = Theme.Brand(source.BrandId);
 
         var range = UI.Segmented([(t("usage.range.sevenDays"), null), (t("usage.range.thirtyDays"), null)], choices.Days == 7 ? 0 : 1, i => { choices.Days = i == 0 ? 7 : 30; view.Render(); }, 10);
@@ -112,13 +112,13 @@ static class TrendCard
                 notes.Add(UI.H(12, hasReset ? UI.H(4, new Border { Width = 1, Height = 9, Background = Theme.Ink(0.45).Brush() }, UI.Text(t("trend.reset"), 9, Theme.TextMuted)) : null,
                     hasOffline ? UI.H(4, UI.Dot(Theme.Amber, 4.5), UI.Text(t("trend.includesOffline"), 9, Theme.TextMuted)) : null));
             if (metric == "cost" && total.Cost > 0 && total.Unpriced > 0) notes.Add(Note(t("trend.costPartial", ("tokens", Metric.Tokens(total.Unpriced)))));
-            if (window is not null && data.PerPoint.ContainsKey(window.Id)) notes.Add(Note(t("trend.estimateNote")));
+            if (window is not null && data.PerPoint.ContainsKey(window.Id)) notes.Add(Note(t(data.Shares.Count == 0 ? "trend.estimateNote" : "trend.estimateNoteShared")));
             if (notes.Count > 0) parts.Add(UI.V(3, [.. notes]));
         }
         // 没有额度可记、又没关联用量来源时，等多久都不会有数据，只显示关联提示。
         else if (window is not null || balance) parts.Add(Note(t("trend.empty")));
         else if (!canLink) parts.Add(Note(t("trend.noUsage")));
-        if (canLink) parts.Add(UI.Button(UI.H(5, UI.Icon(Icons.Link, 10, Theme.TextSecondary), UI.Text(t("trend.linkHint"), 9.5, Theme.TextSecondary, FontWeights.Medium)), () => view.OpenSettings(SettingsPane.Quota, source), t("trend.linkHint")));
+        if (canLink) parts.Add(UI.Button(UI.H(5, UI.Icon(Icons.Link, 10, Theme.TextSecondary), UI.Text(t("trend.linkHint"), 9.5, Theme.TextSecondary, FontWeights.Medium)), () => view.OpenSettings(SettingsPane.Quota, source.Id), t("trend.linkHint")));
         return UI.Card(UI.V(10, [.. parts]));
     }
 

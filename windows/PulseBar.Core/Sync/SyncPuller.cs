@@ -8,8 +8,8 @@ public enum SyncLinkState { Connecting, Online, Failed }
 public readonly record struct SyncLink(SyncLinkState State, Msg? Problem = null);
 
 /// 去别的机器拉数据：每台一个循环，连上后每 30 秒拉一次它的变化。一次打开同步用一个，换码和退出时整个换掉。
-/// `changed` 在后台线程上触发。
-sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<SyncHello> hello, Action changed)
+/// `changed`：连接状态变了；`pulled`：写完了一次拉取，参数是内容有没有变。都在后台线程上触发。
+sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<SyncHello> hello, Action changed, Action<bool> pulled)
 {
     static readonly TimeSpan interval = TimeSpan.FromSeconds(30), connecting = TimeSpan.FromSeconds(3), reply = TimeSpan.FromSeconds(60);
     /// 系统报的地址里可能有连不上的网卡，最多试这么多个。
@@ -20,7 +20,9 @@ sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<Syn
     {
         readonly SemaphoreSlim wake = new(0);
         public readonly CancellationTokenSource Stop = CancellationTokenSource.CreateLinkedTokenSource(all);
-        public SyncLink Link = new(SyncLinkState.Connecting);
+        /// 为空是离线：没有地址可试，或者只剩上次的地址又连不上。
+        public SyncLink? Link = new(SyncLinkState.Connecting);
+        public bool Online => Link?.State == SyncLinkState.Online;
         /// 刚发现的地址，新的在前。`Instance` 是广播里的名字，撤掉时用来对上。
         public List<IPEndPoint> Found = [];
         public string? Instance;
@@ -38,15 +40,17 @@ sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<Syn
     readonly Dictionary<string, Loop> loops = [], probes = [];
     HashSet<string> removed = [];
 
-    /// 每台的连接状态，键是设备 ID。
-    public Dictionary<string, SyncLink> Links { get { lock (gate) return loops.ToDictionary(l => l.Key, l => l.Value.Link); } }
+    /// 每台的连接状态，键是设备 ID；离线的不在里面。
+    public Dictionary<string, SyncLink> Links => Of(loops);
     /// 手动输入、还没连通过的地址。
-    public Dictionary<string, SyncLink> Addresses { get { lock (gate) return probes.ToDictionary(l => l.Key, l => l.Value.Link); } }
+    public Dictionary<string, SyncLink> Addresses => Of(probes);
+    Dictionary<string, SyncLink> Of(Dictionary<string, Loop> all) { lock (gate) return all.Where(l => l.Value.Link is not null).ToDictionary(l => l.Key, l => l.Value.Link!.Value); }
 
-    public void Start(IEnumerable<SyncDevice> devices, IEnumerable<string> removed)
+    /// `last`：每台上次连上的地址。
+    public void Start(IEnumerable<SyncDevice> devices, IEnumerable<string> removed, IReadOnlyDictionary<string, string> last)
     {
         lock (gate) this.removed = [.. removed];
-        foreach (var d in devices) Follow(d.Id, d.Address, d.LastAddress);
+        foreach (var d in devices) Follow(d.Id, d.Address, last.GetValueOrDefault(d.Id));
     }
 
     public void Stop() => stop.Cancel();
@@ -74,7 +78,7 @@ sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<Syn
                 var known = loop.Found.Where(a => a.Port == f.Addresses[0].Port).ToList();
                 var fresh = f.Addresses.Except(known).ToList();
                 (loop.Instance, loop.Found) = (f.Instance, [.. fresh.Concat(known).Take(MaxFound)]);
-                if (fresh.Count > 0 && loop.Link.State != SyncLinkState.Online) loop.Wake();
+                if (fresh.Count > 0 && !loop.Online) loop.Wake();
             }
     }
 
@@ -87,7 +91,7 @@ sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<Syn
             if (!loops.TryGetValue(id, out var loop)) { Begin(id, l => (l.Manual, l.Last) = (address, lastAddress)); return; }
             if (address is null) return;
             loop.Manual = address;
-            if (loop.Link.State != SyncLinkState.Online) loop.Wake();
+            if (!loop.Online) loop.Wake();
         }
     }
 
@@ -153,19 +157,24 @@ sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<Syn
                 {
                     var peer = await Open(Endpoint(address)!, loop.Stop.Token);
                     peer.Connection.Dispose();
-                    lock (gate) if (!probes.Remove(address)) return;
+                    lock (gate)
+                    {
+                        if (peer.Hello.Id == me || removed.Contains(peer.Hello.Id)) throw SyncException.Removed;
+                        if (!probes.Remove(address)) return;
+                    }
                     Follow(peer.Hello.Id, address);
                     changed();
                     return;
                 }
-                catch (Exception e) when (Expected(e)) { Failed(loop, e); }
+                catch (Exception e) when (Expected(e)) { Set(loop, new(SyncLinkState.Failed, Describe(e))); }
                 await loop.Sleep();
             }
         }
         catch (OperationCanceledException) { }
     }
 
-    /// 依次试刚发现的、上次连上的、手动输入的地址，都不行就等下一轮；断开后也一直试，直到移除它或停止同步。
+    /// 每轮依次试刚发现的、上次连上的、手动输入的地址，都不行就等下一轮；断开后也一直试，直到移除它或停止同步。
+    /// 对方的广播可能收不到，系统再次查询的间隔会越来越长，不能只等它。
     async Task Pull(string id, Loop loop)
     {
         var retried = DateTimeOffset.MinValue;
@@ -174,7 +183,9 @@ sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<Syn
             while (true)
             {
                 var dropped = false;
-                foreach (var address in Candidates(loop))
+                var addresses = Candidates(loop);
+                if (addresses.Count == 0) Set(loop, null);
+                foreach (var address in addresses)
                 {
                     try { await Exchange(id, loop, address); }
                     catch (Exception e) when (Expected(e)) { dropped = Failed(loop, e); }
@@ -190,13 +201,23 @@ sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<Syn
 
     List<string> Candidates(Loop loop) { lock (gate) return [.. loop.Found.Select(a => a.ToString()).Append(loop.Last).Append(loop.Manual).OfType<string>().Distinct()]; }
 
-    /// 返回失败前是不是连着的。
+    /// 返回失败前是不是连着的。只剩上次的地址可试时，对方多半是关着，算离线，不算出错。
     bool Failed(Loop loop, Exception e)
     {
-        bool online;
-        lock (gate) (online, loop.Link) = (loop.Link.State == SyncLinkState.Online, new(SyncLinkState.Failed, Describe(e)));
-        changed();
+        bool online, off;
+        lock (gate) (online, off) = (loop.Online, loop.Found.Count == 0 && loop.Manual is null);
+        Set(loop, off ? null : new(SyncLinkState.Failed, Describe(e)));
         return online;
+    }
+
+    void Set(Loop loop, SyncLink? link)
+    {
+        lock (gate)
+        {
+            if (loop.Link?.State == link?.State && loop.Link?.Problem?.Text == link?.Problem?.Text) return;
+            loop.Link = link;
+        }
+        changed();
     }
 
     static bool Expected(Exception e) => e is MsgException or SocketException or IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException;
@@ -229,7 +250,6 @@ sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<Syn
             if (answer.Error is { } reason) throw SyncJson.Refusal(reason, answer.V);
             if (answer.Hello is not { IsValid: true } theirs) throw SyncException.Invalid("hello");
             if (theirs.V != SyncLimits.Version) throw SyncJson.Refusal("version", theirs.V);
-            if (theirs.Id == me) throw SyncException.Removed;
             var remote = (IPEndPoint)socket.RemoteEndPoint!;
             if (remote.Address.IsIPv4MappedToIPv6) remote = new(remote.Address.MapToIPv4(), remote.Port);
             return new(connection, theirs, (theirs.Now - DateTimeOffset.UtcNow.Ms()) / 1000.0, remote.ToString());
@@ -260,7 +280,7 @@ sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<Syn
                 loop.Found.RemoveAll(a => a.ToString() == address);
             }
             if (last) using (var devices = new DeviceStore(devicesPath)) devices.ForgetLastAddress(id);
-            if (manual) Follow(peer.Hello.Id, address);
+            if (manual && peer.Hello.Id != me) Follow(peer.Hello.Id, address);
             throw SyncException.Closed;
         }
         while (true)
@@ -276,8 +296,9 @@ sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<Syn
             string? manual;
             lock (gate) manual = loop.Manual;
             using (var devices = new DeviceStore(devicesPath)) devices.Apply(batch, peer.Hello, peer.ClockOffset, manual, peer.Address, DateTimeOffset.UtcNow, token);
-            lock (gate) (loop.Last, loop.Link) = (peer.Address, new(SyncLinkState.Online));
-            changed();
+            bool first;
+            lock (gate) (first, loop.Last, loop.Link) = (!loop.Online, peer.Address, new(SyncLinkState.Online));
+            pulled(first || batch.HasNews);
             await loop.Sleep();
         }
     }

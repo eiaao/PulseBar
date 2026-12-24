@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace PulseBar;
 
 /// 几台机器的额度历史合并，见协议第七节“历史”。
@@ -200,4 +203,25 @@ public static class HistoryMerge
         }
         return result;
     }
+
+    // MARK: 详情页用的历史
+
+    /// 还原成单机的类型，和单机一样汇总。`curves` 是合并后的变化点。
+    public static (List<CycleSummary> Cycles, List<ShortHistory> Short) Overview(IReadOnlyList<Source> sources, IReadOnlyDictionary<string, List<QuotaSample>> curves, string provider, IReadOnlyList<QuotaWindow> windows, DateTimeOffset now)
+    {
+        // 每个窗口最近的一期：窗口已经不在当前快照里时，名字和长短看它。
+        var latest = sources.SelectMany(s => s.Cycles).GroupBy(c => c.Window).ToDictionary(g => g.Key, g => g.MaxBy(c => c.Last)!);
+        return QuotaHistory.Overview(latest.OrderByDescending(l => l.Value.Last).ThenBy(l => l.Key, StringComparer.Ordinal).Select(l => l.Key), windows, now, window =>
+        {
+            var (current, last) = (windows.FirstOrDefault(w => w.Id == window), latest.GetValueOrDefault(window));
+            // 对方版本较新时，可能发来这一版没有的窗口名。
+            var label = current?.Label ?? (last!.Label.IsKnown ? last.Label : QuotaWindow.LabelFor(last.Duration));
+            var brief = current?.IsShort ?? QuotaWindow.ShortWindow(window, last?.Duration);
+            return [.. Cycles(window, brief, sources, curves.GetValueOrDefault(window) ?? []).AsEnumerable().Reverse().Take(QuotaHistory.OverviewLimit).Select(c =>
+                new QuotaCycle(RecordId(window, c), provider, window, label, c.Duration, c.Tokens.From, c.ResetsAt, c.First, c.Last, c.Used ?? c.Total, c.Peak, c.Total - c.Peak, c.Total, c.Peak, (int)c.Resets, 1, c.Closed, c.Incomplete))];
+        });
+    }
+
+    /// 行 ID 在不同机器上会相同，用窗口和重置时间认出是哪一期。
+    static long RecordId(string window, Cycle c) => BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes($"{window} {(c.ResetsAt ?? c.First).Ms()}")));
 }

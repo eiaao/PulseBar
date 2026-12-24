@@ -34,14 +34,14 @@ sealed partial class SettingsWindow : Window
     TextBox? search;
 
     /// `edit` 不为空时直接打开这个来源的编辑框（从“去处理”进来）。
-    public static void Open(AppState state, SettingsPane? pane, QuotaSource? edit = null)
+    public static void Open(AppState state, SettingsPane? pane, string? edit = null)
     {
         current ??= new(state);
         if (pane is { } p) current.Go(p);
         if (current.WindowState == WindowState.Minimized) current.WindowState = WindowState.Normal;
         current.Show();
         current.Activate();
-        if (edit is not null && state.Added.Any(e => e.Source.Id == edit.Id)) QuotaEditor.Open(current, state, edit.Info, edit);
+        if (edit is not null && state.Original(edit) is { } source) QuotaEditor.Open(current, state, source.Info, source);
     }
 
     public SettingsWindow(AppState state)
@@ -90,6 +90,7 @@ sealed partial class SettingsWindow : Window
         (pane, query) = (to, find);
         scroll.ScrollToTop();
         Render();
+        if (to == SettingsPane.Devices) _ = CountSkipped();
     }
 
     /// 字号按这个窗口所在屏幕取整；面板有自己的倍数，用完还原。
@@ -168,7 +169,7 @@ sealed partial class SettingsWindow : Window
         var on = p == pane;
         var icon = UI.Icon(p switch { SettingsPane.General => Icons.Settings, SettingsPane.Quota => Icons.Gauge, SettingsPane.Devices => Icons.Devices, _ => Icons.Bars }, 13, on ? Theme.Cyan : Theme.TextSecondary);
         var title = t("settings.pane." + p.ToString().ToLowerInvariant());
-        var problems = p switch { SettingsPane.Quota => state.Entries.Count(e => e.State.Error is not null), SettingsPane.Usage => state.AllUsage().Count(s => state.Problem(s) is not null), SettingsPane.Devices => state.Sync.Problem is null ? 0 : 1, _ => 0 };
+        var problems = p switch { SettingsPane.Quota => state.Added.Count(e => e.State.Error is not null), SettingsPane.Usage => state.AllUsage().Count(s => state.Problem(s) is not null), SettingsPane.Devices => state.Sync.Problem is null ? 0 : 1, _ => 0 };
         UIElement badge = problems == 0 ? new Border() : UI.Box(UI.Text($"{problems}", 10, Colors.Black, FontWeights.Bold), Theme.Amber, new(5, 0, 5, 1), 8);
         var row = UI.Between(UI.H(9, icon, UI.Text(title, 13, on ? Theme.TextPrimary : Theme.TextSecondary, on ? FontWeights.SemiBold : null)), badge);
         return UI.Button(UI.Box(row, on ? Theme.CardElevated : Colors.Transparent, new(10, 7, 9, 7), 7), () => Go(p), title);
@@ -208,6 +209,8 @@ sealed partial class SettingsWindow : Window
                     s.Rotates ? Row(t("settings.rings.interval"), t("settings.rings.intervalDetail"), Pick(StripSettings.Intervals.Select(c => t("settings.rings.seconds", ("count", c))), Array.IndexOf(StripSettings.Intervals, s.Seconds), 50, i => Save(() => s.Seconds = StripSettings.Intervals[i]))) : null));
             }
         }
+        if (state.IsSyncing)
+            groups.Add(Group(t("settings.pane.devices"), Row(t("devices.statusBar"), t("devices.statusBarDetail"), UI.Switch(t("devices.statusBar"), state.StripLocalOnly, () => state.StripLocalOnly = !state.StripLocalOnly))));
         groups.Add(Group(t("settings.hotKey.group"), Row(t("settings.hotKey.title"), t("settings.hotKey.detail"), HotKeyRecorder())));
         groups.Add(Group(t("settings.refresh.group"), Row(t("settings.refresh.interval"), t("settings.refresh.detail"), Controls.Minutes(state.RefreshMinutes, m => state.RefreshMinutes = m!.Value, t("settings.refresh.interval")))));
         return (t("settings.general.subtitle"), bar, null, groups);
@@ -263,7 +266,7 @@ sealed partial class SettingsWindow : Window
 
     FrameworkElement Preview()
     {
-        FrameworkElement content = state.Strip.Thin ? EdgeTab.Cells([.. state.Entries.Select(e => e.State.Snapshot?.Tightest)], Side.Top) : Strip.Build(state, wide: true);
+        FrameworkElement content = state.Strip.Thin ? EdgeTab.Cells([.. state.LiveEntries.Select(e => e.State.Snapshot?.Tightest)], Side.Top) : Strip.Build(state, wide: true);
         // 放不下时缩小，不截断。
         return new Viewbox { Child = content, StretchDirection = StretchDirection.DownOnly, MaxHeight = 24, MaxWidth = 430, VerticalAlignment = VerticalAlignment.Center };
     }
@@ -395,7 +398,7 @@ sealed partial class SettingsWindow : Window
             s.Snapshot.Balances.FirstOrDefault() is { } b ? t("quotaSources.balance", ("label", b.Label), ("value", b.Value)) : null,
             UI.Ago(s.Snapshot.FetchedAt, DateTimeOffset.Now),
         }.OfType<string>()), 11, Theme.TextSecondary));
-        var refresh = UI.RoundButton(Icons.Refresh, () => _ = state.RefreshQuota(entry, true), t("common.refresh"));
+        var refresh = UI.RoundButton(Icons.Refresh, () => _ = state.RefreshQuota(source.Id, true), t("common.refresh"));
         if (s.Fetching) (refresh.IsEnabled, refresh.Opacity) = (false, 0.4);
         var interval = Controls.Minutes(source.RefreshMinutes, m => state.SetMinutes(source, m), t("quotaSources.intervalHint", ("count", state.RefreshMinutes)), t("quotaSources.followGeneral"), 11);
         return Source(source.BrandId, source.Title, source.Site?.Name.Text ?? source.Root, status, UI.H(6, interval, refresh, UI.RoundButton(Icons.Edit, () => QuotaEditor.Open(this, state, source.Info, source), t("common.edit")),

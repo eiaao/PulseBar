@@ -58,6 +58,8 @@ public static partial class I18n
         return Languages.FirstOrDefault(l => l[..2] == tag[..Math.Min(2, tag.Length)]) ?? "en-US";
     }
 
+    public static bool Has(string key) => table.ContainsKey(key);
+
     public static string t(string key, params (string Name, object Value)[] args)
     {
         if (args.Any(a => a.Name == "count" && a.Value.ToString() == "1") && table.ContainsKey(key + ".one")) key += ".one";
@@ -104,6 +106,9 @@ public sealed record Msg(string? Key, string Verbatim, (string Name, Msg Value)[
 
     /// “MiniMax-M3”缩成“M3”，窄的地方才放得下。
     public static string ShortPool(string name) => name.StartsWith("minimax-", StringComparison.OrdinalIgnoreCase) && name.Length > 8 ? name[8..] : name;
+
+    /// 收到的话可能是新版本才有的词条。
+    public bool IsKnown => (Key is null || I18n.Has(Key)) && Args.All(a => a.Value.IsKnown);
 
     const string verbatimKey = "common.verbatim";
     /// 不翻译的文字：专有名词、金额、系统或厂商返回的原文。

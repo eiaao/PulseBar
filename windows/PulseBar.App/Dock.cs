@@ -101,7 +101,7 @@ sealed class EdgeTab : Window
     public Size Render(AppState state, Side side, bool turned)
     {
         var thin = state.Strip.Thin;
-        var frame = Frame(thin ? Cells([.. state.Entries.Select(e => e.State.Snapshot?.Tightest)], side) : Strip.Build(state, side == Side.Top, turned), side, thin);
+        var frame = Frame(thin ? Cells([.. state.LiveEntries.Select(e => e.State.Snapshot?.Tightest)], side) : Strip.Build(state, side == Side.Top, turned), side, thin);
         Content = frame;
         frame.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
         return frame.DesiredSize;
@@ -276,7 +276,7 @@ sealed class DockController
     }
 
     /// 面板总在最前，会挡住配置窗口，所以先收起；固定或悬浮的留着。
-    public void ShowSettings(SettingsPane? pane, QuotaSource? edit = null)
+    public void ShowSettings(SettingsPane? pane, string? edit = null)
     {
         if (!View.Pinned && !Floating) Close();
         ApplyTheme();

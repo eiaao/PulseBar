@@ -34,7 +34,7 @@ dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:De
 ## 参数
 
 - `--demo`：演示数据，不读凭据和日志、不联网
-- `--snapshot 目录 [--light] [--dpi 1.5] [--size Small|Large] [--lang en-US]`：用演示数据把各界面存成 PNG
+- `--snapshot 目录 [--shared] [--light] [--dpi 1.5] [--size Small|Large] [--lang en-US]`：用演示数据把各界面存成 PNG，`--shared` 加上另外两台电脑
 - `--data 目录`：换一个数据目录，默认 `%LOCALAPPDATA%\PulseBar`
 - `--scan 文件`：只扫描日志，写出各来源合计
 - `--bench 文件`：测内存和面板打开速度（会反复弹出窗口）
@@ -43,7 +43,7 @@ dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:De
 
 按 `docs/sync-protocol.md` 做，在“设置 → 设备”里打开。
 
-已完成：同步码、监听和广播、加密通道、登记变化、回复别的电脑的拉取；发现和拉取别的电脑，数据存在 `devices.sqlite`；账号、用量和历史的合并算法。还没做：把合并结果接进面板，设备列表里的改名、移除、恢复和手动连接。
+面板上同一账号只有一张卡，用量去重后合计，历史接力合并；合并只在显示时算（`Sync/MergedQuota.cs`、`UsageFleet.cs`、`HistoryMerge.cs`），别的电脑的数据单独存在 `devices.sqlite`，不写进本机的两个库。手动合并、拆开的卡片只存在本机的 `settings.json`。
 
 - 每台没移除的电脑有一个拉取循环，依次试刚发现的、上次连上的、手动输入的地址。断线后马上重试一次，再不行每 30 秒试一次；打开面板时立刻拉一次。
 - 广播用系统自带的 `dnsapi.dll`，不用第三方库。端口第一次由系统分配，之后固定。

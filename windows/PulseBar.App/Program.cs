@@ -12,7 +12,7 @@ namespace PulseBar;
 /// 参数：
 ///   --data 目录        改用别的数据目录（测试时隔离真实数据）
 ///   --demo             用演示数据，不读凭据和日志、不联网
-///   --snapshot 目录    用演示数据把各界面存成 PNG 后退出，可加 --light、--dpi 1.5（屏幕缩放）、--size Small|Large、--lang en-US
+///   --snapshot 目录    用演示数据把各界面存成 PNG 后退出，可加 --shared（多台电脑）、--light、--dpi 1.5（屏幕缩放）、--size Small|Large、--lang en-US
 ///   --bench 文件       测内存和弹窗打开速度，写入文件后退出
 ///   --scan 文件        只扫描本机日志，把各来源的合计写入文件后退出
 static class Program
@@ -28,12 +28,12 @@ static class Program
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var data = Option(args, "--data") ?? AppState.DefaultDirectory;
 
-        if (Option(args, "--snapshot") is { } output) { Snapshot(Option(args, "--lang"), output, data, light: args.Contains("--light"), double.Parse(Option(args, "--dpi") ?? "1"), Enum.Parse<PanelSize>(Option(args, "--size") ?? "Normal")); return; }
+        if (Option(args, "--snapshot") is { } output) { Snapshot(Option(args, "--lang"), output, data, args.Contains("--shared"), light: args.Contains("--light"), double.Parse(Option(args, "--dpi") ?? "1"), Enum.Parse<PanelSize>(Option(args, "--size") ?? "Normal")); return; }
 
         using var single = new Mutex(true, "PulseBar.SingleInstance", out var first);
         if (!first && Option(args, "--data") is null) return;
 
-        var state = args.Contains("--demo") ? AppState.CreateDemo(data) : new AppState(data);
+        var state = args.Contains("--demo") ? AppState.CreateDemo(data, args.Contains("--shared")) : new AppState(data);
         if (Option(args, "--scan") is { } report)
         {
             app.Startup += async (_, _) => { var watch = Stopwatch.StartNew(); await state.RefreshUsage(); WriteScan(report, state, watch); app.Shutdown(); };
@@ -112,11 +112,11 @@ static class Program
         File.WriteAllLines(path, lines);
     }
 
-    static void Snapshot(string? language, string output, string data, bool light, double dpi, PanelSize size)
+    static void Snapshot(string? language, string output, string data, bool shared, bool light, double dpi, PanelSize size)
     {
         Directory.CreateDirectory(output);
         Theme.Dark = !light;
-        var state = AppState.CreateDemo(data);
+        var state = AppState.CreateDemo(data, shared);
         I18n.Use(language);
         void Store(Visual visual, Size size, string name)
         {
@@ -146,6 +146,7 @@ static class Program
         Save("quota-detail-pools", PopoverView.Page.Quotas, "antigravity", true);
         Save("quota-detail-balance", PopoverView.Page.Quotas, "deepseek", true);
         Save("usage", PopoverView.Page.Usage, null, true);
+        if (shared) foreach (var (e, i) in state.Entries.Where(e => e.Merged!.Devices.Any(d => !d.IsLocal)).Select((e, i) => (e, i))) Save($"quota-detail-shared-{i}", PopoverView.Page.Quotas, e.Id, true);
         // 窗口放在屏幕外面，不抢焦点。
         var window = new SettingsWindow(state) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Height = 1180, ShowActivated = false, ShowInTaskbar = false };
         window.Show();

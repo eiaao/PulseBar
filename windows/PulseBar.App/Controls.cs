@@ -100,31 +100,34 @@ static class Controls
             Theme.Ink(small ? 0.05 : 0.08), small ? new(8, 1.5, 7, 2.5) : new(10, 3.5, 9, 4.5), small ? 9 : 6, Theme.Hairline), () => { }, name);
         AutomationProperties.SetItemStatus(button, items.ElementAtOrDefault(selected) ?? "");
         (button.VerticalAlignment, button.HorizontalAlignment) = (VerticalAlignment.Center, HorizontalAlignment.Left);
-        button.Click += (_, _) =>
-        {
-            var popup = new Popup { PlacementTarget = button, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 3 };
-            var rows = items.Select((item, i) =>
-            {
-                var row = UI.Button(UI.Box(UI.H(7, new Border { Width = 10, Child = i == selected ? UI.Text("✓", size, Theme.Cyan, FontWeights.Bold) : null }, UI.Text(item, size, Theme.TextPrimary, i == selected ? FontWeights.SemiBold : null)),
-                    i == selected ? Theme.Ink(0.06) : Colors.Transparent, new(7, 3.5, 12, 4.5), 5), () => { popup.IsOpen = false; select(i); });
-                AutomationProperties.SetName(row, item);
-                return (UIElement)row;
-            }).ToArray();
-            var list = UI.Scroll(UI.V(1, rows));
-            list.MaxHeight = 330;
-            var card = UI.Box(list, Theme.CardElevated, new(4), 9, Theme.Ink(0.18), 1);
-            (card.MinWidth, card.Margin) = (button.ActualWidth, new(0, 0, 6, 6));
-            card.PreviewKeyDown += (_, e) =>
-            {
-                if (e.Key == Key.Escape) (popup.IsOpen, e.Handled) = (false, true);
-                else if (e.Key is Key.Up or Key.Down) { (Keyboard.FocusedElement as UIElement)?.MoveFocus(new(e.Key == Key.Down ? FocusNavigationDirection.Next : FocusNavigationDirection.Previous)); e.Handled = true; }
-            };
-            KeyboardNavigation.SetTabNavigation(card, KeyboardNavigationMode.Cycle);
-            popup.Child = card;
-            popup.IsOpen = true;
-            if (rows.Length > 0) ((UIElement)rows[Math.Clamp(selected, 0, rows.Length - 1)]).Focus();
-        };
+        button.Click += (_, _) => Drop(button, items, selected, select, size);
         return button;
+    }
+
+    /// 在按钮下面列出各项；`selected` 小于 0 时不留打勾的位置。
+    public static void Drop(Button button, IReadOnlyList<string> items, int selected, Action<int> select, double size)
+    {
+        var popup = new Popup { PlacementTarget = button, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 3 };
+        var rows = items.Select((item, i) =>
+        {
+            var row = UI.Button(UI.Box(UI.H(7, selected < 0 ? null : new Border { Width = 10, Child = i == selected ? UI.Text("✓", size, Theme.Cyan, FontWeights.Bold) : null }, UI.Text(item, size, Theme.TextPrimary, i == selected ? FontWeights.SemiBold : null)),
+                i == selected ? Theme.Ink(0.06) : Colors.Transparent, new(7, 3.5, 12, 4.5), 5), () => { popup.IsOpen = false; select(i); });
+            AutomationProperties.SetName(row, item);
+            return (UIElement)row;
+        }).ToArray();
+        var list = UI.Scroll(UI.V(1, rows));
+        list.MaxHeight = 330;
+        var card = UI.Box(list, Theme.CardElevated, new(4), 9, Theme.Ink(0.18), 1);
+        (card.MinWidth, card.Margin) = (button.ActualWidth, new(0, 0, 6, 6));
+        card.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) (popup.IsOpen, e.Handled) = (false, true);
+            else if (e.Key is Key.Up or Key.Down) { (Keyboard.FocusedElement as UIElement)?.MoveFocus(new(e.Key == Key.Down ? FocusNavigationDirection.Next : FocusNavigationDirection.Previous)); e.Handled = true; }
+        };
+        KeyboardNavigation.SetTabNavigation(card, KeyboardNavigationMode.Cycle);
+        popup.Child = card;
+        popup.IsOpen = true;
+        if (rows.Length > 0) ((UIElement)rows[Math.Clamp(selected, 0, rows.Length - 1)]).Focus();
     }
 
     /// 刷新间隔。`follow` 不为空时第一项是“跟随通用”，对应 null。

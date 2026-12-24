@@ -112,6 +112,38 @@ public sealed class ProviderException(Msg message, DateTimeOffset? retryAt = nul
     };
 }
 
+/// 重启后先显示上次的额度。`Error` 是最近一次失败的原因，成功后清掉。
+public sealed class QuotaState
+{
+    public ProviderSnapshot? Snapshot { get; set; }
+    public Msg? Error { get; set; }
+    /// 错误的种类，同步给别的机器用；原文里有目录名，不外传。
+    public SyncFailure? Failure { get; set; }
+    public DateTimeOffset? LastAttempt { get; set; }
+    public DateTimeOffset? RetryAt { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool Fetching { get; set; }
+    /// 这次刷新没能写进历史记录的原因。
+    [System.Text.Json.Serialization.JsonIgnore] public Msg? RecordError { get; set; }
+}
+
+/// 界面上的一张额度卡。
+public sealed record QuotaEntry(QuotaSource Source, QuotaState State)
+{
+    /// 来自哪几台机器；没有打开同步时为空。
+    public MergedQuota? Merged { get; init; }
+    public string Id => Source.Id;
+    /// 只在别的机器上有：本机不能刷新、不能改。
+    public bool IsRemote => Merged?.IsRemote == true;
+    /// 历史按哪些窗口显示：过了重置时间的窗口不再显示当前额度，但历史还在。
+    public List<QuotaWindow> HistoryWindows => [.. State.Snapshot?.Windows ?? [], .. Merged?.Expired ?? []];
+    /// 结果来自早已离线的机器时，它是什么时候读到的。
+    public DateTimeOffset? StaleAt => Merged?.IsStale == true ? State.Snapshot?.FetchedAt : null;
+
+    /// 要不要写明来自哪台电脑：本机没有的、结果来自离线机器的，以及和别的电脑上的卡片重名的。其余的合卡和本机的卡不写。
+    public bool NeedsOrigin(IEnumerable<QuotaEntry> entries) => Merged is { } merged && (merged.IsRemote || merged.IsStale
+        || entries.Any(e => e.Source.Title == Source.Title && e.Merged?.Devices.Select(d => d.Id).SequenceEqual(merged.Devices.Select(d => d.Id)) != true));
+}
+
 /// 用户添加的一个额度来源。同一家可以添加多次。
 public sealed record QuotaSource
 {
