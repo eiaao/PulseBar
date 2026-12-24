@@ -863,6 +863,22 @@ struct MergedQuotaTests {
         #expect(gone.staleAt == now - 7200)
     }
 
+    /// 合好的卡不写电脑；只在别处的、离线的、和别的电脑上的卡重名的才写。
+    @Test func onlyAmbiguousCardsSayWhereTheyAreFrom() throws {
+        func labeled(_ cards: [QuotaStore.Entry]) -> [Bool] { cards.map { $0.needsOrigin(among: cards) } }
+        let codex = local("codex", .init(snapshot: snapshot(1, at: now - 60, account: "c"))), claude = local("claude", .init(snapshot: snapshot(2, at: now)))
+        #expect(labeled([codex, claude]) == [false, false]) // 没打开同步
+        #expect(labeled(merge([codex, claude], [remote("r1", "codex", snapshot(1, at: now - 120, account: "c"))])) == [false, false])
+        // 两个 Claude 账号分在两台：两张都写。
+        #expect(labeled(merge([codex, claude], [remote("r1", "claude", snapshot(3, at: now, account: "y"))])) == [false, true, true])
+        // 起了不同的名字就分得清，只有本机没有的那张写。
+        #expect(labeled(merge([claude], [remote("r1", "claude", snapshot(3, at: now, account: "y"), title: "工作")])) == [false, true])
+        // 同一台上的两个账号，写了也分不清。
+        #expect(labeled(merge([claude, local("claude", .init(snapshot: snapshot(2, at: now, account: "z")))], [])) == [false, false])
+        // 合卡的结果来自离线的那台。
+        #expect(labeled(merge([codex], [remote("r1", "codex", snapshot(1, at: now, account: "c"))], isOnline: false)) == [true])
+    }
+
     @Test func cardsCanBeGroupedByHand() throws {
         let mine = [local("glm", .init(snapshot: snapshot(1, at: now, account: "k1")))], remotes = [remote("r1", "glm", snapshot(1, at: now, account: "k2"))]
         let cards = merge(mine, remotes)

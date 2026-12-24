@@ -106,6 +106,14 @@ enum QuotaFormat {
         return t("quota.updated.days", ["days": s / 86400])
     }
 
+    /// 离线卡片右上角用的短写法：`"3 小时前"`。
+    static func shortAgo(_ date: Date, now: Date) -> String {
+        let minutes = max(1, Int(now.timeIntervalSince(date) / 60))
+        if minutes < 60 { return t("quota.ago.minutes", ["minutes": minutes]) }
+        if minutes < 1440 { return t("quota.ago.hours", ["hours": minutes / 60]) }
+        return t("quota.ago.days", ["days": minutes / 1440])
+    }
+
     static func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
 }
 
@@ -299,13 +307,37 @@ struct ResetCreditCard: View {
 struct QuotaTile: View {
     let entry: QuotaStore.Entry
     let now: Date
+    /// 标题下面写不写来自哪台电脑，见 `Entry.needsOrigin`。
+    var showsOrigin = false
+    /// 同一行的另一张写了：这张空出一行，两边的环对齐。
+    var reservesOrigin = false
 
     var body: some View {
         let snapshot = entry.state.snapshot
         let tight = snapshot?.tightestWindow
         let status = tight.map { QuotaStatus(remaining: $0.remainingPercent) }
+        // 离线机器的旧额度不再告警，和状态栏一致。
+        let alert = entry.staleAt == nil ? status.flatMap { $0 == .serious || $0 == .critical ? $0.color : nil } : nil
         VStack(alignment: .leading, spacing: 8) {
-            header(snapshot: snapshot, status: status)
+            VStack(alignment: .leading, spacing: 1) {
+                header(snapshot: snapshot, status: status)
+                if showsOrigin || reservesOrigin, let merged = entry.merged {
+                    OriginLabel(merged: merged).opacity(showsOrigin ? 1 : 0).accessibilityHidden(!showsOrigin)
+                }
+            }
+            content(snapshot: snapshot, tight: tight).staleDimmed(entry.staleAt != nil)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .instrumentCard(accentGlow: alert, padding: 0, cornerRadius: 12)
+        .overlay {
+            if let alert { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(alert.opacity(0.45), lineWidth: 1) }
+        }
+        .help(entry.merged?.deviceNames ?? "")
+    }
+
+    private func content(snapshot: ProviderSnapshot?, tight: QuotaWindow?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             if let snapshot, !snapshot.windows.isEmpty {
                 let layout = snapshot.windowLayout
                 HStack(alignment: .center, spacing: 8) {
@@ -338,16 +370,6 @@ struct QuotaTile: View {
             }
             Spacer(minLength: 0)
             footer(snapshot)
-            if let merged = entry.merged { DeviceBadge(merged: merged, staleAt: entry.staleAt) }
-        }
-        .opacity(entry.staleAt == nil ? 1 : 0.55)
-        .padding(11)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .instrumentCard(accentGlow: status.map { $0 == .serious || $0 == .critical ? $0.color : nil } ?? nil, padding: 0, cornerRadius: 12)
-        .overlay {
-            if let status, status == .serious || status == .critical {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(status.color.opacity(0.45), lineWidth: 1)
-            }
         }
     }
 
@@ -369,10 +391,13 @@ struct QuotaTile: View {
             Spacer(minLength: 0)
             if entry.state.isFetching {
                 ProgressView().controlSize(.mini)
-            } else if entry.state.error != nil {
-                Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.amber)
-            } else if let status {
-                StatusChip(status: status, compact: true)
+            } else {
+                if entry.state.error != nil { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.amber) }
+                if let staleAt = entry.staleAt {
+                    StaleAge(at: staleAt, now: now)
+                } else if entry.state.error == nil, let status {
+                    StatusChip(status: status, compact: true)
+                }
             }
         }
     }
