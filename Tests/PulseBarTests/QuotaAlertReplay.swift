@@ -51,7 +51,16 @@ import Testing
         let before = log.bodies.count
         await alerts.check(now: now)
         checks += 1
-        for body in log.bodies[before...] { print("REPLAY \(now.ISO8601Format()) \(body)") }
+        for body in log.bodies[before...] { print(replayLog(body, at: now)) }
     }
     print("REPLAY \(Date(milliseconds: Int(start)).ISO8601Format()) → \(Date(milliseconds: Int(end)).ISO8601Format())，\(checks) 轮，\(log.bodies.count) 条通知")
+}
+
+/// 合并的通知有好几行，每行都带前缀：`replay.sh` 按前缀筛。
+private func replayLog(_ body: String, at now: Date) -> String {
+    body.split(separator: "\n").map { "REPLAY \(now.ISO8601Format()) \($0)" }.joined(separator: "\n")
+}
+
+@Test func replayKeepsEveryLine() {
+    #expect(replayLog("Claude\nCodex", at: Date(timeIntervalSince1970: 0)) == "REPLAY 1970-01-01T00:00:00Z Claude\nREPLAY 1970-01-01T00:00:00Z Codex")
 }

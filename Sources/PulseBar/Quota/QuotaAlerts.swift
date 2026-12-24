@@ -10,15 +10,26 @@ final class QuotaAlerts {
         case tooFast, nearlyOut
     }
 
-    /// 这个周期里已经提醒过。周期用窗口和它的重置时间认。
-    struct Sent: Codable, Equatable {
-        let windowID: String
+    /// 发出去的一条提醒，删掉来源也还在。
+    struct Record: Codable, Equatable {
+        /// 某个来源的那个周期，跟着厂商的校正改。
+        struct Cycle: Codable, Equatable {
+            let windowID: String
+            var resetsAt: Date
+        }
+
+        let provider: String
+        let kind: Kind
+        /// 当时那一次重置，不再改。
         let resetsAt: Date
+        /// 合并在这一条里的来源。
+        var sources: [UUID: Cycle]
     }
 
     /// 要发的一条。
     struct Alert: Equatable {
         let source: UUID
+        let provider: String
         let kind: Kind
         let window: QuotaWindow
         let resetsAt: Date
@@ -48,7 +59,7 @@ final class QuotaAlerts {
     @ObservationIgnored var entries: () -> [QuotaStore.Entry] = { [] }
     @ObservationIgnored var calendar: () -> Calendar = { .current }
 
-    private var sent: [UUID: [Kind: Sent]]
+    private var sent: [Record]
     private var isChecking = false
     private let defaults: UserDefaults
     private let notifier: any Notifier
@@ -61,16 +72,16 @@ final class QuotaAlerts {
         self.notifier = notifier
         isOn = defaults.bool(forKey: Self.isOnKey)
         guard let data = defaults.data(forKey: Self.sentKey) else {
-            sent = [:]
+            sent = []
             return
         }
         do {
-            sent = try JSONDecoder().decode([UUID: [Kind: Sent]].self, from: data)
+            sent = try JSONDecoder().decode([Record].self, from: data)
         } catch {
             // 损坏，或者是别的版本写的。原样留一份，重新开始记；这个周期里说过的可能再说一次，在设置里写明。
             defaults.set(data, forKey: Self.brokenKey)
             defaults.removeObject(forKey: Self.sentKey)
-            sent = [:]
+            sent = []
             problem = LocalizedMessage("settings.alerts.recordLost")
         }
     }
@@ -90,66 +101,76 @@ final class QuotaAlerts {
     /// 刷新间隔最长 15 分钟，更早的结果不是这一轮读到的。比现在还晚的，是读完以后时钟往回调过。
     private nonisolated static let age: ClosedRange<TimeInterval> = 0...16 * 60
 
+    /// 这一刻可以拿来判断的周额度。刷新失败的、不是这一轮读到的，什么都不能从里面得出。
+    private static func weekly(_ entry: QuotaStore.Entry, now: Date) -> [QuotaWindow] {
+        guard entry.state.error == nil, let snapshot = entry.state.snapshot, age.contains(now.timeIntervalSince(snapshot.fetchedAt)) else { return [] }
+        return snapshot.windows.filter { $0.isWeekly && $0.resetsAt != nil }
+    }
+
     /// 现在要发哪些。同一厂商、同一次重置的只出一条，不管分在几个来源、几个额度池里：“快用完了”优先，同类里取剩得最少的。
-    static func pending(_ entries: [QuotaStore.Entry], sent: [UUID: [Kind: Sent]], now: Date) -> [Alert] {
-        var result: [(provider: String, alert: Alert)] = []
-        let candidates = entries.compactMap { entry in candidate(entry, now: now).map { (entry: entry, alert: $0) } }
-            .sorted { Alert.isMoreUrgent($0.alert, $1.alert) }
-        for (entry, alert) in candidates {
-            let provider = entry.source.providerID
-            func isSent(_ kind: Kind) -> Bool {
-                entries.contains { peer in
-                    guard peer.source.providerID == provider, let last = sent[peer.id]?[kind] else { return false }
-                    return resetsTogether(last.resetsAt, alert.resetsAt) || peer.id == entry.id && isRunning(last, entry, now: now)
-                }
-            }
+    static func pending(_ entries: [QuotaStore.Entry], sent: [Record], now: Date) -> [Alert] {
+        var result: [Alert] = []
+        for alert in entries.compactMap({ candidate($0, now: now) }).sorted(by: Alert.isMoreUrgent) {
             // 说过“快用完了”，这个周期就不再说“用得太快”。
-            if isSent(.nearlyOut) || alert.kind == .tooFast && isSent(.tooFast) { continue }
-            if result.contains(where: { $0.provider == provider && resetsTogether($0.alert.resetsAt, alert.resetsAt) }) { continue }
-            result.append((provider, alert))
+            let isSaid = sent.contains { ($0.kind == .nearlyOut || $0.kind == alert.kind) && covers($0, alert, entries, now: now) }
+            let isMerged = result.contains { $0.provider == alert.provider && resetsTogether($0.resetsAt, alert.resetsAt) }
+            if !isSaid, !isMerged { result.append(alert) }
         }
-        return entries.compactMap { entry in result.first { $0.alert.source == entry.id }?.alert } // 照额度页的次序写
+        return entries.compactMap { entry in result.first { $0.source == entry.id } } // 照额度页的次序写
     }
 
     /// 这个来源里最该说的一条。
     private static func candidate(_ entry: QuotaStore.Entry, now: Date) -> Alert? {
-        guard entry.state.error == nil, let snapshot = entry.state.snapshot, age.contains(now.timeIntervalSince(snapshot.fetchedAt)) else { return nil }
-        let weekly = snapshot.windows.filter(\.isWeekly)
+        let weekly = weekly(entry, now: now)
         return weekly.compactMap { window -> Alert? in
             // 速度按读到的那一刻算；还剩多少时间，按要发的这一刻算。
-            guard let resetsAt = window.resetsAt, let duration = window.duration, resetsAt.timeIntervalSince(now) * 100 / duration >= 20 else { return nil }
-            let left = resetsAt.timeIntervalSince(snapshot.fetchedAt), remaining = window.remainingPercent
+            let resetsAt = window.resetsAt!, duration = window.duration!, fetchedAt = entry.state.snapshot!.fetchedAt // `weekly` 里都有
+            guard resetsAt.timeIntervalSince(now) * 100 / duration >= 20 else { return nil }
+            let left = resetsAt.timeIntervalSince(fetchedAt), remaining = window.remainingPercent
             guard let kind = kind(remaining: remaining, timeLeft: left * 100 / duration) else { return nil }
-            return Alert(source: entry.id, kind: kind, window: window, resetsAt: resetsAt,
-                         runsOutAt: snapshot.fetchedAt.addingTimeInterval(remaining * (duration - left) / (100 - remaining)),
+            return Alert(source: entry.id, provider: entry.source.providerID, kind: kind, window: window, resetsAt: resetsAt,
+                         runsOutAt: fetchedAt.addingTimeInterval(remaining * (duration - left) / (100 - remaining)),
                          name: entry.title, pool: weekly.count > 1 ? QuotaWindowLayout.poolName(of: window) : nil)
         }.min(by: Alert.isMoreUrgent)
     }
 
-    /// 两个来源是不是同一次重置：多半是同一个账号加了两遍。不同账号的重置时间不一样，各提醒各的。
-    private static func resetsTogether(_ a: Date, _ b: Date) -> Bool {
-        abs(a.timeIntervalSince(b)) <= QuotaCycleProgress.anchorTolerance(for: 7 * 86400)
+    /// 两个窗口是不是同一次重置：多半是同一个账号加了两遍。不同账号的重置时间不一样，各提醒各的。
+    private static func resetsTogether(_ a: Date, _ b: Date) -> Bool { abs(a.timeIntervalSince(b)) <= 6 * 3600 }
+
+    /// 这条提醒说的是不是这个周期：同一次重置，或者这个来源提醒过的那个周期还没结束。
+    private static func covers(_ record: Record, _ alert: Alert, _ entries: [QuotaStore.Entry], now: Date) -> Bool {
+        guard record.provider == alert.provider else { return false }
+        if resetsTogether(record.resetsAt, alert.resetsAt) { return true }
+        guard let cycle = record.sources[alert.source], let entry = entries.first(where: { $0.id == alert.source }) else { return false }
+        guard let current = currentReset(cycle, entry, now: now) else { return now < cycle.resetsAt }
+        return QuotaCycleProgress.isSameCycle(cycle.resetsAt, current, duration: 7 * 86400, now: now)
     }
 
-    /// 提醒过的那个周期还没结束。厂商会校正重置时间，判法和额度历史一样。
-    private static func isRunning(_ last: Sent, _ entry: QuotaStore.Entry, now: Date) -> Bool {
-        guard let current = currentReset(last, entry) else { return now < last.resetsAt }
-        return QuotaCycleProgress.isSameCycle(last.resetsAt, current, duration: 7 * 86400, now: now)
+    private static func currentReset(_ cycle: Record.Cycle, _ entry: QuotaStore.Entry, now: Date) -> Date? {
+        weekly(entry, now: now).first { $0.id == cycle.windowID }?.resetsAt
     }
 
-    private static func currentReset(_ last: Sent, _ entry: QuotaStore.Entry) -> Date? {
-        entry.state.snapshot?.windows.first { $0.id == last.windowID }?.resetsAt
-    }
-
-    /// 同一个周期里校正过重置时间的，跟着改：一次次小的校正加起来，也不能当成换了周期。
-    static func following(_ sent: [UUID: [Kind: Sent]], _ entries: [QuotaStore.Entry], now: Date) -> [UUID: [Kind: Sent]] {
-        var result = sent
-        for entry in entries {
-            for (kind, last) in sent[entry.id] ?? [:] {
-                if let current = currentReset(last, entry), isRunning(last, entry, now: now) { result[entry.id]![kind] = Sent(windowID: last.windowID, resetsAt: current) }
+    /// 同一个周期里校正过重置时间的，跟着改：一次次小的校正加起来，也不能当成换了周期。过完的不留。
+    private static func following(_ sent: [Record], _ entries: [QuotaStore.Entry], now: Date) -> [Record] {
+        sent.map { record in
+            var record = record
+            for entry in entries {
+                guard let cycle = record.sources[entry.id], let current = currentReset(cycle, entry, now: now),
+                      QuotaCycleProgress.isSameCycle(cycle.resetsAt, current, duration: 7 * 86400, now: now) else { continue }
+                record.sources[entry.id]!.resetsAt = current
             }
+            return record
+        }.filter { record in record.resetsAt > now || record.sources.values.contains { $0.resetsAt > now } }
+    }
+
+    /// 发出去以后要记下的。合并进来的来源一起记，以后删掉哪一个都不会重发。
+    private static func record(_ alert: Alert, _ entries: [QuotaStore.Entry], now: Date) -> Record {
+        var sources: [UUID: Record.Cycle] = [:]
+        for entry in entries where entry.source.providerID == alert.provider {
+            let window = entry.id == alert.source ? alert.window : weekly(entry, now: now).first { resetsTogether($0.resetsAt!, alert.resetsAt) }
+            if let window { sources[entry.id] = Record.Cycle(windowID: window.id, resetsAt: window.resetsAt!) }
         }
-        return result
+        return Record(provider: alert.provider, kind: alert.kind, resetsAt: alert.resetsAt, sources: sources)
     }
 
     static func text(_ alert: Alert, calendar: Calendar) -> String {
@@ -176,7 +197,7 @@ final class QuotaAlerts {
         defer { isChecking = false }
         await updatePermission()
         // 等系统答复期间，用户可能关掉了提醒，额度和时间也在变：照现在的重新算。
-        let alerts = Self.pending(entries(), sent: sent, now: now())
+        let entries = entries(), sentAt = now(), alerts = Self.pending(entries, sent: sent, now: sentAt)
         guard isOn, !isDenied, !alerts.isEmpty else { return }
         let calendar = calendar()
         do {
@@ -186,12 +207,10 @@ final class QuotaAlerts {
             return
         }
         problem = nil
-        var updated = sent
-        for alert in alerts { updated[alert.source, default: [:]][alert.kind] = Sent(windowID: alert.window.id, resetsAt: alert.resetsAt) }
-        remember(updated)
+        remember(sent + alerts.map { Self.record($0, entries, now: sentAt) })
     }
 
-    private func remember(_ sent: [UUID: [Kind: Sent]]) {
+    private func remember(_ sent: [Record]) {
         self.sent = sent
         defaults.set(try! JSONEncoder().encode(sent), forKey: Self.sentKey) // 只有文字和时间，不会编码失败
     }

@@ -132,6 +132,15 @@ struct QuotaAlertTests {
         #expect(await desk.see(entry(at: later, Reading(remaining: 9, resetsAt: restarted.addingTimeInterval(week))), at: later).count == 1)
     }
 
+    /// 重置时间一下子晚了 6 小时以上，例如换登了另一个账号：按新的周期算，不漏掉。
+    @Test func alertsAgainWhenTheResetJumpsLater() async {
+        let desk = Desk(), now = moment(left: 50), later = now.addingTimeInterval(7200)
+        #expect(await desk.see(entry(at: now, Reading(remaining: 8)), at: now).count == 1)
+        let other = entry(at: later, Reading(remaining: 8, resetsAt: start.addingTimeInterval(week + 48 * 3600)))
+        #expect(await desk.see(other, at: later).count == 1)
+        #expect(await desk.see(other, at: later) == [])
+    }
+
     @Test func ignoresFailedAndOldResults() async {
         let desk = Desk(), now = moment(left: 50)
         #expect(await desk.see(entry(at: now, error: .verbatim("x"), Reading(remaining: 5)), at: now) == [])
@@ -197,8 +206,8 @@ struct QuotaAlertTests {
         #expect(await desk.see(entry(at: start, Reading(remaining: 8, resetsAt: resetsAt)), at: start).count == 1)
     }
 
-    /// 厂商校正重置时间，和额度历史一样算同一个周期；一次次小的校正加起来也是。
-    @Test(arguments: [[-7.0], [-30], [5, 10, 15, 20], [-5, -10, -15]]) func correctedResetTimeIsTheSameCycle(hours: [Double]) async {
+    /// 厂商校正重置时间，和额度历史一样算同一个周期；一次次小的校正加起来、校正了又改回来也是。
+    @Test(arguments: [[-7.0], [-30], [-7, 0], [5, 10, 15, 20], [-5, -10, -15]]) func correctedResetTimeIsTheSameCycle(hours: [Double]) async {
         let desk = Desk(), first = moment(left: 60)
         #expect(await desk.see(entry(at: first, Reading(remaining: 8)), at: first).count == 1)
         for (step, hour) in hours.enumerated() {
@@ -218,7 +227,7 @@ struct QuotaAlertTests {
         #expect(snapshot.windows.map(\.duration) == [week])
         let item = QuotaStore.Entry(source: QuotaSource(id: codex, providerID: "grokbot", options: [:], addedAt: now), provider: ProviderRegistry.provider("grokbot")!,
                                     state: QuotaStore.SourceState(snapshot: snapshot), effectiveRefreshMinutes: 2)
-        #expect(QuotaAlerts.pending([item], sent: [:], now: now) == [])
+        #expect(QuotaAlerts.pending([item], sent: [], now: now) == [])
     }
 
     /// 同一个账号加了两遍：同一次重置只说一次，两个来源先后刷新也一样。
@@ -232,6 +241,46 @@ struct QuotaAlertTests {
         #expect(await desk.see(entry(at: now, Reading(remaining: 33)), entry(other, at: now, Reading(remaining: 90)), at: now).count == 1)
         #expect(await desk.see(entry(at: now, Reading(remaining: 90)), entry(other, at: now, Reading(remaining: 33)), at: now) == [])
         #expect(await desk.see(entry(at: now, Reading(remaining: 90)), entry(other, at: now, Reading(remaining: 9)), at: now).count == 1) // 更急的还要说
+    }
+
+    /// 合并时写的是哪个来源，以后删掉它，剩下的也不重发；一起记下的来源，重置时间再校正也认得。
+    @Test func removingASourceDoesNotRepeat() async {
+        let now = moment(left: 50), later = now.addingTimeInterval(600), other = UUID()
+        for (kind, low, lower) in [("nearlyOut", 7.0, 6.0), ("tooFast", 33, 32)] {
+            for steps in [[0.0], [-30], [5, 10], [-5, -10]] {
+                let desk = Desk()
+                #expect(await desk.see(entry(at: now, Reading(remaining: lower)), entry(other, at: now, Reading(remaining: low)), at: now).count == 1)
+                desk.restart()
+                for hours in steps {
+                    let rest = Reading(remaining: lower, resetsAt: start.addingTimeInterval(week + hours * 3600))
+                    #expect(await desk.see(entry(other, at: later, rest), at: later) == [], "\(kind) \(hours)")
+                }
+            }
+        }
+        // 全删了，换一个来源重新添加同一个账号，也还是这一次重置
+        let desk = Desk()
+        #expect(await desk.see(entry(at: now, Reading(remaining: 6)), at: now).count == 1)
+        #expect(await desk.see(at: later) == [])
+        #expect(await desk.see(entry(other, at: later, Reading(remaining: 6)), at: later) == [])
+        // 到了下个周期照常提醒
+        let next = moment(left: -50)
+        #expect(await desk.see(entry(other, at: next, Reading(remaining: 6, resetsAt: start.addingTimeInterval(2 * week))), at: next).count == 1)
+    }
+
+    /// 刷新失败的、过时的、来自将来的读数，不能改动记下的周期。
+    @Test func unusableReadingsDoNotMoveTheRecord() async {
+        let now = moment(left: 50), second = now.addingTimeInterval(60), third = now.addingTimeInterval(120)
+        for (age, error) in [(3600, nil), (-3600, nil), (0, .verbatim("x"))] as [(Double, LocalizedMessage?)] {
+            for hours in [-7.0, 5, 7, 168] {
+                let desk = Desk(), moved = Reading(remaining: 6, resetsAt: start.addingTimeInterval(week + hours * 3600))
+                #expect(await desk.see(entry(at: now, Reading(remaining: 6)), at: now).count == 1)
+                let record = desk.defaults.data(forKey: "pb.weeklyAlertsSent")
+                #expect(await desk.see(entry(at: second, fetchedAt: second.addingTimeInterval(-age), error: error, moved), at: second) == [])
+                #expect(desk.defaults.data(forKey: "pb.weeklyAlertsSent") == record)
+                desk.restart()
+                #expect(await desk.see(entry(at: third, Reading(remaining: 6)), at: third) == [], "\(age) \(hours)")
+            }
+        }
     }
 
     /// 两个账号的重置时间不同，各提醒各的；不同厂商同时重置也是。
@@ -293,7 +342,7 @@ struct QuotaAlertTests {
         func text(_ entry: QuotaStore.Entry, _ zone: String = "UTC") -> String {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = TimeZone(identifier: zone)!
-            return QuotaAlerts.text(QuotaAlerts.pending([entry], sent: [:], now: now)[0], calendar: calendar)
+            return QuotaAlerts.text(QuotaAlerts.pending([entry], sent: [], now: now)[0], calendar: calendar)
         }
         let now = moment(left: 50)
         // 过了 84 小时、还剩 33%：再过 41 小时用完，是周五。
