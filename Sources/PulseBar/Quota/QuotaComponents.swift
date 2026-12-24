@@ -322,7 +322,12 @@ struct QuotaTile: View {
             VStack(alignment: .leading, spacing: 1) {
                 header(snapshot: snapshot, status: status)
                 if showsOrigin || reservesOrigin, let merged = entry.merged {
-                    OriginLabel(merged: merged).opacity(showsOrigin ? 1 : 0).accessibilityHidden(!showsOrigin)
+                    HStack(spacing: 6) {
+                        OriginLabel(merged: merged).opacity(showsOrigin ? 1 : 0).accessibilityHidden(!showsOrigin)
+                        Spacer(minLength: 0)
+                        // 和电脑名放一行，不另起一行；负边距让行高不变，和旁边那张对齐。
+                        if showsOrigin, resetCount > 0 { resetPill(resetCount, compact: true).padding(.vertical, -1).staleDimmed(entry.staleAt != nil) }
+                    }
                 }
             }
             content(snapshot: snapshot, tight: tight).staleDimmed(entry.staleAt != nil)
@@ -577,9 +582,30 @@ struct QuotaTile: View {
         }
     }
 
+    private var resetCount: Int { entry.state.snapshot?.resetCredits.reduce(0) { $0 + $1.count } ?? 0 }
+
+    /// `compact`：只写图标和张数，给电脑名留地方。
+    private func resetPill(_ count: Int, compact: Bool = false) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: "ticket.fill").font(.system(size: 8.5))
+            RollingText(compact ? "×\(count)" : t("quota.resetCreditsCount", ["count": count]), value: count).font(.system(size: 9.5, weight: .bold))
+        }
+        .foregroundStyle(Theme.textPrimary)
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 6).padding(.vertical, compact ? 1 : 2)
+        .background(GeometryReader { proxy in
+            ResetGlow(cornerRadius: proxy.size.height / 2,
+                      border: [.systemPink, .systemYellow, .systemMint, .systemCyan, .systemPurple, .systemPink],
+                      delay: Double(entry.descriptor.brandID.utf8.reduce(0) { $0 + Int($1) }))
+        })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(t("quota.resetCreditsCount", ["count": count]))
+    }
+
     @ViewBuilder
     private func footer(_ snapshot: ProviderSnapshot?) -> some View {
-        let resets = snapshot?.resetCredits.reduce(0) { $0 + $1.count } ?? 0
+        let resets = showsOrigin ? 0 : resetCount // 写了电脑名时，重置卡在那一行
         let balance = snapshot?.balances.first
         if resets > 0 || balance != nil {
             HStack(spacing: 6) {
@@ -597,19 +623,7 @@ struct QuotaTile: View {
                 }
                 Spacer(minLength: 0)
                 if resets > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "ticket.fill").font(.system(size: 8.5))
-                        RollingText(t("quota.resetCreditsCount", ["count": resets]), value: resets).font(.system(size: 9.5, weight: .bold))
-                    }
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(GeometryReader { proxy in
-                        ResetGlow(cornerRadius: proxy.size.height / 2,
-                                  border: [.systemPink, .systemYellow, .systemMint, .systemCyan, .systemPurple, .systemPink],
-                                  delay: Double(entry.descriptor.brandID.utf8.reduce(0) { $0 + Int($1) }))
-                    })
+                    resetPill(resets)
                 }
             }
         }
