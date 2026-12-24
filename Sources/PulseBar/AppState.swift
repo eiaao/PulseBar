@@ -11,6 +11,8 @@ final class AppState {
     let quotaStore: QuotaStore
     /// 和局域网里别的机器同步。
     let sync: SyncCenter
+    /// 周额度提醒。
+    let alerts: QuotaAlerts
     /// 用量页显示的用量（已打开的来源），最近 18 周，按本地日期分天。
     var usage = UsageSummary.empty
     /// 状态栏和面板顶部显示的用量，默认合计各台机器。
@@ -138,7 +140,7 @@ final class AppState {
     init(
         defaults: UserDefaults = .standard, quotaStore: QuotaStore? = nil,
         usageSources: UsageSourceConfig = .load(), usageDatabaseURL: URL = UsageStore.defaultURL,
-        sync: SyncCenter? = nil
+        sync: SyncCenter? = nil, notifier: (any Notifier)? = nil
     ) {
         self.defaults = defaults
         self.usageSources = usageSources
@@ -147,6 +149,7 @@ final class AppState {
         self.usageDatabaseURL = usageDatabaseURL
         devicesDatabaseURL = usageDatabaseURL.deletingLastPathComponent().appending(path: "devices.sqlite") // 两个库总是放在一起
         self.sync = sync ?? SyncCenter(defaults: defaults, usageURL: usageDatabaseURL, devicesURL: devicesDatabaseURL, history: quotaStore.historyStore)
+        alerts = QuotaAlerts(defaults: defaults, notifier: notifier ?? SystemNotifier.shared)
         statusBarLocalOnly = defaults.bool(forKey: "pb.statusBarLocalOnly")
         usageAsOf = defaults.dictionary(forKey: Self.usageAsOfKey) as? [String: Date] ?? [:]
         quotaGroups = (defaults.dictionary(forKey: Self.quotaGroupsKey) as? [String: String] ?? [:]).reduce(into: [:]) { groups, item in
@@ -168,6 +171,9 @@ final class AppState {
         self.carouselIntervalSeconds = savedCarousel > 0 ? savedCarousel : 6
 
         quotaStore.onChange = { [weak self] in self?.onMenuBarNeedsUpdate?() }
+        alerts.entries = { [quotaStore] in quotaStore.entries } // 只看本机读到的，不看别的电脑同步来的
+        alerts.calendar = { [weak self] in self?.calendar ?? .current }
+        quotaStore.onRefreshed = { [alerts] in await alerts.check() }
         self.sync.localState = { [weak self] in self?.localSyncState ?? SyncState(scannedAt: nil, sources: [], usage: []) }
         quotaStore.isSyncing = { [weak self] in self?.sync.isOn == true }
         self.sync.onChange = { [weak self] in self?.devicesChanged() }

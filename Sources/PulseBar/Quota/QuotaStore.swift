@@ -70,6 +70,8 @@ final class QuotaStore {
     }
     /// 任何来源的数据变化后调用（刷新顶部栏图标）。
     var onChange: (() -> Void)?
+    /// 每轮刷新（含自动巡检）结束后调用。
+    @ObservationIgnored var onRefreshed: () async -> Void = {}
 
     private let defaults: UserDefaults
     private let sourcesURL: URL
@@ -213,6 +215,7 @@ final class QuotaStore {
                 group.addTask { await self.refresh(source.id, force: force) }
             }
         }
+        await onRefreshed()
     }
 
     /// 自动刷新按来源的有效间隔（1–15 分钟，未单独设置则取全局周期）节流；

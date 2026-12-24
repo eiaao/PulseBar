@@ -4,6 +4,7 @@ struct GeneralPane: View {
     @Bindable var state: AppState
     let openQuota: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.controlActiveState) private var controlActiveState
 
     var body: some View {
         SettingsPage(title: t("settings.pane.general"), subtitle: t("settings.general.subtitle"), pinned: AnyView(menuBarPreview)) {
@@ -45,6 +46,21 @@ struct GeneralPane: View {
                     }
                 }
             }
+            SettingsGroup(title: t("settings.alerts.group")) {
+                SettingsRow(title: t("settings.alerts.title"), detail: t("settings.alerts.detail")) {
+                    Toggle(t("settings.alerts.title"), isOn: Bindable(state.alerts).isOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                if state.alerts.isOn, state.alerts.isDenied {
+                    SettingsProblem(text: t("settings.alerts.denied")) {
+                        Button(t("settings.openSystemSettings")) {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
+                        }
+                    }
+                } else if state.alerts.isOn, let problem = state.alerts.problem {
+                    SettingsProblem(text: t("settings.alerts.failed", ["reason": problem])) {}
+                }
+            }
+            .task(id: controlActiveState) { await state.alerts.updatePermission() } // 从系统设置回来时重新看一眼
             SettingsGroup(title: t("settings.hotKey.group")) {
                 SettingsRow(title: t("settings.hotKey.title"), detail: t("settings.hotKey.detail")) { HotKeyRecorder(state: state) }
             }

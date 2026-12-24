@@ -247,7 +247,7 @@ struct QuotaWindowLayout: Equatable, Sendable {
     }
 
     /// 窗口名称里的 `name` 参数就是额度池；没有这个参数的是主额度。
-    private static func poolName(of window: QuotaWindow) -> LocalizedMessage? {
+    static func poolName(of window: QuotaWindow) -> LocalizedMessage? {
         let name: String
         switch window.label.params["name"] {
         case nil: return nil

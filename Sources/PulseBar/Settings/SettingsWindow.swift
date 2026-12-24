@@ -224,6 +224,21 @@ struct SettingsRow<Control: View>: View {
     }
 }
 
+/// 某项设置没生效的原因，右边可以放一个去解决它的按钮。
+struct SettingsProblem<Control: View>: View {
+    let text: String
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(Theme.amber)
+            Text(text).font(.system(size: 11)).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            control.controlSize(.small)
+        }
+    }
+}
+
 /// 来源行右侧的图标按钮。
 struct RowIconButton: View {
     let symbol: String
