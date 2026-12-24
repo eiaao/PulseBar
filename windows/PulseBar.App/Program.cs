@@ -26,7 +26,7 @@ static class Program
         // 弹窗小、画面简单，用 CPU 画就够快，省下显卡驱动占的内存。
         RenderOptions.ProcessRenderMode = args.Contains("--gpu") ? RenderMode.Default : RenderMode.SoftwareOnly;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        var data = Option(args, "--data") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulseBar");
+        var data = Option(args, "--data") ?? AppState.DefaultDirectory;
 
         if (Option(args, "--snapshot") is { } output) { Snapshot(Option(args, "--lang"), output, data, light: args.Contains("--light"), double.Parse(Option(args, "--dpi") ?? "1"), Enum.Parse<PanelSize>(Option(args, "--size") ?? "Normal")); return; }
 
@@ -50,6 +50,7 @@ static class Program
         app.Startup += (_, _) => { dock.Start(); if (!state.Demo) state.Start(); };
         if (Option(args, "--bench") is { } bench) app.Startup += async (_, _) => { await Bench(bench, launched, state, dock); app.Shutdown(); };
         app.Run();
+        Task.Run(state.Sync.Stop).Wait(); // 撤掉广播，别的电脑马上看到它离开
         dock.Dispose();
         tray.Dispose();
     }

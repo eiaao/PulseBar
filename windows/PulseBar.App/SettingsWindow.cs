@@ -11,10 +11,10 @@ using static PulseBar.I18n;
 
 namespace PulseBar;
 
-enum SettingsPane { General, Quota, Usage }
+enum SettingsPane { General, Quota, Usage, Devices }
 
 /// 独立的配置窗口，布局照 macOS 版：左边选页，右边是分组卡片，改动立即生效。
-sealed class SettingsWindow : Window
+sealed partial class SettingsWindow : Window
 {
     static SettingsWindow? current;
     readonly AppState state;
@@ -139,7 +139,7 @@ sealed class SettingsWindow : Window
         preview = null;
         int? caret = search?.IsKeyboardFocused == true ? search.CaretIndex : null; // 刷新会重搭界面，正在输入时要接着能打字
         search = null;
-        var (subtitle, pinned, actions, groups) = pane switch { SettingsPane.Quota => QuotaPane(), SettingsPane.Usage => UsagePane(), _ => GeneralPane() };
+        var (subtitle, pinned, actions, groups) = pane switch { SettingsPane.Quota => QuotaPane(), SettingsPane.Usage => UsagePane(), SettingsPane.Devices => DevicesPane(), _ => GeneralPane() };
 
         var note = Wrap(UI.Text(subtitle, 11.5, Theme.TextSecondary));
         var head = UI.V(14, UI.V(5, UI.Between(UI.Text(t("settings.pane." + pane.ToString().ToLowerInvariant()), 19, Theme.TextPrimary, FontWeights.Bold), actions ?? new Border()), note), pinned);
@@ -166,9 +166,9 @@ sealed class SettingsWindow : Window
     UIElement Tab(SettingsPane p)
     {
         var on = p == pane;
-        var icon = UI.Icon(p switch { SettingsPane.General => Icons.Settings, SettingsPane.Quota => Icons.Gauge, _ => Icons.Bars }, 13, on ? Theme.Cyan : Theme.TextSecondary);
+        var icon = UI.Icon(p switch { SettingsPane.General => Icons.Settings, SettingsPane.Quota => Icons.Gauge, SettingsPane.Devices => Icons.Devices, _ => Icons.Bars }, 13, on ? Theme.Cyan : Theme.TextSecondary);
         var title = t("settings.pane." + p.ToString().ToLowerInvariant());
-        var problems = p switch { SettingsPane.Quota => state.Entries.Count(e => e.State.Error is not null), SettingsPane.Usage => state.AllUsage().Count(s => state.Problem(s) is not null), _ => 0 };
+        var problems = p switch { SettingsPane.Quota => state.Entries.Count(e => e.State.Error is not null), SettingsPane.Usage => state.AllUsage().Count(s => state.Problem(s) is not null), SettingsPane.Devices => state.Sync.Problem is null ? 0 : 1, _ => 0 };
         UIElement badge = problems == 0 ? new Border() : UI.Box(UI.Text($"{problems}", 10, Colors.Black, FontWeights.Bold), Theme.Amber, new(5, 0, 5, 1), 8);
         var row = UI.Between(UI.H(9, icon, UI.Text(title, 13, on ? Theme.TextPrimary : Theme.TextSecondary, on ? FontWeights.SemiBold : null)), badge);
         return UI.Button(UI.Box(row, on ? Theme.CardElevated : Colors.Transparent, new(10, 7, 9, 7), 7), () => Go(p), title);
@@ -470,7 +470,7 @@ sealed class SettingsWindow : Window
     static FrameworkElement Row(string title, string detail, FrameworkElement control)
     {
         control.VerticalAlignment = VerticalAlignment.Center;
-        return UI.Between(UI.V(2, UI.Text(title, 13, Theme.TextPrimary), Wrap(UI.Text(detail, 11, Theme.TextSecondary))), control, 16);
+        return UI.Between(UI.V(2, UI.Text(title, 13, Theme.TextPrimary), detail.Length == 0 ? null : Wrap(UI.Text(detail, 11, Theme.TextSecondary))), control, 16);
     }
 
     static FrameworkElement Source(string brand, string title, string? path, UIElement status, FrameworkElement control)

@@ -136,6 +136,32 @@ public sealed class UsageStore : IDisposable
         return result;
     }
 
+    /// 打开同步时登记变化，退出时删干净。
+    public void SetSync(bool on) { if (on) SyncOutbox.Usage(db).Enable(); else SyncOutbox.Usage(db).Disable(); }
+
+    /// 发给 `device` 的一页变化。`me` 是本机的设备 ID，用来把来源换成编号。
+    public SyncPage SyncPage(string device, SyncCursor cursor, string me, int limit = SyncLimits.UsagePage)
+    {
+        SqliteCommand? pick = null;
+        try
+        {
+            return SyncOutbox.Usage(db).Page<SyncUsageKey>(device, cursor, limit, r => new(r.GetString(0), r.GetString(1)), key =>
+            {
+                // 不写明索引时 SQLite 会选主键，12 万条的库取一页要十几秒。
+                pick ??= Command("""
+                    SELECT ts, model, input, output, cache_read, cache_write_5m, cache_write_1h FROM usage_events INDEXED BY sync_events
+                    WHERE source=?1 AND event_id=?2 ORDER BY input + output + cache_read + cache_write_5m + cache_write_1h DESC, log_id LIMIT 1
+                    """, "", "");
+                (pick.Parameters[0].Value, pick.Parameters[1].Value) = (key.Source, key.Id);
+                using var r = pick.ExecuteReader();
+                if (!r.Read()) return null;
+                var row = new SyncUsageRow(SyncId.Source(me, key.Source), key.Id, r.GetInt64(0), Text(r, 1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6));
+                return row.IsValid ? row : null;
+            }, key => SyncLimits.Id(key.Id) ? key with { Source = SyncId.Source(me, key.Source) } : null);
+        }
+        finally { pick?.Dispose(); }
+    }
+
     public Dictionary<string, SourceStatus> Status()
     {
         var latest = db.Rows("SELECT source, max(ts) FROM usage_events GROUP BY source", r => (r.GetString(0), r.Time(1))).ToDictionary(x => x.Item1, x => x.Item2);

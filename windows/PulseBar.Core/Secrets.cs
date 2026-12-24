@@ -54,6 +54,12 @@ public static class SecretStore
     }
 
     public static void Delete(string id) => CredDeleteW(Target(id), Generic, 0);
+
+    public static void DeleteOrThrow(string id)
+    {
+        if (!CredDeleteW(Target(id), Generic, 0) && Marshal.GetLastPInvokeError() is not NotFound and var error)
+            throw new MsgException(Msg.Of("error.keychain.deleteFailed", ("reason", new Win32Exception(error).Message)));
+    }
 }
 
 /// Electron safeStorage 在 Windows 上的格式："v10" + 12 字节随机数 + AES-256-GCM 密文 + 16 字节校验。

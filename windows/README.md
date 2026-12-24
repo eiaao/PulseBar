@@ -4,9 +4,9 @@ WPF + .NET 10。界面、配色和统计口径照 macOS 版；macOS 版的代码
 
 | 目录 | 内容 |
 |---|---|
-| `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、8 家额度接口（`Providers.cs`）、额度历史和每日变化。不依赖界面 |
-| `PulseBar.App` | 贴边信息条和面板（`Dock.cs`）、配置窗口（`SettingsWindow.cs`）、来源编辑框（`SourceEditors.cs`）、全局快捷键、托盘、图表 |
-| `PulseBar.Tests` | 自动测试：8 家返回内容、周期和每日变化、日志、凭据、报错文字；数据库表结构直接和 macOS 版源码里的建表语句对照 |
+| `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、8 家额度接口（`Providers.cs`）、额度历史和每日变化，局域网同步（`Sync/`）。不依赖界面 |
+| `PulseBar.App` | 贴边信息条和面板（`Dock.cs`）、配置窗口（`SettingsWindow.cs`、`DevicesPane.cs`）、来源编辑框（`SourceEditors.cs`）、全局快捷键、托盘、图表 |
+| `PulseBar.Tests` | 自动测试：8 家返回内容、周期和每日变化、日志、凭据、报错文字；数据库表结构直接和 macOS 版源码里的建表语句对照；同步用 `Tests/Fixtures/sync/` 里两边共用的样本 |
 | `tools/export_pricing.py` | 从 macOS 版的 `UsagePricing.swift` 导出 `pricing.json`，改了价格就重跑一次 |
 
 词条和 logo 直接用仓库里的 `Resources/`。Windows 专有的词条，以及要换说法的共用词条（例如“钥匙串”“这台 Mac”），写在 `PulseBar.Core/strings.json`，每条按 `I18n.Languages` 的顺序给 11 种译文。
@@ -38,6 +38,14 @@ dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:De
 - `--data 目录`：换一个数据目录，默认 `%LOCALAPPDATA%\PulseBar`
 - `--scan 文件`：只扫描日志，写出各来源合计
 - `--bench 文件`：测内存和面板打开速度（会反复弹出窗口）
+
+## 局域网同步
+
+按 `docs/sync-protocol.md` 做，分两步。现在完成的是第一步“提供数据”：同步码、监听和广播、加密通道、登记变化、回复别的电脑的拉取，在“设置 → 设备”里打开。还没做：发现和拉取别的电脑，合并额度、用量和历史，设备列表里的改名、移除和手动连接。
+
+- 广播用系统自带的 `dnsapi.dll`，不用第三方库。端口第一次由系统分配，之后固定。
+- 同步码在凭据管理器里，目标名是 `PulseBar/sync-code`；`--data` 启动的另存一份，不影响正式的。
+- 防火墙开着时，第一次打开同步可能要允许访问网络；还没有在防火墙开着的电脑上试过。
 
 ## 和 macOS 版不同的地方
 

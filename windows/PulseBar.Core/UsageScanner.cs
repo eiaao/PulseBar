@@ -35,6 +35,9 @@ public static class Wsl
 /// 找出变化的日志，读取并写进 UsageStore。调用方保证同一时间只跑一轮。
 public sealed class UsageScanner(UsageStore store)
 {
+    /// 这轮列出了目录的来源：它们统计完整到这轮开始的时刻。
+    public HashSet<string> Listed { get; } = [];
+
     /// 返回列不出目录的来源和原因；它们不影响其他来源。
     public Dictionary<string, Msg> Scan(IEnumerable<UsageSource> sources, IReadOnlySet<string> runningDistros, Action<int, int>? onProgress = null, bool rereadAll = false)
     {
@@ -44,8 +47,14 @@ public sealed class UsageScanner(UsageStore store)
         {
             if (source.Distro is { } distro && !runningDistros.Contains(distro)) continue; // 保留已有统计
             List<UsageLog> logs;
-            try { logs = Logs(source); }
+            try
+            {
+                // 用户指定的目录没了，多半是盘没挂上或搬走了，不能当成统计完整。内置来源没有目录只是没装。
+                if (source.Custom && !Directory.Exists(Path.Combine(source.Root, "projects"))) { unreadable[source.Id] = Msg.Of("usageSources.directoryMissing"); continue; }
+                logs = Logs(source);
+            }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { unreadable[source.Id] = Msg.Of("error.usage.readDirectory", ("path", source.Root), ("reason", Msg.Reason(e))); continue; }
+            Listed.Add(source.Id);
             var states = store.LogStates(source);
             foreach (var log in logs)
             {

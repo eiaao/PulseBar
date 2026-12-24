@@ -12,7 +12,12 @@ public sealed record ProviderRegion(string Id, Msg Name, string Host);
 public sealed record Disclosure(DisclosureKind Kind, Msg Title, Msg Detail);
 public enum DisclosureKind { File, Key, Database, Command, Network }
 /// `Previous` 是上一次成功的快照；`Manual` 表示用户手动刷新；`ProbeDirectory` 是跑官方 CLI 的专用目录。
-public sealed record ProviderContext(QuotaSource Source, string? Secret, ProviderSnapshot? Previous, bool Manual, string ProbeDirectory);
+/// `Syncing` 表示打开了和别的机器同步：要认出是不是同一个账号，重置卡没读到时留着上次的。
+public sealed record ProviderContext(QuotaSource Source, string? Secret, ProviderSnapshot? Previous, bool Manual, string ProbeDirectory, bool Syncing = false)
+{
+    /// 账号读不到时标识为空，不能用别的值代替，否则会把两个账号当成一个。
+    public string? AccountKey(string? account) => string.IsNullOrEmpty(account) ? null : SyncId.Account(Source.Provider, Source.Site?.Id ?? "", account);
+}
 
 /// 一家厂商。`Key` 不为空表示要用户填 API key，否则读本机登录，添加前先列出 `Disclosures`。
 public sealed record ProviderInfo(string Id, string Name, string Brand, Func<ProviderContext, Task<ProviderSnapshot>> Fetch)
@@ -58,6 +63,7 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
     [
         new("claude", "Claude", "claude", ClaudeProvider.Fetch) { Keywords = ["Anthropic"], Disclosures = root => [
             D(DisclosureKind.File, Msg.Of("provider.claude.file.title", ("path", Path.Combine(root, ".credentials.json"))), "provider.claude.file.detail"),
+            D(DisclosureKind.File, Msg.Of("provider.claude.file.title", ("path", ClaudeProvider.AccountPath(root))), "provider.claude.account.detail"),
             D(DisclosureKind.File, Msg.Of("provider.claude.version.title"), "provider.claude.version.detail"),
             D(DisclosureKind.Network, Msg.Of("provider.claude.network.title"), "provider.claude.network.detail")] },
         new("codex", "Codex", "codex", CodexProvider.Fetch) { Keywords = ["OpenAI", "ChatGPT"], Disclosures = root => [
@@ -93,6 +99,9 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
         { throw Changed(Msg.Of("error.payload", ("what", Msg.Of("provider.payload.usage", ("provider", name))), ("problem", Problem(e)))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ProviderException(Msg.From(e)); }
     }
+
+    /// 不联网就能读到的账号标识，没有就为空。刚打开同步时，补到以前的快照上。
+    public static string? LocalAccountKey(ProviderContext context) => context.Source.Provider == "claude" ? ClaudeProvider.LocalAccountKey(context) : null;
 
     internal static Msg Problem(Exception e) => e is JsonException ? Msg.Of("error.decode.notJSON") : e is FormatException ? Msg.Of("error.decode.missingField", ("field", e.Message)) : Msg.Of("error.decode.unknown");
 
@@ -180,7 +189,7 @@ static partial class ClaudeProvider
         var root = c.Source.Directory;
         var path = Path.Combine(root, ".credentials.json");
         // WSL 里的 .claude 也是默认目录，不用设 CLAUDE_CONFIG_DIR。
-        if (!File.Exists(path)) throw new ProviderException(c.Source.Root is null || c.Source.Distro is not null && Path.GetFileName(root) == ".claude" ? Msg.Of("provider.claude.notFound") : Msg.Of("provider.claude.notFoundIn", ("path", root)));
+        if (!File.Exists(path)) throw new ProviderException(IsDefault(root) ? Msg.Of("provider.claude.notFound") : Msg.Of("provider.claude.notFoundIn", ("path", root)));
         string token; string? plan;
         using (var file = JsonDocument.Parse(ProviderInfo.ReadFile(path)))
         {
@@ -202,7 +211,26 @@ static partial class ClaudeProvider
         // 带重置卡参数被拒时去掉它重试一次，额度照样能拿到。
         if (query && (reply.Status == 400 || reply.Status == 403 && !Encoding.UTF8.GetString(reply.Body).Contains("user:profile"))) (reply, rejected) = (await Request(false), true);
         using var doc = reply.Ok(Msg.Of("provider.claude.loginInvalid"));
-        return Build(doc.RootElement, plan, c.Source.ReadResets, query, rejected, c.Previous, DateTimeOffset.Now);
+        var snapshot = Build(doc.RootElement, plan, c.Source.ReadResets, query, rejected, c.Previous, DateTimeOffset.Now);
+        return c.Syncing ? snapshot with { AccountKey = LocalAccountKey(c) } : snapshot;
+    }
+
+    static bool IsDefault(string root) => root.Equals(ProviderInfo.DefaultRoot("claude"), StringComparison.OrdinalIgnoreCase) || Wsl.DistroOf(root) is not null && Path.GetFileName(root) == ".claude";
+
+    /// Claude Code 把登录的账号写在 `.claude.json` 里：默认目录时在主目录下，另设目录时在那个目录里。
+    public static string AccountPath(string root) => IsDefault(root) ? root + ".json" : Path.Combine(root, ".claude.json");
+
+    public static string? LocalAccountKey(ProviderContext c) => c.AccountKey(Account(c.Source.Directory));
+
+    /// 只用来认出是不是同一个账号，读不到不影响额度。
+    internal static string? Account(string root)
+    {
+        try
+        {
+            using var file = JsonDocument.Parse(File.ReadAllBytes(AccountPath(root)));
+            return file.RootElement.Get("oauthAccount") is { } a && a.Str("accountUuid") is { Length: > 0 } user && a.Str("organizationUuid") is { Length: > 0 } organization ? $"{user}/{organization}".ToLowerInvariant() : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { return null; }
     }
 
     /// Claude Code 在每条日志里都写了自己的版本，取最近那份日志里的，不用启动它。
@@ -226,17 +254,18 @@ static partial class ClaudeProvider
     {
         var snapshot = ParseUsage(usage, plan, now);
         if (!withResets) return snapshot;
-        if (!queried) return previous is null ? snapshot : snapshot with { Resets = previous.Resets, Notes = previous.Notes, ResetsFetchedAt = previous.ResetsFetchedAt };
+        if (!queried) return previous is null ? snapshot : snapshot with { Resets = previous.Resets, Notes = previous.Notes, ResetsFetchedAt = previous.ResetsFetchedAt, ResetsReadAt = previous.ResetsReadAt };
         List<ResetCredit> resets = previous?.Resets ?? [];
         List<Msg> notes = [];
+        var readAt = previous?.ResetsReadAt;
         if (rejected) notes.Add(Msg.Of("provider.claude.resetsRejected"));
         else if (usage.Get("cedar_ember") is { } cedar)
         {
-            resets = Resets(cedar, now);
+            (resets, readAt) = (Resets(cedar, now), now);
             if (cedar.Bool("eligible") != true) notes.Add(Msg.Of("provider.claude.resetsIneligible", ("reason", cedar.Str("ineligible_reason") is { } r ? (Msg)r : Msg.Of("error.noReason"))));
         }
         else notes.Add(Msg.Of("provider.claude.resetsMissing"));
-        return snapshot with { Resets = resets, Notes = notes, ResetsFetchedAt = now };
+        return snapshot with { Resets = resets, Notes = notes, ResetsFetchedAt = now, ResetsReadAt = readAt };
     }
 
     /// 只数现在能用的：没暂停、已开始、没过期。Fable 重置单独一组。
@@ -287,15 +316,20 @@ static class CodexProvider
         var path = Path.Combine(c.Source.Directory, "auth.json");
         if (!File.Exists(path)) throw new ProviderException(Msg.Of("provider.codex.notFound", ("path", path)));
         List<(string, string)> headers;
+        string? account;
         using (var file = JsonDocument.Parse(ProviderInfo.ReadFile(path)))
         {
             var tokens = file.RootElement.Get("tokens") ?? throw new ProviderException(Msg.Of("provider.codex.noSubscription"));
             headers = [("Authorization", "Bearer " + tokens.Need("access_token"))];
-            if (tokens.Str("account_id") is { Length: > 0 } account) headers.Add(("ChatGPT-Account-Id", account));
+            if (tokens.Str("account_id") is { Length: > 0 } workspace) headers.Add(("ChatGPT-Account-Id", workspace));
+            account = Account(tokens.Str("id_token"), tokens.Str("account_id"));
         }
         using var doc = (await HttpReply.Get("https://chatgpt.com/backend-api/wham/usage", [.. headers])).Ok(Msg.Of("provider.codex.loginInvalid"));
-        var snapshot = Usage(doc.RootElement);
-        if (doc.RootElement.Get("rate_limit_reset_credits")?.Num("available_count") is not (> 0 and var count)) return snapshot;
+        var snapshot = Usage(doc.RootElement) with { AccountKey = c.AccountKey(account) };
+        var available = doc.RootElement.Get("rate_limit_reset_credits")?.Num("available_count");
+        if (available is not null) snapshot = snapshot with { ResetsReadAt = snapshot.FetchedAt };
+        else if (c.Syncing) snapshot = snapshot.KeepResets(c.Previous);
+        if (available is not (> 0 and var count)) return snapshot;
         DateTimeOffset? expiry = null;
         try
         {
@@ -306,6 +340,10 @@ static class CodexProvider
         snapshot.Resets.Add(new(Msg.Of("provider.credit.reset"), (int)count, expiry, Msg.Of("provider.credit.refillsAll")));
         return snapshot;
     }
+
+    /// 用户加工作区：同一个人在两个工作区里的额度是分开的。
+    internal static string? Account(string? idToken, string? workspace) =>
+        Jwt.Payload(idToken ?? "")?.Get("https://api.openai.com/auth")?.Str("chatgpt_user_id") is { Length: > 0 } user && workspace is { Length: > 0 } ? $"{user}/{workspace}" : null;
 
     /// `expires_at` 可能是 ISO 文字，也可能是秒级时间戳。
     public static DateTimeOffset? Expiry(JsonElement list) => list.Items("credits").Where(x => x.Str("status") is null or "available")
@@ -363,7 +401,11 @@ static partial class AntigravityProvider
             var (code, output, errors) = await Run(tool, c.ProbeDirectory, "--log-file", log, "usage", "--json");
             if (code != 0 && errors.Contains("flags provided but not defined"))
                 (code, output, errors) = await Run(tool, c.ProbeDirectory, "usage", "--json"); // 旧版 agy 没有 --log-file：只是不显示账号
-            if (code == 0) return Read(output, DateTimeOffset.Now) with { Account = Account(log) };
+            if (code == 0)
+            {
+                var account = Account(log);
+                return Read(output, DateTimeOffset.Now) with { Account = account, AccountKey = c.AccountKey(account?.ToLowerInvariant()) };
+            }
             var message = (errors + output).Trim();
             throw new ProviderException(Msg.Of("provider.antigravity.exitCode", ("code", code), ("output", message[..Math.Min(200, message.Length)])));
         }
@@ -444,7 +486,8 @@ static class GrokBotProvider
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
     {
         var (token, app) = LoadToken();
-        var payload = Payload(token);
+        var payload = Jwt.Payload(token);
+        var key = c.AccountKey(User(payload));
         if (Parse.Epoch(payload?.Num("exp")) <= DateTimeOffset.Now) throw new ProviderException(Msg.Of("provider.grokbot.loginExpired", ("app", app)));
         static async Task<(ProviderSnapshot? Value, ProviderException? Error)> Try(Task<ProviderSnapshot> work)
         {
@@ -456,12 +499,15 @@ static class GrokBotProvider
         var ((week, weekError), (month, monthError)) = (await w, await m);
         // 两个读数各自独立：一个失败只记备注，两个都失败才算失败。
         if (week is null && month is null) throw weekError!;
-        if (week is null) { month!.Notes.Add(Msg.Of("provider.grokbot.weeklyUnreadable", ("reason", weekError!.Msg))); return month; }
-        if (month is null) { week.Notes.Add(Msg.Of("provider.grokbot.monthlyUnreadable", ("reason", monthError!.Msg))); return week; }
+        if (week is null) { month!.Notes.Add(Msg.Of("provider.grokbot.weeklyUnreadable", ("reason", weekError!.Msg))); return month with { AccountKey = key }; }
+        if (month is null) { week.Notes.Add(Msg.Of("provider.grokbot.monthlyUnreadable", ("reason", monthError!.Msg))); return week with { AccountKey = key }; }
         week.Windows.AddRange(month.Windows);
         week.Balances.AddRange(month.Balances);
-        return week with { Plan = week.Plan ?? month.Plan };
+        return week with { Plan = week.Plan ?? month.Plan, AccountKey = key };
     }
+
+    /// 令牌里的 `sub` 形如 `auth0|user_01ABC`，取最后一段。
+    internal static string? User(JsonElement? payload) => payload?.Str("sub")?.Split('|')[^1];
 
     static async Task<ProviderSnapshot> Weekly(string token, string app)
     {
@@ -483,7 +529,7 @@ static class GrokBotProvider
 
     static async Task<ProviderSnapshot> Monthly(string token, JsonElement? payload, string app)
     {
-        if (payload?.Str("sub")?.Split('|')[^1] is not { Length: > 0 } user) throw new ProviderException(Msg.Of("provider.grokbot.noUserID", ("app", app)));
+        if (User(payload) is not { Length: > 0 } user) throw new ProviderException(Msg.Of("provider.grokbot.noUserID", ("app", app)));
         using var doc = (await HttpReply.Get("https://cursor.com/api/usage-summary", ("Cookie", $"WorkosCursorSessionToken={user}%3A%3A{token}"))).Ok(Msg.Of("provider.grokbot.loginInvalid", ("app", app)));
         return ReadMonthly(doc.RootElement, DateTimeOffset.Now);
     }
@@ -538,9 +584,12 @@ static class GrokBotProvider
         }
         throw new ProviderException(Msg.Of("provider.grokbot.signedOut", ("app", "Grok Bot")));
     }
+}
 
-    /// JWT 的内容部分，只读字段，不校验签名。
-    static JsonElement? Payload(string token)
+static class Jwt
+{
+    /// 令牌的内容部分，只读字段，不校验签名。
+    public static JsonElement? Payload(string token)
     {
         if (token.Split('.') is not [_, var body, ..]) return null;
         body = body.Replace('-', '+').Replace('_', '/');
@@ -555,6 +604,8 @@ static class KeyProviders
     public const string ZaiHost = "api.z.ai";
 
     static (string, string) Auth(ProviderContext c) => c.Secret?.Trim() is { Length: > 0 } key ? ("Authorization", "Bearer " + key) : throw new ProviderException(Msg.Of("error.missingKey", ("provider", c.Source.Info.Name)));
+    /// 填 key 的几家，key 就是账号。
+    static ProviderSnapshot Known(ProviderContext c, ProviderSnapshot snapshot) => snapshot with { AccountKey = c.AccountKey(c.Secret?.Trim()) };
     static Msg Rejected(string provider) => Msg.Of("provider.keyRejectedCheckRegion", ("provider", provider));
     static Msg Reply(string provider, Msg? reason) => Msg.Of("error.vendorReply", ("provider", provider), ("reason", reason ?? Msg.Of("error.noReason")));
 
@@ -563,7 +614,7 @@ static class KeyProviders
     public static async Task<ProviderSnapshot> Kimi(ProviderContext c)
     {
         using var doc = (await HttpReply.Get($"https://{c.Source.Site!.Host}/coding/v1/usages", Auth(c))).Ok(Rejected("Kimi"));
-        return ReadKimi(doc.RootElement, DateTimeOffset.Now);
+        return Known(c, ReadKimi(doc.RootElement, DateTimeOffset.Now));
     }
 
     public static ProviderSnapshot ReadKimi(JsonElement root, DateTimeOffset now)
@@ -596,15 +647,19 @@ static class KeyProviders
         var host = c.Source.Site!.Host;
         (string, string)[] headers = [Auth(c), ("Accept-Language", "en-US,en")];
         using var doc = (await HttpReply.Get($"https://{host}/api/monitor/usage/quota/limit", headers)).Ok(Rejected("GLM"));
-        var snapshot = ReadGlm(doc.RootElement, DateTimeOffset.Now);
+        var snapshot = Known(c, ReadGlm(doc.RootElement, DateTimeOffset.Now));
         if (host != ZaiHost) return snapshot; // 重置卡接口只在国际站验证过
         try
         {
             using var resets = (await HttpReply.Get($"https://{host}/api/biz/customer-package-reset/list?targetType=PERSONAL", headers)).Ok(Msg.Of("provider.glm.resetsRejected"));
-            snapshot.Resets.AddRange(ReadGlmResets(resets.RootElement, DateTimeOffset.Now));
+            return snapshot with { Resets = ReadGlmResets(resets.RootElement, DateTimeOffset.Now), ResetsReadAt = DateTimeOffset.Now };
         }
-        catch (ProviderException e) { snapshot.Notes.Add(Msg.Of("provider.credit.unreadable", ("reason", e.Msg))); }
-        return snapshot;
+        catch (ProviderException e)
+        {
+            if (c.Syncing) snapshot = snapshot.KeepResets(c.Previous);
+            snapshot.Notes.Add(Msg.Of("provider.credit.unreadable", ("reason", e.Msg)));
+            return snapshot;
+        }
     }
 
     public static ProviderSnapshot ReadGlm(JsonElement root, DateTimeOffset now)
@@ -652,7 +707,7 @@ static class KeyProviders
     public static async Task<ProviderSnapshot> MiniMax(ProviderContext c)
     {
         using var doc = (await HttpReply.Get($"https://{c.Source.Site!.Host}/v1/token_plan/remains", Auth(c))).Ok(Msg.Of("provider.minimax.keyRejected"));
-        return ReadMiniMax(doc.RootElement, DateTimeOffset.Now);
+        return Known(c, ReadMiniMax(doc.RootElement, DateTimeOffset.Now));
     }
 
     public static ProviderSnapshot ReadMiniMax(JsonElement root, DateTimeOffset now)
@@ -682,7 +737,7 @@ static class KeyProviders
     public static async Task<ProviderSnapshot> DeepSeek(ProviderContext c)
     {
         using var doc = (await HttpReply.Get("https://api.deepseek.com/user/balance", Auth(c))).Ok(Msg.Of("provider.deepseek.keyRejected"));
-        return ReadDeepSeek(doc.RootElement, DateTimeOffset.Now);
+        return Known(c, ReadDeepSeek(doc.RootElement, DateTimeOffset.Now));
     }
 
     public static ProviderSnapshot ReadDeepSeek(JsonElement root, DateTimeOffset now)

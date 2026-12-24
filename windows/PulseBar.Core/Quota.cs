@@ -59,6 +59,13 @@ public sealed record ProviderSnapshot(string? Plan, DateTimeOffset FetchedAt)
     public List<BalanceAmount> Amounts { get; init; } = [];
     /// 上次向服务端查 Claude 重置卡的时间；这个查询单独限频，其余时候沿用上次的结果。
     public DateTimeOffset? ResetsFetchedAt { get; init; }
+    /// 上次成功读到重置卡的时间，读到零张也算；查询被拒、沿用旧结果时不变。多台机器合并时取最新的那份。
+    public DateTimeOffset? ResetsReadAt { get; init; }
+    /// 账号标识（哈希），认出几台机器登录的是不是同一个账号；读不到账号时为空。
+    public string? AccountKey { get; init; }
+
+    /// 这次没读到重置卡：同一账号的沿用上次成功的结果，读取时间也不变。
+    public ProviderSnapshot KeepResets(ProviderSnapshot? previous) => previous is null || previous.AccountKey != AccountKey ? this : this with { Resets = previous.Resets, ResetsReadAt = previous.ResetsReadAt };
     [System.Text.Json.Serialization.JsonIgnore] public QuotaWindow? Tightest => Windows.MinBy(w => w.Remaining);
 }
 
@@ -88,6 +95,21 @@ public sealed record QuotaLayout(List<(Msg? Name, QuotaWindow Five, QuotaWindow 
 public sealed class ProviderException(Msg message, DateTimeOffset? retryAt = null) : MsgException(message)
 {
     public DateTimeOffset? RetryAt => retryAt;
+    public SyncFailure Failure => FailureOf(Msg.Key);
+
+    /// 错误的种类，同步给别的机器用。分类和 macOS 版的 `ProviderError` 相同。
+    public static SyncFailure FailureOf(string? key) => key switch
+    {
+        "provider.antigravity.signedOut" or "provider.claude.tokenExpired" or "provider.claude.loginInvalid" or "provider.codex.loginInvalid" or "provider.codex.loginInvalidShort"
+            or "provider.grokbot.loginExpired" or "provider.grokbot.loginInvalid" or "provider.grokbot.noUserID" or "provider.grokbot.signedOut"
+            or "provider.keyRejectedCheckRegion" or "provider.glm.resetsRejected" or "provider.minimax.keyRejected" or "provider.deepseek.keyRejected" => SyncFailure.Auth,
+        "error.database.cannotOpen" or "error.file.unreadable" or "error.keychain.readFailed" or "error.missingKey" or "provider.antigravity.notFound" or "provider.claude.notFound" or "provider.claude.notFoundIn"
+            or "provider.claude.noSubscription" or "provider.codex.noSubscription" or "provider.codex.notFound" or "provider.grokbot.noKeychainItem" or "provider.grokbot.notFound" => SyncFailure.Setup,
+        "error.rateLimited" => SyncFailure.Limited,
+        "error.responseChanged" or "provider.grokbot.decryptFailed" or "provider.grokbot.unknownTokenFormat" => SyncFailure.Changed,
+        _ when key?.StartsWith("error.network.") == true => SyncFailure.Network,
+        _ => SyncFailure.Other,
+    };
 }
 
 /// 用户添加的一个额度来源。同一家可以添加多次。

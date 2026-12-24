@@ -11,6 +11,8 @@ sealed class QuotaState
 {
     public ProviderSnapshot? Snapshot { get; set; }
     public Msg? Error { get; set; }
+    /// 错误的种类，同步给别的机器用；原文里有目录名，不外传。
+    public SyncFailure? Failure { get; set; }
     public DateTimeOffset? LastAttempt { get; set; }
     public DateTimeOffset? RetryAt { get; set; }
     [JsonIgnore] public bool Fetching { get; set; }
@@ -42,12 +44,14 @@ sealed class Settings
     public string? Language { get; set; }
     /// 为空表示不用快捷键。
     public HotKey? HotKey { get; set; } = HotKey.Standard;
+    public SyncSettings Sync { get; set; } = new();
 }
 
 /// 所有状态都在界面线程上读写；扫描、请求和读历史在后台跑。
-sealed class AppState
+sealed class AppState : ISyncHost
 {
     public const int MinMinutes = 1, MaxMinutes = 15;
+    public static string DefaultDirectory { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulseBar");
     readonly string directory;
     readonly Settings settings;
     readonly Dictionary<string, QuotaState> states;
@@ -55,7 +59,10 @@ sealed class AppState
     /// 历史库同一时间只有一处在用。
     readonly SemaphoreSlim historyGate = new(1);
     readonly List<string> usageDeletions = [];
-    DateTimeOffset? usageAt;
+    /// `usageAt` 是上一轮成功的扫描从何时开始：那之前的请求都已入库。`usageTriedAt` 是上一轮开始的时刻，不管成不成功。
+    DateTimeOffset? usageAt, usageTriedAt;
+    /// 每个用量来源统计完整到什么时候：列出了它的目录才更新，读不了时保留原值。
+    readonly Dictionary<string, DateTimeOffset> usageAsOf;
     bool scanning, scanAgain, rereadAll;
     int historyRevision, usageRevision;
 
@@ -77,10 +84,13 @@ sealed class AppState
         settings.Strip = settings.Strip.Checked();
         settings.RefreshMinutes = Math.Clamp(settings.RefreshMinutes, MinMinutes, MaxMinutes);
         settings.Quotas.RemoveAll(q => ProviderInfo.All.All(p => p.Id != q.Provider));
-        states = LoadCache();
+        states = LoadCache<QuotaState>(CachePath);
+        usageAsOf = LoadCache<DateTimeOffset>(AsOfPath);
         I18n.Use(settings.Language);
         Carousel = new(this);
-        timer.Tick += (_, _) => { RefreshQuotas(false); if (Age(usageAt) >= TimeSpan.FromMinutes(RefreshMinutes)) _ = RefreshUsage(); };
+        Sync = new(SyncId.ThisDevice(), settings.Sync, new CredentialSyncCode(directory == DefaultDirectory ? "sync-code" : "sync-code-" + SyncId.Hash(directory)[..8]), UsagePath, Path.Combine(directory, "devices.sqlite"), this, typeof(AppState).Assembly.GetName().Version!.ToString(3));
+        Sync.Changed += () => dispatcher.InvokeAsync(() => Changed?.Invoke());
+        timer.Tick += (_, _) => { RefreshQuotas(false); if (Age(usageTriedAt) >= TimeSpan.FromMinutes(RefreshMinutes)) _ = RefreshUsage(); };
     }
 
     // MARK: 存取
@@ -89,6 +99,7 @@ sealed class AppState
     string CachePath => Path.Combine(directory, "quota-cache.json");
     string HistoryPath => Path.Combine(directory, "quota-history.sqlite");
     string UsagePath => Path.Combine(directory, "usage.sqlite");
+    string AsOfPath => Path.Combine(directory, "usage-as-of.json");
     static readonly JsonSerializerOptions indented = new() { WriteIndented = true };
 
     Settings Load()
@@ -116,9 +127,9 @@ sealed class AppState
     }
 
     /// 缓存是自己写的，读不出来就当没有，下次刷新会重写。
-    Dictionary<string, QuotaState> LoadCache()
+    static Dictionary<string, T> LoadCache<T>(string path)
     {
-        try { return File.Exists(CachePath) ? JsonSerializer.Deserialize<Dictionary<string, QuotaState>>(File.ReadAllBytes(CachePath)) ?? [] : []; }
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<Dictionary<string, T>>(File.ReadAllBytes(path)) ?? [] : []; }
         catch (JsonException) { return []; }
     }
 
@@ -160,10 +171,41 @@ sealed class AppState
 
     static TimeSpan Age(DateTimeOffset? at) => at is { } t ? DateTimeOffset.Now - t : TimeSpan.MaxValue;
 
-    public void Start() { timer.Start(); Refresh(false); }
+    public void Start() { timer.Start(); Refresh(false); _ = Resume(); }
+
+    async Task Resume() { await Sync.Resume(); await IdentifyAccounts(); }
+
+    // MARK: 和别的电脑同步
+
+    public SyncCenter Sync { get; }
+    readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+
+    public async Task JoinSync(SyncCode code) { await Sync.Join(code); await IdentifyAccounts(); }
+
+    /// 打开同步以前读到的快照没有账号标识，补上，不用等下一次刷新成功：登录过期的可能一直等不到。
+    async Task IdentifyAccounts()
+    {
+        var unknown = settings.Quotas.Where(q => q.Provider == "claude" && State(q).Snapshot is { AccountKey: null }).ToList();
+        if (!Sync.IsOn || unknown.Count == 0) return;
+        var found = await Task.Run(() =>
+        {
+            var running = Wsl.Running(); // 没在运行的发行版不能碰，否则会把它启动
+            return unknown.Where(q => q.Distro is null || running.Contains(q.Distro)).ToDictionary(q => q, q => ProviderInfo.LocalAccountKey(new(q, null, null, false, "", true)));
+        });
+        foreach (var (source, key) in found) if (State(source) is { Snapshot: { AccountKey: null } s } state) state.Snapshot = s with { AccountKey = key };
+        SaveCache();
+    }
+
+    Task<SyncState> ISyncHost.State() => dispatcher.InvokeAsync(() =>
+    {
+        var usage = AllUsage();
+        return SyncState.Build(Sync.Me, usageAt, Added.Select(e => new SyncState.Local(e.Source, e.State.Snapshot, e.State.Error is null ? null : e.State.Failure ?? SyncFailure.Other)), Links(usage), usage.Select(u => (u, IsOn(u))), usageAsOf);
+    }).Task;
+    Task<T> ISyncHost.History<T>(Func<QuotaHistory, T> body) => dispatcher.InvokeAsync(() => WithHistory(body)).Task.Unwrap();
+    void ISyncHost.SaveSettings() => Save();
 
     /// 打开弹窗时：额度按间隔刷新，本机用量超过 8 秒没更新就重读。
-    public void OnPopoverOpen() { if (Demo) return; RefreshQuotas(false); if (Age(usageAt) >= TimeSpan.FromSeconds(8)) _ = RefreshUsage(); }
+    public void OnPopoverOpen() { if (Demo) return; RefreshQuotas(false); if (Age(usageTriedAt) >= TimeSpan.FromSeconds(8)) _ = RefreshUsage(); }
 
     public void Refresh(bool force) { if (Demo) return; RefreshQuotas(force); _ = RefreshUsage(); }
 
@@ -248,7 +290,7 @@ sealed class AppState
     async Task<ProviderSnapshot> Fetch(QuotaSource source, string? secret, ProviderSnapshot? previous, bool manual)
     {
         if (source.Distro is { } distro && !await Task.Run(() => Wsl.Running().Contains(distro))) throw new ProviderException(Msg.Of("win.wslStopped", ("distro", distro)));
-        return await Task.Run(() => ProviderInfo.Load(new(source, secret, previous, manual, Path.Combine(directory, "Probe"))));
+        return await Task.Run(() => ProviderInfo.Load(new(source, secret, previous, manual, Path.Combine(directory, "Probe"), Sync.IsOn)));
     }
 
     /// `snapshot` 是添加前验证拿到的结果，直接用，不再请求一次。
@@ -325,10 +367,10 @@ sealed class AppState
         try
         {
             fresh = await Fetch(source, source.Info.Key is null ? null : SecretStore.Read(source.Id), state.Snapshot, force);
-            (state.Snapshot, state.Error, state.RetryAt) = (fresh, null, null);
+            (state.Snapshot, state.Error, state.Failure, state.RetryAt) = (fresh, null, null, null);
             LastUpdated = DateTimeOffset.Now;
         }
-        catch (ProviderException e) { (state.Error, state.RetryAt) = (e.Msg, e.RetryAt); } // 保留上一次的快照
+        catch (ProviderException e) { (state.Error, state.Failure, state.RetryAt) = (e.Msg, e.Failure, e.RetryAt); } // 保留上一次的快照
         state.LastAttempt = DateTimeOffset.Now;
         state.Fetching = false;
         // 请求期间被移除了，或者换了目录：旧账号的结果不能记到新账号名下。
@@ -457,27 +499,33 @@ sealed class AppState
                 var fresh = homes.Except(settings.WslHomes).ToList();
                 if (fresh.Count > 0) { settings.WslHomes.AddRange(fresh); Save(); }
                 var sources = AllUsage().Where(IsOn).ToList();
-                (Usage, Unreadable, UsageStatus, usageAt) = await Task.Run(() => ScanOnce(sources, deletions, running, progress, all));
+                usageTriedAt = DateTimeOffset.Now;
+                (Usage, Unreadable, UsageStatus, var startedAt, var listed) = await Task.Run(() => ScanOnce(sources, deletions, running, progress, all));
+                usageAt = startedAt;
                 usageDeletions.RemoveAll(deletions.Contains);
+                foreach (var id in deletions) usageAsOf.Remove(id);
+                foreach (var id in listed) usageAsOf[id] = startedAt;
+                Write(AsOfPath, usageAsOf);
                 usageRevision++;
             } while (scanAgain);
             Error = null;
         }
         catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
-        { Error = Msg.Of("usage.updateFailed", ("reason", Msg.From(e))); usageAt = DateTimeOffset.Now; }
+        { Error = Msg.Of("usage.updateFailed", ("reason", Msg.From(e))); }
         scanning = false;
         Scan = null;
         Changed?.Invoke();
     }
 
     /// 返回的时间是这轮开始的时刻：那之前的请求都已入库。
-    (UsageSummary, Dictionary<string, Msg>, Dictionary<string, SourceStatus>, DateTimeOffset?) ScanOnce(List<UsageSource> sources, List<string> deletions, IReadOnlySet<string> running, IProgress<(int, int)> progress, bool all)
+    (UsageSummary, Dictionary<string, Msg>, Dictionary<string, SourceStatus>, DateTimeOffset, HashSet<string>) ScanOnce(List<UsageSource> sources, List<string> deletions, IReadOnlySet<string> running, IProgress<(int, int)> progress, bool all)
     {
         using var store = new UsageStore(UsagePath);
         foreach (var id in deletions) store.Delete(id);
         var startedAt = DateTimeOffset.Now;
-        var unreadable = new UsageScanner(store).Scan(sources, running, (done, total) => progress.Report((done, total)), all);
-        var result = (UsageSummary.Load(store, sources, startedAt), unreadable, store.Status(), startedAt);
+        var scanner = new UsageScanner(store);
+        var unreadable = scanner.Scan(sources, running, (done, total) => progress.Report((done, total)), all);
+        var result = (UsageSummary.Load(store, sources, startedAt), unreadable, store.Status(), startedAt, scanner.Listed);
         // 查询会产生几万个临时对象，每轮结束就把内存还给系统。
         GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
         GC.Collect(2, GCCollectionMode.Aggressive, true, true);
@@ -489,7 +537,6 @@ sealed class AppState
     {
         if (!IsOn(s) || Demo) return null;
         if (Unreadable.TryGetValue(s.Id, out var reason)) return reason;
-        if (s.Custom && s.Distro is null && !Directory.Exists(Path.Combine(s.Root, "projects"))) return Msg.Of("usageSources.directoryMissing");
         if (!UsageStatus.TryGetValue(s.Id, out var status)) return null;
         return status.LastError is { } error ? Msg.Of("usageSources.failures", ("count", status.Failures), ("reason", error)) : status.BadLines > 0 ? Msg.Of("usageSources.badLines", ("count", status.BadLines)) : null;
     }

@@ -41,8 +41,9 @@ static class Sql
     public static DateTimeOffset? Seconds(this SqliteDataReader r, int i) => r.IsDBNull(i) ? null : DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Round(r.GetDouble(i) * 1000));
     public static double? Seconds(this DateTimeOffset? d) => d?.Ms() / 1000.0;
     public static double Seconds(this DateTimeOffset d) => d.Ms() / 1000.0;
-    public static long? Ms(this DateTimeOffset? d) => d?.ToUnixTimeMilliseconds();
-    public static long Ms(this DateTimeOffset d) => d.ToUnixTimeMilliseconds();
+    public static long? Ms(this DateTimeOffset? d) => d?.Ms();
+    /// 四舍五入到毫秒，和 macOS 版相同。
+    public static long Ms(this DateTimeOffset d) => (long)Math.Round((d - DateTimeOffset.UnixEpoch).Ticks / (double)TimeSpan.TicksPerMillisecond, MidpointRounding.AwayFromZero);
     /// 去掉存不下的部分，和读回来的值才能直接比较。
     public static DateTimeOffset Stored(this DateTimeOffset d) => DateTimeOffset.FromUnixTimeMilliseconds(d.Ms());
 }

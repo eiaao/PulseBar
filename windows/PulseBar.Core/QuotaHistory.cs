@@ -200,6 +200,28 @@ public sealed class QuotaHistory : IDisposable
         tx.Commit();
     }
 
+    // MARK: 同步
+
+    /// 打开同步时登记变化，退出时删干净。
+    public void SetSync(bool on) { if (on) SyncOutbox.History(db).Enable(); else SyncOutbox.History(db).Disable(); }
+
+    /// 发给 `device` 的一页变化。`me` 是本机的设备 ID，用来把来源换成编号。
+    public SyncPage SyncPage(string device, SyncCursor cursor, string me, int limit = SyncLimits.HistoryPage)
+    {
+        string Ref(string source) => SyncId.Source(me, source);
+        return SyncOutbox.History(db).Page<ISyncRow>(device, cursor, limit,
+            r => r.GetString(0) == "s" ? new SyncSampleKey(r.GetString(1), r.GetString(2), r.GetInt64(3)) : new SyncCycleKey(r.GetString(1), long.Parse(r.GetString(2))),
+            key => key switch
+            {
+                SyncSampleKey s => db.Rows("SELECT unit, last_at, value, resets_at, duration_s FROM quota_samples WHERE source_id=?1 AND series_id=?2 AND first_at=?3",
+                    r => new SyncSample(Ref(s.Source), s.Series, r.GetString(0), s.First, r.GetInt64(1), r.GetDouble(2), r.Time(3).Ms(), r.Real(4)), s.Source, s.Series, s.First).FirstOrDefault(x => x.IsValid),
+                SyncCycleKey c => db.Rows($"SELECT {columns} FROM quota_cycles WHERE id=?1", ReadCycle, c.Id)
+                    .Select(x => new SyncCycle(Ref(c.Source), x.Id, x.Window, x.Label, x.Duration, x.CycleReset.Ms(), x.FirstSeen.Ms(), x.LastSeen.Ms(), x.Total, x.Peak, x.ResetUses, x.Samples, x.Closed)).FirstOrDefault(x => x.IsValid),
+                _ => null,
+            },
+            key => key switch { SyncSampleKey s => s with { Source = Ref(s.Source) }, SyncCycleKey c => c with { Source = Ref(c.Source) }, _ => null });
+    }
+
     // MARK: 查询
 
     List<QuotaSample> Samples(string source, string? series, DateTimeOffset? since, int limit = -1)
