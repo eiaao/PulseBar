@@ -19,7 +19,7 @@ WPF + .NET 10。界面、配色和统计口径照 macOS 版；macOS 版的代码
 dotnet test windows/PulseBar.Tests
 ```
 
-测试不碰真实的数据目录、凭据、登录项和通知中心：通知和登录项都换成假的，注册表读写只用 `HKCU\Software\PulseBar.Tests`，用完删掉。
+测试不碰真实的数据目录、登录项和通知中心：通知和登录项都换成假的，注册表读写只用 `HKCU\Software\PulseBar.Tests`，用完删掉。只有 `SecretsAndSafeStorage` 会用到凭据管理器：存一条随机名字的 `PulseBar/check-…`，读完就删，不碰已有的凭据。
 
 两个平时跳过的，用环境变量打开：`UsageBenchmark` 测大数据量下的耗时和内存；`QuotaAlertTests.ReplaysQuotaHistory` 拿 `quota-history.sqlite` 的副本回放提醒（`PB_REPLAY_DB`、`PB_REPLAY_OUT`）。
 
@@ -48,6 +48,8 @@ pwsh -File Scripts/build_windows.ps1
 ## 用量的中间合计
 
 设计见 [docs/local-usage.md](../docs/local-usage.md)，表结构和 macOS 版相同，按刻钟存在 `usage.sqlite` 和 `devices.sqlite` 里，换时区、选项目都不用重新扫描。多出来的一处：Windows 上同一家可以有几个来源（例如本机和 WSL），同一条请求可能都有，所以 `usage.sqlite` 里也有一张 `usage_overlaps`，记本机几个来源之间的重复。
+
+几个来源都有的请求要另外算一份更正。有重复请求的那一刻钟又有新请求时，更正整个重算：重复 20 万条时要 3–5 秒，在后台，不挡界面。没有做成逐条增减：那要在内存里常驻每条重复请求的编号和更正，而多数人的重复很少。
 
 ## 提醒、登录项和检查更新
 

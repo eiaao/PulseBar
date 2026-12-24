@@ -95,7 +95,8 @@ static class DemoData
         return details[source.Id] = d;
     }
 
-    public static UsageSummary Usage(bool shared)
+    /// 各项目加起来是总计，几台电脑加起来也是；`project` 为空表示全部项目。
+    public static UsageSummary Usage(bool shared, string me = "", UsageMerge.Scope? scope = null, UsageProject? only = null)
     {
         var random = new Random(7);
         var days = Enumerable.Range(0, UsageSummary.DayCount).Select(i => Clock.Today.AddDays(i - UsageSummary.DayCount + 1)).ToArray();
@@ -104,6 +105,8 @@ static class DemoData
         // 演示项目：两个重名的 web、一个主目录下的，没有写目录的，有别的电脑时再加上它们的。各项目加起来就是总计。
         List<(UsageProject Project, double Share)> projects = [(UsageProject.Folder(@"D:\work\shop\web"), 0.4), (UsageProject.Folder(@"D:\work\blog\web"), 0.25), (UsageProject.Folder(@"D:\work\api"), shared ? 0.1 : 0.25), (UsageProject.Unknown, 0.1)];
         if (shared) projects.Add((UsageProject.Remote, 0.15));
+        // “其他电脑”那一份由另外几台平分，其余都是本机的。
+        if (scope?.Device is { } device) projects = device == me ? projects.FindAll(p => !p.Project.IsRemote) : [(UsageProject.Remote, 0.15 / Devices().Count)];
         Dictionary<UsageSummary.ProjectKey, UsageTotals> projectCells = [];
         for (var d = 0; d < days.Length; d++)
         {
@@ -115,19 +118,23 @@ static class DemoData
                     var k = busy * share * part * 1e6;
                     if (k <= 0) continue;
                     var totals = UsagePricing.Totals(new("", 0, "", null, model, null, (long)(5.2 * k), (long)(1.6 * k), null, (long)(250 * k), (long)(3.2 * k), 0));
-                    cells[new(d, source, model)] = cells.GetValueOrDefault(new(d, source, model)) + totals;
+                    if (only is null || only.Equals(project)) cells[new(d, source, model)] = cells.GetValueOrDefault(new(d, source, model)) + totals;
                     if (d >= days.Length - UsageSummary.ProjectDays) projectCells[new(d, project)] = projectCells.GetValueOrDefault(new(d, project)) + totals;
                 }
             }
         }
         var now = DateTimeOffset.Now;
         var rates = new UsageRates(now, Clock.Zone);
+        // 速率也只算选中的那一份；另用一组随机数，总的图不变。
+        var pick = new Random(11);
+        var shares = only is null ? projects : projects.FindAll(p => only.Equals(p.Project));
+        var chosen = shares.Sum(p => p.Share);
         for (var minute = 0; minute < 24 * 60; minute++)
             if (now.AddMinutes(-minute).Wall().Hour is >= 8 or < 1 && random.NextDouble() < 0.75)
                 for (var n = random.Next(1, 7); n > 0; n--)
                 {
                     var (source, model, _) = models[random.Next(models.Length)];
-                    rates.Add(new("", now.AddMinutes(-minute).ToUnixTimeMilliseconds(), "", null, model, null, 6000, 3000, null, 240000, 0, 0), source);
+                    if (pick.NextDouble() < chosen) rates.Add(new("", now.AddMinutes(-minute).ToUnixTimeMilliseconds(), "", null, model, null, 6000, 3000, null, 240000, 0, 0), source);
                 }
         return new(days, cells, projectCells, rates, DayContext.Of(now, Clock.Zone));
     }

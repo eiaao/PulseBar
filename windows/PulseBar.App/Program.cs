@@ -33,7 +33,7 @@ static class Program
         using var single = new Mutex(true, "PulseBar.SingleInstance", out var first);
         if (!first && Option(args, "--data") is null) return;
 
-        var state = args.Contains("--demo") ? AppState.CreateDemo(data, args.Contains("--shared")) : new AppState(data);
+        using var state = args.Contains("--demo") ? AppState.CreateDemo(data, args.Contains("--shared")) : new AppState(data);
         if (Option(args, "--scan") is { } report)
         {
             app.Startup += async (_, _) => { var watch = Stopwatch.StartNew(); await state.RefreshUsage(); WriteScan(report, state, watch); app.Shutdown(); };

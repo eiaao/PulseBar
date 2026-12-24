@@ -73,16 +73,17 @@ public sealed class AppServiceTests : ChineseTests
     [Fact] public async Task RateLimits()
     {
         var reset = now.AddMinutes(30).ToUnixTimeSeconds().ToString();
-        foreach (var (code, sent, wait) in new (int, (string, string)[], double?)[]
+        DateTimeOffset soon = now.AddMinutes(5), later = now.AddMinutes(30);
+        foreach (var (code, sent, until) in new (int, (string, string)[], DateTimeOffset?)[]
         {
-            (429, [], 5), (429, [("Retry-After", "300")], 5), (403, [("Retry-After", "300")], 5), (403, [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", reset)], 30), (429, [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", reset)], 30),
-            (403, [("X-RateLimit-Remaining", "12")], null), (403, [], null), (403, [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", "99999999999999")], (DateTimeOffset.MaxValue - now).TotalMinutes),
+            (429, [], soon), (429, [("Retry-After", "300")], soon), (403, [("Retry-After", "300")], soon), (403, [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", reset)], later), (429, [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", reset)], later),
+            (403, [("X-RateLimit-Remaining", "12")], null), (403, [], null), (403, [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", "99999999999999")], DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.MaxValue.ToUnixTimeSeconds())),
         })
         {
             (status, headers) = (code, sent);
             var checker = Checker();
             await checker.Check(now);
-            Eq($"{code}", checker.Failure!.Text, (wait is { } minutes && minutes < 100 ? HttpReply.Limited(now.AddMinutes(minutes)).Msg : wait is null ? Msg.Of("error.http", ("host", "api.github.com"), ("status", 403)) : checker.Failure).Text);
+            Assert.Equal((until is { } at ? HttpReply.Limited(at).Msg : Msg.Of("error.http", ("host", "api.github.com"), ("status", 403))).Encoded, checker.Failure!.Encoded);
         }
     }
 
@@ -101,6 +102,16 @@ public sealed class AppServiceTests : ChineseTests
         await checker.SetAutomatic(false);
         await checker.CheckIfDue(now.AddDays(9));
         Assert.Equal((3, false), (requests.Count, Checker().IsAutomatic));
+    }
+
+    /// 演示模式不联网：打开自动检查、手动检查都不发请求，开关照样能切。
+    [Fact] public async Task DemoNeverAsks()
+    {
+        var checker = new UpdateChecker(settings, AppVersion.Parse("0.1.0")!, () => { }, (url, sent) => { requests.Add((url, sent)); throw new InvalidOperationException(); }) { Demo = true };
+        await checker.SetAutomatic(false);
+        await checker.SetAutomatic(true);
+        await checker.Check(now);
+        Assert.Equal((0, true, false), (requests.Count, checker.IsAutomatic, checker.Checking));
     }
 
     /// 请求里的内容都是固定的；打开的也只有这一个网页，不管服务端返回什么。

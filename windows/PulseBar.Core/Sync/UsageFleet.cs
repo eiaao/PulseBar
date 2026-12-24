@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Data.Sqlite;
 
 namespace PulseBar;
@@ -79,10 +80,13 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
         lock (gate)
         {
             try { Open(); } catch { Close(); throw; } // 半开的不留，下次从头来
+            var busy = Stopwatch.StartNew();
             while (true)
             {
                 using (db.BeginTransaction(deferred: true)) // 只读，不占写锁
                     if (Settled()) return body();
+                // 等着写的扫描和同步每 150 毫秒试一次，两批之间只空一瞬间它们抢不到，5 秒后就报错：算一秒左右停一下。
+                if (busy.ElapsedMilliseconds > 1000) { Thread.Sleep(200); busy.Restart(); }
                 RecomputeBatch();
             }
         }

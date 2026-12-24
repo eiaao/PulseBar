@@ -10,9 +10,10 @@ namespace PulseBar;
 sealed class UsageView(AppState state, PopoverView view)
 {
     static readonly (string Key, int Days)[] ranges = [("today", 1), ("sevenDays", 7), ("thirtyDays", 30)];
-    const int ProjectRows = 6;
+    const int ProjectRows = 6, MoreProjects = 100;
     int range = 1;
-    bool showTpm, showsAllProjects;
+    int projectRows = ProjectRows;
+    bool showTpm;
     readonly HashSet<string> collapsed = [];
 
     public FrameworkElement Build()
@@ -28,12 +29,17 @@ sealed class UsageView(AppState state, PopoverView view)
         bar.Width = 146;
         var title = UI.H(6, UI.Text(t("usage.title"), 9.5, Theme.TextMuted, FontWeights.Bold, mono: true),
             state.Scan is { Total: > 20 } scan ? UI.Text(t("usage.scanning", ("done", scan.Done), ("total", scan.Total)), 9.5, Theme.Amber, FontWeights.SemiBold) : null);
-        return UI.V(10, UI.Between(title, bar), state.Devices.Count > 0 ? DevicePicker() : null, selected is not null ? FilterBar(selected) : null,
+        var manage = QuotasView.Link(t("usage.manageSources"), () => view.OpenSettings(SettingsPane.Usage));
+        // 还没合计过，不是没有用量。出错时上面的横幅已经写明了原因。
+        if (usage.IsEmpty) return UI.V(10, title, state.Error is null ? UI.Card(Placeholder(t("win.usage.loading"), 96)) : null, manage);
+        var page = UI.V(10, UI.Between(title, bar), state.Devices.Count > 0 ? DevicePicker() : null, selected is not null ? FilterBar(selected) : null,
             KeyNumbers(totals, days, key), Trend(days, models, key), usage.Rates is { } rates ? RateCard(rates) : null,
             UI.Columns(6, Tile(t("usage.input"), totals.Input), Tile(t("usage.output"), totals.Output), Tile(t("usage.cacheRead"), totals.CacheRead), Tile(t("usage.cacheWrite"), totals.CacheWrite)),
             HeatmapCard(usage), models.Count == 0 ? null : Breakdown(usage, count, models),
             projects.Count > 0 ? ProjectCard(projects) : null,
-            QuotasView.Link(t("usage.manageSources"), () => view.OpenSettings(SettingsPane.Usage)));
+            manage);
+        page.Opacity = state.UsagePending ? 0.5 : 1; // 选了别的范围，还在合计
+        return page;
     }
 
     /// 正在看的那一行；项目页里按短名兜底。
@@ -59,7 +65,7 @@ sealed class UsageView(AppState state, PopoverView view)
     {
         var most = Math.Max(1, projects[0].Totals.Tokens);
         // 选中的那行即使排在后面也要看得见。
-        List<UsageProjectRow> shown = showsAllProjects ? projects : [.. projects.Where((p, i) => i < ProjectRows || p.Project.Equals(state.UsageProject))];
+        List<UsageProjectRow> shown = [.. projects.Where((p, i) => i < projectRows || p.Project.Equals(state.UsageProject))];
         List<UIElement> parts =
         [
             UI.Between(UI.Text(t("usage.projects.title"), 9.5, Theme.TextMuted, FontWeights.Bold, mono: true), UI.Text(t("usage.breakdown.columns"), 9, Theme.TextMuted, FontWeights.Bold, mono: true)),
@@ -69,7 +75,7 @@ sealed class UsageView(AppState state, PopoverView view)
             var isSelected = row.Project.Equals(state.UsageProject);
             var icon = UI.Icon(row.Project.Path is not null ? Icons.Folder : row.Project.IsRemote ? Icons.Globe : Icons.Question, 10, isSelected ? Theme.Cyan : Theme.TextMuted);
             icon.Width = 16;
-            parts.Add(ProjectRow(row, icon, isSelected, row.Totals.Tokens / most));
+            parts.Add(ProjectRow(row, icon, isSelected, (double)row.Totals.Tokens / most));
         }
         if (projects.Any(p => p.Project.IsRemote))
         {
@@ -80,10 +86,13 @@ sealed class UsageView(AppState state, PopoverView view)
         }
         if (projects.Count > ProjectRows)
         {
-            var more = UI.Button(UI.Text(showsAllProjects ? t("usage.projects.showLess") : t("usage.projects.showAll", ("count", projects.Count)), 10, Theme.TextSecondary, FontWeights.Medium),
-                () => { showsAllProjects = !showsAllProjects; view.Render(); }, t(showsAllProjects ? "usage.projects.showLess" : "usage.projects.showAll", ("count", projects.Count)), slow: true);
-            more.HorizontalAlignment = HorizontalAlignment.Center;
-            parts.Add(more);
+            Button Link(string text, Action act) => UI.Button(UI.Text(text, 10, Theme.TextSecondary, FontWeights.Medium), () => { act(); view.Render(); }, text, slow: true);
+            // 每次重画都要排一遍，上千行会卡住界面，所以一次只多排一百行。
+            var more = projects.Count <= projectRows ? null
+                : Link(projects.Count <= MoreProjects ? t("usage.projects.showAll", ("count", projects.Count)) : t("win.projects.more", ("shown", projectRows), ("count", projects.Count)), () => projectRows = projectRows / MoreProjects * MoreProjects + MoreProjects);
+            var links = UI.H(14, more, projectRows > ProjectRows ? Link(t("usage.projects.showLess"), () => projectRows = ProjectRows) : null);
+            links.HorizontalAlignment = HorizontalAlignment.Center;
+            parts.Add(links);
         }
         return UI.Card(UI.V(4, [.. parts]));
     }

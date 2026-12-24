@@ -42,7 +42,7 @@ sealed class Settings
 }
 
 /// 所有状态都在界面线程上读写；扫描、请求和读历史在后台跑。
-sealed class AppState : ISyncHost
+sealed class AppState : ISyncHost, IDisposable
 {
     public const int MinMinutes = 1, MaxMinutes = 15;
     public static string DefaultDirectory { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulseBar");
@@ -112,7 +112,7 @@ sealed class AppState : ISyncHost
         var isReal = directory == DefaultDirectory && !demo;
         Login = new(isReal ? new RunKeyLogin(Environment.ProcessPath!) : new MemoryLogin());
         Alerts = new(settings.Alerts, isReal ? new ToastNotifier(directory) : new SilentNotifier(), () => Added, SaveAndRedraw);
-        Updates = new(settings.Updates, AppVersion.Parse(Version)!, SaveAndRedraw);
+        Updates = new(settings.Updates, AppVersion.Parse(Version)!, SaveAndRedraw) { Demo = demo };
         timer.Tick += (_, _) => { RefreshQuotas(false); _ = Updates.CheckIfDue(DateTimeOffset.Now); if (Age(usageTriedAt) >= TimeSpan.FromMinutes(RefreshMinutes)) _ = RefreshUsage(); };
     }
 
@@ -195,6 +195,8 @@ sealed class AppState : ISyncHost
 
     static TimeSpan Age(DateTimeOffset? at) => at is { } t ? DateTimeOffset.Now - t : TimeSpan.MaxValue;
 
+    public void Dispose() => usageReader.Dispose();
+
     public void Start() { timer.Start(); Refresh(false); _ = Updates.CheckIfDue(DateTimeOffset.Now); _ = Resume(); }
 
     async Task Resume() { await Sync.Resume(); await IdentifyAccounts(); }
@@ -212,25 +214,24 @@ sealed class AppState : ISyncHost
     /// 去每台拉数据的连接；离线的不在里面。
     public Dictionary<string, SyncLink> DeviceLinks => demoDevices is null ? Sync.Links : DemoData.Links;
 
-    /// 用量页看全部电脑还是某一台。
+    /// `Usage` 是全部电脑的还是某一台的，是哪个项目的（null 表示全部）。和 `Usage` 一起换，写着的范围和数字不会对不上。
     public UsageMerge.Scope UsageScope { get; private set; } = UsageMerge.Scope.All;
-    public void ShowUsage(UsageMerge.Scope scope)
-    {
-        if (scope == UsageScope) return;
-        UsageScope = scope;
-        UsageProject = null; // 另一台上多半没有这个项目
-        Changed?.Invoke();
-        _ = TotalUsage();
-    }
-
-    /// 用量页只看某个项目；null 表示全部。
     public UsageProject? UsageProject { get; private set; }
-    public void ShowProject(UsageProject? project)
+    /// 用户选了、还没合计好的范围。
+    (UsageMerge.Scope Scope, UsageProject? Project) wanted = (UsageMerge.Scope.All, null);
+    public bool UsagePending => wanted != (UsageScope, UsageProject);
+
+    public void ShowUsage(UsageMerge.Scope scope) { if (scope != wanted.Scope) _ = Show((scope, null)); } // 另一台上多半没有这个项目
+    public void ShowProject(UsageProject? project) { if (!Equals(project, wanted.Project)) _ = Show((wanted.Scope, project)); }
+
+    async Task Show((UsageMerge.Scope, UsageProject?) range)
     {
-        if (project is not null ? project.Equals(UsageProject) : UsageProject is null) return;
-        UsageProject = project;
-        Changed?.Invoke();
-        _ = TotalUsage();
+        wanted = range;
+        var total = TotalUsage();
+        // 多数时候马上就好；要等的话重画一次，让用户看到点中了。
+        await Task.Delay(150);
+        if (UsagePending) Changed?.Invoke();
+        await total;
     }
 
     /// 统计按哪个时区分天，IANA 名称；为空表示跟随系统。
@@ -256,14 +257,14 @@ sealed class AppState : ISyncHost
         syncRevision = Sync.Revision;
         var others = Sync.Devices.Select(d => d.Id).ToHashSet();
         // 有电脑移除了：算好的数据里有它的，不能再显示。
-        if (!shownDevices.IsSubsetOf(others)) { (Usage, StripUsage) = (UsageSummary.Empty, UsageSummary.Empty); details.Clear(); }
+        if (!shownDevices.IsSubsetOf(others)) { (Usage, StripUsage, UsageScope, UsageProject) = (UsageSummary.Empty, UsageSummary.Empty, UsageMerge.Scope.All, null); details.Clear(); }
         shownDevices = others;
         // 移除的电脑、退出以后的全部手动归卡都不留。键是“厂商 账号”或“设备 来源”，后一种可能指着移除的电脑。
         bool Known(string text) => text.Split(' ')[0] is var owner && (owner == Sync.Me || others.Contains(owner));
         var kept = settings.QuotaGroups.Where(g => Sync.IsOn && Known(g.Key) && (Known(g.Value) || ProviderInfo.All.Any(p => p.Id == g.Value.Split(' ')[0]))).ToDictionary();
         if (kept.Count < settings.QuotaGroups.Count) { settings.QuotaGroups = kept; Save(); }
         // 正在看的那台被移除了，或者退出了同步。
-        if (UsageScope.Device is { } shown && !(Sync.IsOn && shown == Sync.Me || others.Contains(shown))) UsageScope = UsageMerge.Scope.All;
+        if (wanted.Scope.Device is { } shown && !(Sync.IsOn && shown == Sync.Me || others.Contains(shown))) wanted.Scope = UsageMerge.Scope.All;
         _ = TotalUsage();
     }
 
@@ -288,7 +289,7 @@ sealed class AppState : ISyncHost
     /// 不重新扫描，只重新合计：扫描完、收到别的电脑的数据、换了范围时。
     async Task TotalUsage()
     {
-        if (Demo) return;
+        if (Demo) { ((UsageScope, UsageProject), Usage) = (wanted, DemoData.Usage(IsSyncing, Sync.Me, wanted.Scope, wanted.Project)); Changed?.Invoke(); return; }
         if (totaling) { totalAgain = true; return; }
         totaling = true;
         try
@@ -296,7 +297,7 @@ sealed class AppState : ISyncHost
             do
             {
                 totalAgain = false;
-                var (fleet, scope, project) = (Fleet(), UsageScope, UsageProject);
+                var (fleet, (scope, project)) = (Fleet(), wanted);
                 var strip = settings.StripLocalOnly && fleet.IsSyncing ? new(Sync.Me) : UsageMerge.Scope.All;
                 var (at, stripAt, now, zone) = (ScannedAt(scope), ScannedAt(strip), DateTimeOffset.Now, Clock.Zone);
                 var (shown, total) = await Task.Run(() =>
@@ -308,12 +309,12 @@ sealed class AppState : ISyncHost
                 });
                 if (!fleet.Devices.All(d => d == Sync.Me || Sync.Devices.Any(x => x.Id == d))) continue; // 期间移除了电脑，下一遍会更新
                 StripUsage = total;
-                if (scope == UsageScope && Equals(project, UsageProject)) Usage = shown;
+                if (wanted == (scope, project)) (Usage, UsageScope, UsageProject) = (shown, scope, project);
                 usageRevision++;
                 Changed?.Invoke();
             } while (totalAgain);
         }
-        catch (Exception e) when (Expected(e)) { Error = Msg.Of("usage.updateFailed", ("reason", Msg.From(e))); Changed?.Invoke(); }
+        catch (Exception e) when (Expected(e)) { Error = Msg.Of("usage.updateFailed", ("reason", Msg.From(e))); wanted = (UsageScope, UsageProject); Changed?.Invoke(); }
         finally { totaling = false; }
     }
 
@@ -736,9 +737,12 @@ sealed class AppState : ISyncHost
         }
         catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
         { Error = Msg.Of("usage.updateFailed", ("reason", Msg.From(e))); }
-        scanning = false;
-        Scan = null;
-        Changed?.Invoke();
+        finally // 没料到的错误也不能让以后的扫描一直停着
+        {
+            scanning = false;
+            Scan = null;
+            Changed?.Invoke();
+        }
     }
 
     /// 返回的时间是这轮开始的时刻：那之前的请求都已入库。

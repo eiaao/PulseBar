@@ -247,7 +247,7 @@ sealed partial class SettingsWindow : Window
 
     Button CheckButton(UpdateChecker updates)
     {
-        var button = Controls.Push(t("settings.update.check"), () => { if (!state.Demo) _ = updates.Check(DateTimeOffset.Now); });
+        var button = Controls.Push(t("settings.update.check"), () => _ = updates.Check(DateTimeOffset.Now));
         button.IsEnabled = !updates.Checking;
         return button;
     }

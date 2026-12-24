@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Text;
 
 namespace PulseBar;
@@ -67,7 +68,7 @@ public sealed class UsageScanner(UsageStore store)
         // 从最近的日志开始，首次建库时先看到今天和本周的数字。
         jobs.Sort((a, b) => b.Log.Signature.Mtime.CompareTo(a.Log.Signature.Mtime));
         var done = 0;
-        Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = 4 }, job =>
+        void Read((UsageLog Log, LogProgress? Previous) job)
         {
             LogReadResult? result = null;
             Msg? failure = null;
@@ -81,7 +82,9 @@ public sealed class UsageScanner(UsageStore store)
                 if (result is not null) store.Commit(result, job.Log); else store.RecordFailure(failure!, job.Log);
                 onProgress?.Invoke(++done, jobs.Count);
             }
-        });
+        }
+        try { Parallel.ForEach(jobs, new ParallelOptions { MaxDegreeOfParallelism = 4 }, Read); }
+        catch (AggregateException e) { ExceptionDispatchInfo.Throw(e.InnerExceptions[0]); } // 写库出错时调用方要看到原来的错误
         return unreadable;
     }
 

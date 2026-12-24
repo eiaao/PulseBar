@@ -15,6 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+    <InternalsVisibleTo Include="PulseBar.Tests" />
     <ProjectReference Include="../PulseBar.Core/PulseBar.Core.csproj" />
     <Resource Include="../../Resources/logos/*.png" LogicalName="logos/%(Filename)%(Extension)" Link="logos/%(Filename)%(Extension)" />
   </ItemGroup>

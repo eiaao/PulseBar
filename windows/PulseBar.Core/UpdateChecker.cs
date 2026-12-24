@@ -29,6 +29,8 @@ public sealed class UpdateChecker
     DateTimeOffset? attemptedAt;
 
     public AppVersion Current { get; }
+    /// 演示：不联网，怎么触发都不查。
+    public bool Demo { get; init; }
     public bool Checking { get; private set; }
     /// 最近一次没查成的原因；查成了就清掉。
     public Msg? Failure { get; private set; }
@@ -48,7 +50,7 @@ public sealed class UpdateChecker
 
     public async Task Check(DateTimeOffset now)
     {
-        if (Checking) return;
+        if (Checking || Demo) return;
         (Checking, attemptedAt) = (true, now);
         changed();
         try { (settings.Latest, settings.CheckedAt, Failure) = ((await LatestRelease()).Text, now, null); }
