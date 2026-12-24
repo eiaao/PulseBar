@@ -17,7 +17,7 @@ struct UsageSource: Codable, Hashable, Identifiable, Sendable {
     let root: String
 
     /// 解析规则改变时加一：现存日志会整份重读并替换旧结果。
-    var parserVersion: Int { kind == .codex ? 2 : 1 }
+    var parserVersion: Int { kind == .codex ? 3 : 1 }
 
     var isBuiltIn: Bool { Kind(rawValue: id) != nil }
 

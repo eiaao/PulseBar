@@ -65,7 +65,7 @@ actor UsageReader {
     private var pricer = UsagePricer()
     /// 几台机器都有的请求要怎么更正合计，按参加统计的来源和它的工具种类存。这些请求没变就一直用。
     private var corrections: [[SyncMember: String?]: Correction] = [:]
-    /// `corrections` 对应 `devices.sqlite` 里的第几版合计。
+    /// `corrections` 对应第几版合计。
     private var generation: Int64 = 0
 
     private struct Correction {
@@ -88,8 +88,22 @@ actor UsageReader {
 
     // MARK: - 更新合计
 
-    /// 把上次之后变过的刻钟重算一遍。每次读之前都要调用。
-    private func refresh() throws {
+    /// 在同一份快照上读：读到一半，别的连接改了明细或合计，这里都看不到。变过的刻钟先重算好。
+    private func reading<T>(_ body: () throws -> T) throws -> T {
+        try open()
+        while true {
+            let result: T? = try store.db.transaction {
+                guard let latest = try settledGeneration() else { return nil }
+                // 别的连接重算过合计：变过的刻钟已经不在 `usage_dirty` 里，这里看不到变了什么，更正只能全部重来。
+                if latest != generation { (corrections, generation) = ([:], latest) }
+                return try body()
+            }
+            if let result { return result }
+            try recomputeBatch()
+        }
+    }
+
+    private func open() throws {
         if rollups.isEmpty {
             let local = UsageRollup(db: store.db, kind: .local)
             try local.prepare()
@@ -101,30 +115,31 @@ actor UsageReader {
             try store.db.run("ATTACH ? AS devices", [.text(devicesURL.absoluteString)])
             rollups.append(UsageRollup(db: store.db, kind: .remote, schema: "devices"))
         }
-        for rollup in rollups {
-            // 分批提交：第一次要算全部历史，不能让扫描和同步一直等着写。
-            while try !rollup.dirty(limit: 1).isEmpty {
-                try store.db.transaction("BEGIN IMMEDIATE") {
-                    try dropOutdatedCorrections()
-                    for item in try rollup.dirty(limit: 400) {
-                        try rollup.recompute(item, pricer: &pricer)
-                        if rollups.count > 1 { try findOverlaps(rollup, item) }
-                    }
-                    if rollups.count > 1 {
-                        try rollups[1].advanceGeneration()
-                        generation = try rollups[1].generation()
-                    }
-                }
-            }
-        }
-        try dropOutdatedCorrections()
     }
 
-    /// 别的连接重算过合计：变过的刻钟已经不在 `usage_dirty` 里，这里看不到变了什么，只能全部重来。
-    private func dropOutdatedCorrections() throws {
-        guard rollups.count > 1 else { return }
-        let latest = try rollups[1].generation()
-        if latest != generation { (corrections, generation) = ([:], latest) }
+    /// 看到的是第几版合计；还有没重算的，或者两个库不是同一版，返回 nil。
+    /// 两个库各有各的日志，一次提交是先后写进去的，可能只看到其中一个。
+    private func settledGeneration() throws -> Int64? {
+        let generations = Set(try rollups.map { try $0.generation() })
+        guard generations.count == 1, try rollups.allSatisfy({ try $0.dirty(limit: 1).isEmpty }) else { return nil }
+        return generations.first
+    }
+
+    /// 重算一批变过的刻钟。分批提交：第一次要算全部历史，不能让扫描和同步一直等着写。
+    private func recomputeBatch() throws {
+        let next = try store.db.transaction("BEGIN IMMEDIATE") {
+            let latest = try rollups.map { try $0.generation() }.max()!
+            if latest != generation { corrections = [:] }
+            for rollup in rollups {
+                for item in try rollup.dirty(limit: 400) {
+                    try rollup.recompute(item, pricer: &pricer)
+                    if rollups.count > 1 { try findOverlaps(rollup, item) }
+                }
+            }
+            for rollup in rollups { try rollup.setGeneration(latest + 1) }
+            return latest + 1
+        }
+        generation = next
     }
 
     /// 这一刻钟里有没有别的机器也有的请求。
@@ -226,7 +241,6 @@ actor UsageReader {
 
     /// `[from, to)` 里的用量，先定范围再去重。整刻钟给合计；`edges` 里不在整刻钟上的边界，所在的那一刻钟逐条给。
     private func forEachPart(_ fleet: UsageFleet, _ scope: UsageMerge.Scope, from: Int64, to: Int64 = .max, edges: [Int64] = [], _ body: (UsagePart) -> Void) throws {
-        try refresh()
         let size = UsageRollup.quarter
         let split = Set((edges + [from, to]).filter { $0 % size != 0 && $0 != .max }.map { $0 / size })
         let quarters = from / size..<(to == .max ? Int64.max : (to + size - 1) / size)
@@ -279,8 +293,9 @@ actor UsageReader {
     }
 
     /// 日志的扫描情况，和每个来源最新一条请求的时间。
-    func status() throws -> [String: UsageStore.SourceStatus] {
-        try refresh()
+    func status() throws -> [String: UsageStore.SourceStatus] { try reading { try currentStatus() } }
+
+    private func currentStatus() throws -> [String: UsageStore.SourceStatus] {
         var result = try store.status()
         var latest: [(source: String, quarter: Int64)] = []
         try store.db.query("SELECT source, max(quarter) FROM main.usage_quarters GROUP BY source") { latest.append(($0.string(0)!, Int64($0.int(1)))) }
@@ -297,17 +312,19 @@ actor UsageReader {
     func summary(_ fleet: UsageFleet, scope: UsageMerge.Scope = .all, project: UsageProject? = nil, scannedAt: Date?, now: Date, calendar: Calendar) throws -> UsageSummary {
         let days = UsageSummary.days(endingAt: now, calendar: calendar), starts = days.map(\.milliseconds)
         var cells: [UsageSummary.Key: UsageTotals] = [:], projectCells: [UsageSummary.ProjectKey: UsageTotals] = [:]
-        try forEachPart(fleet, scope, from: starts[0], edges: starts) { part in
-            // 按每天真实的零点划分，夏令时切换日的 23 或 25 小时也正确；时钟回拨等造成的“未来”记录归今天。
-            let day = starts.partitioningIndex { $0 > part.ts } - 1
-            if day >= starts.count - UsageSummary.projectDays { projectCells[UsageSummary.ProjectKey(day: day, project: part.project), default: UsageTotals()] += part.totals }
-            guard project == nil || project == part.project else { return }
-            cells[UsageSummary.Key(day: day, source: fleet.sources[part.member]!.display, model: part.model), default: UsageTotals()] += part.totals
-        }
         var rates = scannedAt.map(UsageRates.init(asOf:))
-        if let range = rates?.range {
-            try forEachEvent(fleet, scope, from: range.lowerBound, to: range.upperBound) { member, event, own in
-                if project == nil || project == own { rates!.add(event, source: fleet.sources[member]!.display) }
+        try reading {
+            try forEachPart(fleet, scope, from: starts[0], edges: starts) { part in
+                // 按每天真实的零点划分，夏令时切换日的 23 或 25 小时也正确；时钟回拨等造成的“未来”记录归今天。
+                let day = starts.partitioningIndex { $0 > part.ts } - 1
+                if day >= starts.count - UsageSummary.projectDays { projectCells[UsageSummary.ProjectKey(day: day, project: part.project), default: UsageTotals()] += part.totals }
+                guard project == nil || project == part.project else { return }
+                cells[UsageSummary.Key(day: day, source: fleet.sources[part.member]!.display, model: part.model), default: UsageTotals()] += part.totals
+            }
+            if let range = rates?.range {
+                try forEachEvent(fleet, scope, from: range.lowerBound, to: range.upperBound) { member, event, own in
+                    if project == nil || project == own { rates!.add(event, source: fleet.sources[member]!.display) }
+                }
             }
         }
         return UsageSummary(days: days, cells: cells.filter { $0.value.tokens != 0 }, projectCells: projectCells.filter { $0.value.tokens != 0 }, rates: rates, context: DayContext(now: now, calendar: calendar))
@@ -317,8 +334,10 @@ actor UsageReader {
     func totals(of spans: [UsageStore.Span], _ fleet: UsageFleet, scope: UsageMerge.Scope) throws -> [UsageTotals] {
         var result = spans.map { _ in UsageTotals() }
         guard let start = spans.map(\.range.lowerBound).min(), let end = spans.map(\.range.upperBound).max() else { return result }
-        try forEachPart(fleet, scope, from: start, to: end, edges: spans.flatMap { [$0.range.lowerBound, $0.range.upperBound] }) { part in
-            for (index, span) in spans.enumerated() where span.range.contains(part.ts) && span.includes(part.model) { result[index] += part.totals }
+        try reading {
+            try forEachPart(fleet, scope, from: start, to: end, edges: spans.flatMap { [$0.range.lowerBound, $0.range.upperBound] }) { part in
+                for (index, span) in spans.enumerated() where span.range.contains(part.ts) && span.includes(part.model) { result[index] += part.totals }
+            }
         }
         return result
     }
@@ -326,16 +345,17 @@ actor UsageReader {
     /// 各台机器的 token 数，按去重后留下的那一份归属。
     func shares(_ fleet: UsageFleet, scope: UsageMerge.Scope, since: Int64, includes: (String?) -> Bool) throws -> [String: Int] {
         var result: [String: Int] = [:]
-        try forEachPart(fleet, scope, from: since) { part in
-            if includes(part.model) { result[part.member.device, default: 0] += part.totals.tokens }
+        try reading {
+            try forEachPart(fleet, scope, from: since) { part in
+                if includes(part.model) { result[part.member.device, default: 0] += part.totals.tokens }
+            }
         }
         return result.filter { $0.value != 0 }
     }
 
     func unsyncableRequests() throws -> Int {
-        try refresh()
         var count = 0
-        try store.db.query("SELECT total(requests) FROM main.usage_quarters WHERE syncable = 0") { count = $0.int(0) }
+        try reading { try store.db.query("SELECT total(requests) FROM main.usage_quarters WHERE syncable = 0") { count = $0.int(0) } }
         return count
     }
 

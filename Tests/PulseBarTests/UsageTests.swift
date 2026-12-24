@@ -234,6 +234,27 @@ struct UsageTests {
         }
     }
 
+    /// 几轮交错着写：每条用量按自己的 `turn_id` 归项目和模型，不管分几次读到、上下文先后怎么到。
+    @Test func codexTurnsDoNotMix() async throws {
+        let c1 = Self.turn("t1", "m1", in: "/one"), c2 = Self.turn("t2", "m2", in: "/two"), c3 = Self.turn("t3", "m3", in: "/three")
+        let r2 = Self.codex("r2", turn: "t2"), r3 = Self.codex("r3", turn: "t3"), r4 = Self.codex("r4", turn: "t2")
+        for lines in [[c1, r2, c2, c3, r3, r4], [c1, r2, r3, c3, c2, r4], [c1, r2, c3, c2, r3, r4], [c1, c2, c3, r2, r3, r4], [r3, c2, r2, c1, r4, c3]] {
+            for cut in 0...lines.count { // 等于总数时是一次读完
+                let box = try Sandbox()
+                try box.write(Self.codexLog, lines[..<cut].joined())
+                try await box.scan()
+                try box.append(Self.codexLog, lines[cut...].joined())
+                try await box.scan()
+                for rereadAll in [false, true] {
+                    if rereadAll { try await box.scan(rereadAll: true) }
+                    let events = try box.events()
+                    #expect(events.mapValues(\.project) == ["r2": "/two", "r3": "/three", "r4": "/two"])
+                    #expect(events.mapValues(\.model) == ["r2": "m2", "r3": "m3", "r4": "m2"])
+                }
+            }
+        }
+    }
+
     @Test func truncatedZstdFailsThenRecovers() async throws {
         let box = try Sandbox()
         let full = Self.zstd((0..<2000).map { Self.codex("r\($0)", turn: "t1") }.joined())

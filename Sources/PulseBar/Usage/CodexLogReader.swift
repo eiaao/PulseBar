@@ -4,9 +4,15 @@ import Foundation
 enum CodexLogReader {
     /// 续读时需要恢复的上下文。
     private struct State: Codable {
-        var turnID: String?
-        var model: String?
-        var cwd: String?
+        struct Turn: Codable {
+            var model: String?
+            var cwd: String?
+        }
+
+        /// 最近一次写明的，本轮的 `turn_context` 还没到时先用它。
+        var latest = Turn()
+        /// 见过的每一轮。几轮可能交错着写，不能只留最近的。
+        var turns: [String: Turn] = [:]
         var serviceTier: String?
     }
 
@@ -85,14 +91,13 @@ enum CodexLogReader {
             let kind = try decoder.decode(Kind.self, from: data)
             switch (kind.type, kind.payload.type) {
             case ("session_meta", _):
-                state.cwd = try decoder.decode(Meta.self, from: data).payload.cwd
+                state.latest.cwd = try decoder.decode(Meta.self, from: data).payload.cwd
             case ("turn_context", _):
                 let turn = try decoder.decode(TurnContext.self, from: data).payload
-                state.turnID = turn.turn_id
-                state.model = turn.model
-                state.cwd = turn.cwd ?? state.cwd
+                state.latest = State.Turn(model: turn.model, cwd: turn.cwd ?? state.latest.cwd)
+                state.turns[turn.turn_id] = state.latest
                 for item in waiting where item.checkpoint.turnID == turn.turn_id {
-                    events[item.eventIndex].project = state.cwd
+                    events[item.eventIndex].project = state.latest.cwd
                     if item.needsModel { events[item.eventIndex].model = turn.model }
                 }
                 waiting.removeAll { $0.checkpoint.turnID == turn.turn_id }
@@ -103,16 +108,17 @@ enum CodexLogReader {
                 let p = record.payload
                 let cached = p.usage.cached_input_tokens ?? 0
                 let written = p.usage.cache_write_input_tokens ?? 0
+                let known = state.turns[p.turn_id], turn = known ?? state.latest
                 let event = UsageEvent(
                     id: p.response_id, ts: try UsageTime.milliseconds(record.timestamp),
-                    sessionID: p.session_id, project: state.cwd, model: p.model ?? state.model, serviceTier: state.serviceTier,
+                    sessionID: p.session_id, project: turn.cwd, model: p.model ?? turn.model, serviceTier: state.serviceTier,
                     // 日志里的 input 包含缓存读写，output 包含推理。
                     input: p.usage.input_tokens - cached - written, output: p.usage.output_tokens,
                     reasoning: p.usage.reasoning_output_tokens,
                     cacheRead: cached, cacheWrite5m: written, cacheWrite1h: 0
                 )
                 guard !event.isEmpty else { return }
-                if p.turn_id != state.turnID {
+                if known == nil {
                     waiting.append((Checkpoint(offset: offset, state: state, badLines: badLines, turnID: p.turn_id), events.count, p.model == nil))
                 }
                 events.append(event)

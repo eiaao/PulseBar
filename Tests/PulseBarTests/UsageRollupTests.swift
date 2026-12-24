@@ -318,6 +318,37 @@ struct UsageRollupTests {
         }
     }
 
+    /// 一个读取器读到一半，另一个重算了合计：读到的要么全是之前的，要么全是之后的，不会拿旧的更正去扣新的合计。
+    @Test func readsOneSnapshotWhileOthersRecompute() async throws {
+        let box = try Box(), other = Self.others[0], calendar = calendar("UTC"), reader = box.reader
+        let second = try UsageReader(databaseURL: box.database, devicesURL: box.home.appending(path: "devices.sqlite"))
+        var batch = SyncBatch(from: SyncPull(state: nil, usage: .start, history: .start))
+        batch.state = SyncState(scannedAt: 1, sources: [], usage: [.init(ref: "claude", kind: "claude", name: "Claude", brand: "claude", enabled: true, builtIn: true, wsl: false, asOf: 1)])
+        try box.devices.apply(batch, from: SyncHello(id: other, name: "Test", os: "macos", app: "1", now: Self.now.milliseconds), clockOffset: 0, address: nil, now: Self.now) { true }
+        let fleet = try box.fleet(), ts = Self.now.milliseconds - 1000
+        try box.usage.db.execute("INSERT INTO usage_events VALUES ('claude','a','same',\(ts),'s','/local','claude-opus-5-6',NULL,0,10,NULL,0,0,0)")
+        try box.devices.db.execute("INSERT INTO usage VALUES ('\(other)','claude','same',\(ts),'claude-opus-5-6',0,20,0,0,0)")
+        // 本机多一些不相干的历史，读两个库之间才有足够的间隔。
+        try box.usage.db.execute("""
+        WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM seq WHERE x < 20000)
+        INSERT INTO usage_events SELECT 'claude','a','extra-' || x,\(ts) - 864000000 - (x % 600) * 900000,'s','/demo/' || (x / 600),'claude-opus-5-6',NULL,0,1,NULL,0,0,0 FROM seq
+        """)
+        @Sendable func read() async throws -> [Int] {
+            let summary = try await reader.summary(fleet, scannedAt: Self.now, now: Self.now, calendar: calendar)
+            return [summary.totals(last: 1).tokens, summary.rates!.current.tokens] + summary.projects(last: 1).map(\.totals.tokens)
+        }
+        _ = try await read()
+        for step in 0..<40 {
+            #expect(try await read() == (step.isMultiple(of: 2) ? [20, 20, 20] : [10, 10, 10])) // 读过一遍，更正已经留着了
+            async let racing = read()
+            try await Task.sleep(for: .milliseconds(step / 2))
+            try box.devices.db.execute("UPDATE usage SET output=\(step.isMultiple(of: 2) ? 5 : 20)")
+            _ = try await second.status()
+            let seen = try await racing
+            #expect(seen == [10, 10, 10] || seen == [20, 20, 20])
+        }
+    }
+
     /// 日志里的空目录等于没写，升级前算好的也要改过来。
     @Test func emptyDirectoryIsUnknown() async throws {
         #expect(UsageProject.root(of: "") == nil)

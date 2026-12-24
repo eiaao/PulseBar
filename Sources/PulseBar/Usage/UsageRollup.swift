@@ -50,14 +50,14 @@ struct UsageRollup {
         return version
     }
 
-    /// 合计每重算一批就加一。读取器据此发现合计被别的连接更新过。
+    /// 第几版合计，每重算一批就变。读取器据此发现合计被别的连接更新过。
     func generation() throws -> Int64 {
         var generation: Int64 = 0
         try db.query("SELECT generation FROM \(schema).usage_rollup") { generation = Int64($0.int(0)) }
         return generation
     }
 
-    func advanceGeneration() throws { try db.execute("UPDATE \(schema).usage_rollup SET generation = generation + 1") }
+    func setGeneration(_ generation: Int64) throws { try db.run("UPDATE \(schema).usage_rollup SET generation = ?", [.int(generation)]) }
 
     private var definition: String {
         let device = kind == .local ? "''" : "device"
