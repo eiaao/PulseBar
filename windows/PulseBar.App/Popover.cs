@@ -114,7 +114,7 @@ sealed class PopoverView : Border
         return Bar(UI.H(8, UI.RoundButton(Icons.Back, () => Show(Page.Quotas), t("quota.back")), UI.Badge(entry.Source.BrandId, 22),
                 UI.V(0, UI.H(5, UI.Text(entry.Source.Title, 13, Theme.TextPrimary, FontWeights.Bold), snapshot?.Plan is { } plan ? UI.Tag(plan) : null),
                     entry.Source.Site is { } site ? UI.Text(site.Name.Text, 9.5, Theme.TextMuted) : null,
-                    entry.Merged is { } merged && (merged.Devices.Count > 1 || entry.NeedsOrigin(all)) ? Origin.Line(entry, merged, Elapsed) : null, account)),
+                    entry.Merged is { } merged && entry.NeedsOrigin(all) ? Origin.Line(entry, merged, Elapsed) : null, account)),
             UI.H(6, GroupMenu(entry, all), all.Count < 2 ? null : UI.Text($"{all.FindIndex(e => e.Source.Id == Detail) + 1}/{all.Count}", 9.5, Theme.TextMuted, mono: true),
                 all.Count < 2 ? null : UI.RoundButton(Icons.Previous, () => Step(-1), t("quota.previous")), all.Count < 2 ? null : UI.RoundButton(Icons.Next, () => Step(1), t("quota.next")), PinButton()));
     }

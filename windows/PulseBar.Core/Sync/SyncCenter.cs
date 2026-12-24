@@ -206,7 +206,7 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
         _ = Task.Run(() => Accept(s));
         Announce(s);
         // 停下以后才写完的一次拉取，不能再改这里的列表。
-        s.Puller = new(me, s.Group, devicesPath, Hello, () => { if (s == session) Changed?.Invoke(); }, news => { if (s == session) { Reload(); if (news) Updated(); } });
+        s.Puller = new(me, s.Group, devicesPath, Hello, () => { if (s == session) Changed?.Invoke(); }, () => { if (s == session) Reload(); }, () => { if (s == session) Updated(); });
         s.Puller.Start(Devices, Removed.Keys, await Task.Run(LastAddresses));
         Browse(s);
     }

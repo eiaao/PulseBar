@@ -39,6 +39,7 @@ static class DemoData
         return
         [
             new(mac, "MacBook Pro", null, "macos", "1", now, 0, null, State(Part("claude", "claude", null, now.AddMinutes(-3), ("weekly", "window.weekly", 80, 28, 168)),
+                Part("deepseek", "deepseek", null, now.AddMinutes(-9)) with { Snapshot = new(now.AddMinutes(-9).ToUnixTimeMilliseconds(), null, [], [], null, [new(Msg.Of("provider.deepseek.balance"), "¥86.40", null)], []) },
                 Part("codex", "other", null, now, ("primary", "window.fiveHour", 22, 3, 5), ("secondary", "window.weekly", 35, 90, 168)))),
             new(old, "书房里那台很久没有打开的旧电脑", null, "windows", "1", now.AddHours(-3), 400, null, State(Part("kimi", "kimi-old", null, now.AddHours(-3), ("limit-18000", "window.fiveHour", 95, 1, 5), ("plan", "window.weekly", 91, 60, 168)),
                 Part("glm", "expired", null, now.AddHours(-3), ("5h", "window.fiveHour", 60, -1, 5)))),

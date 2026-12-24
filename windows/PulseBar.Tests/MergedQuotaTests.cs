@@ -53,22 +53,25 @@ public sealed class MergedQuotaTests : ChineseTests
         Eq("离线的", Merge([], [Remote("r1", "claude", Snap(30, now.AddHours(-2)))], online: false).Single().StaleAt, now.AddHours(-2));
     }
 
-    /// 合好的卡不写电脑；只在别处的、离线的、和别的电脑上的卡重名的才写。
+    /// 只在本机的卡不写电脑；几台合成的、只在别处的、离线的、和别的电脑上的卡重名的才写。
     [Fact] public void OnlyAmbiguousCardsSayWhereTheyAreFrom()
     {
         static List<bool> Labeled(IReadOnlyList<QuotaEntry> cards) => [.. cards.Select(c => c.NeedsOrigin(cards))];
         QuotaEntry codex = Local("codex", Snap(1, now.AddMinutes(-1), account: "c")), claude = Local("claude", Snap(2, now));
         Eq("没打开同步", Labeled([codex, claude]), new[] { false, false });
-        Eq("合好的", Labeled(Merge([codex, claude], [Remote("r1", "codex", Snap(1, now.AddMinutes(-2), account: "c"))])), new[] { false, false });
+        Eq("合卡", Labeled(Merge([codex, claude], [Remote("r1", "codex", Snap(1, now.AddMinutes(-2), account: "c"))])), new[] { true, false });
         Eq("两个 Claude 账号分在两台：两张都写", Labeled(Merge([codex, claude], [Remote("r1", "claude", Snap(3, now, account: "y"))])), new[] { false, true, true });
         Eq("名字不同就分得清", Labeled(Merge([claude], [Remote("r1", "claude", Snap(3, now, account: "y"), title: "工作")])), new[] { false, true });
         Eq("同一台上的两个账号，写了也分不清", Labeled(Merge([claude, Local("claude", Snap(2, now, account: "z"))], [])), new[] { false, false });
-        // 小图标：合卡才有；写了“几台电脑”时不重复，写的是离线那台的名字时仍然画。
-        static List<bool> Marked(IReadOnlyList<QuotaEntry> cards) => [.. cards.Select(c => c.SharedOrigin(c.NeedsOrigin(cards)) is not null)];
-        Eq("合好的画图标", Marked(Merge([codex, claude], [Remote("r1", "codex", Snap(1, now.AddMinutes(-2), account: "c"))])), new[] { true, false });
-        Eq("重名的不重复", Marked(Merge([codex], [Remote("r1", "codex", Snap(1, now, account: "c")), Remote("r2", "codex", Snap(1, now, account: "d"))])), new[] { false, false });
-        Eq("离线的仍然画", Marked(Merge([codex], [Remote("r1", "codex", Snap(1, now, account: "c"))], online: false)), new[] { true });
         Eq("结果来自离线的那台", Labeled(Merge([codex], [Remote("r1", "codex", Snap(1, now, account: "c"))], online: false)), new[] { true });
+    }
+
+    [Fact] public void TheTipListsEveryMachine()
+    {
+        QuotaEntry[] mine = [Local("codex", Snap(1, now.AddMinutes(-1), account: "c"))];
+        SyncState.QuotaPart[] theirs = [Remote("r1", "codex", Snap(1, now, account: "c"))];
+        Eq("全部机器名", Merge(mine, theirs).Single().Merged!.OriginTip, "PC · Mac");
+        Eq("离线那台的结果，另起一行说明", Merge(mine, theirs, online: false).Single().Merged!.OriginTip, "PC · Mac\nMac · 离线");
     }
 
     [Fact] public void CardsCanBeGroupedByHand()

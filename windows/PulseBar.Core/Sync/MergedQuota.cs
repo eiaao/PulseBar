@@ -13,6 +13,8 @@ public sealed record MergedQuota(List<SyncMember> Members, List<MergedQuota.Devi
     public bool IsStale => ResultDevice?.IsRecent == false;
     public bool IsRemote => !Devices.Any(d => d.IsLocal);
     public string DeviceNames => string.Join(" · ", Devices.Select(d => d.Title));
+    /// 悬停时写的：全部机器名；几台里显示的是离线那台的结果时，另起一行说明是哪台。
+    public string OriginTip => Devices.Count > 1 && IsStale ? $"{DeviceNames}\n{ResultDevice!.Title} · {I18n.t("devices.offline")}" : DeviceNames;
     /// 历史要不要和别的机器合并。
     public bool NeedsMerge => IsRemote || Members.Count > 1;
 }

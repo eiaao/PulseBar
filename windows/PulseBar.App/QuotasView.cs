@@ -36,12 +36,12 @@ static class QuotasView
         var now = DateTimeOffset.Now;
         var (source, s) = entry;
         var balance = s.Snapshot?.Balances.FirstOrDefault();
-        var left = UI.H(9, UI.Badge(source.BrandId, 24), UI.V(1, UI.H(6, UI.Text(source.Title, 12, Theme.TextPrimary, FontWeights.SemiBold), entry.SharedOrigin(showsOrigin) is { } shared ? Origin.Mark(shared) : null, showsOrigin ? Origin.Label(entry.Merged!, view.Elapsed, 130) : null),
+        var left = UI.Lead(9, UI.Badge(source.BrandId, 24), UI.V(1, UI.Between(UI.Text(source.Title, 12, Theme.TextPrimary, FontWeights.SemiBold), showsOrigin ? Origin.Label(entry.Merged!, view.Elapsed) : new Border()), // 昵称太长时截昵称
+           
             UI.Text((s.Error ?? balance?.Detail)?.Text ?? t("quota.payAsYouGoBalance"), 9.5, s.Error is null ? Theme.TextMuted : Theme.Amber)));
         var value = balance is null ? null : UI.V(0, Origin.Dim(UI.Text(balance.Value.Text, 16, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), entry), entry.StaleAt is { } at ? Origin.Age(at, now) : null);
         foreach (var line in value?.Children.Cast<FrameworkElement>() ?? []) line.HorizontalAlignment = HorizontalAlignment.Right;
         var card = UI.Card(UI.Between(left, UI.H(6, s.Fetching ? UI.Icon(Icons.Refresh, 10, Theme.TextMuted) : null, value)), 10);
-        card.ToolTip = entry.Merged?.DeviceNames;
         return card;
     }
 
@@ -59,14 +59,14 @@ static class QuotasView
         else left = UI.Text(entries.Any(e => e.State.Fetching) ? t("quota.fetching") : t("quota.noData"), 10.5, Theme.TextSecondary);
         var problems = errors == 0 ? null : UI.Button(UI.H(3, UI.Icon(Icons.Info, 10, Theme.Amber), UI.Text(t("common.needsAttention", ("count", errors)), 10, Theme.Amber, FontWeights.SemiBold)),
             () => view.OpenSettings(SettingsPane.Quota), t("quota.handleError"));
-        // 合了几台电脑只在这里说一次，不在每张卡上重复。
-        StackPanel? devices = null;
+        // 一共同步了几台电脑。
+        FrameworkElement? devices = null;
         if (state.Devices.Count > 0)
         {
             var count = state.Devices.Count + 1;
             devices = UI.H(3, UI.Icon(Icons.Several, 11, Theme.TextMuted), UI.Text($"{count}", 10, Theme.TextMuted, FontWeights.Medium));
-            (devices.ToolTip, devices.Background) = (string.Join(t("common.listSeparator"), state.Devices.Select(d => d.Title).Prepend(state.Sync.DeviceName)), Brushes.Transparent);
             System.Windows.Automation.AutomationProperties.SetName(devices, t("quota.devices", ("count", count)));
+            devices = Origin.Tip(devices, string.Join(" · ", state.Devices.Select(d => d.Title).Prepend(state.Sync.DeviceName)));
         }
         return UI.Box(UI.Between(left, UI.H(8, problems, devices)), Theme.Ink(0.03), new(11, 6, 11, 6), 9, Theme.Hairline);
     }
@@ -132,7 +132,7 @@ static class QuotasView
         // 离线电脑的旧额度不再告警，和信息条一致。
         var alert = entry.StaleAt is null && status is QuotaStatus.Serious or QuotaStatus.Critical ? status.Value.Color() : (Color?)null;
         var card = UI.Card(content, 11, alert, alert is { } c ? Theme.Fade(c, 0.45) : null);
-        (card.MinHeight, card.ToolTip) = (100, entry.Merged?.DeviceNames);
+        card.MinHeight = 100;
         return card;
     }
 
@@ -182,17 +182,15 @@ static class QuotasView
         return UI.V(3, [.. rows]);
     }
 
-    /// 最下面一行：左边是合卡的小图标、电脑名或余额，右边是重置卡。重置卡在每张卡上位置和长度都一样，左边的让着它。
+    /// 最下面一行：左边是电脑名（几台合成的写台数）或余额，右边是重置卡。重置卡在每张卡上位置和长度都一样，左边的让着它。
     static FrameworkElement? Footer(QuotaEntry entry, bool showsOrigin, PopoverView view)
     {
         var snapshot = entry.State.Snapshot;
         var resets = snapshot?.Resets.Sum(r => r.Count) ?? 0;
         var balance = snapshot?.Balances.FirstOrDefault();
-        var mark = entry.SharedOrigin(showsOrigin) is { } shared ? Origin.Mark(shared) : null;
-        if (resets == 0 && balance is null && !showsOrigin && mark is null) return null;
+        if (resets == 0 && balance is null && !showsOrigin) return null;
         var money = balance is null ? null : Origin.Dim(UI.Text($"{balance.Label} {balance.Value}", 9.5, Theme.TextMuted), entry);
-        FrameworkElement? machines = !showsOrigin ? mark : mark is null ? Origin.Label(entry.Merged!, view.Elapsed) : UI.Lead(6, mark, Origin.Label(entry.Merged!, view.Elapsed));
-        FrameworkElement left = machines ?? (FrameworkElement?)money ?? new Border();
+        var left = showsOrigin ? Origin.Label(entry.Merged!, view.Elapsed) : (FrameworkElement?)money ?? new Border();
         FrameworkElement right = resets == 0 ? new Border() : new Border
         {
             CornerRadius = new(10), Padding = new(6, 1.5, 6, 1.5), BorderThickness = new(1), BorderBrush = Glow.Ring(1, view.Elapsed), Background = Glow.Flow(0.26, view.Elapsed),
@@ -200,8 +198,8 @@ static class QuotasView
         };
         Origin.Dim(right, entry);
         var row = UI.Between(left, right, 4);
-        if (machines is null) return row;
-        // 和重置卡一样高：旁边的磁贴有没有重置卡，图标和电脑名都在同一条线上。左边有它们时，余额往上放一行，免得长金额被截断。
+        if (!showsOrigin) return row;
+        // 和重置卡一样高：旁边的磁贴有没有重置卡，电脑名都在同一条线上。左边写了它，余额往上放一行，免得长金额被截断。
         row.MinHeight = 18;
         return money is null ? row : UI.V(4, money, row);
     }

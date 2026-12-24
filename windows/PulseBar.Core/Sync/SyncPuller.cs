@@ -8,8 +8,8 @@ public enum SyncLinkState { Connecting, Online, Failed }
 public readonly record struct SyncLink(SyncLinkState State, Msg? Problem = null);
 
 /// 去别的机器拉数据：每台一个循环，连上后每 30 秒拉一次它的变化。一次打开同步用一个，换码和退出时整个换掉。
-/// `changed`：连接状态变了；`pulled`：写完了一次拉取，参数是内容有没有变。都在后台线程上触发。
-sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<SyncHello> hello, Action changed, Action<bool> pulled)
+/// `changed`：连接状态变了；`stored`：写完了一次拉取，设备列表要重读；`updated`：内容变了，或者刚连上。都在后台线程上触发。
+sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<SyncHello> hello, Action changed, Action stored, Action updated)
 {
     static readonly TimeSpan interval = TimeSpan.FromSeconds(30), connecting = TimeSpan.FromSeconds(3), reply = TimeSpan.FromSeconds(60);
     /// 系统报的地址里可能有连不上的网卡，最多试这么多个。
@@ -296,9 +296,10 @@ sealed class SyncPuller(string me, SyncGroup group, string devicesPath, Func<Syn
             string? manual;
             lock (gate) manual = loop.Manual;
             using (var devices = new DeviceStore(devicesPath)) devices.Apply(batch, peer.Hello, peer.ClockOffset, manual, peer.Address, DateTimeOffset.UtcNow, token);
+            stored(); // 先重读列表再标成在线，否则会有一瞬间在线却不在列表里
             bool first;
             lock (gate) (first, loop.Last, loop.Link) = (!loop.Online, peer.Address, new(SyncLinkState.Online));
-            pulled(first || batch.HasNews);
+            if (first || batch.HasNews) updated();
             await loop.Sleep();
         }
     }
