@@ -67,11 +67,23 @@ final class UpdateChecker {
         // 系统默认会带上应用和系统的版本、界面语言，这里都换成固定的。
         let result = try await fetch(Self.api, ["Accept": "application/vnd.github+json", "Accept-Language": "en", "User-Agent": "PulseBar"])
         if result.status == 404 { throw ProviderError.vendor(LocalizedMessage("error.update.noRelease")) }
+        if result.status == 429 || result.status == 403, let retryAt = Self.limitedUntil(result.response) { throw ProviderError.rateLimited(retryAt: retryAt) }
         guard result.status == 200 else { throw ProviderError.http(status: result.status, host: result.host) }
         struct Release: Decodable { let tag_name: String }
         let tag = try QuotaJSON.decode(Release.self, from: result.data, what: .verbatim("GitHub Releases")).tag_name
         guard let version = AppVersion(tag) else { throw ProviderError.responseChanged(.verbatim(tag)) }
         return version
+    }
+}
+
+extension UpdateChecker {
+    /// GitHub 限流时返回 429，也可能是 403；403 还可能是别的原因，要有限流的响应头才算。
+    private static func limitedUntil(_ response: HTTPURLResponse) -> Date? {
+        if response.value(forHTTPHeaderField: "Retry-After") != nil { return HTTP.retryAfter(response) }
+        if response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0" {
+            return response.value(forHTTPHeaderField: "X-RateLimit-Reset").flatMap(Double.init).map(Date.init(timeIntervalSince1970:)) ?? HTTP.retryAfter(response)
+        }
+        return response.statusCode == 429 ? HTTP.retryAfter(response) : nil
     }
 }
 

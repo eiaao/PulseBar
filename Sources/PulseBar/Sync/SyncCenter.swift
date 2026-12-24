@@ -54,6 +54,8 @@ final class SyncCenter {
     private let secrets: any SyncCodeStorage
     private let discovers: Bool
     private var data: SyncData?
+    /// 正在打开。退出、换码可能同时要用，不能各开一份。
+    private var opening: Task<SyncData, any Error>?
     private var network = SyncNetwork()
     private var group: SyncGroup?
     /// 每次停下加一：之前开始的启动做到一半，不能再联网。
@@ -127,7 +129,9 @@ final class SyncCenter {
     private func run(_ code: SyncCode) async throws {
         self.code = code
         problem = nil
-        let data = try openData(), mine = generation
+        let mine = generation
+        let data = try await openData()
+        guard mine == generation else { return } // 打开期间退出或又换了码
         try await data.enable()
         let list = try await data.list(), last = try await data.lastAddresses()
         guard mine == generation else { return } // 期间退出或又换了码
@@ -136,11 +140,16 @@ final class SyncCenter {
         restart()
     }
 
-    private func openData() throws -> SyncData {
+    private func openData() async throws -> SyncData {
         if let data { return data }
-        let opened = try SyncData(me: me, usageURL: usageURL, devicesURL: devicesURL, history: history)
-        data = opened
-        return opened
+        let task = opening ?? Task {
+            defer { opening = nil } // 失败了下次重新打开
+            let opened = try await SyncData.open(me: me, usageURL: usageURL, devicesURL: devicesURL, history: history)
+            data = opened
+            return opened
+        }
+        opening = task
+        return try await task.value
     }
 
     /// 重新监听和发现。

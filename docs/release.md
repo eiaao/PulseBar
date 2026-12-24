@@ -29,13 +29,14 @@ UNIVERSAL=1 ./Scripts/build_app.sh   # Apple 芯片和 Intel 通用；不设就�
 ./Scripts/build_dmg.sh
 ```
 
-Windows 版在 Windows 上用 PowerShell 7 跑 `Scripts/build_windows.ps1`。
+Windows 版在 Windows 上用 PowerShell 7.4 或更新的版本跑 `Scripts/build_windows.ps1`，还要 .NET 10 SDK。带证书和不带证书两条路径都还没有在 Windows 上跑过。
 
 ## 检查更新的规则（两个平台一致）
 
 - 查 `https://api.github.com/repos/eiaao/PulseBar/releases/latest`，它不含草稿和预发布版。请求头固定为 `User-Agent: PulseBar`、`Accept-Language: en`，不带版本、系统、语言或机器信息。
 - tag 去掉开头的 `v`，按点分成数字逐段比较，`1.2` 和 `1.2.0` 相同。认不出的 tag 算没查成。
 - 默认每天查一次，可以关；没查成的隔一小时再试。手动检查不受限制。
+- 限流写明原因和什么时候可以再试：429，或者带 `Retry-After`、`X-RateLimit-Remaining: 0` 的 403。时间先看 `Retry-After`，再看 `X-RateLimit-Reset`，都没有就算 5 分钟。别的 403 照原样写。
 - 断网、限流、还没有发布过版本（404）、内容不对，都写明没查成的原因。上次查成的时间和结果保留，不把失败说成“已是最新”。
 - 有新版本时，在设置和弹窗底部提示，点了打开 Release 页面。不下载，不安装。
 - 上次查到的版本存在本机；装了新版以后，不用再查，提示自己消失。

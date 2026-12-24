@@ -22,6 +22,11 @@ actor SyncData {
         devices = try DeviceStore(url: devicesURL)
     }
 
+    /// 旧库第一次打开要建索引、登记全部明细，几十万条时要半秒以上，不能占着主线程。
+    nonisolated static func open(me: String, usageURL: URL, devicesURL: URL, history: QuotaHistoryStore) async throws -> SyncData {
+        try SyncData(me: me, usageURL: usageURL, devicesURL: devicesURL, history: history)
+    }
+
     func enable() async throws {
         try usage.setSync(enabled: true)
         try await history.setSync(enabled: true)

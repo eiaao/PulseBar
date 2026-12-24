@@ -10,6 +10,7 @@ struct UpdateTests {
     private final class Server {
         var status = 200, body = #"{"tag_name":"v0.2.0"}"#
         var error: ProviderError?
+        var headers: [String: String] = [:]
         var requests: [(URL, [String: String])] = []
     }
 
@@ -21,7 +22,7 @@ struct UpdateTests {
         UpdateChecker(defaults: defaults, current: AppVersion(current)!) { [server] url, headers in
             server.requests.append((url, headers))
             if let error = server.error { throw error }
-            return HTTPResult(data: Data(server.body.utf8), response: HTTPURLResponse(url: url, statusCode: server.status, httpVersion: nil, headerFields: nil)!)
+            return HTTPResult(data: Data(server.body.utf8), response: HTTPURLResponse(url: url, statusCode: server.status, httpVersion: nil, headerFields: server.headers)!)
         }
     }
 
@@ -61,6 +62,21 @@ struct UpdateTests {
         server.error = .network(LocalizedMessage("error.network.offline", ["host": "api.github.com"]))
         await checker.check(now: now.addingTimeInterval(60))
         #expect(checker.failure != nil && checker.checkedAt == now)
+    }
+
+    /// 限流要写明原因和什么时候可以再试；普通的 403 照原样写。
+    @Test(arguments: [
+        (429, ["Retry-After": "60"], 60), (429, [:], 300), (403, ["Retry-After": "120"], 120),
+        (403, ["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "RESET"], 1800), (403, ["X-RateLimit-Remaining": "12"], nil), (403, [:], nil),
+    ] as [(Int, [String: String], Double?)]) func rateLimits(status: Int, headers: [String: String], wait: Double?) async {
+        let now = Date(), checker = checker()
+        server.status = status
+        server.headers = headers.mapValues { $0 == "RESET" ? String(Int(now.timeIntervalSince1970) + 1800) : $0 }
+        await checker.check(now: now)
+        guard let wait else { return #expect(checker.failure == ProviderError.http(status: 403, host: "api.github.com").message) }
+        // 只写到分钟，跨分钟时差一格。
+        let possible = [-1, 0, 1].map { ProviderError.rateLimited(retryAt: now + wait + $0).message }
+        #expect(checker.failure.map(possible.contains) == true && checker.checkedAt == nil)
     }
 
     @Test func automaticChecks() async {

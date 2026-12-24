@@ -1,5 +1,6 @@
 # 打包 Windows 版：windows/dist/PulseBar-<版本>-windows-x64[-unsigned].zip。
 # 设了 WINDOWS_CERTIFICATE（pfx 的 base64）和 WINDOWS_CERTIFICATE_PASSWORD 才签名。
+#Requires -Version 7.4
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -11,9 +12,9 @@ dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:De
 
 $name = "PulseBar-$version-windows-x64"
 if ($env:WINDOWS_CERTIFICATE) {
-    $flags = [Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet
-    $certificate = [Security.Cryptography.X509Certificates.X509CertificateLoader]::LoadPkcs12(
-        [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE), $env:WINDOWS_CERTIFICATE_PASSWORD, $flags)
+    # 不用 X509CertificateLoader：它要 .NET 9，PowerShell 7.4 自带的是 .NET 8。
+    $certificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
+        [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE), $env:WINDOWS_CERTIFICATE_PASSWORD)
     foreach ($file in 'PulseBar.exe', 'PulseBar.dll', 'PulseBar.Core.dll') {
         $result = Set-AuthenticodeSignature "$out/$file" $certificate -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
         if ($result.Status -ne 'Valid') { throw "cannot sign ${file}: $($result.StatusMessage)" }
