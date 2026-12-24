@@ -118,6 +118,8 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
 /// 一次请求的结果；非 2xx 也返回，由 `Ok` 统一转成错误。
 readonly record struct HttpReply(int Status, byte[] Body, string Host, DateTimeOffset RetryAt)
 {
+    public System.Net.Http.Headers.HttpResponseHeaders? Headers { get; init; }
+
     static readonly HttpClient http = new(new SocketsHttpHandler { UseCookies = false, AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = false })
     { Timeout = TimeSpan.FromSeconds(20) };
 
@@ -127,8 +129,8 @@ readonly record struct HttpReply(int Status, byte[] Body, string Host, DateTimeO
     {
         using var request = new HttpRequestMessage(method, url);
         if (json is not null) request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-        request.Headers.TryAddWithoutValidation("Accept", "application/json");
         foreach (var (name, value) in headers) request.Headers.TryAddWithoutValidation(name, value);
+        if (!request.Headers.Contains("Accept")) request.Headers.TryAddWithoutValidation("Accept", "application/json");
         if (!request.Headers.Contains("User-Agent")) request.Headers.TryAddWithoutValidation("User-Agent", "PulseBar");
         var host = request.RequestUri!.Host;
         try
@@ -137,7 +139,7 @@ readonly record struct HttpReply(int Status, byte[] Body, string Host, DateTimeO
             var after = response.Headers.RetryAfter;
             var now = DateTimeOffset.Now;
             var at = after?.Date is { } date && date > now ? date : now + (after?.Delta is { } d && d > TimeSpan.Zero ? d : TimeSpan.FromMinutes(5));
-            return new((int)response.StatusCode, await response.Content.ReadAsByteArrayAsync(), host, at);
+            return new((int)response.StatusCode, await response.Content.ReadAsByteArrayAsync(), host, at) { Headers = response.Headers };
         }
         catch (TaskCanceledException) { throw new ProviderException(Msg.Of("error.network.timeout", ("host", host))); }
         catch (HttpRequestException e)
@@ -147,11 +149,13 @@ readonly record struct HttpReply(int Status, byte[] Body, string Host, DateTimeO
         }
     }
 
+    public static ProviderException Limited(DateTimeOffset retryAt) => new(Msg.Of("error.rateLimited", ("time", retryAt.Wall().ToString("HH:mm", CultureInfo.InvariantCulture))), retryAt);
+
     public JsonDocument Ok(Msg authHint) => Status switch
     {
         >= 200 and < 300 => JsonDocument.Parse(Body),
         401 or 403 => throw new ProviderException(authHint),
-        429 => throw new ProviderException(Msg.Of("error.rateLimited", ("time", RetryAt.Wall().ToString("HH:mm", CultureInfo.InvariantCulture))), RetryAt),
+        429 => throw Limited(RetryAt),
         _ => throw new ProviderException(Msg.Of("error.http", ("host", Host), ("status", Status))),
     };
 }
