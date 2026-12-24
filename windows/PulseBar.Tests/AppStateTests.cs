@@ -71,6 +71,19 @@ public sealed class AppStateTests : ChineseTests
         Assert.Equal("全部 17", seen[^1]);
     }
 
+    /// 刚换了电脑、数字还没到时，页面上还是上一台的项目：点了不算，否则会一直显示“只看”那个项目、0 token。
+    [Fact] public async Task ClickingAnOldProjectWhileSwitchingDeviceIsIgnored()
+    {
+        using var state = Open();
+        Log("a", @"C:\one", 10);
+        await state.RefreshUsage();
+        UsageMerge.Scope other = new("other");
+        state.ShowUsage(other);
+        state.ShowProject(state.Usage.Projects(1)[0].Project);
+        for (var i = 0; i < 500 && (state.UsageScope != other || state.UsagePending); i++) await Task.Delay(10);
+        Assert.Equal((other, null), (state.UsageScope, state.UsageProject));
+    }
+
     /// 演示数据也能按项目、按电脑看：各部分加起来是总计。
     [Fact] public void DemoCanBeFiltered()
     {

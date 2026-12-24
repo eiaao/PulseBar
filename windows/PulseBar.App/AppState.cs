@@ -222,7 +222,8 @@ sealed class AppState : ISyncHost, IDisposable
     public bool UsagePending => wanted != (UsageScope, UsageProject);
 
     public void ShowUsage(UsageMerge.Scope scope) { if (scope != wanted.Scope) _ = Show((scope, null)); } // 另一台上多半没有这个项目
-    public void ShowProject(UsageProject? project) { if (!Equals(project, wanted.Project)) _ = Show((wanted.Scope, project)); }
+    /// 正在换电脑时，页面上还是上一台的项目，点了不算。
+    public void ShowProject(UsageProject? project) { if (wanted.Scope == UsageScope && !Equals(project, wanted.Project)) _ = Show((wanted.Scope, project)); }
 
     async Task Show((UsageMerge.Scope, UsageProject?) range)
     {
