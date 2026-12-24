@@ -561,3 +561,115 @@ struct SyncCenterTests {
         #expect(result.sources[0].snapshot?.local.notes == [snapshot.notes[0]])
     }
 }
+
+/// 合并以后界面看到的内容。
+@MainActor
+struct MergedQuotaTests {
+    private let now = Date(milliseconds: 1_800_000_000_000)
+    private let me = String(repeating: "a", count: 32), other = String(repeating: "b", count: 32)
+
+    private func snapshot(_ used: Double, at: Date, resetsAt: Date? = nil, account: String? = "x") -> ProviderSnapshot {
+        var snapshot = ProviderSnapshot(plan: "MAX", fetchedAt: at)
+        snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: used, resetsAt: resetsAt, duration: 604_800)]
+        snapshot.accountKey = account
+        return snapshot
+    }
+
+    private func local(_ provider: String, _ state: QuotaStore.SourceState) -> QuotaStore.Entry {
+        QuotaStore.Entry(source: QuotaSource(id: UUID(), providerID: provider, options: [:], addedAt: now), provider: ProviderRegistry.provider(provider)!, state: state, effectiveRefreshMinutes: 2)
+    }
+
+    private func remote(_ ref: String, _ provider: String, _ snapshot: ProviderSnapshot?, site: String = "", error: SyncState.Failure? = nil) -> SyncState.Source {
+        SyncState.Source(ref: ref, provider: provider, site: site, account: snapshot?.accountKey, title: nil, links: ["claude"], error: error, snapshot: snapshot.map(SyncState.Snapshot.init))
+    }
+
+    private func merge(_ locals: [QuotaStore.Entry], _ remotes: [SyncState.Source], overrides: [SyncMember: String] = [:]) -> [QuotaStore.Entry] {
+        let device = SyncDevice(id: other, name: "Windows-PC", os: "windows", app: "1", clockOffset: 0, state: SyncState(scannedAt: nil, sources: remotes, usage: []))
+        return QuotaMerger(me: me, localName: "Mac", devices: [device], links: [other: .online], overrides: overrides, now: now)
+            .entries(locals, usageLinks: Dictionary(uniqueKeysWithValues: locals.map { ($0.id, ["claude"]) }))
+    }
+
+    /// 本机登录过期，另一台正常：显示另一台的结果，并说明本机读取失败。
+    @Test func theNewerResultWinsAndTheLocalFailureIsMentioned() throws {
+        let expired = LocalizedMessage("provider.claude.tokenExpired")
+        let mine = local("claude", QuotaStore.SourceState(snapshot: snapshot(40, at: now - 3600), error: expired))
+        let card = try #require(merge([mine], [remote("r1", "claude", snapshot(55, at: now - 60))]).first), merged = try #require(card.merged)
+        #expect(card.id == mine.id)
+        #expect(card.state.snapshot?.windows.map(\.usedPercent) == [55])
+        #expect(card.state.error == nil)
+        #expect(merged.localProblem == expired)
+        #expect(merged.resultDevice?.title == "Windows-PC")
+        #expect(merged.devices.map(\.isLocal) == [true, false])
+        #expect(merged.links == [SyncMember(device: me, ref: "claude"), SyncMember(device: other, ref: "claude")])
+
+        // 本机的更新时用本机的，本机的错误照常显示。
+        let newer = local("claude", QuotaStore.SourceState(snapshot: snapshot(56, at: now), error: expired))
+        let kept = try #require(merge([newer], [remote("r1", "claude", snapshot(55, at: now - 60))]).first)
+        #expect(kept.state.error == expired)
+        #expect(kept.merged?.resultDevice == nil)
+    }
+
+    @Test func cardsFromOtherMachinesComeLast() throws {
+        let mine = [local("codex", .init(snapshot: snapshot(1, at: now))), local("claude", .init(snapshot: snapshot(2, at: now, account: nil)))]
+        let cards = merge(mine, [remote("r1", "glm", snapshot(30, at: now), site: "china"), remote("r2", "claude", snapshot(3, at: now, account: nil)), remote("r3", "kimi", nil, error: .auth)])
+        #expect(cards.map(\.source.providerID).prefix(2) == ["codex", "claude"])
+        #expect(cards.count == 5) // 认不出账号的不合并
+        let glm = try #require(cards.first { $0.source.providerID == "glm" })
+        #expect(glm.merged?.isRemote == true)
+        #expect(glm.regionName == LocalizedMessage("provider.glm.regionChina") || glm.regionName != nil)
+        #expect(cards.first { $0.source.providerID == "kimi" }?.state.error == LocalizedMessage("sync.failure.auth"))
+        #expect(merge(mine, [remote("r1", "glm", nil)]).last?.id == cards.first { $0.source.providerID == "glm" }?.id) // ID 不变，选中的卡不会跳
+    }
+
+    /// 离线机器的窗口已经重置过：旧的百分比不能再显示。
+    @Test func windowsPastTheirResetAreHidden() throws {
+        let card = try #require(merge([], [remote("r1", "claude", snapshot(97, at: now - 86400, resetsAt: now - 60))]).first)
+        #expect(card.state.snapshot?.windows.isEmpty == true)
+        #expect(card.merged?.isExpired == true)
+        #expect(card.tightestRemaining == nil)
+    }
+
+    @Test func cardsCanBeGroupedByHand() throws {
+        let mine = [local("glm", .init(snapshot: snapshot(1, at: now, account: "k1")))], remotes = [remote("r1", "glm", snapshot(1, at: now, account: "k2"))]
+        let cards = merge(mine, remotes)
+        #expect(cards.count == 2)
+        #expect(merge(mine, remotes, overrides: [SyncMember(device: other, ref: "r1"): try #require(cards[0].merged?.key)]).count == 1)
+    }
+
+    /// 两台的用量：同一请求只算一次，按范围先筛再去重，总合计和独立算出的一致。
+    @Test func usageAddsUpAcrossMachines() async throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "pb-merged-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let store = try UsageStore(url: home.appending(path: "usage.sqlite")), devices = try DeviceStore(url: home.appending(path: "devices.sqlite"))
+        let ts = now.milliseconds - 3_600_000
+        for (id, output) in [("1", 10), ("2", 20)] {
+            try store.db.run("INSERT INTO usage_events VALUES ('claude','l',?,?,'s',NULL,'claude-opus-5-6',NULL,0,?,NULL,0,0,0)", [.text(id), .int(ts), .int(Int64(output))])
+        }
+        var batch = SyncBatch(from: SyncPull(state: nil, usage: .start, history: .start))
+        let usage = ["claude", "0123456789abcdef"].map {
+            SyncState.Usage(ref: $0, kind: "claude", name: "GLM", brand: "zai", enabled: true, builtIn: $0 == "claude", wsl: false, asOf: ts)
+        }
+        batch.state = SyncState(scannedAt: ts, sources: [], usage: usage)
+        batch.stateHash = "h"
+        batch.usage.changes = [("claude", "2", 25), ("claude", "3", 30), ("0123456789abcdef", "1", 40)].map { source, id, output in
+            .put(SyncUsageRow(source: source, event: UsageEvent(id: id, ts: ts, sessionID: "", model: "claude-opus-5-6", input: 0, output: output, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0)))
+        }
+        try devices.apply(batch, from: SyncHello(id: other, name: "Windows-PC", os: "windows", app: "1", now: now.milliseconds), address: nil, now: now) { true }
+
+        let builtIn = UsageSource.builtIn(home: home)
+        var fleet = UsageFleet(me: me, local: builtIn)
+        fleet.isSyncing = true
+        fleet.add(try #require(try devices.devices().first), builtIn: builtIn)
+        let reader = try UsageReader(databaseURL: home.appending(path: "usage.sqlite"), devicesURL: home.appending(path: "devices.sqlite"))
+        func tokens(_ scope: UsageMerge.Scope) async throws -> Int {
+            try await reader.summary(fleet, scope: scope, scannedAt: nil, now: now, calendar: .current).totals(last: 2).tokens
+        }
+        #expect(try await tokens(.all) == 10 + 25 + 30 + 40)
+        #expect(try await tokens(.device(me)) == 30)
+        #expect(try await tokens(.device(other)) == 95)
+        #expect(try await tokens(.members([SyncMember(device: me, ref: "claude"), SyncMember(device: other, ref: "claude")])) == 65)
+        #expect(try await reader.shares(fleet, scope: .all, since: 0) { _ in true } == [me: 10, other: 95])
+        let rows = try await reader.summary(fleet, scope: .all, scannedAt: nil, now: now, calendar: .current).groups(last: 2)
+        #expect(rows.map(\.source.name).sorted() == ["Claude Code", "GLM · Windows-PC"]) // 同一种内置来源归到一行
+    }
+}

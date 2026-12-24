@@ -162,6 +162,30 @@ extension QuotaHistoryStore {
         try await perform { try Self.syncPage($0.connection(), for: device, after: cursor, me: me, limit: limit) }
     }
 
+    /// 本机一个额度来源的历史，和别的机器的合并时用。
+    func mergeSource(_ id: UUID, member: SyncMember, now: Date) async throws -> HistoryMerge.Source {
+        try await perform { store in
+            var source = HistoryMerge.Source(member: member, samples: try QuotaSampleTable(db: store.connection()).load(id, now: now).values.flatMap { $0 })
+            try Self.cycles(store.connection(), source: member.ref, "source_id=?", .text(id.uuidString)) { source.cycles.append($0) }
+            return source
+        }
+    }
+
+    private static func cycles(_ db: SQLiteConnection, source: String, _ filter: String, _ value: SQLiteConnection.Value, _ body: (SyncCycle) -> Void) throws {
+        try db.query("""
+        SELECT id, window_id, window_label, duration_sec, cycle_reset_at, first_seen_at, last_seen_at, total_used_pct, peak_used_pct, reset_card_uses, sample_count, is_closed
+        FROM quota_cycles WHERE \(filter)
+        """, [value]) {
+            func time(_ seconds: Double) -> Int64 { Date(timeIntervalSince1970: seconds).milliseconds }
+            let duration = $0.optionalDouble(3)
+            body(SyncCycle(
+                source: source, id: Int64($0.int(0)), window: $0.string(1)!, label: LocalizedMessage(encoded: $0.string(2)!).restoringWindowName(duration: duration), duration: duration,
+                resetsAt: $0.optionalDouble(4).map(time), first: time($0.double(5)), last: time($0.double(6)), total: $0.double(7), peak: $0.double(8),
+                resets: $0.int(9), samples: $0.int(10), closed: $0.int(11) != 0
+            ))
+        }
+    }
+
     private static func syncPage(
         _ db: SQLiteConnection, for device: String, after cursor: SyncCursor, me: String, limit: Int
     ) throws -> SyncPage<SyncHistoryRow, SyncHistoryKey> {
@@ -179,18 +203,7 @@ extension QuotaHistoryStore {
                                              resetsAt: $0.optionalInt(3).map(Int64.init), duration: $0.optionalDouble(4)))
                 }
             case let .cycle(source, id):
-                try db.query("""
-                SELECT window_id, window_label, duration_sec, cycle_reset_at, first_seen_at, last_seen_at, total_used_pct, peak_used_pct, reset_card_uses, sample_count, is_closed
-                FROM quota_cycles WHERE id=?
-                """, [.int(id)]) {
-                    func time(_ seconds: Double) -> Int64 { Date(timeIntervalSince1970: seconds).milliseconds }
-                    let duration = $0.optionalDouble(2)
-                    row = .cycle(SyncCycle(
-                        source: ref(source), id: id, window: $0.string(0)!, label: LocalizedMessage(encoded: $0.string(1)!).restoringWindowName(duration: duration), duration: duration,
-                        resetsAt: $0.optionalDouble(3).map(time), first: time($0.double(4)), last: time($0.double(5)), total: $0.double(6), peak: $0.double(7),
-                        resets: $0.int(8), samples: $0.int(9), closed: $0.int(10) != 0
-                    ))
-                }
+                try cycles(db, source: ref(source), "id=?", .int(id)) { row = .cycle($0) }
             }
             return row.flatMap { $0.isValid ? $0 : nil }
         }, wire: { key in

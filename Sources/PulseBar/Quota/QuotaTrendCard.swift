@@ -103,7 +103,7 @@ struct QuotaTrendCard: View {
 
     private func card(_ content: Content) -> some View {
         let hovered = hoveredTime.flatMap { time in content.bars.last { $0.date <= time } }
-        let canLink = UsageLink.isSupported(entry.source.providerID) && state.linkedUsageSources(entry.id).isEmpty
+        let canLink = UsageLink.isSupported(entry.source.providerID) && state.linkedUsageSources(entry).isEmpty
         return VStack(alignment: .leading, spacing: 10) {
             titleRow
             if let error = data.error { problem(t("trend.loadFailed", ["reason": error])) }

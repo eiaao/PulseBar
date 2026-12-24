@@ -431,21 +431,30 @@ final class QuotaHistoryStore: @unchecked Sendable {
         now: Date
     ) -> (summaries: [QuotaWindowHistorySummary], short: [ShortWindowHistory]) {
         let sourceKey = sourceID.uuidString
-        let allWindowsInDB = distinctWindows(for: sourceKey)
+        return Self.overview(windowIDs: distinctWindows(for: sourceKey), currentWindows: currentWindows, chartLimit: chartLimit, now: now) {
+            fetchRecords(sourceID: sourceKey, windowID: $0, limit: Self.maxClosedLongCycles + 2)
+        }
+    }
 
+    typealias Overview = (summaries: [QuotaWindowHistorySummary], short: [ShortWindowHistory])
+
+    /// `records` 给出一个窗口的各期：进行中的在最前，其余从新到旧。
+    static func overview(
+        windowIDs: [String], currentWindows: [QuotaWindow], chartLimit: Int = 8, now: Date, records: (String) -> [QuotaCycleRecord]
+    ) -> Overview {
         // 按当前快照的窗口顺序排在最前，数据库里历史遗留窗口补在后面
         var orderedWindowIDs: [String] = []
         for w in currentWindows where !orderedWindowIDs.contains(w.id) {
             orderedWindowIDs.append(w.id)
         }
-        for wID in allWindowsInDB where !orderedWindowIDs.contains(wID) {
+        for wID in windowIDs where !orderedWindowIDs.contains(wID) {
             orderedWindowIDs.append(wID)
         }
 
         var summaries: [QuotaWindowHistorySummary] = []
         var short: [ShortWindowHistory] = []
         for wID in orderedWindowIDs {
-            let records = fetchRecords(sourceID: sourceKey, windowID: wID, limit: Self.maxClosedLongCycles + 2)
+            let records = records(wID)
             guard let latest = records.first else { continue }
             if currentWindows.first(where: { $0.id == wID }).map(Self.isShortWindow) ?? Self.isShortWindow(id: wID, duration: latest.duration) {
                 short.append(makeShortHistory(windowID: wID, recordsDesc: records, now: now))
@@ -456,7 +465,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
         return (summaries, short)
     }
 
-    private func makeShortHistory(windowID: String, recordsDesc: [QuotaCycleRecord], now: Date) -> ShortWindowHistory {
+    private static func makeShortHistory(windowID: String, recordsDesc: [QuotaCycleRecord], now: Date) -> ShortWindowHistory {
         // 7 天最多 34 轮，读取的条数够用。
         let recent = recordsDesc.filter { ($0.cycleResetAt ?? $0.lastSeenAt) > now.addingTimeInterval(-7 * 86400) }
         let closed = recent.filter(\.isClosed)
@@ -470,7 +479,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
         )
     }
 
-    private func makeSummary(
+    private static func makeSummary(
         windowID: String,
         recordsDesc: [QuotaCycleRecord],
         chartLimit: Int,

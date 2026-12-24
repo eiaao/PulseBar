@@ -15,9 +15,9 @@ struct QuotasTabView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             ZStack {
-                if store.sources.isEmpty {
+                if state.entries.isEmpty {
                     emptyState
-                } else if let id = selectedID, let entry = store.entries.first(where: { $0.id == id }) {
+                } else if let id = selectedID, let entry = state.entries.first(where: { $0.id == id }) {
                     QuotaDetailView(state: state, entry: entry, now: context.date,
                                     siblings: navigationOrder.map(\.id),
                                     select: { next in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { selectedID = next } })
@@ -32,12 +32,12 @@ struct QuotasTabView: View {
     }
 
     /// 详情页左右切换的顺序 = 总览上的顺序。
-    private var navigationOrder: [QuotaStore.Entry] { store.subscriptionEntries + store.balanceEntries }
+    private var navigationOrder: [QuotaStore.Entry] { state.subscriptionEntries + state.balanceEntries }
 
     // MARK: 总览
 
     private func overview(now: Date) -> some View {
-        let subs = store.subscriptionEntries
+        let subs = state.subscriptionEntries
         let columnCount = 2
         let rows = stride(from: 0, to: subs.count, by: columnCount).map { Array(subs[$0..<min($0 + columnCount, subs.count)]) }
         return ScrollView(.vertical, showsIndicators: false) {
@@ -55,7 +55,7 @@ struct QuotasTabView: View {
                         }
                     }
                 }
-                ForEach(store.balanceEntries) { entry in
+                ForEach(state.balanceEntries) { entry in
                     Button { open(entry.id) } label: { BalanceRow(entry: entry) }
                         .buttonStyle(TilePressStyle())
                 }
@@ -79,7 +79,7 @@ struct QuotasTabView: View {
     /// 顶部一行：最先见底的那个窗口，以及出错的来源数。
     private func summaryStrip(_ subs: [QuotaStore.Entry], now: Date) -> some View {
         let first = subs.first { $0.tightestRemaining != nil }
-        let errors = store.entries.filter { $0.state.error != nil }.count
+        let errors = state.entries.filter { $0.state.error != nil }.count
         return HStack(spacing: 7) {
             if let first, let window = first.state.snapshot?.tightestWindow {
                 let status = QuotaStatus(remaining: window.remainingPercent)
@@ -186,12 +186,13 @@ private struct QuotaDetailView: View {
     private struct TrendKey: Hashable {
         let id: UUID
         let quota, usage: Int
-        let sources: Set<String>
+        let sources: Set<SyncMember>
+        let members: [SyncMember]
         let context: DayContext
     }
 
     private var trendKey: TrendKey {
-        TrendKey(id: entry.id, quota: store.historyRevision, usage: state.usageRevision, sources: state.linkedUsageSources(entry.id),
+        TrendKey(id: entry.id, quota: store.historyRevision, usage: state.usageRevision, sources: state.linkedUsageSources(entry), members: entry.merged?.members ?? [],
                  context: DayContext(now: now, calendar: .current))
     }
 
@@ -199,7 +200,7 @@ private struct QuotaDetailView: View {
 
     var body: some View {
         let snapshot = entry.state.snapshot
-        let history = store.historyOverview(for: entry, now: now)
+        let history = state.historyOverview(for: entry, now: now)
         VStack(spacing: 0) {
             header
             ScrollView(.vertical, showsIndicators: false) {

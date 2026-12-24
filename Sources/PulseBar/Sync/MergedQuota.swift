@@ -1,0 +1,152 @@
+import CryptoKit
+import Foundation
+
+/// 一张卡来自哪几台机器。没有打开同步，或者还没有别的机器时，卡上没有它。
+struct MergedQuota: Equatable {
+    struct Device: Equatable, Identifiable {
+        let id: String
+        let title: String
+        let os: String
+        let isLocal: Bool
+        let isOnline: Bool
+    }
+
+    let members: [SyncMember]
+    /// 本机的在前。
+    let devices: [Device]
+    /// 额度用的是哪台的结果；用本机的或还没有结果时为 nil。
+    let resultDevice: Device?
+    /// 本机读取失败，显示的是别的机器的结果。
+    let localProblem: LocalizedMessage?
+    /// 有窗口过了重置时间，旧的百分比已经不对，等对方更新。
+    let isExpired: Bool
+    let links: Set<SyncMember>
+    /// 归卡用的键，手动合并时让另一张卡归到这里。
+    let key: String
+
+    var isRemote: Bool { !devices.contains(where: \.isLocal) }
+    /// 历史要不要和别的机器合并。
+    var needsMerge: Bool { isRemote || members.count > 1 }
+}
+
+/// 把几台机器的额度来源合成界面上的卡片。
+@MainActor
+struct QuotaMerger {
+    let me: String
+    let localName: String
+    let devices: [SyncDevice]
+    let links: [String: SyncCenter.Link]
+    let overrides: [SyncMember: String]
+    let now: Date
+
+    /// `locals`：本机的来源；`usageLinks`：它们关联的本机用量来源。
+    func entries(_ locals: [QuotaStore.Entry], usageLinks: [UUID: [String]]) -> [QuotaStore.Entry] {
+        var sources: [AccountMerge.Source] = []
+        var localEntries: [SyncMember: QuotaStore.Entry] = [:]
+        var remotes: [SyncMember: SyncState.Source] = [:]
+        for entry in locals {
+            let member = SyncMember(device: me, ref: SyncID.source(device: me, local: entry.id.uuidString)), snapshot = entry.state.snapshot
+            localEntries[member] = entry
+            sources.append(AccountMerge.Source(
+                member: member, provider: entry.source.providerID, account: snapshot?.accountKey, at: snapshot?.fetchedAt.milliseconds, resetsAt: snapshot?.resetsReadAt?.milliseconds,
+                title: entry.source.nickname.flatMap { $0.isEmpty ? nil : $0 }, links: (usageLinks[entry.id] ?? []).map { SyncID.source(device: me, local: $0) }
+            ))
+        }
+        for device in devices {
+            for source in device.state?.sources ?? [] where ProviderRegistry.provider(source.provider) != nil {
+                let member = SyncMember(device: device.id, ref: source.ref)
+                remotes[member] = source
+                sources.append(AccountMerge.Source(member: member, provider: source.provider, account: source.account, at: source.snapshot?.at, resetsAt: source.snapshot?.resetsAt,
+                                                   title: source.title, links: source.links))
+            }
+        }
+        let keys = Dictionary(uniqueKeysWithValues: sources.map { ($0.member, overrides[$0.member] ?? AccountMerge.key(for: $0)) })
+        let order = Dictionary(uniqueKeysWithValues: locals.enumerated().map { ($1.id, $0) })
+        return AccountMerge.cards(sources, local: me, overrides: overrides)
+            .map { entry($0, key: keys[$0.members[0]]!, localEntries, remotes) }
+            // 本机的保持原来的次序，别的机器独有的排在后面。
+            .enumerated().sorted { (order[$0.element.id] ?? .max, $0.offset) < (order[$1.element.id] ?? .max, $1.offset) }.map(\.element)
+    }
+
+    private func entry(_ card: AccountMerge.Card, key: String, _ locals: [SyncMember: QuotaStore.Entry], _ remotes: [SyncMember: SyncState.Source]) -> QuotaStore.Entry {
+        func snapshot(_ member: SyncMember?) -> ProviderSnapshot? { member.flatMap { locals[$0]?.state.snapshot ?? remotes[$0]?.snapshot?.local } }
+        let local = card.members.lazy.compactMap { locals[$0] }.first
+        var state = local?.state ?? QuotaStore.SourceState()
+        let ids = card.members.reduce(into: [String]()) { if !$0.contains($1.device) { $0.append($1.device) } }
+        let devices = ids.map(device), resultDevice = card.result.flatMap { $0.device == me ? nil : device($0.device) }
+
+        var merged = snapshot(card.result)
+        if let resets = snapshot(card.resets) { merged?.resetCredits = resets.resetCredits }
+        merged?.account = local?.state.snapshot?.account
+        var isExpired = false
+        if resultDevice != nil, let windows = merged?.windows {
+            merged!.windows = windows.filter { $0.resetsAt.map { $0 > now } ?? true }
+            isExpired = merged!.windows.count < windows.count
+        }
+        state.snapshot = merged
+        let localProblem = resultDevice == nil ? nil : local?.state.error
+        if localProblem != nil { state.error = nil }
+        if local == nil { state.error = card.members.lazy.compactMap { remotes[$0]?.error }.first.map { LocalizedMessage("sync.failure.\($0.rawValue)") } }
+
+        let origin = MergedQuota(members: card.members, devices: devices, resultDevice: resultDevice, localProblem: localProblem, isExpired: isExpired, links: card.links, key: key)
+        if let local {
+            return QuotaStore.Entry(source: local.source, provider: local.provider, state: state, effectiveRefreshMinutes: local.effectiveRefreshMinutes, merged: origin)
+        }
+        let remote = remotes[card.members[0]]!, provider = ProviderRegistry.provider(remote.provider)!
+        let source = QuotaSource(id: Self.id(card.members[0]), providerID: remote.provider, nickname: card.title, regionID: remote.site.isEmpty ? nil : remote.site, options: [:], addedAt: .distantPast)
+        return QuotaStore.Entry(source: source, provider: provider, state: state, effectiveRefreshMinutes: 0, merged: origin)
+    }
+
+    private func device(_ id: String) -> MergedQuota.Device {
+        guard id != me, let device = devices.first(where: { $0.id == id }) else {
+            return MergedQuota.Device(id: me, title: localName, os: "macos", isLocal: true, isOnline: true)
+        }
+        return MergedQuota.Device(id: id, title: device.title, os: device.os, isLocal: false, isOnline: links[id] == .online)
+    }
+
+    /// 别的机器上的来源在界面里用的 ID：由设备和编号算出，每次都一样。
+    static func id(_ member: SyncMember) -> UUID {
+        let bytes = Array(SHA256.hash(data: Data("\(member.device) \(member.ref)".utf8)))
+        return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+    }
+}
+
+// MARK: - 合并后的历史
+
+extension HistoryMerge {
+    /// 还原成详情页用的类型。`sources` 已经按需读好。
+    static func overview(_ sources: [Source], curves: [String: [QuotaSample]], entryID: UUID, providerID: String, currentWindows: [QuotaWindow], now: Date) -> QuotaHistoryStore.Overview {
+        var labels = Dictionary(sources.flatMap(\.cycles).sorted { $0.last < $1.last }.map { ($0.window, $0.label) }, uniquingKeysWith: { $1 })
+        for window in currentWindows { labels[window.id] = window.label }
+        let windows = Dictionary(sources.flatMap(\.cycles).map { ($0.window, $0.last) }, uniquingKeysWith: max).sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map(\.key)
+        return QuotaHistoryStore.overview(windowIDs: windows, currentWindows: currentWindows, now: now) { window in
+            let label = labels[window] ?? LocalizedMessage("window.generic")
+            return cycles(window, sources: sources, curve: curves[window] ?? []).reversed().prefix(QuotaHistoryStore.maxClosedLongCycles + 2).map { cycle in
+                QuotaCycleRecord(
+                    id: recordID(window, cycle), sourceID: entryID, providerID: providerID, windowID: window, windowLabel: label, duration: cycle.duration,
+                    cycleStartAt: cycle.tokens.lowerBound, cycleResetAt: cycle.resetsAt, firstSeenAt: cycle.first, lastSeenAt: cycle.last,
+                    lastUsedPercent: cycle.used ?? cycle.total, segmentPeakPercent: cycle.peak, baseUsedPercent: cycle.total - cycle.peak, totalUsedPercent: cycle.total,
+                    peakUsedPercent: cycle.peak, resetCardUses: cycle.resets, sampleCount: 1, isClosed: cycle.closed, isIncompleteTail: cycle.incomplete
+                )
+            }
+        }
+    }
+
+    /// 行 ID 在不同机器上会相同，用窗口和重置时间认出是哪一期。
+    private static func recordID(_ window: String, _ cycle: Cycle) -> Int64 {
+        let key = "\(window) \((cycle.resetsAt ?? cycle.first).milliseconds)"
+        return Array(SHA256.hash(data: Data(key.utf8))).withUnsafeBytes { $0.loadUnaligned(as: Int64.self) }
+    }
+
+    /// 晚于现在的读数先不显示：对方的时钟可能快几分钟。
+    static func visible(_ curves: [String: [QuotaSample]], now: Date) -> [String: [QuotaSample]] {
+        curves.compactMapValues { rows in
+            let shown = rows.filter { $0.firstAt <= now }.map { row in
+                var row = row
+                row.lastAt = min(row.lastAt, now)
+                return row
+            }
+            return shown.isEmpty ? nil : shown
+        }
+    }
+}

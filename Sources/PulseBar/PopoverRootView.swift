@@ -105,7 +105,7 @@ struct PopoverRootView: View {
                     Text(t("popover.today"))
                         .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(Theme.textMuted)
-                    let today = state.usage.totals(last: 1)
+                    let today = state.statusUsage.totals(last: 1)
                     RollingText(MetricFormat.cost(today), value: today.cost)
                         .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                         .monospacedDigit()
@@ -201,7 +201,7 @@ struct PopoverRootView: View {
 
     private var footerBar: some View {
         HStack(spacing: 8) {
-            let activeCount = state.quotaStore.sources.count
+            let activeCount = state.entries.count
             HStack(spacing: 5) {
                 Text(t("popover.active", ["count": activeCount]))
                     .foregroundStyle(Theme.textSecondary)

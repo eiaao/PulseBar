@@ -33,6 +33,7 @@ struct SyncBatch: Sendable {
         history = .init(cursor: pull.history)
     }
 
+    var hasNews: Bool { state != nil || usage.replaces || history.replaces || !usage.changes.isEmpty || !history.changes.isEmpty }
     var pull: SyncPull { SyncPull(state: stateHash, usage: usage.cursor, history: history.cursor) }
 
     mutating func add(_ reply: SyncReply) throws {
@@ -208,8 +209,8 @@ final class DeviceStore {
 
     // MARK: - 读
 
-    func usageRows(_ body: (_ device: String, SyncUsageRow) -> Void) throws {
-        try db.query("SELECT device, source, event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h FROM usage") {
+    func usageRows(since: Int64 = 0, until: Int64 = .max, _ body: (_ device: String, SyncUsageRow) -> Void) throws {
+        try db.query("SELECT device, source, event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h FROM usage WHERE ts >= ? AND ts < ?", [.int(since), .int(until)]) {
             body($0.string(0)!, SyncUsageRow(source: $0.string(1)!, event: UsageEvent(
                 id: $0.string(2)!, ts: Int64($0.int(3)), sessionID: "", model: $0.string(4),
                 input: $0.int(5), output: $0.int(6), cacheRead: $0.int(7), cacheWrite5m: $0.int(8), cacheWrite1h: $0.int(9)

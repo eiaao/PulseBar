@@ -127,20 +127,6 @@ final class UsageStore {
         let includes: @Sendable (String?) -> Bool
     }
 
-    /// 各时间段的合计，顺序和 `spans` 一致；各段可以重叠。
-    func totals(of spans: [Span], sources: Set<String>) throws -> [UsageTotals] {
-        var result = spans.map { _ in UsageTotals() }
-        guard let start = spans.map(\.range.lowerBound).min(), let end = spans.map(\.range.upperBound).max() else { return result }
-        var pricer = UsagePricer()
-        try forEachEvent(since: start, until: end) { source, event in
-            guard sources.contains(source) else { return }
-            for (index, span) in spans.enumerated() where span.range.contains(event.ts) && span.includes(event.model) {
-                result[index] += pricer.totals(of: event)
-            }
-        }
-        return result
-    }
-
     struct SourceStatus: Equatable, Sendable {
         var logs = 0
         var badLines = 0

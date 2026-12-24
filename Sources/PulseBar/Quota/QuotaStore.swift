@@ -24,6 +24,8 @@ final class QuotaStore {
         let provider: any QuotaProvider
         let state: SourceState
         let effectiveRefreshMinutes: Int
+        /// 来自哪几台机器；没有别的机器时为 nil。
+        var merged: MergedQuota? = nil
         var id: UUID { source.id }
         var descriptor: ProviderDescriptor { provider.descriptor }
         var title: String { source.nickname?.isEmpty == false ? source.nickname! : descriptor.name }
@@ -108,12 +110,10 @@ final class QuotaStore {
     }
 
     /// 有窗口的来源，按最紧的剩余从少到多排。
-    var subscriptionEntries: [Entry] {
+    static func subscriptions(_ entries: [Entry]) -> [Entry] {
         entries.filter { $0.descriptor.kind == .subscription }
             .sorted { ($0.tightestRemaining ?? 101) < ($1.tightestRemaining ?? 101) }
     }
-
-    var balanceEntries: [Entry] { entries.filter { $0.descriptor.kind == .balance } }
 
     var isAnyFetching: Bool { states.values.contains { $0.isFetching } }
 

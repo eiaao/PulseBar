@@ -264,7 +264,7 @@ struct QuotaTrend: Equatable, Sendable {
 // MARK: - 详情页要的全部数据
 
 /// 一个额度来源的每日变化，在后台算好，界面直接用。
-struct QuotaTrendData: Equatable, Sendable {
+struct QuotaTrendData: Sendable {
     /// “1%”至少要涨满这么多个百分点才估算，太少误差大。
     static let minimumGain = 5.0
 
@@ -287,6 +287,12 @@ struct QuotaTrendData: Equatable, Sendable {
     var money: [Money] = []
     /// 5 小时窗口每一轮的用量，键是 `QuotaCycleRecord.id`。
     var rounds: [Int64: UsageTotals] = [:]
+    /// 几台机器合并后的各期历史；只有本机时为 nil，直接查本机的库。
+    var overview: QuotaHistoryStore.Overview?
+    /// 近 30 天各台机器的 token 数，键是设备 ID；只有本机时为空。
+    var shares: [String: Int] = [:]
+    /// 用量比本机旧 30 分钟以上的机器。
+    var waitingFor: [String] = []
     var error: LocalizedMessage?
 
     init(now: Date, calendar: Calendar) {

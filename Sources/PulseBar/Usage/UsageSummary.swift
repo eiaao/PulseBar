@@ -92,15 +92,23 @@ struct UsageSummary: Sendable {
     }
 
     init(store: UsageStore, sources: [UsageSource], scannedAt: Date? = nil, now: Date, calendar: Calendar) throws {
+        let sources = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })
+        try self.init(scannedAt: scannedAt, now: now, calendar: calendar) { since, body in
+            try store.forEachEvent(since: since) { id, event in
+                if let source = sources[id] { body(source, event) } // 已关闭的来源不算
+            }
+        }
+    }
+
+    /// `events` 给出某一刻以后去重过的全部请求。
+    init(scannedAt: Date?, now: Date, calendar: Calendar, events: (_ since: Int64, (UsageSource, UsageEvent) -> Void) throws -> Void) throws {
         let today = calendar.startOfDay(for: now)
         let days = (0..<Self.dayCount).map { calendar.date(byAdding: .day, value: $0 - Self.dayCount + 1, to: today)! }
         let starts = days.map { Int64($0.timeIntervalSince1970 * 1000) }
         var cells: [Key: UsageTotals] = [:]
         var rates = scannedAt.map(UsageRates.init(asOf:))
         var pricer = UsagePricer()
-        let sources = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })
-        try store.forEachEvent(since: starts[0]) { sourceID, event in
-            guard let source = sources[sourceID] else { return } // 已关闭的来源
+        try events(starts[0]) { source, event in
             rates?.add(event, source: source)
             // 按每天真实的零点划分，夏令时切换日的 23 或 25 小时也正确；时钟回拨等造成的“未来”记录归今天。
             let day = starts.lastIndex { $0 <= event.ts }!
@@ -115,10 +123,10 @@ struct UsageSummary: Sendable {
         return Array(result.suffix(count))
     }
 
-    /// 部分来源、部分模型的每日用量，键是当天零点；没有用量的日子不在里面。
-    func daily(sources: Set<String>, calendar: Calendar, includes: (String?) -> Bool) -> [Date: UsageTotals] {
+    /// 部分来源、部分模型的每日用量，键是当天零点；没有用量的日子不在里面。`sources` 为 nil 时算全部来源。
+    func daily(sources: Set<String>? = nil, calendar: Calendar, includes: (String?) -> Bool) -> [Date: UsageTotals] {
         var result: [Date: UsageTotals] = [:]
-        for (key, totals) in cells where sources.contains(key.source.id) && includes(key.model) {
+        for (key, totals) in cells where sources?.contains(key.source.id) != false && includes(key.model) {
             result[calendar.startOfDay(for: days[key.day]), default: UsageTotals()] += totals
         }
         return result
@@ -154,19 +162,4 @@ struct UsageSummary: Sendable {
             }
             .sorted { ($0.totals.cost, $0.totals.tokens, $1.id) > ($1.totals.cost, $1.totals.tokens, $0.id) }
     }
-}
-
-/// 查询用独立的连接，扫描时界面照样能读。
-actor UsageReader {
-    private let store: UsageStore
-
-    init(databaseURL: URL = UsageStore.defaultURL) throws {
-        store = try UsageStore(url: databaseURL)
-    }
-
-    func load(_ sources: [UsageSource], scannedAt: Date?, now: Date, calendar: Calendar) throws -> (UsageSummary, [String: UsageStore.SourceStatus]) {
-        (try UsageSummary(store: store, sources: sources, scannedAt: scannedAt, now: now, calendar: calendar), try store.status())
-    }
-
-    func totals(of spans: [UsageStore.Span], sources: Set<String>) throws -> [UsageTotals] { try store.totals(of: spans, sources: sources) }
 }

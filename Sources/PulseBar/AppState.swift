@@ -9,8 +9,12 @@ final class AppState {
     // MARK: - 数据
     /// 订阅额度：用户在“额度来源”里添加了什么，就只读取和请求什么。
     let quotaStore: QuotaStore
-    /// 本机用量（已打开的来源），最近 18 周，按本地日期分天。
+    /// 和局域网里别的机器同步。
+    let sync: SyncCenter
+    /// 用量页显示的用量（已打开的来源），最近 18 周，按本地日期分天。
     var usage = UsageSummary.empty
+    /// 状态栏和面板顶部显示的用量，默认合计各台机器。
+    var statusUsage = UsageSummary.empty
     var usageStatus: [String: UsageStore.SourceStatus] = [:]
     /// 用量每次更新后递增，详情页据此重算关联的 token。
     private(set) var usageRevision = 0
@@ -31,6 +35,10 @@ final class AppState {
     var selectedRange: UsageRange = .sevenDays
     /// 轮换到第几个来源，从它开始显示。
     private var carouselIndex = 0
+    /// 用量页看全部机器还是某一台。
+    var usageScope = UsageMerge.Scope.all {
+        didSet { if usageScope != oldValue { reloadUsageSoon() } }
+    }
 
     // MARK: - 用户设置
     /// 面板和配置窗口的外观。
@@ -47,6 +55,15 @@ final class AppState {
             onMenuBarNeedsUpdate?()
         }
     }
+    /// 状态栏的用量只算本机；默认合计各台机器。
+    var statusBarLocalOnly: Bool {
+        didSet {
+            defaults.set(statusBarLocalOnly, forKey: "pb.statusBarLocalOnly")
+            reloadUsageSoon()
+        }
+    }
+    /// 用户手动合并或拆开的卡片，只存在本机：来源 → 归卡用的键。
+    private(set) var quotaGroups: [SyncMember: String]
     /// 菜单栏同时显示几个来源（1–5）。
     var menuBarCount: Int {
         didSet {
@@ -82,9 +99,16 @@ final class AppState {
 
     private let defaults: UserDefaults
     private let usageDatabaseURL: URL
+    private let devicesDatabaseURL: URL
     private var openedUsageEngine: (scanner: UsageScanner, reader: UsageReader)?
     /// 上一轮成功的扫描从何时开始：那之前的请求都已入库。
     private var usageUpdatedAt: Date?
+    /// 每个用量来源统计完整到什么时候：列出了它的目录才更新，读不了时保留原值。
+    private var usageAsOf: [String: Date] {
+        didSet { defaults.set(usageAsOf, forKey: Self.usageAsOfKey) }
+    }
+    private static let usageAsOfKey = "pb.usageAsOf"
+    private static let quotaGroupsKey = "pb.quotaGroups"
     /// 已移除、统计还没删的来源。和扫描排队，免得正在跑的一轮又写回来。
     private var usageDeletions: [String] = []
     private var refreshTask: Task<Void, Never>?
@@ -95,13 +119,22 @@ final class AppState {
 
     init(
         defaults: UserDefaults = .standard, quotaStore: QuotaStore? = nil,
-        usageSources: UsageSourceConfig = .load(), usageDatabaseURL: URL = UsageStore.defaultURL
+        usageSources: UsageSourceConfig = .load(), usageDatabaseURL: URL = UsageStore.defaultURL,
+        devicesDatabaseURL: URL = DeviceStore.defaultURL, sync: SyncCenter? = nil
     ) {
         self.defaults = defaults
         self.usageSources = usageSources
         let quotaStore = quotaStore ?? QuotaStore()
         self.quotaStore = quotaStore
         self.usageDatabaseURL = usageDatabaseURL
+        self.devicesDatabaseURL = devicesDatabaseURL
+        self.sync = sync ?? SyncCenter(defaults: defaults, usageURL: usageDatabaseURL, devicesURL: devicesDatabaseURL, history: quotaStore.historyStore)
+        statusBarLocalOnly = defaults.bool(forKey: "pb.statusBarLocalOnly")
+        usageAsOf = defaults.dictionary(forKey: Self.usageAsOfKey) as? [String: Date] ?? [:]
+        quotaGroups = (defaults.dictionary(forKey: Self.quotaGroupsKey) as? [String: String] ?? [:]).reduce(into: [:]) { groups, item in
+            let parts = item.key.split(separator: " ").map(String.init)
+            groups[SyncMember(device: parts[0], ref: parts[1])] = item.value
+        }
         statusBarItems = StatusBarItem.load(from: defaults)
         appearanceMode = defaults.string(forKey: "pb.appearance").flatMap(AppearanceMode.init) ?? .system
         // 清除后存的是 JSON 的 null，和“从没设置过”区分开。
@@ -115,12 +148,15 @@ final class AppState {
         self.carouselIntervalSeconds = savedCarousel > 0 ? savedCarousel : 6
 
         quotaStore.onChange = { [weak self] in self?.onMenuBarNeedsUpdate?() }
+        self.sync.localState = { [weak self] in self?.localSyncState ?? SyncState(scannedAt: nil, sources: [], usage: []) }
+        self.sync.onChange = { [weak self] in self?.reloadUsageSoon() }
     }
 
     func start() {
         Task {
             await refreshAll()
         }
+        Task { await sync.resume() }
         restartRefreshTimer()
         restartCarouselTimer()
         observeSystemWake()
@@ -133,6 +169,7 @@ final class AppState {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
+                self?.sync.pullNow()
                 await self?.refreshAll()
             }
         }
@@ -140,6 +177,7 @@ final class AppState {
 
     /// 用户点菜单栏图标打开弹窗时：额度按各自的间隔刷新，本机用量超过 8 秒没更新就重新读。
     func refreshOnPopoverOpen() async {
+        sync.pullNow()
         await refreshAll(usageMaxAge: 8)
     }
 
@@ -186,6 +224,7 @@ final class AppState {
         for id in usageDeletions {
             try await engine.scanner.delete(sourceID: id)
             usageDeletions.removeAll { $0 == id }
+            usageAsOf[id] = nil
         }
         try await reloadUsage(engine.reader)
 
@@ -206,34 +245,115 @@ final class AppState {
         }
         usageUnreadable = try await scan.value
         usageUpdatedAt = startedAt
+        for source in sources where usageUnreadable[source.id] == nil { usageAsOf[source.id] = startedAt }
         try await reloadUsage(engine.reader)
     }
 
     private func usageEngine() throws -> (scanner: UsageScanner, reader: UsageReader) {
         if let openedUsageEngine { return openedUsageEngine }
-        let engine = try (scanner: UsageScanner(databaseURL: usageDatabaseURL), reader: UsageReader(databaseURL: usageDatabaseURL))
+        let engine = try (scanner: UsageScanner(databaseURL: usageDatabaseURL), reader: UsageReader(databaseURL: usageDatabaseURL, devicesURL: devicesDatabaseURL))
         openedUsageEngine = engine
         return engine
     }
 
     private func reloadUsage(_ reader: UsageReader, now: Date = Date(), calendar: Calendar = .current) async throws {
-        (usage, usageStatus) = try await reader.load(usageSources.enabled(), scannedAt: usageUpdatedAt, now: now, calendar: calendar)
+        let fleet = fleet, scope = usageScope, statusScope: UsageMerge.Scope = statusBarLocalOnly && fleet.isSyncing ? .device(sync.me) : .all
+        usageStatus = try await reader.status()
+        let shown = try await reader.summary(fleet, scope: scope, scannedAt: scannedAt(scope), now: now, calendar: calendar)
+        statusUsage = scope == statusScope ? shown : try await reader.summary(fleet, scope: statusScope, scannedAt: scannedAt(statusScope), now: now, calendar: calendar)
+        if scope == usageScope { usage = shown } // 期间又切换了的话，后面那次会更新
         usageRevision &+= 1
         onMenuBarNeedsUpdate?()
+    }
+
+    /// 切换范围、收到别的机器的数据后，不重新扫描，只重新合计。
+    private func reloadUsageSoon() {
+        Task {
+            do {
+                try await reloadUsage(usageEngine().reader)
+            } catch {
+                lastError = LocalizedMessage("usage.updateFailed", ["reason": LocalizedMessage(error)])
+            }
+        }
+    }
+
+    // MARK: - 几台机器
+
+    /// 参加统计的全部用量来源。
+    private var fleet: UsageFleet {
+        var fleet = UsageFleet(me: sync.me, local: usageSources.enabled(), asOf: usageAsOf)
+        guard sync.isOn else { return fleet }
+        fleet.isSyncing = true
+        let builtIn = usageSources.all().filter(\.isBuiltIn)
+        for device in sync.devices { fleet.add(device, builtIn: builtIn) }
+        return fleet
+    }
+
+    /// 当前速率算到什么时候：只看在线的机器，取其中最早的，免得把还没收到的当成没有。
+    private func scannedAt(_ scope: UsageMerge.Scope) -> Date? {
+        func remote(_ device: SyncDevice) -> Date? { device.state?.scannedAt.map { Date(milliseconds: Int($0)) } }
+        let online = sync.devices.filter { sync.links[$0.id] == .online }
+        if case let .device(id) = scope, id != sync.me { return online.first { $0.id == id }.flatMap(remote) }
+        guard scope == .all, let mine = usageUpdatedAt else { return usageUpdatedAt }
+        return ([mine] + online.compactMap(remote)).min()
+    }
+
+    /// 额度页的卡片：同一账号在几台机器上只有一张。没有别的机器时就是本机的来源。
+    var entries: [QuotaStore.Entry] {
+        guard sync.isOn, !sync.devices.isEmpty else { return quotaStore.entries }
+        return QuotaMerger(me: sync.me, localName: sync.deviceName, devices: sync.devices, links: sync.links, overrides: quotaGroups, now: Date())
+            .entries(quotaStore.entries, usageLinks: quotaStore.usageLinks(usageSources))
+    }
+
+    var subscriptionEntries: [QuotaStore.Entry] { QuotaStore.subscriptions(entries) }
+    var balanceEntries: [QuotaStore.Entry] { entries.filter { $0.descriptor.kind == .balance } }
+
+    /// 让这张卡和另一张合成一张；`nil` 表示拆开，每个来源各一张。
+    func group(_ entry: QuotaStore.Entry, with other: QuotaStore.Entry?) {
+        for member in entry.merged?.members ?? [] { quotaGroups[member] = other?.merged?.key ?? "\(member.device) \(member.ref)" }
+        saveGroups()
+    }
+
+    /// 恢复成按账号自动归卡。
+    func resetGroup(_ entry: QuotaStore.Entry) {
+        for member in entry.merged?.members ?? [] { quotaGroups[member] = nil }
+        saveGroups()
+    }
+
+    private func saveGroups() {
+        defaults.set(Dictionary(uniqueKeysWithValues: quotaGroups.map { ("\($0.key.device) \($0.key.ref)", $0.value) }), forKey: Self.quotaGroupsKey)
+        usageRevision &+= 1
+        onMenuBarNeedsUpdate?()
+    }
+
+    private var localSyncState: SyncState {
+        SyncState(me: sync.me, scannedAt: usageUpdatedAt, sources: quotaStore.sources, states: quotaStore.states, links: quotaStore.usageLinks(usageSources),
+                  usage: usageSources, asOf: usageAsOf)
     }
 
     // MARK: - 每日变化
 
     /// 关联到这个额度来源、而且开着的用量来源。
-    func linkedUsageSources(_ id: UUID) -> Set<String> {
-        Set(quotaStore.usageLinks(usageSources)[id] ?? []).intersection(usageSources.enabled().map(\.id))
+    func linkedUsageSources(_ entry: QuotaStore.Entry) -> Set<SyncMember> {
+        let links = entry.merged?.links ?? Set((quotaStore.usageLinks(usageSources)[entry.id] ?? []).map { SyncMember(device: sync.me, ref: SyncID.source(device: sync.me, local: $0)) })
+        return links.intersection(fleet.sources.keys)
+    }
+
+    /// 详情页的各期历史；几台机器合并的要等每日变化一起算好。
+    func historyOverview(for entry: QuotaStore.Entry, now: Date) -> QuotaHistoryStore.Overview {
+        guard entry.merged?.needsMerge == true else { return quotaStore.historyOverview(for: entry, now: now) }
+        return trends[entry.id]?.overview ?? ([], [])
     }
 
     /// 读出记录并推算。读库和计算都不在主线程。
     func loadTrend(for entry: QuotaStore.Entry, now: Date = Date(), calendar: Calendar = .current) async {
         var data = QuotaTrendData(now: now, calendar: calendar)
         do {
-            data = try await Self.trendData(historyStore: quotaStore.historyStore, id: entry.id, now: now, calendar: calendar, usageAsOf: usageUpdatedAt)
+            if let merged = entry.merged, merged.needsMerge {
+                data = try await mergedTrend(entry, merged, now: now, calendar: calendar)
+            } else {
+                data = try await Self.trendData(historyStore: quotaStore.historyStore, id: entry.id, now: now, calendar: calendar, usageAsOf: usageAsOf(for: entry))
+            }
             try await addUsage(to: &data, entry: entry, now: now, calendar: calendar)
         } catch {
             data.error = LocalizedMessage(error)
@@ -241,21 +361,60 @@ final class AppState {
         if !Task.isCancelled { trends[entry.id] = data }
     }
 
+    /// “1%”算到关联的各个用量来源里最早的那个；有一个还没统计过就不给，免得数字偏小。
+    private func usageAsOf(for entry: QuotaStore.Entry) -> Date? {
+        guard entry.merged != nil else { return usageUpdatedAt }
+        let fleet = fleet, times = linkedUsageSources(entry).map { fleet.sources[$0]!.asOf }
+        return times.contains(nil) ? nil : times.compactMap { $0 }.min()
+    }
+
+    private func mergedTrend(_ entry: QuotaStore.Entry, _ merged: MergedQuota, now: Date, calendar: Calendar) async throws -> QuotaTrendData {
+        let reader = try usageEngine().reader
+        let locals = Dictionary(uniqueKeysWithValues: quotaStore.sources.map { (SyncID.source(device: sync.me, local: $0.id.uuidString), $0.id) })
+        var sources: [HistoryMerge.Source] = []
+        for member in merged.members {
+            if member.device != sync.me {
+                sources.append(try await reader.history(member, since: now.addingTimeInterval(-QuotaSampleTable.lookback)))
+            } else if let id = locals[member.ref] {
+                sources.append(try await quotaStore.historyStore.mergeSource(id, member: member, now: now))
+            }
+        }
+        return await Self.mergedTrendData(sources, entry: entry, now: now, calendar: calendar, usageAsOf: usageAsOf(for: entry))
+    }
+
+    private nonisolated static func mergedTrendData(
+        _ sources: [HistoryMerge.Source], entry: QuotaStore.Entry, now: Date, calendar: Calendar, usageAsOf: Date?
+    ) async -> QuotaTrendData {
+        let curves = HistoryMerge.visible(HistoryMerge.samples(sources), now: now)
+        var data = QuotaTrendData(samples: curves, now: now, calendar: calendar, usageAsOf: usageAsOf)
+        data.overview = HistoryMerge.overview(sources, curves: curves, entryID: entry.id, providerID: entry.source.providerID,
+                                              currentWindows: entry.state.snapshot?.windows ?? [], now: now)
+        return data
+    }
+
     private func addUsage(to data: inout QuotaTrendData, entry: QuotaStore.Entry, now: Date, calendar: Calendar) async throws {
-        let providerID = entry.source.providerID, sources = linkedUsageSources(entry.id)
+        let providerID = entry.source.providerID, sources = linkedUsageSources(entry), fleet = fleet
         guard !sources.isEmpty else { return }
         let reader = try usageEngine().reader
         // 过了零点或换了时区：用量也从请求的 UTC 时间重新分天，和额度用同一套零点。
         if usage.context != data.context { try await reloadUsage(reader, now: now, calendar: calendar) }
+        // 有别的机器时，要先定下这张卡的范围再去重，不能从总合计里挑。
+        let isShared = fleet.hasRemote(in: .all), scope = UsageMerge.Scope.members(sources)
+        let summary = isShared ? try await reader.summary(fleet, scope: scope, scannedAt: nil, now: now, calendar: calendar) : usage
+        let displays = isShared ? nil : Set(sources.map { fleet.sources[$0]!.display.id })
+        if fleet.hasRemote(in: scope) {
+            data.shares = try await reader.shares(fleet, scope: scope, since: data.days[0].milliseconds) { UsageLink.includes(model: $0, providerID: providerID, windowID: nil) }
+            data.waitingFor = waitingDevices(sources, fleet)
+        }
         for windowID in (entry.state.snapshot?.windows ?? []).map(\.id) + [nil] {
-            let daily = usage.daily(sources: sources, calendar: calendar) { UsageLink.includes(model: $0, providerID: providerID, windowID: windowID) }
+            let daily = summary.daily(sources: displays, calendar: calendar) { UsageLink.includes(model: $0, providerID: providerID, windowID: windowID) }
             if !daily.isEmpty { data.usage[windowID ?? ""] = daily }
         }
 
         // 还要按时间段合计的 token：当前周期的“1%”，和 5 小时窗口的每一轮。
         let estimates = data.windows.compactMap { id, trend in trend.span.map { (id: id, span: $0) } }
             .filter { $0.span.gain >= QuotaTrendData.minimumGain }
-        let rounds = quotaStore.historyOverview(for: entry, now: now).short
+        let rounds = (data.overview ?? quotaStore.historyOverview(for: entry, now: now)).short
             .filter { data.usage[$0.windowID] != nil }
             .flatMap { history in
                 Dictionary((history.rounds + history.recent).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }).values
@@ -268,12 +427,19 @@ final class AppState {
         }
         let totals = try await reader.totals(
             of: estimates.map { span($0.span.start, $0.span.end, $0.id) } + rounds.map { span($0.round.startAt, $0.round.endAt, $0.windowID) },
-            sources: sources
+            fleet, scope: scope
         )
         for (estimate, total) in zip(estimates, totals) where total.tokens > 0 {
             data.perPoint[estimate.id] = total.divided(by: estimate.span.gain)
         }
         for (item, total) in zip(rounds, totals.dropFirst(estimates.count)) { data.rounds[item.round.id] = total }
+    }
+
+    /// 用量比本机旧 30 分钟以上的机器：合计还缺它们最近的部分。
+    private func waitingDevices(_ sources: Set<SyncMember>, _ fleet: UsageFleet) -> [String] {
+        let limit = (usageUpdatedAt ?? Date()).addingTimeInterval(-30 * 60)
+        let late = Set(sources.filter { $0.device != sync.me && (fleet.sources[$0]!.asOf ?? .distantPast) < limit }.map(\.device))
+        return sync.devices.filter { late.contains($0.id) }.map(\.title)
     }
 
     private nonisolated static func trendData(
@@ -346,7 +512,12 @@ final class AppState {
 
     /// 有剩余百分比的订阅来源，最紧的在前。
     var menuBarEligibleEntries: [QuotaStore.Entry] {
-        quotaStore.subscriptionEntries.filter { $0.tightestRemaining != nil }
+        subscriptionEntries.filter { entry in
+            guard entry.tightestRemaining != nil else { return false }
+            // 所属机器早就离线的，旧的低额度不能一直占着位置。
+            guard entry.merged?.isRemote == true, let at = entry.state.snapshot?.fetchedAt else { return true }
+            return Date().timeIntervalSince(at) < 30 * 60
+        }
     }
 
     /// 状态栏现在要画的内容；空的时候显示默认图标。
@@ -367,9 +538,9 @@ final class AppState {
     func statusBarMetric(_ kind: StatusBarKind) -> String {
         switch kind {
         case .quota: return ""
-        case .tokens: return usage.days.isEmpty ? "—" : MetricFormat.tokens(usage.totals(last: 1).tokens)
-        case .tpm: return usage.rates.map { MetricFormat.tpm($0.current.tpm) } ?? "—"
-        case .rpm: return usage.rates.map { MetricFormat.rpm($0.current.rpm) } ?? "—"
+        case .tokens: return statusUsage.days.isEmpty ? "—" : MetricFormat.tokens(statusUsage.totals(last: 1).tokens)
+        case .tpm: return statusUsage.rates.map { MetricFormat.tpm($0.current.tpm) } ?? "—"
+        case .rpm: return statusUsage.rates.map { MetricFormat.rpm($0.current.rpm) } ?? "—"
         }
     }
 

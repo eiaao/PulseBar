@@ -676,10 +676,11 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         #expect(try box.summary().daily(sources: ["codex"], calendar: .current) { _ in true }.isEmpty)
 
         let ten = date("2026-12-20T10:00:00Z").milliseconds, noon = date("2026-12-20T12:00:00Z").milliseconds
-        let totals = try UsageStore(url: box.database).totals(of: [
+        let fleet = UsageFleet(me: "me", local: box.config.enabled(home: box.home))
+        let totals = try await UsageReader(databaseURL: box.database).totals(of: [
             UsageStore.Span(range: ten..<noon, includes: isClaude), UsageStore.Span(range: ten..<(noon + 1), includes: isClaude),
             UsageStore.Span(range: ten..<(noon + 1), includes: { _ in true }),
-        ], sources: ["claude"])
+        ], fleet, scope: .members([SyncMember(device: "me", ref: "claude")]))
         #expect(totals.map(\.tokens) == [137, 137 * 2, 137 * 3])
         #expect(totals[2].unpricedTokens == 0)
         #expect(totals[0].cost > 0)

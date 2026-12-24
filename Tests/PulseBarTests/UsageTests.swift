@@ -592,7 +592,7 @@ struct StatusBarTests {
         }
         let key = UsageSummary.Key(day: 1, source: UsageSource.builtIn()[0], model: "m")
         let yesterday = UsageSummary.Key(day: 0, source: UsageSource.builtIn()[0], model: "m")
-        state.usage = UsageSummary(days: [now.addingTimeInterval(-86400), now], cells: [
+        state.statusUsage = UsageSummary(days: [now.addingTimeInterval(-86400), now], cells: [
             key: UsageTotals(input: 1_000_000, cacheRead: 938_600_000), yesterday: UsageTotals(input: 5_000_000),
         ], rates: rates)
         #expect(state.statusBarMetric(.tokens) == "939.6M")

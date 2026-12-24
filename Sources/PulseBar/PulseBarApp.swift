@@ -73,17 +73,17 @@ enum Snapshotter {
         await state.refreshUsage()
 
         // 截图时异步任务跑不起来，详情页要的数据先读好。
-        for entry in state.quotaStore.entries { await state.loadTrend(for: entry) }
+        for entry in state.entries { await state.loadTrend(for: entry) }
 
         // 1. 额度页
         state.selectedTab = .quotas
         save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("quotas.png"))
 
         // 1b. 第一个来源的详情页；弹窗高度固定，每个来源另外单独截全 + 添加额度来源
-        if let first = state.quotaStore.subscriptionEntries.first {
+        if let first = state.subscriptionEntries.first {
             save(PopoverRootView(state: state, quotaSelection: first.id), to: outputDirectory.appendingPathComponent("quota_detail.png"))
         }
-        for entry in state.quotaStore.entries {
+        for entry in state.entries {
             save(QuotasTabView(state: state, selectedID: entry.id).background(Theme.canvasTop),
                  to: outputDirectory.appendingPathComponent("quota_detail_\(entry.source.providerID)_full.png"), size: NSSize(width: 408, height: 1300))
             if let trend = state.trends[entry.id] {

@@ -156,10 +156,11 @@ final class SyncCenter {
 
     // MARK: - 设备
 
-    private func reload() async throws {
+    /// `hasNews`：只是又同步了一次、内容没变时为 false，不用重新合计用量。
+    private func reload(hasNews: Bool = true) async throws {
         guard let data else { return }
         (devices, removed) = try await data.list()
-        onChange?()
+        if hasNews { onChange?() }
     }
 
     /// 停止往来并删掉它的数据。对方仍有同步码，要让它连不上就换码。
@@ -281,8 +282,9 @@ final class SyncCenter {
             }
             try Task.checkCancellation()
             try await data.apply(batch, from: hello, address: address, ticket: ticket)
+            let cameOnline = links[id] != .online
             links[id] = .online
-            try await reload()
+            try await reload(hasNews: cameOnline || batch.hasNews)
             await sleep(key)
         }
     }
