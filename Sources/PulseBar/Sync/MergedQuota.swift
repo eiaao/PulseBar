@@ -28,7 +28,7 @@ struct MergedQuota: Equatable {
     /// 显示的结果来自一台早已离线的机器。
     var isStale: Bool { resultDevice?.isRecent == false }
     var isRemote: Bool { !devices.contains(where: \.isLocal) }
-    @MainActor var deviceNames: String { devices.map(\.title).joined(separator: t("common.listSeparator")) }
+    var deviceNames: String { devices.map(\.title).joined(separator: " · ") }
     /// 历史要不要和别的机器合并。
     var needsMerge: Bool { isRemote || members.count > 1 }
 }

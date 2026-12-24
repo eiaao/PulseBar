@@ -1146,6 +1146,70 @@ struct MergedQuotaTests {
         #expect(labeled(merge([codex], [remote("r1", "codex", snapshot(1, at: now, account: "c"))], isOnline: false)) == [true])
     }
 
+    private func pixels(_ view: some View, width: CGFloat) throws -> NSBitmapImageRep {
+        let renderer = ImageRenderer(content: view.usesInterfaceTypesetting())
+        renderer.proposedSize = ProposedViewSize(width: width, height: nil)
+        return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+    }
+
+    /// 两张图里不一样的像素。同样的内容每次渲染，抗锯齿可能差 1/255，不算变化。
+    private func changes(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) throws -> [(x: Int, y: Int)] {
+        try #require(a.pixelsWide == b.pixelsWide && a.pixelsHigh == b.pixelsHigh && a.bitsPerPixel == b.bitsPerPixel)
+        let dataA = try #require(a.bitmapData), dataB = try #require(b.bitmapData), step = a.bitsPerPixel / 8
+        return (0..<a.pixelsHigh).flatMap { y in
+            (0..<a.pixelsWide).compactMap { x in
+                let atA = y * a.bytesPerRow + x * step, atB = y * b.bytesPerRow + x * step
+                return (0..<step).contains { abs(Int(dataA[atA + $0]) - Int(dataB[atB + $0])) > 1 } ? (x, y) : nil
+            }
+        }
+    }
+
+    /// 合卡的小图标只画在圆环左下角：磁贴大小不变，标题、额度、重置卡都不动。
+    @Test func sharedCardsGetAMarkThatMovesNothing() throws {
+        var reading = snapshot(30, at: now, resetsAt: now + 86400)
+        reading.resetCredits = [ResetCredit(label: LocalizedMessage("window.weekly"), count: 1, expiresAt: nil, refills: nil)]
+        let mine = local("claude", .init(snapshot: reading))
+        let shared = try #require(merge([mine], [remote("r1", "claude", snapshot(30, at: now - 60))]).first)
+        #expect(shared.merged?.deviceNames == "Mac · Windows-PC")
+
+        func tile(_ entry: QuotaStore.Entry) throws -> NSBitmapImageRep { try pixels(QuotaTile(entry: entry, now: now), width: 186) }
+        let off = try tile(mine), alone = try tile(try #require(merge([mine], []).first))
+        #expect(try changes(off, alone).isEmpty) // 没开同步、只有一台：没有任何多出来的东西
+        let mark = try changes(off, tile(shared))
+        #expect(!mark.isEmpty)
+        #expect(mark.allSatisfy { $0.x < 11 + 24 && $0.y > 11 + 24 }) // 圆环左半边、标题以下
+    }
+
+    /// 余额行的小图标跟在名称后面：行高不变，logo、名称、金额都不动。
+    @Test func sharedBalanceRowsGetTheMarkToo() throws {
+        func reading(at: Date) -> ProviderSnapshot {
+            var result = ProviderSnapshot(fetchedAt: at)
+            result.balances = [Balance(label: .verbatim("CNY"), value: .verbatim("¥12.40"), detail: nil)]
+            result.accountKey = "x"
+            return result
+        }
+        let mine = local("deepseek", .init(snapshot: reading(at: now))), cards = merge([mine], [remote("r1", "deepseek", reading(at: now - 60))])
+        let shared = try #require(cards.first)
+        #expect(cards.count == 1 && !shared.needsOrigin(among: cards))
+
+        func row(_ entry: QuotaStore.Entry) throws -> NSBitmapImageRep { try pixels(BalanceRow(entry: entry, now: now, showsOrigin: false), width: 380) }
+        let off = try row(mine), alone = try row(try #require(merge([mine], []).first))
+        #expect(try changes(off, alone).isEmpty)
+        let mark = try changes(off, row(shared))
+        #expect(!mark.isEmpty)
+        #expect(mark.allSatisfy { (10 + 24 + 9 + 40..<190).contains($0.x) && $0.y < off.pixelsHigh / 2 + 2 }) // 名称后面、上面一行
+    }
+
+    /// 最下面已经写了“几台电脑”时不再画小图标；写的是离线那台的名字时照画。
+    @Test func theMarkIsNotRepeated() throws {
+        let mine = local("codex", .init(snapshot: snapshot(1, at: now - 60, account: "c")))
+        let online = try #require(merge([mine], [remote("r1", "codex", snapshot(1, at: now, account: "c"))]).first)
+        let offline = try #require(merge([mine], [remote("r1", "codex", snapshot(1, at: now, account: "c"))], isOnline: false).first)
+        #expect(online.sharedOrigin(showsOrigin: false) != nil && online.sharedOrigin(showsOrigin: true) == nil)
+        #expect(offline.sharedOrigin(showsOrigin: true) != nil)
+        #expect(mine.sharedOrigin(showsOrigin: false) == nil)
+    }
+
     @Test func cardsCanBeGroupedByHand() throws {
         let mine = [local("glm", .init(snapshot: snapshot(1, at: now, account: "k1")))], remotes = [remote("r1", "glm", snapshot(1, at: now, account: "k2"))]
         let cards = merge(mine, remotes)

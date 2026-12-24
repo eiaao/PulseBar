@@ -162,7 +162,7 @@ private struct TilePressStyle: ButtonStyle {
 }
 
 /// 余额类来源（DeepSeek）：一行，不画环。
-private struct BalanceRow: View {
+struct BalanceRow: View {
     let entry: QuotaStore.Entry
     let now: Date
     let showsOrigin: Bool
@@ -173,6 +173,7 @@ private struct BalanceRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1).layoutPriority(1)
+                    if let shared = entry.sharedOrigin(showsOrigin: showsOrigin) { SharedMark(merged: shared) }
                     if showsOrigin, let merged = entry.merged { OriginLabel(merged: merged) }
                 }
                 Text((entry.state.error ?? entry.state.snapshot?.balances.first?.detail)?.text ?? t("quota.payAsYouGoBalance"))
