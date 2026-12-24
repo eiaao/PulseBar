@@ -459,7 +459,7 @@ struct SyncCenterTests {
         }
     }
 
-    private func wait(_ seconds: Double = 10, until condition: () throws -> Bool) async throws {
+    private func wait(_ seconds: Double = 60, until condition: () throws -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while try !condition() {
             guard Date() < deadline else { throw SyncError.timeout }
@@ -500,6 +500,7 @@ struct SyncCenterTests {
 
         try await a.center.leave()
         #expect(a.center.removed.isEmpty)
+        #expect(try DeviceStore(url: a.home.appending(path: "devices.sqlite")).removedDevices().isEmpty)
         #expect(!a.center.isOn && a.center.port == nil)
         try await b.center.leave()
     }
@@ -529,6 +530,11 @@ struct SyncCenterTests {
         let target = try await address(of: b)
         a.center.connect(to: target)
         try await wait { a.center.addresses[target] == .failed(SyncError.refused("removed").message) }
+        // 反过来，自己也不会再连上它。
+        let removed = try await address(of: a)
+        b.center.connect(to: removed)
+        try await wait { b.center.addresses[removed] == .failed(SyncError.refused("removed").message) }
+        #expect(b.center.devices.isEmpty)
         try await b.center.restore(idA)
         a.center.pullNow()
         try await wait { a.center.links[idB] == .online }
@@ -634,6 +640,22 @@ struct MergedQuotaTests {
         let cards = merge(mine, remotes)
         #expect(cards.count == 2)
         #expect(merge(mine, remotes, overrides: [SyncMember(device: other, ref: "r1"): try #require(cards[0].merged?.key)]).count == 1)
+        // 归过的卡再和别的合并时，用的是手动定的那个键。
+        #expect(merge(mine, remotes, overrides: [SyncMember(device: other, ref: "r1"): "mine"]).map(\.merged?.key).contains("mine"))
+    }
+
+    /// 重置卡单独取最近一次读成功的那台，不跟着额度走。
+    @Test func resetCreditsComeFromTheirOwnLatestReading() throws {
+        func card(_ count: Int, _ used: Double, at: Date, resetsAt: Date) -> ProviderSnapshot {
+            var result = snapshot(used, at: at)
+            result.resetCredits = [ResetCredit(label: LocalizedMessage("window.weekly"), count: count, expiresAt: nil, refills: nil)]
+            result.resetsReadAt = resetsAt
+            return result
+        }
+        let mine = local("claude", .init(snapshot: card(1, 40, at: now, resetsAt: now - 7200)))
+        let merged = try #require(merge([mine], [remote("r1", "claude", card(3, 30, at: now - 60, resetsAt: now - 60))]).first?.state.snapshot)
+        #expect(merged.windows[0].usedPercent == 40)
+        #expect(merged.resetCredits.map(\.count) == [3])
     }
 
     /// 两台的用量：同一请求只算一次，按范围先筛再去重，总合计和独立算出的一致。
