@@ -267,6 +267,68 @@ struct QuotaAlertTests {
         #expect(await desk.see(entry(other, at: next, Reading(remaining: 6, resetsAt: start.addingTimeInterval(2 * week))), at: next).count == 1)
     }
 
+    /// 同一个账号的第二个来源晚一轮才读到，之后两边的重置时间一起校正：还是只说一次，删掉先来的那个也一样。
+    @Test(arguments: [[0.0, -7], [0, 5, 10], [0, -30], [0, -5, -10], [-7], [5, 10], [5, 10, 15]], [false, true]) func lateSourceFollowsCorrections(hours: [Double], isRemoved: Bool) async {
+        let first = moment(left: 60), other = UUID()
+        for skipped in 0..<hours.count { // 第二个来源在第几次校正时才出现
+            for gap in [0.0, 5] {
+                let desk = Desk()
+                #expect(await desk.see(entry(at: first, Reading(remaining: 8)), at: first).count == 1)
+                for (step, hour) in hours.enumerated() {
+                    let now = first.addingTimeInterval(Double(step + 1) * 120), resetsAt = start.addingTimeInterval(week + hour * 3600)
+                    let a = entry(at: now, Reading(remaining: 7, resetsAt: resetsAt)), b = entry(other, at: now, Reading(remaining: 6, resetsAt: resetsAt.addingTimeInterval(gap * 3600)))
+                    // 晚来的先有一次过时的读数，不算读到
+                    let old = entry(other, at: now, fetchedAt: now.addingTimeInterval(-3600), Reading(remaining: 6, resetsAt: resetsAt.addingTimeInterval(86400)))
+                    desk.restart()
+                    #expect(await desk.see(a, step < skipped ? old : b, at: now) == [], "\(skipped) \(gap) \(hour)")
+                    // 同一轮之后再删，剩下的自己跟着校正
+                    if isRemoved, step >= skipped { #expect(await desk.see(b, at: now) == []) }
+                }
+            }
+        }
+    }
+
+    /// 先来的删掉以后，剩下的继续校正，再加进来的也认得。
+    @Test func correctionsOutliveTheFirstSource() async {
+        let desk = Desk(), now = moment(left: 60), second = UUID(), third = UUID()
+        func low(_ hour: Double) -> Reading { Reading(remaining: 6, resetsAt: start.addingTimeInterval(week + hour * 3600)) }
+        #expect(await desk.see(entry(at: now, low(0)), at: now).count == 1)
+        #expect(await desk.see(entry(at: now, low(0)), entry(second, at: now, low(0)), at: now) == [])
+        for hour in [5.0, 10] { #expect(await desk.see(entry(second, at: now, low(hour)), at: now) == []) }
+        #expect(await desk.see(entry(third, at: now, low(10)), at: now) == [])
+    }
+
+    /// 晚来的来源只跟着，不扩大范围：和提醒的那一次相差超过 6 小时的账号、同一来源里别的额度池，照样提醒。
+    @Test func lateSourcesDoNotWidenTheCycle() async {
+        let now = moment(left: 60), second = UUID(), third = UUID()
+        func low(_ hour: Double, _ remaining: Double = 6, id: String = "weekly") -> Reading { Reading(id: id, remaining: remaining, resetsAt: start.addingTimeInterval(week + hour * 3600)) }
+        var desk = Desk()
+        #expect(await desk.see(entry(at: now, low(0)), at: now).count == 1)
+        #expect(await desk.see(entry(at: now, low(0)), entry(second, at: now, low(5)), at: now) == [])
+        #expect(await desk.see(entry(at: now, low(0)), entry(second, at: now, low(5)), entry(third, at: now, low(10)), at: now).count == 1)
+
+        desk = Desk()
+        #expect(await desk.see(entry(at: now, low(0)), at: now).count == 1)
+        #expect(await desk.see(entry(second, at: now, low(0, 90), low(48, 90, id: "other")), at: now) == [])
+        #expect(await desk.see(entry(second, at: now, low(0, 90), low(48, id: "other")), at: now).count == 1)
+    }
+
+    /// 晚来的来源也守优先级：说过“快用完了”不再说“用得太快”；反过来还能说更急的，只说一次。
+    @Test func lateSourceKeepsThePriority() async {
+        let now = moment(left: 60), other = UUID()
+        func see(_ desk: Desk, _ hour: Double, _ first: Double, _ late: Double) async -> Int {
+            let resetsAt = start.addingTimeInterval(week + hour * 3600)
+            return await desk.see(entry(at: now, Reading(remaining: first, resetsAt: resetsAt)), entry(other, at: now, Reading(remaining: late, resetsAt: resetsAt)), at: now).count
+        }
+        for (first, late, last) in [(8.0, 30.0, 0), (30, 30, 0), (30, 9, 1)] {
+            let desk = Desk()
+            #expect(await desk.see(entry(at: now, Reading(remaining: first)), at: now).count == 1)
+            #expect(await see(desk, 0, first, 90) == 0)
+            #expect(await see(desk, -7, first, late) == last)
+            #expect(await see(desk, -14, first, late) == 0)
+        }
+    }
+
     /// 刷新失败的、过时的、来自将来的读数，不能改动记下的周期。
     @Test func unusableReadingsDoNotMoveTheRecord() async {
         let now = moment(left: 50), second = now.addingTimeInterval(60), third = now.addingTimeInterval(120)
@@ -276,6 +338,10 @@ struct QuotaAlertTests {
                 #expect(await desk.see(entry(at: now, Reading(remaining: 6)), at: now).count == 1)
                 let record = desk.defaults.data(forKey: "pb.weeklyAlertsSent")
                 #expect(await desk.see(entry(at: second, fetchedAt: second.addingTimeInterval(-age), error: error, moved), at: second) == [])
+                #expect(desk.defaults.data(forKey: "pb.weeklyAlertsSent") == record)
+                // 同一次重置的另一个来源，读数不能用时也不记进来
+                let late = entry(UUID(), at: second, fetchedAt: second.addingTimeInterval(-age), error: error, Reading(remaining: 6))
+                #expect(await desk.see(late, at: second) == [])
                 #expect(desk.defaults.data(forKey: "pb.weeklyAlertsSent") == record)
                 desk.restart()
                 #expect(await desk.see(entry(at: third, Reading(remaining: 6)), at: third) == [], "\(age) \(hours)")

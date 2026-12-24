@@ -16,14 +16,21 @@ final class QuotaAlerts {
         struct Cycle: Codable, Equatable {
             let windowID: String
             var resetsAt: Date
+            /// 比提醒的那一次重置晚多少，最多差 6 小时；记下以后不变。
+            let gap: TimeInterval
         }
 
         let provider: String
         let kind: Kind
+        /// 提醒里写的来源。
+        let source: UUID
         /// 当时那一次重置，不再改。
         let resetsAt: Date
-        /// 合并在这一条里的来源。
+        /// 同一次重置的来源，包括后来才读到的。
         var sources: [UUID: Cycle]
+
+        /// 这一次重置可能写成的时间：当时的，和照各来源的校正推算到现在的。
+        var resets: [Date] { [resetsAt] + sources.values.map { $0.resetsAt.addingTimeInterval(-$0.gap) } }
     }
 
     /// 要发的一条。
@@ -137,11 +144,11 @@ final class QuotaAlerts {
     /// 两个窗口是不是同一次重置：多半是同一个账号加了两遍。不同账号的重置时间不一样，各提醒各的。
     private static func resetsTogether(_ a: Date, _ b: Date) -> Bool { abs(a.timeIntervalSince(b)) <= 6 * 3600 }
 
-    /// 这条提醒说的是不是这个周期：同一次重置，或者这个来源提醒过的那个周期还没结束。
+    /// 这条提醒说的是不是这个周期：同一次重置，或者提醒里写的就是这个来源，那个周期还没结束。
     private static func covers(_ record: Record, _ alert: Alert, _ entries: [QuotaStore.Entry], now: Date) -> Bool {
         guard record.provider == alert.provider else { return false }
-        if resetsTogether(record.resetsAt, alert.resetsAt) { return true }
-        guard let cycle = record.sources[alert.source], let entry = entries.first(where: { $0.id == alert.source }) else { return false }
+        if record.resets.contains(where: { resetsTogether($0, alert.resetsAt) }) { return true }
+        guard record.source == alert.source, let cycle = record.sources[alert.source], let entry = entries.first(where: { $0.id == alert.source }) else { return false }
         guard let current = currentReset(cycle, entry, now: now) else { return now < cycle.resetsAt }
         return QuotaCycleProgress.isSameCycle(cycle.resetsAt, current, duration: 7 * 86400, now: now)
     }
@@ -150,7 +157,8 @@ final class QuotaAlerts {
         weekly(entry, now: now).first { $0.id == cycle.windowID }?.resetsAt
     }
 
-    /// 同一个周期里校正过重置时间的，跟着改：一次次小的校正加起来，也不能当成换了周期。过完的不留。
+    /// 同一个周期里校正过重置时间的，跟着改：一次次小的校正加起来，也不能当成换了周期。
+    /// 后来才读到的来源，是同一次重置的也记进来，以后一样跟着改。过完的不留。
     private static func following(_ sent: [Record], _ entries: [QuotaStore.Entry], now: Date) -> [Record] {
         sent.map { record in
             var record = record
@@ -159,18 +167,27 @@ final class QuotaAlerts {
                       QuotaCycleProgress.isSameCycle(cycle.resetsAt, current, duration: 7 * 86400, now: now) else { continue }
                 record.sources[entry.id]!.resetsAt = current
             }
+            let resets = record.resets
+            for entry in entries where entry.source.providerID == record.provider && record.sources[entry.id] == nil {
+                record.sources[entry.id] = cycle(of: entry, resettingAt: resets, now: now)
+            }
             return record
         }.filter { record in record.resetsAt > now || record.sources.values.contains { $0.resetsAt > now } }
     }
 
+    /// 这个来源里和 `resets` 之一是同一次重置的周额度，取最接近的。
+    private static func cycle(of entry: QuotaStore.Entry, resettingAt resets: [Date], now: Date) -> Record.Cycle? {
+        weekly(entry, now: now).flatMap { window in
+            resets.filter { resetsTogether($0, window.resetsAt!) }
+                .map { Record.Cycle(windowID: window.id, resetsAt: window.resetsAt!, gap: window.resetsAt!.timeIntervalSince($0)) }
+        }.min { abs($0.gap) < abs($1.gap) }
+    }
+
     /// 发出去以后要记下的。合并进来的来源一起记，以后删掉哪一个都不会重发。
     private static func record(_ alert: Alert, _ entries: [QuotaStore.Entry], now: Date) -> Record {
-        var sources: [UUID: Record.Cycle] = [:]
-        for entry in entries where entry.source.providerID == alert.provider {
-            let window = entry.id == alert.source ? alert.window : weekly(entry, now: now).first { resetsTogether($0.resetsAt!, alert.resetsAt) }
-            if let window { sources[entry.id] = Record.Cycle(windowID: window.id, resetsAt: window.resetsAt!) }
-        }
-        return Record(provider: alert.provider, kind: alert.kind, resetsAt: alert.resetsAt, sources: sources)
+        let winner = Record.Cycle(windowID: alert.window.id, resetsAt: alert.resetsAt, gap: 0)
+        let record = Record(provider: alert.provider, kind: alert.kind, source: alert.source, resetsAt: alert.resetsAt, sources: [alert.source: winner])
+        return following([record], entries, now: now)[0] // 还没到重置时间，不会被去掉
     }
 
     static func text(_ alert: Alert, calendar: Calendar) -> String {
@@ -190,14 +207,12 @@ final class QuotaAlerts {
     /// 每轮额度刷新之后调用。同时满足的合成一条通知；发出去了才记下来。
     func check(now: @autoclosure () -> Date = Date()) async {
         guard isOn, !isChecking else { return }
-        let current = entries(), followed = Self.following(sent, current, now: now())
-        if followed != sent { remember(followed) }
-        guard !Self.pending(current, sent: sent, now: now()).isEmpty else { return }
+        guard !pending(entries(), now: now()).isEmpty else { return }
         isChecking = true
         defer { isChecking = false }
         await updatePermission()
         // 等系统答复期间，用户可能关掉了提醒，额度和时间也在变：照现在的重新算。
-        let entries = entries(), sentAt = now(), alerts = Self.pending(entries, sent: sent, now: sentAt)
+        let entries = entries(), sentAt = now(), alerts = pending(entries, now: sentAt)
         guard isOn, !isDenied, !alerts.isEmpty else { return }
         let calendar = calendar()
         do {
@@ -208,6 +223,12 @@ final class QuotaAlerts {
         }
         problem = nil
         remember(sent + alerts.map { Self.record($0, entries, now: sentAt) })
+    }
+
+    private func pending(_ entries: [QuotaStore.Entry], now: Date) -> [Alert] {
+        let followed = Self.following(sent, entries, now: now)
+        if followed != sent { remember(followed) }
+        return Self.pending(entries, sent: sent, now: now)
     }
 
     private func remember(_ sent: [Record]) {
