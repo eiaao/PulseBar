@@ -2,7 +2,12 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-A macOS menu bar app that shows how much quota you have left across your AI coding tools, and how many tokens you have used on this Mac.
+Shows how much quota you have left across your AI coding tools, and how many tokens you have used. It lives in the menu bar on macOS and at the edge of the screen on Windows, and can combine several computers.
+
+<!-- TODO: link this image to the promo video once it is hosted. -->
+<p align="center">
+  <img src="docs/screenshots/video-cover.jpg" width="720" alt="PulseBar open over a code editor, showing the quota left for six providers">
+</p>
 
 <p align="center">
   <img src="docs/screenshots/en/menubar.png" width="314" alt="PulseBar menu bar strip with quota rings, tokens today, TPM and RPM">
@@ -12,7 +17,7 @@ A macOS menu bar app that shows how much quota you have left across your AI codi
   <img src="docs/screenshots/en/quotas.png" width="408" alt="Quota overview with a tile for each provider and a reset credit badge">
 </p>
 
-<sub>All screenshots use synthetic demo data. The overview is shown at the popover's actual height; the details, usage and settings pages are expanded to show their full content.</sub>
+<sub>All screenshots use synthetic demo data. This page shows the macOS app. The overview is shown at the popover's actual height; the details, usage and settings pages are expanded to show their full content.</sub>
 
 ## Features
 
@@ -20,19 +25,24 @@ A macOS menu bar app that shows how much quota you have left across your AI codi
 - **Quota overview**: every provider on one page, sorted with the lowest remaining percentage first.
 - **Quota details**: pace markers, estimated run-out time, history by cycle, and reset credits with their expiry dates.
 - **Daily trend**: a continuous quota curve and daily bars for each subscription, with tokens and estimated value from the usage sources you link; pay-as-you-go accounts show balance and daily spend. Quota is recorded from the first launch of this version onward.
-- **Local usage**: tokens and estimated API value for today, 7 days or 30 days, by source and model, with request rates and an 18-week heatmap.
-- **Several computers together**: enter the same sync code on computers in one local network, and each shows every subscription and the combined usage. An account you use on more than one computer appears as one card. Off by default.
+- **Local usage**: tokens and estimated API value for today, 7 days or 30 days, by source, model and project, with request rates and an 18-week heatmap. Pick a project to see only its usage.
+- **Several computers together**: enter the same sync code on computers in one local network, and each shows every subscription and the combined usage. An account you use on more than one computer appears as one card. Works between macOS and Windows. Off by default.
+- **Weekly quota alerts**: a notification when a weekly quota is being used too fast or is down to 10%. Off by default.
+- **Your time zone**: follow the system or choose the time zone in which days start.
+- **Open at login and update checks**: PulseBar tells you when a new version is out and opens the download page. It never installs anything by itself.
 - **11 languages**: switch at any time without restarting.
 - **Global shortcut**: ⌃⌥P opens or closes the popover from any app. You can change or clear it.
 - **Light, dark or system appearance** for the popover and settings window.
 
+The project view, weekly alerts, time zone, open at login and update checks are on macOS only for now.
+
 | Quota details and daily trend | Local usage |
 | :---: | :---: |
-| <img src="docs/screenshots/en/quota-detail.png" width="380" alt="Claude quota details with pace markers, daily trend charts, tokens per 5-hour session and reset credits"> | <img src="docs/screenshots/en/usage.png" width="380" alt="Local usage with daily value, request rate, 18-week heatmap and model breakdown"> |
+| <img src="docs/screenshots/en/quota-detail.png" width="380" alt="Claude quota details with pace markers, daily trend charts, tokens per 5-hour session and reset credits"> | <img src="docs/screenshots/en/usage.png" width="380" alt="Local usage with daily value, request rate, 18-week heatmap, and breakdowns by model and project"> |
 
 | General settings | Quota sources |
 | :---: | :---: |
-| <img src="docs/screenshots/en/settings-general.png" width="400" alt="General settings with language, appearance, menu bar items and shortcut"> | <img src="docs/screenshots/en/settings-quota-sources.png" width="400" alt="Quota source settings listing all eight providers"> |
+| <img src="docs/screenshots/en/settings-general.png" width="400" alt="General settings with language, time zone, appearance, menu bar items, alerts, startup and updates"> | <img src="docs/screenshots/en/settings-quota-sources.png" width="400" alt="Quota source settings listing all eight providers"> |
 
 ## Quota sources
 
@@ -56,6 +66,7 @@ You can add the same provider more than once and give each source its own refres
 - **Existing sign-ins are read-only.** PulseBar asks before reading them and never refreshes or rewrites them, because a refresh could sign you out of the official client. If a sign-in expires, sign in again there.
 - **API keys you enter** are stored in the macOS Keychain.
 - **Quota requests go to the provider.** Local logs and usage statistics are never sent to a server.
+- **Update checks** ask GitHub for the latest version number once a day. The request says nothing about you or your computer, and you can turn it off under **Settings → General**.
 - **Syncing between computers is off by default.** If you turn it on under **Settings → Devices**, quotas, usage statistics and source names go directly, encrypted, to computers in the same local network that use the same sync code. No server is involved. API keys, sign-in credentials, account emails, conversations and project paths are never sent. Anyone who knows the sync code can see this data, so keep it private. The format is described in [docs/sync-protocol.md](docs/sync-protocol.md) (in Chinese).
 - **Endpoints can change.** Apart from the DeepSeek balance API and `agy usage`, these are endpoints the official clients use internally. If a source fails to refresh entirely, PulseBar keeps its last snapshot and shows the reason. If only one part of a combined source such as Grok Bot / Cursor fails, the part that succeeded is updated and a note explains what is missing.
 
@@ -65,13 +76,31 @@ PulseBar reads the local logs of **Claude Code**, **Codex** and **Antigravity CL
 
 - **Incremental**: the first launch reads all existing logs in the background. Later scans skip unchanged logs where possible and read resumable JSONL logs incrementally. Results are kept in `~/Library/Application Support/PulseBar/usage.sqlite`, even after the original logs are cleaned up.
 - **No double counting**: requests are deduplicated by provider request ID within each source, so resumed, forked, compressed and archived sessions count once.
-- **Heatmap**: the last 18 weeks of activity, using your local time zone.
+- **Heatmap**: the last 18 weeks of activity, with days starting in the time zone you choose (the system's by default).
+- **Projects**: requests are grouped by the folder they were made in. Claude Code worktrees under `.claude/worktrees` count toward their repository. Antigravity logs do not say which folder was used, and synced usage from other computers does not include projects, so both are shown separately.
 - **Rates**: RPM and TPM over 10-minute windows, with the current value, a 24-hour chart and the peak. Only requests with recognizable usage in the local logs are counted, so this does not show how much rate limit headroom you have left.
 - **Estimated value**: calculated from standard API prices. It is not a bill. Models without a known price are marked as unpriced.
 - **Codex directory**: if `CODEX_HOME` is set, both quotas and logs are read from there. Apps opened from Finder do not see variables set in your shell.
 - **Custom directories**: if you use `CLAUDE_CONFIG_DIR`, add that directory under **Settings → Usage sources → Add source**. It is counted as a separate source, and every source can be turned off.
 
 See [docs/local-usage.md](docs/local-usage.md) (in Chinese) for the design and known limitations.
+
+## Windows
+
+The Windows version is a preview. It covers the same eight providers, quota history, local usage and syncing, with the same colors and the same counting rules, in 11 languages. What is different:
+
+- A small strip sits at the left, right or top edge of the screen. Point at it to open the panel, move away to close it, or drag the panel out to keep it floating. It gets out of the way of full-screen apps.
+- Claude Code, Codex and Antigravity CLI logs inside WSL are read as separate sources while WSL is running.
+- API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
+- There is no installer yet, and it does not start with Windows. Antigravity quotas have not been checked against a real account.
+
+Building needs the .NET 10 SDK; the computer that runs it does not need .NET:
+
+```
+dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:DebugType=none -o windows/dist/PulseBar
+```
+
+More in [windows/README.md](windows/README.md) (in Chinese).
 
 ## Languages
 
@@ -81,8 +110,12 @@ PulseBar follows the system language by default. Change it under **Settings → 
 
 ## Requirements
 
-- macOS 15 or later
-- Swift 6.0 toolchain or later, to build from source
+- macOS 15 or later, on Apple silicon or Intel; or 64-bit Windows
+- Swift 6.0 toolchain or later, to build the macOS app from source
+
+## Install
+
+When a version is released, its files are on the [Releases](https://github.com/eiaao/PulseBar/releases) page. Files whose names contain `unsigned` are not code-signed or notarized, so the system blocks them at first. On macOS, try to open the app once, then choose **Open Anyway** under **System Settings → Privacy & Security**.
 
 ## Build
 
@@ -100,8 +133,10 @@ Use the `.app` for everyday use: it includes the provider logos and translations
 ## Development
 
 ```bash
-swift test
+PULSEBAR_SUPPORT_DIR="$(mktemp -d)" swift test
 python3 Scripts/i18n_lint.py
+node Tests/Fixtures/sync/reference.mjs --check
+dotnet test windows/PulseBar.Tests   # on Windows
 ```
 
 To check the local log parsers against copies of real logs, point `PB_SAMPLE_HOME` at a directory containing copies of `.claude`, `.codex` and `.gemini`:
@@ -150,14 +185,18 @@ PulseBar/
 ├── Resources/
 │   ├── i18n/              # Translations, one JSON file per language
 │   └── logos/             # Provider logos
-├── Scripts/               # App packaging and translation checks
-├── Tests/
+├── windows/               # Windows app (.NET, WPF)
+├── Scripts/               # Packaging and translation checks
+├── Tests/                 # macOS tests, and sync samples shared with Windows
 └── docs/                  # Design documents and screenshots
 ```
 
 Design documents (in Chinese):
 
-- [Local usage](docs/local-usage.md): log formats, storage, deduplication and rates
+- [Local usage](docs/local-usage.md): log formats, storage, deduplication, rates, time zones and projects
+- [Weekly quota alerts](docs/weekly-alerts.md): when an alert is sent
+- [Sync protocol](docs/sync-protocol.md): what computers send each other, and how it is encrypted
+- [Releasing](docs/release.md): version numbers, signing and update checks
 - [Internationalization](docs/i18n.md): language selection, writing translations and layout checks
 
 ## Acknowledgements
@@ -172,3 +211,7 @@ Quota endpoint formats and handling rules were informed by these open source pro
 Model prices come from each provider's official pricing page. Prices for older models no longer listed there come from [LiteLLM](https://github.com/BerriAI/litellm). Codex logs are decompressed with [zstd](https://github.com/facebook/zstd).
 
 Provider names and logos belong to their respective owners and are used only to identify their services. PulseBar is not affiliated with these companies.
+
+## License
+
+[MIT](LICENSE). Third-party notices are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). Provider names and logos are not covered by the MIT License.

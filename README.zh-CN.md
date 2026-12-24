@@ -2,7 +2,12 @@
 
 [English](README.md) | **简体中文**
 
-macOS 菜单栏应用：查看各家 AI 编程工具还剩多少额度，以及这台 Mac 上用掉了多少 token。
+查看各家 AI 编程工具还剩多少额度，用掉了多少 token。macOS 上常驻菜单栏，Windows 上贴在屏幕边缘，还能把几台电脑合在一起看。
+
+<!-- 待补：宣传视频上线后，把这张图链接过去。 -->
+<p align="center">
+  <img src="docs/screenshots/video-cover.jpg" width="720" alt="在代码编辑器上打开 PulseBar，显示六家厂商的剩余额度">
+</p>
 
 <p align="center">
   <img src="docs/screenshots/zh-CN/menubar.png" width="314" alt="PulseBar 状态条：额度环、今日 token、TPM 和 RPM">
@@ -12,7 +17,7 @@ macOS 菜单栏应用：查看各家 AI 编程工具还剩多少额度，以及�
   <img src="docs/screenshots/zh-CN/quotas.png" width="408" alt="额度总览：各家磁贴和重置卡标签">
 </p>
 
-<sub>截图全部使用合成的演示数据；总览保持实际弹窗高度，详情、用量与设置页展开完整内容。</sub>
+<sub>截图来自 macOS 版，全部使用合成的演示数据；总览保持实际弹窗高度，详情、用量与设置页展开完整内容。</sub>
 
 ## 功能
 
@@ -20,19 +25,24 @@ macOS 菜单栏应用：查看各家 AI 编程工具还剩多少额度，以及�
 - **额度总览**：一页看完各家额度，剩余比例最低的排在最前。
 - **额度详情**：时间进度刻度、预计用完时间、各周期的消耗记录，以及重置卡和到期时间。
 - **每日变化**：每个订阅的额度曲线和每日柱图，关联用量来源后还能看每日 token 和折算费用；按量付费的账户看余额和每日花费。额度从装上这个版本开始记录。
-- **本机用量**：今天、7 天、30 天的 token 和折算费用，按来源和模型细分，另有速率曲线和近 18 周热力图。
-- **多台电脑一起看**：同一局域网里的电脑输入同一个同步码，每台都能看到全部订阅和合并后的用量；同一个账号只显示一张卡片。默认关闭。
+- **本机用量**：今天、7 天、30 天的 token 和折算费用，按来源、模型和项目细分，另有速率曲线和近 18 周热力图；点一个项目就只看它的用量。
+- **多台电脑一起看**：同一局域网里的电脑输入同一个同步码，每台都能看到全部订阅和合并后的用量；同一个账号只显示一张卡片。macOS 和 Windows 之间也能同步。默认关闭。
+- **周额度提醒**：周额度用得太快，或者只剩 10% 时发系统通知。默认关闭。
+- **统计时区**：跟随系统，或者自己选按哪个时区分天。
+- **登录时打开、检查更新**：有新版本时提示并打开下载页，不会自己安装。
 - **11 种语言**：随时切换，不用重启。
 - **全局快捷键**：默认 ⌃⌥P，在任何应用里打开或关闭弹窗，可修改或清除。
 - **外观**：弹窗和配置窗口可选跟随系统、浅色、深色。
 
+项目视图、周额度提醒、统计时区、登录时打开和检查更新目前只有 macOS 版有。
+
 | 额度详情与每日变化 | 本机用量 |
 | :---: | :---: |
-| <img src="docs/screenshots/zh-CN/quota-detail.png" width="380" alt="Claude 额度详情：时间进度、每日变化、5 小时每轮 token 和重置卡"> | <img src="docs/screenshots/zh-CN/usage.png" width="380" alt="本机用量：每日折算费用、速率曲线、18 周热力图和模型明细"> |
+| <img src="docs/screenshots/zh-CN/quota-detail.png" width="380" alt="Claude 额度详情：时间进度、每日变化、5 小时每轮 token 和重置卡"> | <img src="docs/screenshots/zh-CN/usage.png" width="380" alt="本机用量：每日折算费用、速率曲线、18 周热力图，按模型和项目的明细"> |
 
 | 通用设置 | 额度来源 |
 | :---: | :---: |
-| <img src="docs/screenshots/zh-CN/settings-general.png" width="400" alt="通用设置：语言、外观、状态栏内容和快捷键"> | <img src="docs/screenshots/zh-CN/settings-quota-sources.png" width="400" alt="额度来源设置：八家厂商"> |
+| <img src="docs/screenshots/zh-CN/settings-general.png" width="400" alt="通用设置：语言、时区、外观、状态栏内容、提醒、启动与更新"> | <img src="docs/screenshots/zh-CN/settings-quota-sources.png" width="400" alt="额度来源设置：八家厂商"> |
 
 ## 额度来源
 
@@ -56,6 +66,7 @@ macOS 菜单栏应用：查看各家 AI 编程工具还剩多少额度，以及�
 - **已有的登录凭据只读。** 读取前先征得同意，不刷新、不写回：刷新一次就可能让官方客户端掉登录。过期后请回官方客户端重新登录。
 - **你填写的 API key** 存在 macOS 钥匙串里。
 - **额度请求只发给对应厂商。** 本机日志和用量统计不会上传到任何服务器。
+- **检查更新**每天向 GitHub 查一次最新版本号，请求里不带你和电脑的信息，可在“配置 → 通用”里关掉。
 - **多机同步默认关闭。** 在“配置 → 设备”里打开后，额度、用量统计和来源名称直接加密传给同一局域网里输入了同一个同步码的电脑，不经过服务器。API key、登录凭据、账号邮箱、对话内容和项目路径不会传。知道同步码的人能看到这些数据，不要公开它。传输格式见 [docs/sync-protocol.md](docs/sync-protocol.md)。
 - **接口可能变化。** 除 DeepSeek 余额接口和 `agy usage` 外，用的都是官方客户端自用的接口。整个来源刷新失败时，保留上一次快照并显示原因；组合来源（如 Grok Bot / Cursor）仅一项失败时，以成功的部分更新，并加上备注。
 
@@ -65,13 +76,31 @@ macOS 菜单栏应用：查看各家 AI 编程工具还剩多少额度，以及�
 
 - **增量读取**：首次启动在后台读完现存的全部日志，后续尽量跳过未变的日志，对可续读的 JSONL 增量读取。结果存在 `~/Library/Application Support/PulseBar/usage.sqlite`，原日志被清理后统计仍然保留。
 - **不重复计算**：同一来源内按厂商的请求 ID 去重，继续、分叉、压缩或归档的会话只算一次。
-- **热力图**：近 18 周的活跃情况，按本机时区分天。
+- **热力图**：近 18 周的活跃情况，按选定的时区分天，默认跟随系统。
+- **项目**：按请求所在的目录归类，`.claude/worktrees` 里的 Claude Code 工作树算进所属的仓库。Antigravity 的日志不写目录，别的电脑同步来的用量也不带项目，这两部分单独列出。
 - **速率**：按 10 分钟窗口统计 RPM 和 TPM，显示当前值、近 24 小时走势和峰值。只统计本机日志中有可识别用量的请求，不代表限流余量。
 - **折算费用**：按标准 API 价计算，不是账单；没有价格的模型显示“未定价”。
 - **Codex 目录**：设置了 `CODEX_HOME` 时，额度和日志都从那里读。从访达打开的应用读不到终端里设置的环境变量。
 - **自定义目录**：用 `CLAUDE_CONFIG_DIR` 另设的目录，可在“配置 → 用量来源 → 添加来源”里加上，作为独立来源统计。每个来源都能单独关闭。
 
 设计取舍和已知局限见 [docs/local-usage.md](docs/local-usage.md)。
+
+## Windows 版
+
+Windows 版还是试用版。同样支持八家厂商、额度历史、本机用量和多机同步，配色和统计口径与 macOS 版一致，也有 11 种语言。不同的地方：
+
+- 屏幕左、右或上边缘贴着一条信息条，鼠标停上去展开面板，移开收回，也可以拖出来悬浮。有全屏程序时自动让开。
+- WSL 里的 Claude Code、Codex、Antigravity CLI 日志作为独立来源，在 WSL 运行时读取。
+- API key 存在 Windows 凭据管理器里。全局快捷键是 Ctrl+Alt+P。
+- 还没有安装包和开机启动；Antigravity 的额度还没有用真实账号核对过。
+
+构建需要 .NET 10 SDK，使用的电脑不用装 .NET：
+
+```
+dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:DebugType=none -o windows/dist/PulseBar
+```
+
+详见 [windows/README.md](windows/README.md)。
 
 ## 界面语言
 
@@ -81,8 +110,12 @@ macOS 菜单栏应用：查看各家 AI 编程工具还剩多少额度，以及�
 
 ## 系统要求
 
-- macOS 15 或更高版本
-- 从源码构建需要 Swift 6.0 或更高版本的工具链
+- macOS 15 或更高版本，Apple 芯片和 Intel 都支持；或 64 位 Windows
+- 从源码构建 macOS 版需要 Swift 6.0 或更高版本的工具链
+
+## 安装
+
+发布版本后，安装文件在 [Releases](https://github.com/eiaao/PulseBar/releases) 页面。文件名带 `unsigned` 的没有签名和公证，第一次打开会被系统拦下：在 macOS 上先打开一次，再到“系统设置 → 隐私与安全性”里点“仍要打开”。
 
 ## 构建
 
@@ -100,8 +133,10 @@ open dist/PulseBar.app
 ## 开发
 
 ```bash
-swift test
+PULSEBAR_SUPPORT_DIR="$(mktemp -d)" swift test
 python3 Scripts/i18n_lint.py
+node Tests/Fixtures/sync/reference.mjs --check
+dotnet test windows/PulseBar.Tests   # 在 Windows 上跑
 ```
 
 用真实日志的副本核对解析结果时，让 `PB_SAMPLE_HOME` 指向一个含有 `.claude`、`.codex`、`.gemini` 副本的目录：
@@ -150,14 +185,18 @@ PulseBar/
 ├── Resources/
 │   ├── i18n/              # 界面词条，每种语言一份 JSON
 │   └── logos/             # 厂商 logo
+├── windows/               # Windows 版（.NET、WPF）
 ├── Scripts/               # 打包与词条检查
-├── Tests/
+├── Tests/                 # macOS 版的测试，以及两个平台共用的同步样本
 └── docs/                  # 设计文档与截图
 ```
 
 设计文档：
 
-- [本机用量](docs/local-usage.md)：日志格式、存储、去重与速率
+- [本机用量](docs/local-usage.md)：日志格式、存储、去重、速率、时区与项目
+- [周额度提醒](docs/weekly-alerts.md)：什么时候提醒
+- [同步协议](docs/sync-protocol.md)：电脑之间传什么、怎么加密
+- [发布](docs/release.md)：版本号、签名与检查更新
 - [国际化](docs/i18n.md)：语种选择、词条写法与布局检查
 
 ## 致谢
@@ -172,3 +211,7 @@ PulseBar/
 模型价格以各家官方价格页为准，官方已不列的旧型号取自 [LiteLLM](https://github.com/BerriAI/litellm)。解压 Codex 日志使用 [zstd](https://github.com/facebook/zstd)。
 
 各家的名称和 logo 归其所有者所有，这里只用来标识对应的服务。PulseBar 与这些公司没有关联。
+
+## 许可
+
+[MIT](LICENSE)。第三方声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。各家的名称和 logo 不在 MIT 许可范围内。

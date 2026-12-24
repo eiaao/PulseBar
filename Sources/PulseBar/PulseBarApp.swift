@@ -166,7 +166,7 @@ enum Snapshotter {
             let router = SettingsRouter()
             router.pane = pane
             save(SettingsView(state: state, router: router), to: outputDirectory.appendingPathComponent("settings_\(name).png"),
-                 size: NSSize(width: 740, height: pane == .usage ? 600 : 1100)) // 另外两页较长，截全
+                 size: NSSize(width: 740, height: [.general: 1360, .quota: 1100][pane] ?? 600)) // 前两页较长，截全
         }
 
         // 5. 状态栏图像
