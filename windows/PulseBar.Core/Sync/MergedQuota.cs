@@ -12,7 +12,7 @@ public sealed record MergedQuota(List<SyncMember> Members, List<MergedQuota.Devi
     /// 显示的结果来自一台早已离线的机器。
     public bool IsStale => ResultDevice?.IsRecent == false;
     public bool IsRemote => !Devices.Any(d => d.IsLocal);
-    public string DeviceNames => string.Join(I18n.t("common.listSeparator"), Devices.Select(d => d.Title));
+    public string DeviceNames => string.Join(" · ", Devices.Select(d => d.Title));
     /// 历史要不要和别的机器合并。
     public bool NeedsMerge => IsRemote || Members.Count > 1;
 }

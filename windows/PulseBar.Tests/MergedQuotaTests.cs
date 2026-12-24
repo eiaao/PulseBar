@@ -63,6 +63,11 @@ public sealed class MergedQuotaTests : ChineseTests
         Eq("两个 Claude 账号分在两台：两张都写", Labeled(Merge([codex, claude], [Remote("r1", "claude", Snap(3, now, account: "y"))])), new[] { false, true, true });
         Eq("名字不同就分得清", Labeled(Merge([claude], [Remote("r1", "claude", Snap(3, now, account: "y"), title: "工作")])), new[] { false, true });
         Eq("同一台上的两个账号，写了也分不清", Labeled(Merge([claude, Local("claude", Snap(2, now, account: "z"))], [])), new[] { false, false });
+        // 小图标：合卡才有；写了“几台电脑”时不重复，写的是离线那台的名字时仍然画。
+        static List<bool> Marked(IReadOnlyList<QuotaEntry> cards) => [.. cards.Select(c => c.SharedOrigin(c.NeedsOrigin(cards)) is not null)];
+        Eq("合好的画图标", Marked(Merge([codex, claude], [Remote("r1", "codex", Snap(1, now.AddMinutes(-2), account: "c"))])), new[] { true, false });
+        Eq("重名的不重复", Marked(Merge([codex], [Remote("r1", "codex", Snap(1, now, account: "c")), Remote("r2", "codex", Snap(1, now, account: "d"))])), new[] { false, false });
+        Eq("离线的仍然画", Marked(Merge([codex], [Remote("r1", "codex", Snap(1, now, account: "c"))], online: false)), new[] { true });
         Eq("结果来自离线的那台", Labeled(Merge([codex], [Remote("r1", "codex", Snap(1, now, account: "c"))], online: false)), new[] { true });
     }
 

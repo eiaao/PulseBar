@@ -142,6 +142,9 @@ public sealed record QuotaEntry(QuotaSource Source, QuotaState State)
     /// 要不要写明来自哪台电脑：本机没有的、结果来自离线机器的，以及和别的电脑上的卡片重名的。其余的合卡和本机的卡不写。
     public bool NeedsOrigin(IEnumerable<QuotaEntry> entries) => Merged is { } merged && (merged.IsRemote || merged.IsStale
         || entries.Any(e => e.Source.Title == Source.Title && e.Merged?.Devices.Select(d => d.Id).SequenceEqual(merged.Devices.Select(d => d.Id)) != true));
+
+    /// 几台电脑共用的合卡，要画小图标。已经写了“几台电脑”时不再重复。
+    public MergedQuota? SharedOrigin(bool showsOrigin) => Merged is { Devices.Count: > 1 } merged && (!showsOrigin || merged.IsStale) ? merged : null;
 }
 
 /// 用户添加的一个额度来源。同一家可以添加多次。

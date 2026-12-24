@@ -21,6 +21,14 @@ static class Origin
         return label;
     }
 
+    /// 几台电脑共用的合卡上的小图标，和额度页顶部那一行用同一个；具体是哪几台，悬停时由整张卡的提示说明。
+    public static FrameworkElement Mark(MergedQuota merged)
+    {
+        var mark = UI.Icon(Icons.Several, 10, Theme.TextSecondary);
+        AutomationProperties.SetName(mark, t("quota.devices", ("count", merged.Devices.Count)));
+        return mark;
+    }
+
     /// 详情页标题下面：几台的名字放得下就全写出来，放不下写台数。
     public static FrameworkElement Line(QuotaEntry entry, MergedQuota merged, TimeSpan elapsed)
     {

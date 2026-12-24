@@ -36,7 +36,7 @@ static class QuotasView
         var now = DateTimeOffset.Now;
         var (source, s) = entry;
         var balance = s.Snapshot?.Balances.FirstOrDefault();
-        var left = UI.H(9, UI.Badge(source.BrandId, 24), UI.V(1, UI.H(6, UI.Text(source.Title, 12, Theme.TextPrimary, FontWeights.SemiBold), showsOrigin ? Origin.Label(entry.Merged!, view.Elapsed, 130) : null),
+        var left = UI.H(9, UI.Badge(source.BrandId, 24), UI.V(1, UI.H(6, UI.Text(source.Title, 12, Theme.TextPrimary, FontWeights.SemiBold), entry.SharedOrigin(showsOrigin) is { } shared ? Origin.Mark(shared) : null, showsOrigin ? Origin.Label(entry.Merged!, view.Elapsed, 130) : null),
             UI.Text((s.Error ?? balance?.Detail)?.Text ?? t("quota.payAsYouGoBalance"), 9.5, s.Error is null ? Theme.TextMuted : Theme.Amber)));
         var value = balance is null ? null : UI.V(0, Origin.Dim(UI.Text(balance.Value.Text, 16, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), entry), entry.StaleAt is { } at ? Origin.Age(at, now) : null);
         foreach (var line in value?.Children.Cast<FrameworkElement>() ?? []) line.HorizontalAlignment = HorizontalAlignment.Right;
@@ -182,23 +182,28 @@ static class QuotasView
         return UI.V(3, [.. rows]);
     }
 
-    /// 最下面一行：左边是电脑名或余额，右边是重置卡。重置卡在每张卡上位置和长度都一样，左边的让着它。
+    /// 最下面一行：左边是合卡的小图标、电脑名或余额，右边是重置卡。重置卡在每张卡上位置和长度都一样，左边的让着它。
     static FrameworkElement? Footer(QuotaEntry entry, bool showsOrigin, PopoverView view)
     {
         var snapshot = entry.State.Snapshot;
         var resets = snapshot?.Resets.Sum(r => r.Count) ?? 0;
         var balance = snapshot?.Balances.FirstOrDefault();
-        if (resets == 0 && balance is null && !showsOrigin) return null;
+        var mark = entry.SharedOrigin(showsOrigin) is { } shared ? Origin.Mark(shared) : null;
+        if (resets == 0 && balance is null && !showsOrigin && mark is null) return null;
         var money = balance is null ? null : Origin.Dim(UI.Text($"{balance.Label} {balance.Value}", 9.5, Theme.TextMuted), entry);
-        FrameworkElement left = showsOrigin ? Origin.Label(entry.Merged!, view.Elapsed) : (FrameworkElement?)money ?? new Border();
+        FrameworkElement? machines = !showsOrigin ? mark : mark is null ? Origin.Label(entry.Merged!, view.Elapsed) : UI.Lead(6, mark, Origin.Label(entry.Merged!, view.Elapsed));
+        FrameworkElement left = machines ?? (FrameworkElement?)money ?? new Border();
         FrameworkElement right = resets == 0 ? new Border() : new Border
         {
             CornerRadius = new(10), Padding = new(6, 1.5, 6, 1.5), BorderThickness = new(1), BorderBrush = Glow.Ring(1, view.Elapsed), Background = Glow.Flow(0.26, view.Elapsed),
             Child = UI.H(3, UI.Icon(Icons.Ticket, 9.5, Theme.TextPrimary), UI.Text(t("quota.resetCreditsCount", ("count", resets)), 9.5, Theme.TextPrimary, FontWeights.Bold)),
         };
         Origin.Dim(right, entry);
-        // 左边写了电脑名，余额就往上放一行。
-        return showsOrigin && money is not null ? UI.V(4, money, UI.Between(left, right, 4)) : UI.Between(left, right, 4);
+        var row = UI.Between(left, right, 4);
+        if (machines is null) return row;
+        // 和重置卡一样高：旁边的磁贴有没有重置卡，图标和电脑名都在同一条线上。左边有它们时，余额往上放一行，免得长金额被截断。
+        row.MinHeight = 18;
+        return money is null ? row : UI.V(4, money, row);
     }
 
     // MARK: 详情

@@ -124,7 +124,7 @@ sealed class PopoverView : Border
     {
         if (entry.Merged is not { } merged) return null;
         List<(string Title, Action Run)> items = [.. all.Where(e => e.Id != entry.Id && e.Source.Provider == entry.Source.Provider)
-            .Select(e => (t("quota.mergeWith", ("source", $"{e.Source.Title} · {e.Merged!.DeviceNames}")), (Action)(() => state.Group(entry, e))))];
+            .Select(e => (t("quota.mergeWith", ("source", $"{e.Source.Title} · {string.Join(t("common.listSeparator"), e.Merged!.Devices.Select(d => d.Title))}")), (Action)(() => state.Group(entry, e))))];
         if (merged.Members.Count > 1) items.Add((t("quota.split"), () => state.Group(entry, null)));
         if (state.IsGrouped(entry)) items.Add((t("quota.autoGroup"), () => state.Ungroup(entry)));
         if (items.Count == 0) return null;
