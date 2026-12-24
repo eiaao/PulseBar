@@ -950,6 +950,37 @@ struct MergedQuotaTests {
         #expect(labeled(merge([codex], [remote("r1", "codex", snapshot(1, at: now, account: "c"))], isOnline: false)) == [true])
     }
 
+    /// 合卡的小图标只画在圆环左下角：磁贴大小不变，标题、额度、重置卡都不动。
+    @Test func sharedCardsGetAMarkThatMovesNothing() throws {
+        var reading = snapshot(30, at: now, resetsAt: now + 86400)
+        reading.resetCredits = [ResetCredit(label: LocalizedMessage("window.weekly"), count: 1, expiresAt: nil, refills: nil)]
+        let mine = local("claude", .init(snapshot: reading))
+        let shared = try #require(merge([mine], [remote("r1", "claude", snapshot(30, at: now - 60))]).first)
+        #expect(shared.merged?.deviceNames == "Mac · Windows-PC")
+
+        func pixels(_ entry: QuotaStore.Entry) throws -> NSBitmapImageRep {
+            let renderer = ImageRenderer(content: QuotaTile(entry: entry, now: now).usesInterfaceTypesetting())
+            renderer.proposedSize = ProposedViewSize(width: 186, height: nil)
+            return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        }
+        let off = try pixels(mine), alone = try pixels(try #require(merge([mine], []).first)), marked = try pixels(shared)
+        #expect(off.size == marked.size)
+        // 同样的内容每次渲染，抗锯齿可能差 1/255，不算变化。
+        func changes(_ other: NSBitmapImageRep) -> [(x: Int, y: Int)] {
+            let a = off.bitmapData!, b = other.bitmapData!, step = off.bitsPerPixel / 8
+            return (0..<off.pixelsHigh).flatMap { y in
+                (0..<off.pixelsWide).compactMap { x in
+                    let at = y * off.bytesPerRow + x * step
+                    return (at..<at + step).contains { abs(Int(a[$0]) - Int(b[$0])) > 1 } ? (x, y) : nil
+                }
+            }
+        }
+        #expect(changes(alone).isEmpty) // 没开同步、只有一台：没有任何多出来的东西
+        let mark = changes(marked)
+        #expect(!mark.isEmpty)
+        #expect(mark.allSatisfy { $0.x < 11 + 24 && $0.y > 11 + 24 }) // 圆环左半边、标题以下
+    }
+
     @Test func cardsCanBeGroupedByHand() throws {
         let mine = [local("glm", .init(snapshot: snapshot(1, at: now, account: "k1")))], remotes = [remote("r1", "glm", snapshot(1, at: now, account: "k2"))]
         let cards = merge(mine, remotes)

@@ -337,6 +337,8 @@ struct QuotaTile: View {
             let layout = snapshot.windowLayout
             HStack(alignment: .center, spacing: 8) {
                 ConcentricRings(windows: layout.ringWindows, brandID: entry.descriptor.brandID, size: 48, now: now)
+                    // 圆环左下角本来就空着，放在这里不占任何文字的位置。
+                    .overlay(alignment: .bottomLeading) { if isShared { sharedMark.offset(x: -5, y: 5) } }
                 metricsColumn(layout: layout)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -349,19 +351,42 @@ struct QuotaTile: View {
             }
         } else if let merged = entry.merged, !merged.expired.isEmpty {
             HStack(spacing: 7) {
-                ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
+                logo
                 Text(t("quota.expired", ["device": merged.resultDevice?.title ?? ""])).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(4).minimumScaleFactor(0.9)
             }
         } else if let error = entry.state.error {
             HStack(spacing: 7) {
-                ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
+                logo
                 Text(error.text).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(4).minimumScaleFactor(0.9)
             }
         } else {
             HStack(spacing: 7) {
-                ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
+                logo
                 Text(t("quota.waitingFirstRefresh")).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
             }
+        }
+    }
+
+    /// 几台电脑共用的合卡。最下面已经写了“几台电脑”时不再重复。
+    private var isShared: Bool {
+        guard let merged = entry.merged else { return false }
+        return merged.devices.count > 1 && (!showsOrigin || merged.isStale)
+    }
+
+    /// 和顶部那一行用同一个图标；具体是哪几台，悬停时由整张卡的提示说明。
+    private var sharedMark: some View {
+        Image(systemName: DeviceIcon.several)
+            .font(.system(size: 8))
+            .foregroundStyle(Theme.textSecondary)
+            .fixedSize()
+            .accessibilityLabel(t("quota.devices", ["count": entry.merged!.devices.count]))
+    }
+
+    /// 没有额度可画时代替圆环。
+    private var logo: some View {
+        VStack(spacing: 4) {
+            ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
+            if isShared { sharedMark }
         }
     }
 
