@@ -10,11 +10,13 @@ final class QuotaStore {
         var snapshot: ProviderSnapshot?
         var error: LocalizedMessage?
         var errorIsAuth = false
+        /// 错误的种类，同步给别的机器用；原文里有目录名，不外传。
+        var failure: SyncState.Failure?
         var lastAttempt: Date?
         var retryAt: Date?
         var isFetching = false
 
-        private enum CodingKeys: String, CodingKey { case snapshot, error, errorIsAuth, lastAttempt, retryAt }
+        private enum CodingKeys: String, CodingKey { case snapshot, error, errorIsAuth, failure, lastAttempt, retryAt }
     }
 
     struct Entry: Identifiable {
@@ -229,15 +231,18 @@ final class QuotaStore {
             let snapshot = try await provider.fetch(context)
             state.snapshot = snapshot
             state.error = nil
+            state.failure = nil
             state.errorIsAuth = false
             state.retryAt = nil
         } catch let error as ProviderError {
             state.error = error.message
+            state.failure = error.kind
             if case .rateLimited(let at) = error { state.retryAt = at }
             if case .authExpired = error { state.errorIsAuth = true } else { state.errorIsAuth = false }
             if case .notConfigured = error { state.errorIsAuth = true }
         } catch {
             state.error = LocalizedMessage(error)
+            state.failure = .other
             state.errorIsAuth = false
         }
         state.lastAttempt = now

@@ -367,3 +367,148 @@ struct SyncTests {
         #expect(GrokBotProvider.userID(["sub": "auth0|user_01ABC"]) == "user_01ABC")
     }
 }
+
+/// 两个实例通过本机的网络接口真的连一次。不广播，免得打扰局域网。
+@MainActor
+struct SyncCenterTests {
+    final class MemoryCode: SyncCodeStorage, @unchecked Sendable {
+        var code: SyncCode?
+        func read() throws -> SyncCode? { code }
+        func save(_ code: SyncCode) throws { self.code = code }
+        func delete() { code = nil }
+    }
+
+    /// 一台完整的机器：自己的库、设置和同步。
+    final class Machine {
+        let home = FileManager.default.temporaryDirectory.appending(path: "pb-center-\(UUID().uuidString)")
+        let center: SyncCenter
+        let usage: UsageStore
+        let suite = "pb-test-\(UUID().uuidString)"
+
+        @MainActor init(_ letter: String) throws {
+            usage = try UsageStore(url: home.appending(path: "usage.sqlite"))
+            let defaults = UserDefaults(suiteName: suite)!
+            center = SyncCenter(me: String(repeating: letter, count: 32), defaults: defaults, secrets: MemoryCode(), usageURL: home.appending(path: "usage.sqlite"),
+                                devicesURL: home.appending(path: "devices.sqlite"), history: QuotaHistoryStore(databaseURL: home.appending(path: "history.sqlite")), discovers: false)
+            center.deviceName = "Machine \(letter)"
+            center.localState = { SyncState(scannedAt: 1, sources: [], usage: []) }
+        }
+        deinit {
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: home)
+        }
+
+        func add(_ ids: [String]) throws {
+            for id in ids {
+                try usage.db.run("INSERT INTO usage_events VALUES ('claude','l',?,1800000000000,'s',NULL,'m',NULL,1,2,NULL,3,4,5)", [.text(id)])
+            }
+        }
+        func received() throws -> Set<String> {
+            var ids = Set<String>()
+            try DeviceStore(url: home.appending(path: "devices.sqlite")).usageRows { ids.insert($1.id) }
+            return ids
+        }
+    }
+
+    private func wait(_ seconds: Double = 10, until condition: () throws -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while try !condition() {
+            guard Date() < deadline else { throw SyncError.timeout }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func address(of machine: Machine) async throws -> String {
+        try await wait { machine.center.port != nil }
+        return "127.0.0.1:\(machine.center.port!)"
+    }
+
+    @Test func twoMachinesSyncAndCanStop() async throws {
+        let a = try Machine("a"), b = try Machine("b"), code = SyncCode.generate(), idB = String(repeating: "b", count: 32)
+        try b.add((0..<SyncLimits.usagePage + 10).map { "\($0)" }) // 两页
+        try await a.center.join(code)
+        try await b.center.join(code)
+        let target = try await address(of: b)
+        a.center.connect(to: target)
+        try await wait { a.center.links[idB] == .online }
+        #expect(a.center.devices.map(\.name) == ["Machine b"])
+        #expect(a.center.addresses.isEmpty)
+        #expect(try a.received().count == SyncLimits.usagePage + 10)
+
+        try b.add(["new"])
+        a.center.pullNow()
+        try await wait { try a.received().contains("new") }
+
+        // 对方换码：连接立刻断开，已经收到的数据保留。
+        try await b.center.join(.generate())
+        a.center.pullNow()
+        try await wait { if case .failed = a.center.links[idB] { true } else { false } }
+        #expect(try a.received().contains("new"))
+
+        try await a.center.remove(idB)
+        #expect(try a.received().isEmpty)
+        #expect(a.center.removed == [idB: "Machine b"])
+
+        try await a.center.leave()
+        #expect(a.center.removed.isEmpty)
+        #expect(!a.center.isOn && a.center.port == nil)
+        try await b.center.leave()
+    }
+
+    @Test func aWrongCodeGetsNothing() async throws {
+        let a = try Machine("a"), b = try Machine("b")
+        try b.add(["1"])
+        try await a.center.join(.generate())
+        try await b.center.join(.generate())
+        let target = try await address(of: b)
+        a.center.connect(to: target)
+        try await wait { if case .failed = a.center.addresses[target] { true } else { false } }
+        #expect(a.center.devices.isEmpty)
+        #expect(try a.received().isEmpty)
+        try await a.center.leave()
+        try await b.center.leave()
+    }
+
+    /// 被移除的一方再来连，会被拒绝；恢复后又能连上。
+    @Test func aRemovedMachineIsRefused() async throws {
+        let a = try Machine("a"), b = try Machine("b"), code = SyncCode.generate(), idA = String(repeating: "a", count: 32), idB = String(repeating: "b", count: 32)
+        try await a.center.join(code)
+        try await b.center.join(code)
+        b.center.connect(to: try await address(of: a))
+        try await wait { b.center.links[idA] == .online }
+        try await b.center.remove(idA)
+        let target = try await address(of: b)
+        a.center.connect(to: target)
+        try await wait { a.center.addresses[target] == .failed(SyncError.refused("removed").message) }
+        try await b.center.restore(idA)
+        a.center.pullNow()
+        try await wait { a.center.links[idB] == .online }
+        try await a.center.leave()
+        try await b.center.leave()
+    }
+
+    /// 发出去的状态里没有目录、错误原文和用户起的来源 ID。
+    @Test func theStateLeavesPrivateTextOut() throws {
+        let source = QuotaSource(id: UUID(), providerID: "claude", nickname: "工作", regionID: nil, options: [:], toolPath: "/Users/someone/bin", root: "/Users/someone/.claude", addedAt: Date())
+        var snapshot = ProviderSnapshot(plan: "MAX", fetchedAt: Date(milliseconds: 1_800_000_000_000))
+        snapshot.account = "someone@example.com"
+        snapshot.accountKey = "abc"
+        snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 40, resetsAt: nil, duration: 604_800)]
+        snapshot.notes = [LocalizedMessage("provider.claude.resetsMissing"), LocalizedMessage("provider.credit.unreadable", ["reason": "/Users/someone/x"])]
+        var state = QuotaStore.SourceState(snapshot: snapshot, error: LocalizedMessage("provider.claude.notFoundIn", ["path": "~/.claude-work"]))
+        state.failure = .setup
+        var usage = UsageSourceConfig()
+        usage.custom = [UsageSource(id: UUID().uuidString, kind: .claude, name: "GLM", brandID: "zai", root: "/Users/someone/.glm-claude")]
+        usage.disabled = ["agy"]
+        let result = SyncState(me: String(repeating: "a", count: 32), scannedAt: nil, sources: [source], states: [source.id: state], links: [source.id: ["claude", usage.custom[0].id]],
+                               usage: usage, asOf: ["claude": Date(milliseconds: 5)])
+        try result.check()
+        let json = String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
+        for secret in ["someone", "glm-claude", ".claude-work", source.id.uuidString, usage.custom[0].id] { #expect(!json.contains(secret), "\(secret)") }
+        #expect(result.sources[0].error == .setup)
+        #expect(result.sources[0].links == ["claude", result.usage[3].ref])
+        #expect(result.usage.map(\.enabled) == [true, true, false, true])
+        #expect(result.sources[0].snapshot?.local.windows == snapshot.windows)
+        #expect(result.sources[0].snapshot?.local.notes == [snapshot.notes[0]])
+    }
+}

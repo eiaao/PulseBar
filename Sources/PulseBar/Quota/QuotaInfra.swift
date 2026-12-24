@@ -367,11 +367,15 @@ enum LocalCredentials {
 enum SecretStore {
     private static let service = "com.local.pulsebar.quota"
 
-    static func save(_ secret: String, for id: UUID) throws {
+    static func save(_ secret: String, for id: UUID) throws { try save(secret, account: id.uuidString) }
+    static func read(_ id: UUID) throws -> String? { try read(account: id.uuidString) }
+    static func delete(_ id: UUID) { delete(account: id.uuidString) }
+
+    static func save(_ secret: String, account: String) throws {
         let base: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: id.uuidString,
+            kSecAttrAccount as String: account,
         ]
         SecItemDelete(base as CFDictionary)
         var item = base
@@ -381,11 +385,11 @@ enum SecretStore {
         guard status == errSecSuccess else { throw ProviderError.notConfigured(LocalizedMessage("error.keychain.saveFailed", ["reason": reason(status)])) }
     }
 
-    static func read(_ id: UUID) throws -> String? {
+    static func read(account: String) throws -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: id.uuidString,
+            kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
@@ -396,11 +400,11 @@ enum SecretStore {
         return String(decoding: data, as: UTF8.self)
     }
 
-    static func delete(_ id: UUID) {
+    static func delete(account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: id.uuidString,
+            kSecAttrAccount as String: account,
         ]
         SecItemDelete(query as CFDictionary)
     }

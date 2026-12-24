@@ -287,6 +287,17 @@ enum ProviderError: LocalizedMessageError, Equatable {
     case vendor(LocalizedMessage)
     case network(LocalizedMessage)
 
+    var kind: SyncState.Failure {
+        switch self {
+        case .notConfigured: .setup
+        case .authExpired: .auth
+        case .rateLimited: .limited
+        case .network: .network
+        case .responseChanged: .changed
+        case .http, .toolFailed, .vendor: .other
+        }
+    }
+
     var message: LocalizedMessage {
         switch self {
         case .notConfigured(let m), .authExpired(let m), .toolFailed(let m), .vendor(let m), .network(let m):
