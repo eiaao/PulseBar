@@ -60,7 +60,7 @@ pwsh -File Scripts/build_windows.ps1
 
 ## 局域网同步
 
-按 `docs/sync-protocol.md` 做，在“设置 → 设备”里打开。
+按 `docs/sync-protocol.md` 做，在“配置 → 设备”里打开。
 
 面板上同一账号只有一张卡，用量去重后合计，历史接力合并；合并只在显示时算（`Sync/MergedQuota.cs`、`UsageFleet.cs`、`HistoryMerge.cs`），别的电脑的数据单独存在 `devices.sqlite`，不写进本机的两个库。手动合并、拆开的卡片只存在本机的 `settings.json`。
 

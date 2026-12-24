@@ -33,8 +33,6 @@ Shows how much quota you have left across your AI coding tools, and how many tok
 - **Global shortcut**: ⌃⌥P opens or closes the popover from any app. You can change or clear it.
 - **Light, dark or system appearance** for the popover and settings window.
 
-The project view, weekly alerts, time zone, open at login and update checks are on macOS only for now.
-
 | Quota details and daily trend | Local usage |
 | :---: | :---: |
 | <img src="docs/screenshots/en/quota-detail.png" width="380" alt="Claude quota details with pace markers, daily trend charts, tokens per 5-hour session and reset credits"> | <img src="docs/screenshots/en/usage.png" width="380" alt="Local usage with daily value, request rate, 18-week heatmap, and breakdowns by model and project"> |
