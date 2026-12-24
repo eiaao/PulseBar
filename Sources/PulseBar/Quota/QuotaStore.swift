@@ -74,10 +74,14 @@ final class QuotaStore {
     @ObservationIgnored var onRefreshed: () async -> Void = {}
 
     private let defaults: UserDefaults
+    private let readSecret: (UUID) throws -> String?
+    /// 这次启动以来读钥匙串的结果。
+    @ObservationIgnored private var secrets: [UUID: Result<String?, any Error>] = [:]
     private let sourcesURL: URL
     private let cacheURL: URL
 
-    init(defaults: UserDefaults = .standard, directory: URL = QuotaPaths.support, historyStore: QuotaHistoryStore? = nil) {
+    init(defaults: UserDefaults = .standard, directory: URL = QuotaPaths.support, historyStore: QuotaHistoryStore? = nil, readSecret: @escaping (UUID) throws -> String? = SecretStore.read) {
+        self.readSecret = readSecret
         sourcesURL = directory.appendingPathComponent("quota-sources.json")
         cacheURL = directory.appendingPathComponent("quota-cache.json")
         self.defaults = defaults
@@ -158,7 +162,10 @@ final class QuotaStore {
 
     /// 添加来源。`snapshot` 是添加前验证拿到的结果，直接用，不再请求一次。
     func add(_ source: QuotaSource, secret: String?, snapshot: ProviderSnapshot?) throws {
-        if let secret { try SecretStore.save(secret, for: source.id) }
+        if let secret {
+            try SecretStore.save(secret, for: source.id)
+            secrets[source.id] = .success(secret)
+        }
         sources.append(source)
         var state = SourceState()
         if let snapshot {
@@ -175,7 +182,10 @@ final class QuotaStore {
     /// 修改来源。`secret` 为 nil 表示不改 key。
     func update(_ source: QuotaSource, secret: String?) throws {
         guard let index = sources.firstIndex(where: { $0.id == source.id }) else { return }
-        if let secret { try SecretStore.save(secret, for: source.id) }
+        if let secret {
+            try SecretStore.save(secret, for: source.id)
+            secrets[source.id] = .success(secret)
+        }
         var normalized = source
         normalized.refreshMinutes = source.refreshMinutes.map(QuotaSource.clampMinutes)
         // 换了目录多半是换了账号，旧账号的额度和重置卡不能留着。
@@ -199,13 +209,21 @@ final class QuotaStore {
         sources.removeAll { $0.id == id }
         states[id] = nil
         SecretStore.delete(id)
+        secrets[id] = nil
         recordErrors[id] = nil
         Task { await deleteHistory(id) }
         persist()
         onChange?()
     }
 
-    func secret(for id: UUID) throws -> String? { try SecretStore.read(id) }
+    /// 系统按签名授权：换了没签名的新版，读以前存的密钥要问用户，只点“允许”的下次启动还问。
+    /// 所以读到了就一直用到退出；没读到的也不自动再读，免得每次刷新都弹框，手动刷新才再问。
+    func secret(for id: UUID, askAgain: Bool) throws -> String? {
+        if askAgain, case .failure = secrets[id] { secrets[id] = nil }
+        let result = secrets[id] ?? Result { try readSecret(id) }
+        secrets[id] = result
+        return try result.get()
+    }
 
     // MARK: 刷新
 
@@ -234,7 +252,7 @@ final class QuotaStore {
         states[id] = state
 
         do {
-            let secret: String? = if case .apiKey = provider.descriptor.access { try SecretStore.read(id) } else { nil }
+            let secret: String? = if case .apiKey = provider.descriptor.access { try self.secret(for: id, askAgain: force) } else { nil }
             let context = ProviderContext(
                 source: source,
                 secret: secret,

@@ -55,7 +55,10 @@ final class QuotaAlerts {
     var isOn: Bool {
         didSet {
             defaults.set(isOn, forKey: Self.isOnKey)
-            if isOn { Task { await turnedOn() } }
+            if isOn {
+                problem = nil
+                Task { await turnedOn() }
+            }
         }
     }
     /// 系统不允许 PulseBar 发通知，提醒发不出去。
@@ -236,11 +239,15 @@ final class QuotaAlerts {
         defaults.set(try! JSONEncoder().encode(sent), forKey: Self.sentKey) // 只有文字和时间，不会编码失败
     }
 
+    /// 启动时：设置可能是从旧的应用标识带过来的，系统的许可带不过来，要重新问。答复过的，系统不会再问。
+    func resume() async {
+        if isOn { await turnedOn() }
+    }
+
     /// 第一次打开时系统会问用户；以前拒绝过的不会再问，直接得到拒绝。
     private func turnedOn() async {
         do {
             isDenied = try await !notifier.requestPermission()
-            problem = nil
         } catch {
             await updatePermission()
             if !isDenied { problem = LocalizedMessage("settings.alerts.failed", ["reason": LocalizedMessage(error)]) }

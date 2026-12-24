@@ -32,7 +32,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <dict>
     <key>CFBundleName</key><string>PulseBar</string>
     <key>CFBundleDisplayName</key><string>PulseBar</string>
-    <key>CFBundleIdentifier</key><string>com.local.pulsebar</string>
+    <key>CFBundleIdentifier</key><string>top.pulsebar.app</string>
     <key>CFBundleExecutable</key><string>PulseBar</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
@@ -41,7 +41,6 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
         <string>fr</string><string>de</string><string>pt-BR</string><string>ru</string><string>it</string>
     </array>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
@@ -50,6 +49,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+# 构建号就用版本号：每次发布都会变大，不用另外记一个数。
+plutil -insert CFBundleVersion -string "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" "$APP/Contents/Info.plist"
 
 # 缺词条的包一启动就会退出，签名前先拦下。语种以 Catalog.languages 为准。
 python3 - Sources/PulseBar/I18n/Catalog.swift "$APP/Contents/Resources/i18n" <<'PY'

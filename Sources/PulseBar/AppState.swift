@@ -187,6 +187,7 @@ final class AppState {
             await refreshAll()
         }
         Task { await sync.resume() }
+        Task { await alerts.resume() }
         restartRefreshTimer()
         restartCarouselTimer()
         observeSystemWake()

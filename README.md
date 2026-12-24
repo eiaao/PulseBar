@@ -114,7 +114,13 @@ PulseBar follows the system language by default. Change it under **Settings → 
 
 ## Install
 
-When a version is released, its files are on the [Releases](https://github.com/eiaao/PulseBar/releases) page. Files whose names contain `unsigned` are not code-signed or notarized, so the system blocks them at first. On macOS, try to open the app once, then choose **Open Anyway** under **System Settings → Privacy & Security**.
+When a version is released, its files are on the [Releases](https://github.com/eiaao/PulseBar/releases) page. Files whose names contain `unsigned` have no developer signature and are not notarized, so the system blocks them at first. On macOS:
+
+1. Drag PulseBar to **Applications** in Finder. Do not open it from the disk image.
+2. Open it once. When macOS says it cannot verify the app, choose **Done**, not **Move to Trash**.
+3. Within an hour, go to **System Settings → Privacy & Security**, choose **Open Anyway** under **Security**, and enter your login password.
+
+You need to do this again for each new unsigned version. macOS also asks again whether PulseBar may read the API keys and sync code you saved earlier; choose **Always Allow**.
 
 ## Build
 
@@ -162,7 +168,7 @@ open "$root/out"
 
 - `PULSEBAR_SUPPORT_DIR` isolates source settings, the quota cache and databases.
 - `CFFIXED_USER_HOME` changes where local logs are read from. Unset `CODEX_HOME` first if your shell sets it, or Codex logs are still read from there.
-- **Preferences are not isolated** by these variables. A packaged app shares `com.local.pulsebar` with your installed copy; use a test bundle with a different bundle identifier if that matters.
+- **Preferences are not isolated** by these variables. A packaged app shares `top.pulsebar.app` with your installed copy; use a test bundle with a different bundle identifier if that matters.
 - Always pass `--snapshot`. Without it the app starts normally, and may read the Keychain and request quotas.
 - Add `--light` for the light appearance. `--lang` accepts any supported language, or `qps-ploc`, a pseudo-language for finding layout problems.
 
