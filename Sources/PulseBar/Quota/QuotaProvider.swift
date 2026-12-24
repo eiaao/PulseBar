@@ -10,6 +10,11 @@ struct ProviderContext: Sendable {
     /// 是否由用户手动触发刷新。
     var isManual: Bool = false
 
+    /// 账号读不到时标识为空，不能用别的值代替，否则会把两个账号当成一个。
+    func accountKey(_ account: String?, site: String = "") -> String? {
+        account.flatMap { $0.isEmpty ? nil : SyncID.account(provider: source.providerID, site: site, account: $0) }
+    }
+
     func requireKey(_ name: String) throws -> String {
         guard let key = secret?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
             throw ProviderError.notConfigured(LocalizedMessage("error.missingKey", ["provider": name]))

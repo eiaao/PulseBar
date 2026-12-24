@@ -88,15 +88,32 @@ struct ClaudeProvider: QuotaProvider {
         let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.claude.loginInvalid"))
         let usage = try QuotaJSON.decode(UsageResponse.self, from: data, what: LocalizedMessage("provider.payload.usage", ["provider": "Claude"]))
 
-        return try buildSnapshot(
+        var snapshot = try buildSnapshot(
             usage: usage,
             plan: credential.plan,
             withResets: withResets,
             queriedResets: queryResets,
             resetRejectedFallback: resetRejectedFallback,
             previous: context.previousSnapshot,
-            now: context.now
+            now: Date()
         )
+        snapshot.accountKey = context.accountKey(Self.account(root: context.source.root ?? Self.defaultRoot))
+        return snapshot
+    }
+
+    /// Claude Code 把登录的账号写在 `.claude.json` 里：默认目录时在主目录下，另设目录时在那个目录里。
+    static func accountPath(_ root: String) -> String { root == defaultRoot ? root + ".json" : root + "/.claude.json" }
+
+    private struct AccountFile: Decodable {
+        struct Account: Decodable { let accountUuid: String; let organizationUuid: String }
+        let oauthAccount: Account?
+    }
+
+    /// 只用来认出是不是同一个账号，读不到不影响额度。
+    static func account(root: String) -> String? {
+        guard let data = try? Data(contentsOf: URL(filePath: accountPath(root))),
+              let account = try? JSONDecoder().decode(AccountFile.self, from: data).oauthAccount else { return nil }
+        return "\(account.accountUuid)/\(account.organizationUuid)".lowercased()
     }
 
     func buildSnapshot(
@@ -119,12 +136,14 @@ struct ClaudeProvider: QuotaProvider {
 
         if queriedResets {
             snapshot.resetsFetchedAt = now
+            snapshot.resetsReadAt = previous?.resetsReadAt
             var notes: [LocalizedMessage] = []
             if resetRejectedFallback {
                 snapshot.resetCredits = previous?.resetCredits ?? []
                 notes.append(LocalizedMessage("provider.claude.resetsRejected"))
             } else if let cedar = usage.cedar_ember {
                 snapshot.resetCredits = resetCredits(from: cedar, now: now)
+                snapshot.resetsReadAt = now
                 if cedar.eligible != true {
                     notes.append(LocalizedMessage("provider.claude.resetsIneligible", ["reason": cedar.ineligible_reason.map(LocalizedMessage.verbatim) ?? LocalizedMessage("error.noReason")]))
                 }
@@ -136,6 +155,7 @@ struct ClaudeProvider: QuotaProvider {
         } else if let previous {
             snapshot.resetCredits = previous.resetCredits
             snapshot.resetsFetchedAt = previous.resetsFetchedAt
+            snapshot.resetsReadAt = previous.resetsReadAt
             snapshot.notes = previous.notes
         }
         return snapshot

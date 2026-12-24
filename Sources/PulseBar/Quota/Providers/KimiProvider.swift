@@ -24,13 +24,15 @@ struct KimiProvider: QuotaProvider {
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {
         let key = try context.requireKey("Kimi")
-        let host = descriptor.region(context.source.regionID)!.host
+        let region = descriptor.region(context.source.regionID)!, host = region.host
         let result = try await HTTP.get(URL(string: "https://\(host)/coding/v1/usages")!, headers: [
             "Authorization": "Bearer \(key)",
             "Accept": "application/json",
         ])
         let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.keyRejectedCheckRegion", ["provider": "Kimi"]))
-        return try parse(data, now: context.now)
+        var snapshot = try parse(data, now: Date())
+        snapshot.accountKey = context.accountKey(key, site: region.id)
+        return snapshot
     }
 
     struct Response: Decodable {

@@ -266,7 +266,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
         try await perform { try QuotaSampleTable(db: $0.connection()).load(sourceID, now: now) }
     }
 
-    private func perform<T: Sendable>(_ body: @escaping @Sendable (QuotaHistoryStore) throws -> T) async throws -> T {
+    func perform<T: Sendable>(_ body: @escaping @Sendable (QuotaHistoryStore) throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { continuation.resume(with: Result { try body(self) }) }
         }
@@ -515,7 +515,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
     // MARK: - SQLite 底层查询与初始化
 
     /// 打开失败时下次用到再试。
-    private func connection() throws -> SQLiteConnection {
+    func connection() throws -> SQLiteConnection {
         if let opened { return opened }
         try FileManager.default.createDirectory(at: dbURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let db = try SQLiteConnection(uri: dbURL.absoluteString, readOnly: false, busyTimeout: busyTimeout)

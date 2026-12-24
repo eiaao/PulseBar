@@ -38,7 +38,8 @@ struct CodexProvider: QuotaProvider {
         let data = try HTTP.requireOK(usageResult, authHint: LocalizedMessage("provider.codex.loginInvalid"))
         let usage = try QuotaJSON.decode(UsageResponse.self, from: data, what: LocalizedMessage("provider.payload.usage", ["provider": "Codex"]))
 
-        var snapshot = ProviderSnapshot(plan: usage.plan_type?.uppercased(), fetchedAt: context.now)
+        var snapshot = ProviderSnapshot(plan: usage.plan_type?.uppercased(), fetchedAt: Date())
+        snapshot.accountKey = context.accountKey(auth.account)
         snapshot.windows = windows(from: usage)
         if snapshot.windows.isEmpty, usage.plan_type?.lowercased() != "free" {
             throw ProviderError.responseChanged(LocalizedMessage("provider.codex.noWindows"))
@@ -51,6 +52,7 @@ struct CodexProvider: QuotaProvider {
                 snapshot.balances.append(Balance(label: .verbatim("Credits"), value: .verbatim(amount), detail: LocalizedMessage("provider.codex.creditsDetail")))
             }
         }
+        if usage.rate_limit_reset_credits?.available_count != nil { snapshot.resetsReadAt = snapshot.fetchedAt }
         if let count = usage.rate_limit_reset_credits?.available_count, count.value > 0 {
             var expiry: Date?
             do {
@@ -68,11 +70,11 @@ struct CodexProvider: QuotaProvider {
     // MARK: 凭据
 
     private struct AuthFile: Decodable {
-        struct Tokens: Decodable { let access_token: String; let account_id: String? }
+        struct Tokens: Decodable { let access_token: String; let account_id: String?; let id_token: String? }
         let tokens: Tokens?
     }
 
-    private struct Auth { let token: String; let accountID: String? }
+    private struct Auth { let token: String; let accountID: String?; let account: String? }
 
     private func loadAuth(root: String) throws -> Auth {
         let path = Self.authPath(root)
@@ -83,7 +85,14 @@ struct CodexProvider: QuotaProvider {
         guard let tokens = file.tokens else {
             throw ProviderError.notConfigured(LocalizedMessage("provider.codex.noSubscription"))
         }
-        return Auth(token: tokens.access_token, accountID: tokens.account_id)
+        return Auth(token: tokens.access_token, accountID: tokens.account_id, account: Self.account(idToken: tokens.id_token, accountID: tokens.account_id))
+    }
+
+    /// 用户加工作区：同一个人在两个工作区里的额度是分开的。
+    static func account(idToken: String?, accountID: String?) -> String? {
+        let claims = idToken.flatMap(LocalCredentials.jwtPayload)?["https://api.openai.com/auth"] as? [String: Any]
+        guard let user = claims?["chatgpt_user_id"] as? String, !user.isEmpty, let accountID, !accountID.isEmpty else { return nil }
+        return "\(user)/\(accountID)"
     }
 
     private func baseHeaders(_ auth: Auth) -> [String: String] {

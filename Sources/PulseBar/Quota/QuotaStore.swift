@@ -245,7 +245,7 @@ final class QuotaStore {
         // 拉取期间来源可能被删掉了，或者换了目录：旧账号的结果不能记到新账号名下。
         guard sources.contains(where: { $0.id == id && $0.root == source.root }) else { return }
         if let snapshot = state.snapshot, state.error == nil {
-            Task { await record(snapshot, for: source, at: now) }
+            Task { await record(snapshot, for: source, at: snapshot.fetchedAt) } // 收到回复的时刻，不是开始请求的时刻
         }
         states[id] = state
         persistCache()

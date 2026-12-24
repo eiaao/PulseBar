@@ -35,8 +35,9 @@ struct AntigravityProvider: QuotaProvider {
             let message = (result.stderrText + result.stdoutText).trimmingCharacters(in: .whitespacesAndNewlines)
             throw ProviderError.toolFailed(LocalizedMessage("provider.antigravity.exitCode", ["code": Int(result.exitCode), "output": String(message.prefix(200))]))
         }
-        var snapshot = try parse(result.stdoutText, now: context.now)
+        var snapshot = try parse(result.stdoutText, now: Date())
         snapshot.account = (try? String(contentsOf: log, encoding: .utf8)).flatMap(Self.account) // 读不到就不显示，不影响额度
+        snapshot.accountKey = context.accountKey(snapshot.account?.lowercased())
         return snapshot
     }
 

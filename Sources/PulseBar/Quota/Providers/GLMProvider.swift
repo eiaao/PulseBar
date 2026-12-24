@@ -23,15 +23,17 @@ struct GLMProvider: QuotaProvider {
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {
         let key = try context.requireKey("GLM")
-        let host = descriptor.region(context.source.regionID)!.host
+        let region = descriptor.region(context.source.regionID)!, host = region.host
         let headers = ["Authorization": "Bearer \(key)", "Accept": "application/json", "Accept-Language": "en-US,en"]
         let result = try await HTTP.get(URL(string: "https://\(host)/api/monitor/usage/quota/limit")!, headers: headers)
         let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.keyRejectedCheckRegion", ["provider": "GLM"]))
-        var snapshot = try parse(data, now: context.now)
+        var snapshot = try parse(data, now: Date())
+        snapshot.accountKey = context.accountKey(key, site: region.id)
         // 重置卡接口只在国际站验证过；国内站是否有同样的接口未实测，不去猜。
         if host == Self.zaiHost {
             do {
                 snapshot.resetCredits = try await resets(headers: headers, now: context.now)
+                snapshot.resetsReadAt = Date()
             } catch let error as ProviderError {
                 snapshot.notes.append(LocalizedMessage("provider.credit.unreadable", ["reason": error.message]))
             }

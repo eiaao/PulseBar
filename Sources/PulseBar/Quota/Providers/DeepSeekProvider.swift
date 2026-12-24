@@ -24,7 +24,9 @@ struct DeepSeekProvider: QuotaProvider {
             "Accept": "application/json",
         ])
         let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.deepseek.keyRejected"))
-        return try parse(data, now: context.now)
+        var snapshot = try parse(data, now: Date())
+        snapshot.accountKey = context.accountKey(key)
+        return snapshot
     }
 
     struct Response: Decodable {

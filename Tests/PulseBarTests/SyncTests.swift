@@ -1,0 +1,369 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import PulseBar
+
+/// 协议样本：`Tests/Fixtures/sync/` 由 reference.mjs 生成，Windows 版用同一份。
+func syncFixture<T: Decodable>(_ name: String, as type: T.Type = T.self) throws -> T {
+    let url = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "Fixtures/sync/\(name).json")
+    return try JSONDecoder().decode(T.self, from: Data(contentsOf: url))
+}
+
+func hexData(_ text: String) -> Data {
+    Data(stride(from: 0, to: text.count, by: 2).map { UInt8(text.dropFirst($0).prefix(2), radix: 16)! })
+}
+
+struct SyncTests {
+    // MARK: - 标识和加密
+
+    @Test func identitiesMatchTheSamples() throws {
+        struct Samples: Decodable {
+            struct Device: Decodable { let hardware, user, id: String }
+            struct Account: Decodable { let provider, site, account, key: String }
+            struct Source: Decodable { let device, local, ref: String }
+            let device: [Device], account: [Account], source: [Source]
+        }
+        let samples: Samples = try syncFixture("identity")
+        for s in samples.device { #expect(SyncID.device(hardware: s.hardware, user: s.user) == s.id) }
+        for s in samples.account { #expect(SyncID.account(provider: s.provider, site: s.site, account: s.account) == s.key) }
+        for s in samples.source { #expect(SyncID.source(device: s.device, local: s.local) == s.ref) }
+    }
+
+    struct ChannelSamples: Decodable {
+        struct Frame: Decodable { let from: String, counter: Int, bytes: String }
+        let code: String, accepted: [String], groupKey, groupTag, clientRandom, serverRandom: String
+        let frames: [Frame]
+    }
+
+    @Test func channelMatchesTheSamples() throws {
+        let samples: ChannelSamples = try syncFixture("channel")
+        let code = try #require(SyncCode(samples.code)), group = SyncGroup(code)
+        for text in samples.accepted { #expect(SyncCode(text) == code) }
+        #expect(group.key.hex == samples.groupKey)
+        #expect(group.tag == samples.groupTag)
+        let client = SyncCipher.magic + hexData(samples.clientRandom), server = SyncCipher.magic + hexData(samples.serverRandom)
+        var ends = ["client": try SyncCipher(group: group, mine: server, theirs: client, isClient: false),
+                    "server": try SyncCipher(group: group, mine: client, theirs: server, isClient: true)]
+        for frame in samples.frames {
+            let bytes = hexData(frame.bytes)
+            let plain = try ends[frame.from]!.open(length: bytes.prefix(4), body: bytes.dropFirst(4))
+            let message = try JSONDecoder().decode(SyncMessage.self, from: plain)
+            #expect(message.hello?.isValid == true || message.pull == SyncPull(state: nil, usage: .start, history: .start))
+        }
+    }
+
+    @Test func codesThatAreNotCompleteAreRejected() {
+        #expect(SyncCode("VNWW-1S1M-RR1V") == nil)
+        #expect(SyncCode("VNWW-1S1M-RR1V-T0XU") == nil) // 没有 U
+        let code = SyncCode.generate()
+        #expect(SyncCode(code.display) == code)
+        #expect(code.display.count == 19)
+    }
+
+    private func pair(_ client: SyncCode, _ server: SyncCode) throws -> (client: SyncCipher, server: SyncCipher) {
+        let a = SyncCipher.greeting(), b = SyncCipher.greeting()
+        return (try SyncCipher(group: SyncGroup(client), mine: a, theirs: b, isClient: true), try SyncCipher(group: SyncGroup(server), mine: b, theirs: a, isClient: false))
+    }
+
+    @Test func framesOnlyOpenInOrderWithTheRightKey() throws {
+        let code = SyncCode.generate(), plain = Data(#"{"error":"version","v":1}"#.utf8)
+        func open(_ cipher: inout SyncCipher, _ frame: Data) throws -> Data { try cipher.open(length: frame.prefix(4), body: frame.dropFirst(4)) }
+
+        var (client, server) = try pair(code, code)
+        let first = try client.seal(plain), second = try client.seal(plain)
+        #expect(throws: SyncError.undecryptable) { try open(&server, second) } // 跳过一帧
+        #expect(try open(&server, first) == plain)
+        #expect(throws: SyncError.undecryptable) { try open(&server, first) } // 重放
+        #expect(throws: SyncError.undecryptable) { try open(&client, second) } // 送回给自己
+        var changed = second
+        changed[10] ^= 1
+        #expect(throws: SyncError.undecryptable) { try open(&server, changed) }
+        #expect(try open(&server, second) == plain)
+
+        var (other, _) = try pair(.generate(), code)
+        #expect(throws: SyncError.undecryptable) { try open(&server, other.seal(plain)) }
+        #expect(throws: SyncError.malformed) { try SyncCipher.bodyLength(Data([1, 0, 0, 1])) } // 超过 16 MiB
+        #expect(throws: SyncError.malformed) { try SyncCipher.bodyLength(Data([0, 0, 0, 15])) }
+    }
+
+    /// 很小的一帧解压后超过上限时要停下，不能撑满内存。
+    @Test func bombsAreRejected() throws {
+        let code = SyncCode.generate(), a = SyncCipher.greeting(), b = SyncCipher.greeting()
+        var server = try SyncCipher(group: SyncGroup(code), mine: b, theirs: a, isClient: false)
+        let keys = HKDF<SHA256>.deriveKey(inputKeyMaterial: SyncGroup(code).key, salt: a.dropFirst(4) + b.dropFirst(4), info: Data("pulsebar-session-v1".utf8), outputByteCount: 64)
+        let packed = try (Data(count: SyncCipher.maxPlain + 1) as NSData).compressed(using: .zlib) as Data
+        let length = withUnsafeBytes(of: UInt32(packed.count + 16).bigEndian) { Data($0) }
+        let box = try AES.GCM.seal(packed, using: SymmetricKey(data: keys.bytes.prefix(32)), nonce: AES.GCM.Nonce(data: Data(count: 12)), authenticating: length)
+        #expect(throws: SyncError.malformed) { try server.open(length: length, body: box.ciphertext + box.tag) }
+    }
+
+    // MARK: - 消息
+
+    private let hello = SyncHello(id: String(repeating: "b", count: 32), name: "Mini", os: "macos", app: "0.1.0", now: 1_800_000_000_000)
+
+    @Test func nullsAreWrittenAndMissingFieldsAreRejected() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        #expect(String(decoding: try encoder.encode(SyncMessage(pull: SyncPull(state: nil, usage: .start, history: .start))), as: UTF8.self)
+            == #"{"pull":{"history":{"after":0,"store":null},"state":null,"usage":{"after":0,"store":null}}}"#)
+        #expect(throws: (any Error).self) { try JSONDecoder().decode(SyncPull.self, from: Data(#"{"usage":{"store":null,"after":0},"history":{"store":null,"after":0}}"#.utf8)) }
+        let usage = #"{"ref":"claude","kind":"claude","name":"Claude Code","brand":"claude","enabled":true,"builtIn":true,"wsl":false"#
+        #expect(try JSONDecoder().decode(SyncState.Usage.self, from: Data((usage + #","asOf":null}"#).utf8)).asOf == nil)
+        #expect(throws: (any Error).self) { try JSONDecoder().decode(SyncState.Usage.self, from: Data((usage + "}").utf8)) }
+    }
+
+    @Test(arguments: [
+        (#"["claude","1",1800000000000,null,1,2,3,4,5]"#, true), (#"["claude","1",1800000000000,"m",1,2,3,4]"#, false), (#"["claude","1",1800000000000,"m",1,2,3,4,5,6]"#, false),
+        (#"["claude","1",1800000000000,"m",-1,2,3,4,5]"#, false), (#"["claude","1",1800000000000,"m",1000000000001,2,3,4,5]"#, false), (#"["claude","1",4102444800001,"m",1,2,3,4,5]"#, false),
+        (#"["claude","1","x","m",1,2,3,4,5]"#, false),
+    ])
+    func usageRowsAreChecked(_ json: String, valid: Bool) {
+        #expect(((try? JSONDecoder().decode(SyncUsageRow.self, from: Data(json.utf8))) != nil) == valid)
+    }
+
+    @Test(arguments: [
+        #"["s","a1","weekly","percent",1800000000000,1800000600000,42.5,1800300000000,604800]"#, #"["s","a1","balance:CNY:total","CNY",1800000000000,1800000600000,9.5,null,null]"#,
+        #"["c","a1",12,"weekly",{"key":"window.weekly","params":{}},604800,1800300000000,1799700000000,1800000600000,62,42.5,1,340,false]"#,
+    ])
+    func historyRowsSurviveARoundTrip(_ json: String) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        #expect(String(decoding: try encoder.encode(JSONDecoder().decode(SyncHistoryRow.self, from: Data(json.utf8))), as: UTF8.self) == json)
+    }
+
+    // MARK: - 合并
+
+    @Test func usageMatchesTheSamples() throws {
+        struct Case: Decodable {
+            struct Event: Decodable { let source, id: String, ts: Int64, input, output, cacheRead, write5m, write1h: Int }
+            struct Device: Decodable { let device: String, disabled: [String]?, builtIn: [String: String], events: [Event] }
+            struct Scope: Decodable { let device: String?, links: [String]?, until: Int64? }
+            struct Merged: Decodable { let requests, tokens: Int, share: [String: Int] }
+            let name: String, devices: [Device], scope: Scope, merged: Merged
+        }
+        for sample in try syncFixture("usage-merge", as: [Case].self) {
+            let scope: UsageMerge.Scope = sample.scope.device.map { .device($0) } ?? sample.scope.links.map { links in
+                .members(Set(links.map { let parts = $0.split(separator: " ").map(String.init); return SyncMember(device: parts[0], ref: parts[1]) }))
+            } ?? .all
+            let items = sample.devices.flatMap { d in d.events.filter { d.disabled?.contains($0.source) != true }.map { e in
+                UsageMerge.Item(member: SyncMember(device: d.device, ref: e.source), kind: d.builtIn[e.source], row: SyncUsageRow(source: e.source, event: UsageEvent(
+                    id: e.id, ts: e.ts, sessionID: "", input: e.input, output: e.output, cacheRead: e.cacheRead, cacheWrite5m: e.write5m, cacheWrite1h: e.write1h)))
+            } }.filter { scope.contains($0.member) }
+            for order in [items, items.reversed()] {
+                let kept = UsageMerge.deduplicated(order).filter { $0.row.ts < sample.scope.until ?? .max }
+                #expect(kept.count == sample.merged.requests, "\(sample.name)")
+                #expect(kept.reduce(into: [:]) { $0[$1.member.device, default: 0] += $1.row.tokens } == sample.merged.share, "\(sample.name)")
+            }
+        }
+    }
+
+    @Test func accountsMatchTheSamples() throws {
+        struct Case: Decodable {
+            struct Source: Decodable { let device, ref, provider: String, account: String?, at, resetsAt: Int64?, title: String?, links: [String] }
+            struct Card: Decodable { let members: [[String]], result, resets: [String]?, title: String?, links: [String] }
+            let name, local: String, sources: [Source], cards: [Card]
+        }
+        func member(_ parts: [String]) -> SyncMember { SyncMember(device: parts[0], ref: parts[1]) }
+        for sample in try syncFixture("accounts-merge", as: [Case].self) {
+            let sources = sample.sources.map {
+                AccountMerge.Source(member: SyncMember(device: $0.device, ref: $0.ref), provider: $0.provider, account: $0.account, at: $0.at, resetsAt: $0.resetsAt, title: $0.title, links: $0.links)
+            }
+            let expected = sample.cards.map { c in
+                AccountMerge.Card(members: c.members.map(member), result: c.result.map(member), resets: c.resets.map(member), title: c.title,
+                                  links: Set(c.links.map { member($0.split(separator: " ").map(String.init)) }))
+            }
+            #expect(AccountMerge.cards(sources, local: sample.local) == expected, "\(sample.name)")
+            #expect(AccountMerge.cards(sources.reversed(), local: sample.local) == expected, "\(sample.name)")
+        }
+    }
+
+    @Test func manualGroupsWinOverAccounts() {
+        func source(_ ref: String, _ account: String?) -> AccountMerge.Source {
+            AccountMerge.Source(member: SyncMember(device: "a", ref: ref), provider: "glm", account: account, at: nil, resetsAt: nil, title: nil, links: [])
+        }
+        let sources = [source("1", "x"), source("2", "x"), source("3", nil)]
+        let split = AccountMerge.cards(sources, local: "a", overrides: [sources[1].member: "alone", sources[2].member: "glm x"])
+        #expect(split.map { $0.members.map(\.ref) } == [["1", "3"], ["2"]])
+    }
+
+    // MARK: - 发送和接收
+
+    /// 一台机器的两个库，加上另一台的接收库。
+    final class Pair {
+        let home = FileManager.default.temporaryDirectory.appending(path: "pb-sync-\(UUID().uuidString)")
+        let usage: UsageStore
+        let history: QuotaHistoryStore
+        let received: DeviceStore
+        let sender = String(repeating: "b", count: 32), receiver = String(repeating: "a", count: 32)
+
+        init() throws {
+            usage = try UsageStore(url: home.appending(path: "usage.sqlite"))
+            history = QuotaHistoryStore(databaseURL: home.appending(path: "history.sqlite"))
+            received = try DeviceStore(url: home.appending(path: "devices.sqlite"))
+        }
+        deinit { try? FileManager.default.removeItem(at: home) }
+
+        func log(_ id: String, _ events: [(id: String, output: Int)], replaces: Bool = true) throws {
+            let source = UsageSource.builtIn(home: home)[0]
+            let log = UsageLog(source: source, id: id, path: "/\(id)", signature: try FileSignature(path: home.path))
+            try usage.commit(LogReadResult(replacesAll: replaces, events: events.map {
+                UsageEvent(id: $0.id, ts: 1_800_000_000_000, sessionID: "s", project: "/Users/someone/secret", model: "claude-opus-5-6", input: 1, output: $0.output, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0)
+            }, progress: LogProgress(path: "/\(id)", parserVersion: 1)), for: log)
+        }
+
+        /// 一页一页拉完，每条回复都过一遍 JSON。
+        @discardableResult
+        func pull(limit: Int = 2, isCurrent: Bool = true) async throws -> Int {
+            var batch = SyncBatch(from: try received.nextPull(from: sender)), pages = 0
+            while true {
+                let reply = SyncReply(stateHash: "h", state: batch.stateHash == "h" ? nil : SyncState(scannedAt: nil, sources: [], usage: []),
+                                      usage: try usage.syncPage(for: receiver, after: batch.usage.cursor, me: sender, limit: limit),
+                                      history: try await history.syncPage(for: receiver, after: batch.history.cursor, me: sender, limit: limit))
+                let wire = try JSONEncoder().encode(reply)
+                #expect(!String(decoding: wire, as: UTF8.self).contains("secret"))
+                try batch.add(JSONDecoder().decode(SyncReply.self, from: wire))
+                pages += 1
+                if !reply.usage.more && !reply.history.more { break }
+            }
+            try received.apply(batch, from: SyncHello(id: sender, name: "Mini", os: "macos", app: "0.1.0", now: 1_800_000_000_000), address: nil, now: Date(milliseconds: 1_800_000_000_000)) { isCurrent }
+            return pages
+        }
+
+        func usageRows() throws -> [String: Int] {
+            var rows: [String: Int] = [:]
+            try received.usageRows { rows[$1.id] = $1.output }
+            return rows
+        }
+    }
+
+    @Test func changesArriveIncrementally() async throws {
+        let pair = try Pair()
+        try pair.log("one", [("1", 10), ("2", 20), ("3", 30)])
+        try pair.usage.setSync(enabled: true)
+        try await pair.history.setSync(enabled: true)
+        #expect(try await pair.pull() == 2)
+        #expect(try pair.usageRows() == ["1": 10, "2": 20, "3": 30])
+
+        #expect(try await pair.pull() == 1)
+        // 另一份日志里同一请求 token 更多；原来那份少了一条，又多了一条。
+        try pair.log("two", [("1", 15)])
+        try pair.log("one", [("1", 10), ("3", 30), ("4", 40)])
+        try await pair.pull()
+        #expect(try pair.usageRows() == ["1": 15, "3": 30, "4": 40])
+        try pair.usage.delete(sourceID: "claude")
+        try await pair.pull()
+        #expect(try pair.usageRows().isEmpty)
+    }
+
+    /// 发出去以后变得不合规的行，对方要删掉。
+    @Test func invalidRowsAreWithdrawn() async throws {
+        let pair = try Pair()
+        try pair.log("one", [("1", 10), ("2", 20)])
+        try pair.usage.setSync(enabled: true)
+        try await pair.history.setSync(enabled: true)
+        try await pair.pull()
+        try pair.log("one", [("1", 10), ("2", SyncLimits.maxTokens + 1)])
+        try await pair.pull()
+        #expect(try pair.usageRows() == ["1": 10])
+    }
+
+    /// 发送方的库从旧备份恢复：游标对不上，要从头发并整个换掉。
+    @Test func aRestoredDatabaseIsSentAgain() async throws {
+        let pair = try Pair()
+        try pair.log("one", [("1", 10)])
+        try pair.usage.setSync(enabled: true)
+        try await pair.history.setSync(enabled: true)
+        try await pair.pull()
+        let backup = pair.home.appending(path: "backup.sqlite")
+        try pair.usage.db.execute("VACUUM INTO '\(backup.path)'")
+        try pair.log("one", [("1", 10), ("lost", 99)])
+        try await pair.pull()
+        #expect(try pair.usageRows() == ["1": 10, "lost": 99])
+
+        let restored = try UsageStore(url: backup)
+        var batch = SyncBatch(from: try pair.received.nextPull(from: pair.sender))
+        let page = try restored.syncPage(for: pair.receiver, after: batch.usage.cursor, me: pair.sender)
+        batch.usage.add(page)
+        #expect(batch.usage.replaces)
+        try pair.received.apply(batch, from: SyncHello(id: pair.sender, name: "Mini", os: "macos", app: "0.1.0", now: 0), address: nil, now: Date()) { true }
+        #expect(try pair.usageRows() == ["1": 10])
+        #expect(try restored.syncPage(for: pair.receiver, after: batch.usage.cursor, me: pair.sender).store == page.store) // 之后继续增量
+    }
+
+    @Test func historyArrives() async throws {
+        let pair = try Pair(), source = UUID(), ref = SyncID.source(device: pair.sender, local: source.uuidString)
+        let start = Date(milliseconds: 1_800_000_000_000), reset = start.addingTimeInterval(3 * 86400)
+        func record(_ used: Double, after minutes: Double) throws {
+            var snapshot = ProviderSnapshot(fetchedAt: start)
+            snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: used, resetsAt: reset, duration: 604_800)]
+            try pair.history.recordImmediately(sourceID: source, providerID: "claude", snapshot: snapshot, now: start.addingTimeInterval(minutes * 60))
+        }
+        try record(10, after: 0)
+        try await pair.history.setSync(enabled: true)
+        try pair.usage.setSync(enabled: true)
+        try await pair.pull()
+        try record(10, after: 2)
+        try record(30, after: 4)
+        try await pair.pull()
+        let samples = try pair.received.samples(device: pair.sender, source: ref)
+        #expect(samples.map(\.value) == [10, 30])
+        #expect(samples.map(\.last) == [start.milliseconds + 120_000, start.milliseconds + 240_000])
+        let cycle = try #require(try pair.received.cycles(device: pair.sender, source: ref).first)
+        #expect((cycle.total, cycle.samples, cycle.resetsAt) == (30, 3, reset.milliseconds))
+
+        try await pair.history.removeSource(source)
+        try await pair.pull()
+        #expect(try pair.received.samples(device: pair.sender, source: ref).isEmpty)
+        #expect(try pair.received.cycles(device: pair.sender, source: ref).isEmpty)
+    }
+
+    /// 拉取期间换了码或移除了它：晚到的回复不能把数据写回来。
+    @Test func aCancelledPullWritesNothing() async throws {
+        let pair = try Pair()
+        try pair.log("one", [("1", 10)])
+        try pair.usage.setSync(enabled: true)
+        try await pair.history.setSync(enabled: true)
+        await #expect(throws: SyncError.closed) { try await pair.pull(isCurrent: false) }
+        #expect(try pair.received.devices().isEmpty)
+
+        try await pair.pull()
+        #expect(try pair.received.devices().map(\.title) == ["Mini"])
+        try pair.received.remove(pair.sender)
+        #expect(try pair.received.isRemoved(pair.sender))
+        #expect(try pair.usageRows().isEmpty)
+        #expect(try pair.received.nextPull(from: pair.sender) == SyncPull(state: nil, usage: .start, history: .start))
+    }
+
+    @Test func leavingRestoresTheDatabases() async throws {
+        let pair = try Pair()
+        func schema(_ db: SQLiteConnection) throws -> [String] {
+            var names: [String] = []
+            try db.query("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name") { names.append($0.string(0)!) }
+            return names
+        }
+        let before = try schema(pair.usage.db)
+        try pair.usage.setSync(enabled: true)
+        #expect(try schema(pair.usage.db) != before)
+        try pair.usage.setSync(enabled: true) // 重复打开没有影响
+        try pair.usage.setSync(enabled: false)
+        #expect(try schema(pair.usage.db) == before)
+        try pair.log("one", [("1", 10)]) // 触发器也要删干净
+    }
+
+    // MARK: - 账号
+
+    @Test func accountsAreReadFromEachProvidersOwnFile() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "pb-account-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        #expect(ClaudeProvider.accountPath(ClaudeProvider.defaultRoot) == ClaudeProvider.defaultRoot + ".json")
+        #expect(ClaudeProvider.account(root: home.path) == nil)
+        try Data(#"{"oauthAccount":{"accountUuid":"AAAA","organizationUuid":"BBBB"}}"#.utf8).write(to: home.appending(path: ".claude.json"))
+        #expect(ClaudeProvider.account(root: home.path) == "aaaa/bbbb")
+
+        let payload = Data(#"{"https://api.openai.com/auth":{"chatgpt_user_id":"user-abc"}}"#.utf8).base64EncodedString().replacing("=", with: "")
+        #expect(CodexProvider.account(idToken: "x.\(payload).y", accountID: "acct-def") == "user-abc/acct-def")
+        #expect(CodexProvider.account(idToken: "x.\(payload).y", accountID: nil) == nil)
+        #expect(GrokBotProvider.userID(["sub": "auth0|user_01ABC"]) == "user_01ABC")
+    }
+}

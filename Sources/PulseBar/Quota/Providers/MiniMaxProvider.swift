@@ -22,13 +22,15 @@ struct MiniMaxProvider: QuotaProvider {
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {
         let key = try context.requireKey("MiniMax")
-        let host = descriptor.region(context.source.regionID)!.host
+        let region = descriptor.region(context.source.regionID)!, host = region.host
         let result = try await HTTP.get(URL(string: "https://\(host)/v1/token_plan/remains")!, headers: [
             "Authorization": "Bearer \(key)",
             "Accept": "application/json",
         ])
         let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.minimax.keyRejected"))
-        return try parse(data, now: context.now)
+        var snapshot = try parse(data, now: Date())
+        snapshot.accountKey = context.accountKey(key, site: region.id)
+        return snapshot
     }
 
     struct Response: Decodable {

@@ -6,7 +6,7 @@ final class UsageStore {
         QuotaPaths.support.appending(path: "usage.sqlite")
     }
 
-    private let db: SQLiteConnection
+    let db: SQLiteConnection
 
     init(url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -38,12 +38,21 @@ struct GrokBotProvider: QuotaProvider {
         if let exp = payload?["exp"] as? Double, Date(timeIntervalSince1970: exp) <= context.now {
             throw ProviderError.authExpired(LocalizedMessage("provider.grokbot.loginExpired", ["app": app]))
         }
-        async let weekly = Result { try await sandUsage(token: token, app: app, now: context.now) }
-        async let monthly = Result { try await usageSummary(token: token, payload: payload, app: app, now: context.now) }
+        async let weekly = Result { try await sandUsage(token: token, app: app) }
+        async let monthly = Result { try await usageSummary(token: token, payload: payload, app: app) }
         let (w, m) = await (weekly, monthly)
 
         // 两个读数各自独立：一个失败只记备注，两个都失败才算失败。
-        switch (w, m) {
+        var snapshot = try combine(w, m)
+        snapshot.accountKey = context.accountKey(Self.userID(payload))
+        return snapshot
+    }
+
+    /// 令牌里的 `sub` 形如 `auth0|user_01ABC`，取最后一段。
+    static func userID(_ payload: [String: Any]?) -> String? { (payload?["sub"] as? String)?.split(separator: "|").last.map(String.init) }
+
+    private func combine(_ weekly: Result<ProviderSnapshot, any Error>, _ monthly: Result<ProviderSnapshot, any Error>) throws -> ProviderSnapshot {
+        switch (weekly, monthly) {
         case (.failure(let error), .failure):
             throw error
         case (.success(var snapshot), .success(let month)):
@@ -70,7 +79,7 @@ struct GrokBotProvider: QuotaProvider {
         let grokPlanLabel: String?
     }
 
-    private func sandUsage(token: String, app: String, now: Date) async throws -> ProviderSnapshot {
+    private func sandUsage(token: String, app: String) async throws -> ProviderSnapshot {
         let result = try await HTTP.post(
             URL(string: "https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus")!,
             headers: [
@@ -82,7 +91,7 @@ struct GrokBotProvider: QuotaProvider {
             ],
             body: Data("{}".utf8))
         let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.grokbot.loginInvalid", ["app": app]))
-        return try parseSand(data, now: now)
+        return try parseSand(data, now: Date())
     }
 
     func parseSand(_ data: Data, now: Date) throws -> ProviderSnapshot {
@@ -113,9 +122,8 @@ struct GrokBotProvider: QuotaProvider {
 
     // MARK: Cursor 本月额度
 
-    private func usageSummary(token: String, payload: [String: Any]?, app: String, now: Date) async throws -> ProviderSnapshot {
-        guard let sub = payload?["sub"] as? String,
-              let userID = sub.split(separator: "|").last.map(String.init), !userID.isEmpty else {
+    private func usageSummary(token: String, payload: [String: Any]?, app: String) async throws -> ProviderSnapshot {
+        guard let userID = Self.userID(payload), !userID.isEmpty else {
             throw ProviderError.authExpired(LocalizedMessage("provider.grokbot.noUserID", ["app": app]))
         }
         let result = try await HTTP.get(URL(string: "https://cursor.com/api/usage-summary")!, headers: [
@@ -124,7 +132,7 @@ struct GrokBotProvider: QuotaProvider {
             "User-Agent": "PulseBar",
         ])
         let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.grokbot.loginInvalid", ["app": app]))
-        return try parse(data, now: now)
+        return try parse(data, now: Date())
     }
 
     // MARK: 令牌
