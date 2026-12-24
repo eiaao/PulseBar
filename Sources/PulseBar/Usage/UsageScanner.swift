@@ -28,6 +28,11 @@ actor UsageScanner {
         var jobs: [Job] = []
         var unreadable: [String: LocalizedMessage] = [:]
         for source in sources {
+            // 用户指定的目录没了，多半是盘没挂上或搬走了，不能当成统计完整。内置来源没有目录只是没装。
+            if !source.isBuiltIn, !FileManager.default.fileExists(atPath: source.root + "/projects") {
+                unreadable[source.id] = LocalizedMessage("usageSources.directoryMissing")
+                continue
+            }
             let logs: [UsageLog]
             do {
                 logs = try Self.logs(of: source)

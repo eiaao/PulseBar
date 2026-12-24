@@ -423,6 +423,15 @@ struct UsageTests {
         #expect(try box.events().count == 1)
     }
 
+    /// 用户指定的目录没了（盘没挂上、搬走了）：不能当成统计完整。
+    @Test func missingCustomDirectoryIsReported() async throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "pb-missing-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let custom = UsageSource(id: "c", kind: .claude, name: "GLM", brandID: "zai", root: home.path + "/gone")
+        let result = try await UsageScanner(databaseURL: home.appending(path: "usage.sqlite")).scan(UsageSource.builtIn(home: home) + [custom])
+        #expect(result == ["c": LocalizedMessage("usageSources.directoryMissing")])
+    }
+
     @Test func unreadableDirectoryDoesNotStopOtherSources() async throws {
         let box = try Sandbox()
         try box.write("other/projects/p/a.jsonl", Self.claude("m2"))

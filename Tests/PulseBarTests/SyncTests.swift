@@ -274,7 +274,7 @@ struct SyncTests {
                 pages += 1
                 if !reply.usage.more && !reply.history.more { break }
             }
-            try received.apply(batch, from: SyncHello(id: sender, name: "Mini", os: "macos", app: "0.1.0", now: 1_800_000_000_000), address: nil, now: Date(milliseconds: 1_800_000_000_000)) { isCurrent }
+            try received.apply(batch, from: SyncHello(id: sender, name: "Mini", os: "macos", app: "0.1.0", now: 1_800_000_000_000), clockOffset: 0, address: nil, now: Date(milliseconds: 1_800_000_000_000)) { isCurrent }
             return pages
         }
 
@@ -314,6 +314,45 @@ struct SyncTests {
         try pair.log("one", [("1", 10), ("2", SyncLimits.maxTokens + 1)])
         try await pair.pull()
         #expect(try pair.usageRows() == ["1": 10])
+
+        // 请求 ID 本身就太长的，发删除对方也不收，会挡住整台机器：直接跳过。
+        let long = String(repeating: "x", count: 201)
+        try pair.log("one", [("1", 10), (long, 5), ("3", 30)])
+        try await pair.pull()
+        #expect(try pair.usageRows() == ["1": 10, "3": 30])
+        try pair.log("one", [("1", 10), ("3", 31)])
+        try await pair.pull()
+        #expect(try pair.usageRows() == ["1": 10, "3": 31])
+    }
+
+    /// 同一台机器先后开始两次拉取，先开始的后到：不能用旧结果盖掉新的。移除的机器不能再开始。
+    @Test func onlyTheLatestPullIsWritten() async throws {
+        let pair = try Pair(), hello = SyncHello(id: pair.sender, name: "Mini", os: "macos", app: "1", now: 0)
+        let data = try SyncData(me: pair.receiver, usageURL: pair.home.appending(path: "mine.sqlite"), devicesURL: pair.home.appending(path: "devices.sqlite"), history: pair.history)
+        let first = try await data.begin(pair.sender), second = try await data.begin(pair.sender)
+        await #expect(throws: SyncError.closed) { try await data.apply(SyncBatch(from: first.pull), from: hello, clockOffset: 0, address: nil, ticket: first.ticket) }
+        try await data.apply(SyncBatch(from: second.pull), from: hello, clockOffset: -7, address: nil, ticket: second.ticket)
+        #expect(try pair.received.devices().map(\.clockOffset) == [-7])
+        let third = try await data.begin(pair.sender)
+        try await data.remove(pair.sender)
+        await #expect(throws: SyncError.closed) { try await data.apply(SyncBatch(from: third.pull), from: hello, clockOffset: 0, address: nil, ticket: third.ticket) }
+        await #expect(throws: SyncError.refused("removed")) { _ = try await data.begin(pair.sender) }
+    }
+
+    /// 合并周期要用全部百分比记录，不能只看最近 70 天；余额照旧。
+    @Test func oldSamplesStillCountInCycles() async throws {
+        let pair = try Pair(), id = UUID(), now = Date(milliseconds: 1_800_000_000_000), old = now - 100 * 86400
+        for (hours, used) in [(0.0, 20.0), (1, 90), (2, 40)] {
+            var snapshot = ProviderSnapshot(fetchedAt: old + hours * 3600)
+            snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: used, resetsAt: old + 5 * 86400, duration: 604_800)]
+            try pair.history.recordImmediately(sourceID: id, providerID: "claude", snapshot: snapshot, now: old + hours * 3600)
+        }
+        let source = try await pair.history.mergeSource(id, member: SyncMember(device: "a", ref: "1"), now: now)
+        let cycle = try #require(HistoryMerge.cycles("weekly", sources: [source], curve: HistoryMerge.samples([source])["weekly"] ?? []).first)
+        #expect(source.samples.count == 3)
+        #expect(cycle.total == 130 && cycle.resets == 1)
+        func sample(_ unit: String) -> QuotaSample { QuotaSample(seriesID: "x", unit: unit, firstAt: old, lastAt: old, value: 1, resetsAt: nil, duration: nil) }
+        #expect(sample(QuotaReading.percentUnit).isKept(at: now) && !sample("CNY").isKept(at: now))
     }
 
     /// 发送方的库从旧备份恢复：游标对不上，要从头发并整个换掉。
@@ -334,7 +373,7 @@ struct SyncTests {
         let page = try restored.syncPage(for: pair.receiver, after: batch.usage.cursor, me: pair.sender)
         batch.usage.add(page)
         #expect(batch.usage.replaces)
-        try pair.received.apply(batch, from: SyncHello(id: pair.sender, name: "Mini", os: "macos", app: "0.1.0", now: 0), address: nil, now: Date()) { true }
+        try pair.received.apply(batch, from: SyncHello(id: pair.sender, name: "Mini", os: "macos", app: "0.1.0", now: 0), clockOffset: 0, address: nil, now: Date()) { true }
         #expect(try pair.usageRows() == ["1": 10])
         #expect(try restored.syncPage(for: pair.receiver, after: batch.usage.cursor, me: pair.sender).store == page.store) // 之后继续增量
     }
@@ -505,6 +544,80 @@ struct SyncCenterTests {
         try await b.center.leave()
     }
 
+    /// 同一台机器用两个地址连：只有一个循环在拉，移除以后不会从另一个地址回来。
+    @Test func twoAddressesShareOneConnection() async throws {
+        let a = try Machine("a"), b = try Machine("b"), code = SyncCode.generate(), idB = String(repeating: "b", count: 32)
+        try b.add(["1"])
+        try await a.center.join(code)
+        try await b.center.join(code)
+        let target = try await address(of: b)
+        for address in [target, target.replacingOccurrences(of: "127.0.0.1", with: "localhost")] {
+            a.center.connect(to: address)
+            try await wait { a.center.addresses.isEmpty && a.center.links[idB] == .online }
+        }
+        try await a.center.remove(idB)
+        a.center.pullNow()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(a.center.devices.isEmpty && a.center.links.isEmpty)
+        #expect(try a.received().isEmpty)
+        try await a.center.leave()
+        try await b.center.leave()
+    }
+
+    /// 对方移除了本机又恢复：不用重新输入，自己会连回来。
+    @Test func aRestoredMachineComesBack() async throws {
+        let a = try Machine("a"), b = try Machine("b"), code = SyncCode.generate(), idA = String(repeating: "a", count: 32), idB = String(repeating: "b", count: 32)
+        try await a.center.join(code)
+        try await b.center.join(code)
+        b.center.connect(to: try await address(of: a))
+        a.center.connect(to: try await address(of: b))
+        try await wait { a.center.links[idB] == .online && b.center.links[idA] == .online }
+        try await b.center.remove(idA)
+        a.center.pullNow()
+        try await wait { if case .failed = a.center.links[idB] { true } else { false } }
+        try await b.center.restore(idA)
+        try await wait {
+            a.center.pullNow()
+            return a.center.links[idB] == .online
+        }
+        try await a.center.leave()
+        try await b.center.leave()
+    }
+
+    /// 正在看另一台的用量时，本机订阅的详情不受影响；移除那台后，和它有关的手动归卡也不留。
+    @Test func theAppFollowsTheDevices() async throws {
+        let machine = try Machine("a"), idB = String(repeating: "b", count: 32), now = Date()
+        try machine.usage.db.run("INSERT INTO usage_events VALUES ('claude','l','1',?,'s',NULL,'claude-opus-5-6',NULL,1,2,NULL,3,4,5)", [.int(now.milliseconds - 1000)])
+        let defaults = UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")!, quota = QuotaStore(defaults: defaults, directory: machine.home, historyStore: QuotaHistoryStore(databaseURL: machine.home.appending(path: "h.sqlite")))
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 40, resetsAt: now + 86400, duration: 604_800)]
+        snapshot.accountKey = "x"
+        for _ in 0..<2 { try quota.add(QuotaSource(id: UUID(), providerID: "claude", options: [:], addedAt: now), secret: nil, snapshot: snapshot) }
+        let devices = try DeviceStore(url: machine.home.appending(path: "devices.sqlite"))
+        var batch = SyncBatch(from: SyncPull(state: nil, usage: .start, history: .start))
+        batch.state = SyncState(scannedAt: nil, sources: [SyncState.Source(ref: "r", provider: "glm", site: "china", account: nil, title: nil, links: [], error: nil, snapshot: nil)], usage: [])
+        try devices.apply(batch, from: SyncHello(id: idB, name: "B", os: "windows", app: "1", now: 0), clockOffset: 0, address: nil, now: now) { true }
+        let state = AppState(defaults: defaults, quotaStore: quota, usageSources: UsageSourceConfig(), usageDatabaseURL: machine.home.appending(path: "usage.sqlite"),
+                             devicesDatabaseURL: machine.home.appending(path: "devices.sqlite"), sync: machine.center)
+        #expect(state.entries.count == 2) // 没打开同步：和以前一样
+        try await state.sync.join(.generate())
+        #expect(state.entries.map(\.source.providerID) == ["claude", "glm"]) // 同一台上的同一账号也只有一张
+
+        state.usageScope = .device(idB)
+        try await wait { state.usage.context != nil && state.usage.cells.isEmpty }
+        await state.loadTrend(for: state.entries[0])
+        #expect(state.trends[state.entries[0].id]?.usage[""]?.values.map(\.tokens) == [15])
+
+        state.group(state.entries[1], with: nil)
+        state.group(state.entries[0], with: nil)
+        #expect(Set(state.quotaGroups.keys.map(\.device)) == [state.sync.me, idB])
+        try await state.sync.remove(idB)
+        #expect(Set(state.quotaGroups.keys.map(\.device)) == [state.sync.me])
+        #expect(state.usageScope == .all)
+        try await state.sync.leave()
+        #expect(state.quotaGroups.isEmpty)
+    }
+
     @Test func aWrongCodeGetsNothing() async throws {
         let a = try Machine("a"), b = try Machine("b")
         try b.add(["1"])
@@ -585,8 +698,8 @@ struct MergedQuotaTests {
         QuotaStore.Entry(source: QuotaSource(id: UUID(), providerID: provider, options: [:], addedAt: now), provider: ProviderRegistry.provider(provider)!, state: state, effectiveRefreshMinutes: 2)
     }
 
-    private func remote(_ ref: String, _ provider: String, _ snapshot: ProviderSnapshot?, site: String = "", error: SyncState.Failure? = nil) -> SyncState.Source {
-        SyncState.Source(ref: ref, provider: provider, site: site, account: snapshot?.accountKey, title: nil, links: ["claude"], error: error, snapshot: snapshot.map(SyncState.Snapshot.init))
+    private func remote(_ ref: String, _ provider: String, _ snapshot: ProviderSnapshot?, site: String = "", title: String? = nil, error: SyncState.Failure? = nil) -> SyncState.Source {
+        SyncState.Source(ref: ref, provider: provider, site: site, account: snapshot?.accountKey, title: title, links: ["claude"], error: error, snapshot: snapshot.map(SyncState.Snapshot.init))
     }
 
     private func merge(_ locals: [QuotaStore.Entry], _ remotes: [SyncState.Source], overrides: [SyncMember: String] = [:]) -> [QuotaStore.Entry] {
@@ -599,8 +712,9 @@ struct MergedQuotaTests {
     @Test func theNewerResultWinsAndTheLocalFailureIsMentioned() throws {
         let expired = LocalizedMessage("provider.claude.tokenExpired")
         let mine = local("claude", QuotaStore.SourceState(snapshot: snapshot(40, at: now - 3600), error: expired))
-        let card = try #require(merge([mine], [remote("r1", "claude", snapshot(55, at: now - 60))]).first), merged = try #require(card.merged)
+        let card = try #require(merge([mine], [remote("r1", "claude", snapshot(55, at: now - 60), title: "工作")]).first), merged = try #require(card.merged)
         #expect(card.id == mine.id)
+        #expect(card.title == "工作") // 本机没起名字时用另一台的
         #expect(card.state.snapshot?.windows.map(\.usedPercent) == [55])
         #expect(card.state.error == nil)
         #expect(merged.localProblem == expired)
@@ -631,8 +745,10 @@ struct MergedQuotaTests {
     @Test func windowsPastTheirResetAreHidden() throws {
         let card = try #require(merge([], [remote("r1", "claude", snapshot(97, at: now - 86400, resetsAt: now - 60))]).first)
         #expect(card.state.snapshot?.windows.isEmpty == true)
-        #expect(card.merged?.isExpired == true)
+        #expect(card.merged?.expired.map(\.id) == ["weekly"])
         #expect(card.tightestRemaining == nil)
+        #expect(card.historyWindows.map(\.id) == ["weekly"]) // 历史还在
+        #expect(card.merged?.devices.map(\.isRecent) == [true]) // 额度旧，但机器在线
     }
 
     @Test func cardsCanBeGroupedByHand() throws {
@@ -676,7 +792,7 @@ struct MergedQuotaTests {
         batch.usage.changes = [("claude", "2", 25), ("claude", "3", 30), ("0123456789abcdef", "1", 40)].map { source, id, output in
             .put(SyncUsageRow(source: source, event: UsageEvent(id: id, ts: ts, sessionID: "", model: "claude-opus-5-6", input: 0, output: output, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0)))
         }
-        try devices.apply(batch, from: SyncHello(id: other, name: "Windows-PC", os: "windows", app: "1", now: now.milliseconds), address: nil, now: now) { true }
+        try devices.apply(batch, from: SyncHello(id: other, name: "Windows-PC", os: "windows", app: "1", now: now.milliseconds), clockOffset: 0, address: nil, now: now) { true }
 
         let builtIn = UsageSource.builtIn(home: home)
         var fleet = UsageFleet(me: me, local: builtIn)
@@ -692,6 +808,19 @@ struct MergedQuotaTests {
         #expect(try await tokens(.members([SyncMember(device: me, ref: "claude"), SyncMember(device: other, ref: "claude")])) == 65)
         #expect(try await reader.shares(fleet, scope: .all, since: 0) { _ in true } == [me: 10, other: 95])
         let rows = try await reader.summary(fleet, scope: .all, scannedAt: nil, now: now, calendar: .current).groups(last: 2)
+        // 本机两份日志里的同一请求，时间分在边界两边：先去重再按时间筛。
+        for (log, at, output) in [("x", ts - 100, 10), ("y", ts + 100, 20)] {
+            try store.db.run("INSERT INTO usage_events VALUES ('codex',?,'dup',?,'s',NULL,'gpt',NULL,0,?,NULL,0,0,0)", [.text(log), .int(at), .int(Int64(output))])
+        }
+        let codex = UsageMerge.Scope.members([SyncMember(device: me, ref: "codex")])
+        let halves = try await reader.totals(of: [0..<ts, ts..<Int64.max].map { UsageStore.Span(range: $0) { _ in true } }, fleet, scope: codex)
+        let early = try await reader.totals(of: [UsageStore.Span(range: 0..<ts) { _ in true }], fleet, scope: codex)
+        #expect(halves.map(\.tokens) == [0, 20] && early.map(\.tokens) == [0])
+
+        // 对方发来这一版不认识的窗口名：按时长起名。
+        let cycle = SyncCycle(source: "r1", id: 1, window: "new", label: LocalizedMessage("window.fromTheFuture"), duration: 604_800, resetsAt: nil, first: 0, last: 1, total: 1, peak: 1, resets: 0, samples: 1, closed: true)
+        let overview = HistoryMerge.overview([.init(member: SyncMember(device: other, ref: "r1"), cycles: [cycle])], curves: [:], entryID: UUID(), providerID: "claude", currentWindows: [], now: now)
+        #expect(overview.summaries.map(\.windowLabel) == [WindowNaming.label(forDuration: 604_800)])
         #expect(rows.map(\.source.name).sorted() == ["Claude Code", "GLM · Windows-PC"]) // 同一种内置来源归到一行
     }
 }

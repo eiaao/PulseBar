@@ -8,7 +8,8 @@ struct MergedQuota: Equatable {
         let title: String
         let os: String
         let isLocal: Bool
-        let isOnline: Bool
+        /// 在线，或者上次同步还不到 30 分钟。
+        let isRecent: Bool
     }
 
     let members: [SyncMember]
@@ -18,8 +19,8 @@ struct MergedQuota: Equatable {
     let resultDevice: Device?
     /// 本机读取失败，显示的是别的机器的结果。
     let localProblem: LocalizedMessage?
-    /// 有窗口过了重置时间，旧的百分比已经不对，等对方更新。
-    let isExpired: Bool
+    /// 过了重置时间的窗口：旧的百分比已经不对，等对方更新。历史仍要按它们显示。
+    let expired: [QuotaWindow]
     let links: Set<SyncMember>
     /// 归卡用的键，手动合并时让另一张卡归到这里。
     let key: String
@@ -78,19 +79,21 @@ struct QuotaMerger {
         var merged = snapshot(card.result)
         if let resets = snapshot(card.resets) { merged?.resetCredits = resets.resetCredits }
         merged?.account = local?.state.snapshot?.account
-        var isExpired = false
+        var expired: [QuotaWindow] = []
         if resultDevice != nil, let windows = merged?.windows {
-            merged!.windows = windows.filter { $0.resetsAt.map { $0 > now } ?? true }
-            isExpired = merged!.windows.count < windows.count
+            expired = windows.filter { $0.resetsAt.map { $0 <= now } ?? false }
+            merged!.windows = windows.filter { !expired.contains($0) }
         }
         state.snapshot = merged
         let localProblem = resultDevice == nil ? nil : local?.state.error
         if localProblem != nil { state.error = nil }
         if local == nil { state.error = card.members.lazy.compactMap { remotes[$0]?.error }.first.map { LocalizedMessage("sync.failure.\($0.rawValue)") } }
 
-        let origin = MergedQuota(members: card.members, devices: devices, resultDevice: resultDevice, localProblem: localProblem, isExpired: isExpired, links: card.links, key: key)
+        let origin = MergedQuota(members: card.members, devices: devices, resultDevice: resultDevice, localProblem: localProblem, expired: expired, links: card.links, key: key)
         if let local {
-            return QuotaStore.Entry(source: local.source, provider: local.provider, state: state, effectiveRefreshMinutes: local.effectiveRefreshMinutes, merged: origin)
+            var source = local.source
+            source.nickname = card.title
+            return QuotaStore.Entry(source: source, provider: local.provider, state: state, effectiveRefreshMinutes: local.effectiveRefreshMinutes, merged: origin)
         }
         let remote = remotes[card.members[0]]!, provider = ProviderRegistry.provider(remote.provider)!
         let source = QuotaSource(id: Self.id(card.members[0]), providerID: remote.provider, nickname: card.title, regionID: remote.site.isEmpty ? nil : remote.site, options: [:], addedAt: .distantPast)
@@ -99,9 +102,10 @@ struct QuotaMerger {
 
     private func device(_ id: String) -> MergedQuota.Device {
         guard id != me, let device = devices.first(where: { $0.id == id }) else {
-            return MergedQuota.Device(id: me, title: localName, os: "macos", isLocal: true, isOnline: true)
+            return MergedQuota.Device(id: me, title: localName, os: "macos", isLocal: true, isRecent: true)
         }
-        return MergedQuota.Device(id: id, title: device.title, os: device.os, isLocal: false, isOnline: links[id] == .online)
+        return MergedQuota.Device(id: id, title: device.title, os: device.os, isLocal: false,
+                                  isRecent: links[id] == .online || device.syncedAt.map { now.timeIntervalSince($0) < 30 * 60 } ?? false)
     }
 
     /// 别的机器上的来源在界面里用的 ID：由设备和编号算出，每次都一样。
@@ -120,7 +124,8 @@ extension HistoryMerge {
         for window in currentWindows { labels[window.id] = window.label }
         let windows = Dictionary(sources.flatMap(\.cycles).map { ($0.window, $0.last) }, uniquingKeysWith: max).sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map(\.key)
         return QuotaHistoryStore.overview(windowIDs: windows, currentWindows: currentWindows, now: now) { window in
-            let label = labels[window] ?? LocalizedMessage("window.generic")
+            // 对方版本较新时，可能发来这一版没有的窗口名。
+            let label = labels[window].flatMap { $0.isKnown ? $0 : nil } ?? WindowNaming.label(forDuration: sources.flatMap(\.cycles).last { $0.window == window }?.duration)
             return cycles(window, sources: sources, curve: curves[window] ?? []).reversed().prefix(QuotaHistoryStore.maxClosedLongCycles + 2).map { cycle in
                 QuotaCycleRecord(
                     id: recordID(window, cycle), sourceID: entryID, providerID: providerID, windowID: window, windowLabel: label, duration: cycle.duration,

@@ -85,19 +85,30 @@ function relay(rows) {
     // 已经在看的里面挑看得最久的；没有就等最早开始的那个。
     const next = stretches.filter(s => s.end > end).sort(by(s => Math.max(s.start, end), s => -s.end, s => s.w))[0]
     if (!next) return out
-    const taken = next.rows.filter(r => r.last > end && !stale(next.rows, r, before, end))
-    for (const r of taken) out.push({ ...strip(r), first: Math.max(r.first, end + 1) })
+    const from = takeover(next.rows, before, end)
+    for (const r of next.rows.filter(r => r.last >= from)) out.push({ ...strip(r), first: Math.max(r.first, from) })
     end = next.end
     before = next.rows
   }
 }
-// 时钟有误差，刚接手的几分钟里，接手的来源可能还在报上一个来源已经经过的旧读数。
-// 落在上一个来源最近 5 分钟经历过的范围里、又不等于它最后的读数，而且 5 分钟内就变了的，不用。
-function stale(rows, r, before, end) {
-  if (r.last > end + skew || !before.length) return false
-  const recent = [...new Set(before.flatMap(o => [Math.max(o.first, r.first - skew), o.last]))].filter(t => t >= r.first - skew).map(t => stateAt(before, t)).filter(s => s.length)
-  const now = stateAt(rows, r.first), latest = stateAt(before, end)
-  return order(now, latest) !== 0 && recent.some(s => order(s, now) <= 0) && recent.some(s => order(s, now) >= 0)
+// 从什么时候开始用接手的来源。行只在连续看到时才延长，所以两个相邻的端点上在场的行相同，才说明这期间读到的都一样；
+// 不同就是两次读数之间，那时有的系列还没有行，不能从中间接手。
+function takeover(rows, before, end) {
+  const spans = []
+  for (const t of [...new Set(rows.flatMap(r => [r.first, r.last]))].sort((a, b) => a - b)) {
+    const state = stateAt(rows, t), last = spans.at(-1)
+    if (last && last.state.length === state.length && last.state.every(r => state.includes(r))) last.to = t
+    else spans.push({ from: t, to: t, state })
+  }
+  // 时钟有误差，刚接手的几分钟里可能还在报上一个来源已经经过的旧读数，跳过它们。
+  const span = spans.find(s => s.to > end && !(s.to <= end + skew && stale(s, before, end)))
+  return span ? Math.max(span.from, end + 1) : Infinity
+}
+// 落在上一个来源最近 5 分钟经历过的范围里，又不等于它最后的读数。
+function stale({ from, state }, before, end) {
+  if (!before.length) return false
+  const recent = [...new Set(before.flatMap(o => [Math.max(o.first, from - skew), o.last]))].filter(t => t >= from - skew).map(t => stateAt(before, t)).filter(s => s.length)
+  return order(state, stateAt(before, end)) !== 0 && recent.some(s => order(s, state) <= 0) && recent.some(s => order(s, state) >= 0)
 }
 const stateAt = (rows, t) => rows.filter(r => r.first <= t && r.last >= t)
 // 周期靠后的在后，同一周期比百分比；余额比各项之和。
@@ -263,6 +274,8 @@ const sampleCases = [
   ['合盖回来的机器仍是旧读数：不能抹掉别人看到的充值', [...at('a', [0, 10], [2, 60], [12, 30], [24, 15], [26, 10]).map(cash), total('b', 0.5, 26.5, 10)]],
   ['一台给总额、一台给分项：接手后按分项', [total('a', 0, 0, 15), part('b', 1, 1, 'topped_up', 10), part('b', 1, 1, 'granted', 5), part('b', 3, 3, 'topped_up', 60), part('b', 3, 3, 'granted', 4)]],
   ['交接时另一台的时钟慢：旧读数不用', [...at('a', [0, 40], [2, 44], [4, 48]), ...at('b', [3, 40], [5, 44], [7, 48], [20, 49])]],
+  ['余额分项：旧读数整组跳过，不能只丢掉其中一项', [part('a', 0, 10, 'topped_up', 9), part('a', 0, 8, 'granted', 5), part('a', 10, 10, 'granted', 4), part('b', 5, 20, 'topped_up', 9), part('b', 5, 11, 'granted', 5), part('b', 13, 20, 'granted', 4)]],
+  ['余额分项：交接落在两次读数之间，等下一次读数', [part('a', 0, 12, 'topped_up', 9), part('a', 0, 12, 'granted', 4), part('b', 5, 20, 'topped_up', 9), part('b', 5, 11, 'granted', 5), part('b', 13, 20, 'granted', 4)]],
   ['交接后一直是旧读数：是真的，要用', [...at('a', [0, 40], [2, 70]), row('b', 1, 30, 40)]],
 ]
 for (const [name, rows] of sampleCases) if (JSON.stringify(mergeSamples(rows)) !== JSON.stringify(mergeSamples([...rows].reverse()))) throw new Error(`结果和输入次序有关：${name}`)

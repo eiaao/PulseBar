@@ -211,7 +211,7 @@ private struct QuotaDetailView: View {
                         if let problem = merged.localProblem {
                             note(t("quota.localProblem", ["reason": problem, "device": merged.resultDevice?.title ?? ""]), symbol: "exclamationmark.triangle.fill", tint: Theme.amber)
                         }
-                        if merged.isExpired { note(t("quota.expired", ["device": merged.resultDevice?.title ?? ""]), symbol: "clock.arrow.circlepath", tint: Theme.textSecondary) }
+                        if !merged.expired.isEmpty { note(t("quota.expired", ["device": merged.resultDevice?.title ?? ""]), symbol: "clock.arrow.circlepath", tint: Theme.textSecondary) }
                     }
                     if let snapshot {
                         if !snapshot.windows.isEmpty { hero(snapshot) }
@@ -231,7 +231,7 @@ private struct QuotaDetailView: View {
                                 now: now
                             )
                         }
-                        if let trend, trend.shares.count > 1 { deviceShares(trend) }
+                        if let trend, trend.shares.count > 1 || !trend.waitingFor.isEmpty { deviceShares(trend) }
                         if !snapshot.resetCredits.isEmpty { resetCards(snapshot.resetCredits) }
                         if !snapshot.balances.isEmpty { balances(snapshot.balances) }
                         if entry.descriptor.kind == .balance { trendCard }

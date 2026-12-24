@@ -163,7 +163,7 @@ final class DeviceStore {
     // MARK: - 写入一次拉取
 
     /// 状态、全部行、删除和新游标在一个事务里换上。`isCurrent` 为假说明期间换了码、移除了它或退出了同步，这次收到的不能写。
-    func apply(_ batch: SyncBatch, from hello: SyncHello, address: String?, now: Date, isCurrent: () -> Bool) throws {
+    func apply(_ batch: SyncBatch, from hello: SyncHello, clockOffset: TimeInterval, address: String?, now: Date, isCurrent: () -> Bool) throws {
         try db.transaction("BEGIN IMMEDIATE") {
             guard isCurrent() else { throw SyncError.closed }
             let id = hello.id, state = try batch.state.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
@@ -172,7 +172,7 @@ final class DeviceStore {
             ON CONFLICT DO UPDATE SET name=?2, os=?3, app=?4, synced_at=?5, clock_offset=?6, address=coalesce(?7, address), state=coalesce(?8, state), state_hash=?9,
                 usage_store=?10, usage_next=?11, history_store=?12, history_next=?13
             """, [
-                .text(id), .text(hello.name), .text(hello.os), .text(hello.app), .int(now.milliseconds), .double(Double(hello.now - now.milliseconds) / 1000), .text(address),
+                .text(id), .text(hello.name), .text(hello.os), .text(hello.app), .int(now.milliseconds), .double(clockOffset), .text(address),
                 .text(state), .text(batch.stateHash), .text(batch.usage.cursor.store), .int(batch.usage.cursor.after), .text(batch.history.cursor.store), .int(batch.history.cursor.after),
             ])
             if batch.usage.replaces { try db.run("DELETE FROM usage WHERE device=?", [.text(id)]) }

@@ -285,6 +285,12 @@ final class AppState {
     }
 
     private func devicesChanged() {
+        // 移除的机器、退出以后的全部手动归卡都不留。
+        let kept = sync.isOn ? quotaGroups.filter { item in item.key.device == sync.me || sync.devices.contains { $0.id == item.key.device } } : [:]
+        if kept.count < quotaGroups.count {
+            quotaGroups = kept
+            saveGroups()
+        }
         // 正在看的那台被移除了，或者退出了同步。
         if case let .device(id) = usageScope, id != sync.me || !sync.isOn, !sync.devices.contains(where: { $0.id == id }) { usageScope = .all }
         reloadUsageSoon()
@@ -309,9 +315,9 @@ final class AppState {
         return ([mine] + online.compactMap(remote)).min()
     }
 
-    /// 额度页的卡片：同一账号在几台机器上只有一张。没有别的机器时就是本机的来源。
+    /// 额度页的卡片：同一账号只有一张，不管在几台机器上。没打开同步时就是本机的来源。
     var entries: [QuotaStore.Entry] {
-        guard sync.isOn, !sync.devices.isEmpty else { return quotaStore.entries }
+        guard sync.isOn else { return quotaStore.entries }
         return QuotaMerger(me: sync.me, localName: sync.deviceName, devices: sync.devices, links: sync.links, overrides: quotaGroups, now: Date())
             .entries(quotaStore.entries, usageLinks: quotaStore.usageLinks(usageSources))
     }
@@ -385,7 +391,7 @@ final class AppState {
         var sources: [HistoryMerge.Source] = []
         for member in merged.members {
             if member.device != sync.me {
-                sources.append(try await reader.history(member, since: now.addingTimeInterval(-QuotaSampleTable.lookback)))
+                sources.append(try await reader.history(member, now: now))
             } else if let id = locals[member.ref] {
                 sources.append(try await quotaStore.historyStore.mergeSource(id, member: member, now: now))
             }
@@ -399,7 +405,7 @@ final class AppState {
         let curves = HistoryMerge.visible(HistoryMerge.samples(sources), now: now)
         var data = QuotaTrendData(samples: curves, now: now, calendar: calendar, usageAsOf: usageAsOf)
         data.overview = HistoryMerge.overview(sources, curves: curves, entryID: entry.id, providerID: entry.source.providerID,
-                                              currentWindows: entry.state.snapshot?.windows ?? [], now: now)
+                                              currentWindows: entry.historyWindows, now: now)
         return data
     }
 
@@ -410,14 +416,14 @@ final class AppState {
         // 过了零点或换了时区：用量也从请求的 UTC 时间重新分天，和额度用同一套零点。
         if usage.context != data.context { try await reloadUsage(reader, now: now, calendar: calendar) }
         // 有别的机器时，要先定下这张卡的范围再去重，不能从总合计里挑。
-        let isShared = fleet.hasRemote(in: .all), scope = UsageMerge.Scope.members(sources)
+        let isShared = fleet.hasRemote(in: .all) || usageScope != .all, scope = UsageMerge.Scope.members(sources)
         let summary = isShared ? try await reader.summary(fleet, scope: scope, scannedAt: nil, now: now, calendar: calendar) : usage
         let displays = isShared ? nil : Set(sources.map { fleet.sources[$0]!.display.id })
         if fleet.hasRemote(in: scope) {
             data.shares = try await reader.shares(fleet, scope: scope, since: data.days[0].milliseconds) { UsageLink.includes(model: $0, providerID: providerID, windowID: nil) }
             data.waitingFor = waitingDevices(sources, fleet)
         }
-        for windowID in (entry.state.snapshot?.windows ?? []).map(\.id) + [nil] {
+        for windowID in entry.historyWindows.map(\.id) + [nil] {
             let daily = summary.daily(sources: displays, calendar: calendar) { UsageLink.includes(model: $0, providerID: providerID, windowID: windowID) }
             if !daily.isEmpty { data.usage[windowID ?? ""] = daily }
         }
@@ -526,8 +532,8 @@ final class AppState {
         subscriptionEntries.filter { entry in
             guard entry.tightestRemaining != nil else { return false }
             // 所属机器早就离线的，旧的低额度不能一直占着位置。
-            guard entry.merged?.isRemote == true, let at = entry.state.snapshot?.fetchedAt else { return true }
-            return Date().timeIntervalSince(at) < 30 * 60
+            guard let merged = entry.merged, merged.isRemote else { return true }
+            return merged.devices.contains(where: \.isRecent)
         }
     }
 

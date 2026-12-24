@@ -84,9 +84,10 @@ struct SyncOutbox {
     }
 
     /// 从 `cursor` 往后的一页。`load` 给出键现在的数据；没有了，或者不能发，就给 nil，对方会删掉。
+    /// `wire` 给出发出去的键；键本身就不合规时为 nil，它从来没发出去过，直接跳过。
     func page<Item: Codable & Sendable, Key: Codable & Sendable>(
         for device: String, after cursor: SyncCursor, limit: Int,
-        key: (SQLiteConnection.Row) -> Key, load: (Key) throws -> Item?, wire: (Key) -> Key
+        key: (SQLiteConnection.Row) -> Key, load: (Key) throws -> Item?, wire: (Key) -> Key?
     ) throws -> SyncPage<Item, Key> {
         try db.transaction("BEGIN IMMEDIATE") {
             var (store, start) = try position(of: device, cursor)
@@ -98,7 +99,7 @@ struct SyncOutbox {
             if more { changes.removeLast() }
             var rows: [Item] = [], gone: [Key] = []
             for change in changes {
-                if let row = try load(change.key) { rows.append(row) } else { gone.append(wire(change.key)) }
+                if let row = try load(change.key) { rows.append(row) } else if let key = wire(change.key) { gone.append(key) }
             }
             start = changes.last?.seq ?? start
             try db.run("INSERT INTO sync_peers VALUES (?,?) ON CONFLICT DO UPDATE SET next=excluded.next", [.text(device), .int(start)])
@@ -144,7 +145,7 @@ extension UsageStore {
                 ))
             }
             return row.flatMap { $0.isValid ? $0 : nil }
-        }, wire: { SyncUsageKey(source: ref($0.source), id: $0.id) })
+        }, wire: { SyncLimits.id($0.id) ? SyncUsageKey(source: ref($0.source), id: $0.id) : nil })
     }
 }
 
@@ -165,7 +166,7 @@ extension QuotaHistoryStore {
     /// 本机一个额度来源的历史，和别的机器的合并时用。
     func mergeSource(_ id: UUID, member: SyncMember, now: Date) async throws -> HistoryMerge.Source {
         try await perform { store in
-            var source = HistoryMerge.Source(member: member, samples: try QuotaSampleTable(db: store.connection()).load(id, now: now).values.flatMap { $0 })
+            var source = HistoryMerge.Source(member: member, samples: try QuotaSampleTable(db: store.connection()).loadForMerge(id, now: now))
             try Self.cycles(store.connection(), source: member.ref, "source_id=?", .text(id.uuidString)) { source.cycles.append($0) }
             return source
         }

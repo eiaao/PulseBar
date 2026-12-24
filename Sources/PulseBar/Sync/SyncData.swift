@@ -7,12 +7,13 @@ actor SyncData {
     private let usage: UsageStore
     private let history: QuotaHistoryStore
     private let devices: DeviceStore
-    /// 换码、退出时整个加一；移除某一台时只加它的。
+    /// 换码、退出时加一。
     private var epoch = 0
-    private var removals: [String: Int] = [:]
+    /// 每台机器最近一次拉取的编号；移除它时也加一。
+    private var pulls: [String: Int] = [:]
 
-    /// 一次拉取开始时的凭证，提交前核对。
-    struct Ticket: Equatable, Sendable { let epoch: Int, removals: Int }
+    /// 一次拉取开始时的凭证，提交前核对：之后又开始了一次、移除了它、换了码或退出了，这次的就不能写。
+    struct Ticket: Equatable, Sendable { let epoch: Int, pull: Int }
 
     init(me: String, usageURL: URL, devicesURL: URL, history: QuotaHistoryStore) throws {
         self.me = me
@@ -55,12 +56,14 @@ actor SyncData {
     // MARK: - 收别人的
 
     func begin(_ device: String) throws -> (ticket: Ticket, pull: SyncPull) {
-        (Ticket(epoch: epoch, removals: removals[device, default: 0]), try devices.nextPull(from: device))
+        guard try !devices.isRemoved(device) else { throw SyncError.refused("removed") }
+        pulls[device, default: 0] += 1
+        return (Ticket(epoch: epoch, pull: pulls[device]!), try devices.nextPull(from: device))
     }
 
-    func apply(_ batch: SyncBatch, from hello: SyncHello, address: String?, ticket: Ticket, now: Date = Date()) throws {
-        let current = Ticket(epoch: epoch, removals: removals[hello.id, default: 0])
-        try devices.apply(batch, from: hello, address: address, now: now) { current == ticket }
+    func apply(_ batch: SyncBatch, from hello: SyncHello, clockOffset: TimeInterval, address: String?, ticket: Ticket, now: Date = Date()) throws {
+        let current = Ticket(epoch: epoch, pull: pulls[hello.id, default: 0])
+        try devices.apply(batch, from: hello, clockOffset: clockOffset, address: address, now: now) { current == ticket }
     }
 
     // MARK: - 设备
@@ -69,10 +72,8 @@ actor SyncData {
         (try devices.devices(), Dictionary(uniqueKeysWithValues: try devices.removedDevices().map { ($0.id, $0.name) }))
     }
 
-    func isRemoved(_ device: String) throws -> Bool { try devices.isRemoved(device) }
-
     func remove(_ device: String) throws {
-        removals[device, default: 0] += 1
+        pulls[device, default: 0] += 1
         try devices.remove(device)
     }
 

@@ -56,8 +56,8 @@ enum HistoryMerge {
         var result: [QuotaSample] = [], reached = Date.distantPast, before: [QuotaSample] = []
         while let next = stretches.filter({ $0.end > reached })
             .min(by: { (max($0.start, reached), $1.end, $0.member) < (max($1.start, reached), $0.end, $1.member) }) {
-            for row in next.rows where row.lastAt > reached && !isStale(row, in: next.rows, after: before, until: reached) {
-                result.append(row.starting(at: max(row.firstAt, Date(milliseconds: Int(reached.milliseconds + 1)))))
+            if let start = takeover(next.rows, after: before, until: reached) {
+                for row in next.rows where row.lastAt >= start { result.append(row.starting(at: max(row.firstAt, start))) }
             }
             reached = next.end
             before = next.rows
@@ -65,12 +65,29 @@ enum HistoryMerge {
         return result
     }
 
-    /// 刚接手时，时钟有误差的来源可能还在报上一段已经经过的数值。
-    private static func isStale(_ row: QuotaSample, in rows: [QuotaSample], after before: [QuotaSample], until reached: Date) -> Bool {
-        guard !before.isEmpty, row.lastAt <= reached.addingTimeInterval(skew) else { return false }
-        let now = state(rows, at: row.firstAt)
+    /// 从什么时候开始用接手的来源。行只在连续看到时才延长，所以两个相邻的端点上在场的行相同，才说明这期间读到的都一样；
+    /// 不同就是两次读数之间，那时有的系列还没有行，不能从中间接手。
+    private static func takeover(_ rows: [QuotaSample], after before: [QuotaSample], until reached: Date) -> Date? {
+        guard !before.isEmpty else { return rows[0].firstAt }
+        let times = Set(rows.flatMap { [$0.firstAt, $0.lastAt] }).sorted()
+        var index = times.firstIndex { $0 > reached }!
+        if index > 0, state(rows, at: times[index - 1]) == state(rows, at: times[index]) { index -= 1 }
+        while index < times.count {
+            let from = times[index], state = state(rows, at: from)
+            while index + 1 < times.count, Self.state(rows, at: times[index + 1]) == state { index += 1 }
+            // 时钟有误差，刚接手的几分钟里可能还在报上一段已经经过的旧读数，跳过它们。
+            if times[index] > reached.addingTimeInterval(skew) || !isStale(state, at: from, after: before, until: reached) {
+                return max(from, Date(milliseconds: Int(reached.milliseconds + 1)))
+            }
+            index += 1
+        }
+        return nil
+    }
+
+    /// 落在上一段最近 5 分钟经历过的范围里，又不等于它最后的读数。
+    private static func isStale(_ now: [QuotaSample], at time: Date, after before: [QuotaSample], until reached: Date) -> Bool {
         guard order(now, state(before, at: reached)) != 0 else { return false }
-        let since = row.firstAt.addingTimeInterval(-skew)
+        let since = time.addingTimeInterval(-skew)
         let recent = Set(before.flatMap { [max($0.firstAt, since), $0.lastAt] }).filter { $0 >= since }.map { state(before, at: $0) }.filter { !$0.isEmpty }
             .map { order($0, now) }
         return recent.contains { $0 <= 0 } && recent.contains { $0 >= 0 }

@@ -1939,6 +1939,202 @@
   ]
  },
  {
+  "name": "余额分项：旧读数整组跳过，不能只丢掉其中一项",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:topped_up",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000000000,
+    "last": 1800000480000,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000600000,
+    "last": 1800000600000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:topped_up",
+    "first": 1800000300000,
+    "last": 1800001200000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000300000,
+    "last": 1800000660000,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000780000,
+    "last": 1800001200000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   }
+  ],
+  "merged": [
+   {
+    "series": "balance:CNY:granted",
+    "first": 1800000000000,
+    "last": 1800000480000,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:granted",
+    "first": 1800000600000,
+    "last": 1800000600000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:granted",
+    "first": 1800000780000,
+    "last": 1800001200000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:topped_up",
+    "first": 1800000000000,
+    "last": 1800000600000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:topped_up",
+    "first": 1800000780000,
+    "last": 1800001200000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   }
+  ]
+ },
+ {
+  "name": "余额分项：交接落在两次读数之间，等下一次读数",
+  "rows": [
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:topped_up",
+    "first": 1800000000000,
+    "last": 1800000720000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "a",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000000000,
+    "last": 1800000720000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:topped_up",
+    "first": 1800000300000,
+    "last": 1800001200000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000300000,
+    "last": 1800000660000,
+    "value": 5,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "device": "b",
+    "ref": "1",
+    "series": "balance:CNY:granted",
+    "first": 1800000780000,
+    "last": 1800001200000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   }
+  ],
+  "merged": [
+   {
+    "series": "balance:CNY:granted",
+    "first": 1800000000000,
+    "last": 1800000720000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:granted",
+    "first": 1800000780000,
+    "last": 1800001200000,
+    "value": 4,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:topped_up",
+    "first": 1800000000000,
+    "last": 1800000720000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   },
+   {
+    "series": "balance:CNY:topped_up",
+    "first": 1800000780000,
+    "last": 1800001200000,
+    "value": 9,
+    "resetsAt": null,
+    "duration": null
+   }
+  ]
+ },
+ {
   "name": "交接后一直是旧读数：是真的，要用",
   "rows": [
    {

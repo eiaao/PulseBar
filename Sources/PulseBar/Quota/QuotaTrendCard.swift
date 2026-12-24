@@ -69,7 +69,7 @@ struct QuotaTrendCard: View {
             content.currency = money?.currency ?? ""
             content.trend = money?.trend
         } else {
-            let windows = UsageLink.trendWindows(entry.state.snapshot?.windows ?? [], providerID: entry.source.providerID)
+            let windows = UsageLink.trendWindows(entry.historyWindows, providerID: entry.source.providerID)
             content.series = windows.map { ($0.id, $0.label.text) }
             // 默认看主周额度；没有就看第一个长周期窗口。
             content.window = windows.first { $0.id == pickedSeries }
@@ -103,7 +103,7 @@ struct QuotaTrendCard: View {
 
     private func card(_ content: Content) -> some View {
         let hovered = hoveredTime.flatMap { time in content.bars.last { $0.date <= time } }
-        let canLink = UsageLink.isSupported(entry.source.providerID) && state.linkedUsageSources(entry).isEmpty
+        let canLink = entry.merged?.isRemote != true && UsageLink.isSupported(entry.source.providerID) && state.linkedUsageSources(entry).isEmpty
         return VStack(alignment: .leading, spacing: 10) {
             titleRow
             if let error = data.error { problem(t("trend.loadFailed", ["reason": error])) }

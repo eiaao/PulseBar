@@ -30,6 +30,8 @@ final class QuotaStore {
         var descriptor: ProviderDescriptor { provider.descriptor }
         var title: String { source.nickname?.isEmpty == false ? source.nickname! : descriptor.name }
         var regionName: LocalizedMessage? { descriptor.regions.isEmpty ? nil : descriptor.region(source.regionID)?.name }
+        /// 历史按哪些窗口显示：别的机器离线后，过了重置时间的窗口不再显示当前额度，但历史还在。
+        var historyWindows: [QuotaWindow] { (state.snapshot?.windows ?? []) + (merged?.expired ?? []) }
         /// 最紧窗口的剩余百分比；没有窗口（余额类、出错）为 nil。
         var tightestRemaining: Double? { state.snapshot?.tightestWindow?.remainingPercent }
     }

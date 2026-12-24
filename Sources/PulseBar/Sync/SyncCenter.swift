@@ -51,11 +51,12 @@ final class SyncCenter {
     private var data: SyncData?
     private var network = SyncNetwork()
     private var group: SyncGroup?
+    /// 自动发现的，键是设备 ID。
     private var endpoints: [String: NWEndpoint] = [:]
-    /// 每个循环一项，键是设备 ID 或手动输入的地址。
+    /// 手动输入、已经知道是哪台机器的地址，键是设备 ID。
+    private var known: [String: String] = [:]
+    /// 每台机器只有一个拉取循环，键是设备 ID；还不知道是谁的手动地址各有一个探测循环，键是地址。
     private var tasks: [String: Task<Void, Never>] = [:]
-    /// 手动地址连通后对应哪台机器。
-    private var identified: [String: String] = [:]
     private var served: [ObjectIdentifier: (connection: SyncConnection, device: String?)] = [:]
     /// 睡着等下一轮的循环，提前叫醒用。
     private var sleepers: [String: CheckedContinuation<Void, Never>] = [:]
@@ -98,13 +99,14 @@ final class SyncCenter {
         try await run(code)
     }
 
+    /// 数据清干净了才算退出；中途失败时仍是打开的，可以再退一次。
     func leave() async throws {
         stop()
+        try await openData().leave()
         isOn = false
         defaults.set(false, forKey: Self.enabledKey)
         code = nil
         secrets.delete()
-        try await openData().leave()
         (devices, removed, problem) = ([], [:], nil)
         onChange?()
     }
@@ -140,7 +142,7 @@ final class SyncCenter {
         } catch {
             problem = LocalizedMessage(error)
         }
-        for device in devices { if let address = device.address { connect(to: address) } }
+        for device in devices { if let address = device.address { follow(device.id, address: address) } }
     }
 
     private func stop() {
@@ -148,7 +150,7 @@ final class SyncCenter {
         for task in tasks.values { task.cancel() }
         for entry in served.values { entry.connection.cancel() }
         for sleeper in sleepers.values { sleeper.resume() }
-        (tasks, served, sleepers, endpoints, links, addresses, identified, group) = ([:], [:], [:], [:], [:], [:], [:], nil)
+        (tasks, served, sleepers, endpoints, links, addresses, known, group) = ([:], [:], [:], [:], [:], [:], [:], nil)
     }
 
     /// 本机监听的端口，手动输入地址时要告诉另一台。
@@ -168,8 +170,10 @@ final class SyncCenter {
 
     /// 停止往来并删掉它的数据。对方仍有同步码，要让它连不上就换码。
     func remove(_ id: String) async throws {
+        // 先记下来：删数据期间连上来的也要拒绝。
+        removed[id] = devices.first { $0.id == id }?.title
         cancel(id)
-        if let address = devices.first(where: { $0.id == id })?.address { cancel(address) }
+        known[id] = nil
         for entry in served.values where entry.device == id { entry.connection.cancel() }
         links[id] = nil
         try await data?.remove(id)
@@ -192,7 +196,7 @@ final class SyncCenter {
     func connect(to address: String) {
         guard let endpoint = Self.endpoint(address), tasks[address] == nil else { return }
         addresses[address] = .connecting
-        tasks[address] = Task { await follow(address, address: address) { _ in endpoint } }
+        tasks[address] = Task { await probe(address, endpoint) }
     }
 
     func forget(address: String) {
@@ -223,54 +227,95 @@ final class SyncCenter {
     private func discovered(_ found: [String: NWEndpoint]) {
         let changed = found.filter { endpoints[$0.key] != $0.value }.keys
         endpoints = found
-        for id in found.keys where tasks[id] == nil && removed[id] == nil {
-            links[id] = .connecting
-            tasks[id] = Task { await follow(id, address: nil) { $0.endpoints[id] } }
-        }
+        for id in found.keys { follow(id) }
         // 对方重新启动后端口或名字会变：叫醒正在等着重试的循环。
         for id in changed { sleepers.removeValue(forKey: id)?.resume() }
     }
 
-    /// 一直跟着一台机器，直到它不再出现。断开后用最新的地址重连。
-    private func follow(_ key: String, address: String?, endpoint: @escaping (SyncCenter) -> NWEndpoint?) async {
-        while !Task.isCancelled, let target = endpoint(self) {
+    /// 跟着一台机器。已经在跟着时，新地址只是多一个可以试的，叫醒它马上试。
+    private func follow(_ id: String, address: String? = nil) {
+        guard removed[id] == nil else { return }
+        if let address { known[id] = address }
+        if tasks[id] == nil {
+            links[id] = .connecting
+            tasks[id] = Task { await pull(id) }
+        } else if address != nil, links[id] != .online {
+            sleepers.removeValue(forKey: id)?.resume()
+        }
+    }
+
+    /// 一直试一个手动输入的地址，直到知道它是哪台机器，再交给那台机器的循环。
+    private func probe(_ address: String, _ endpoint: NWEndpoint) async {
+        while !Task.isCancelled {
             do {
-                try await exchange(with: target, key: key, address: address)
-                break // 已经有另一条连接在跟着它
+                let (connection, peer) = try await open(endpoint)
+                connection.cancel()
+                guard !Task.isCancelled else { return }
+                (tasks[address], addresses[address]) = (nil, nil)
+                return follow(peer.hello.id, address: address)
             } catch {
                 guard !Task.isCancelled else { return }
-                setLink(key, .failed(Self.describe(error)))
-                if case SyncError.refused("removed") = error, address == nil { break }
+                addresses[address] = .failed(Self.describe(error))
             }
-            await sleep(key)
+            await sleep(address)
         }
-        guard !Task.isCancelled else { return }
-        tasks[key] = nil
-        if address == nil, endpoints[key] == nil { links[key] = nil }
     }
 
-    private func setLink(_ key: String, _ link: Link) {
-        if addresses[key] != nil { addresses[key] = link } else { links[identified[key] ?? key] = link }
+    /// 自动发现的地址先试，不行再试手动输入的；断开后用最新的地址重连，直到一个地址都没有。
+    private func pull(_ id: String) async {
+        while !Task.isCancelled {
+            let targets = [endpoints[id].map { ($0, nil) }, known[id].map { (Self.endpoint($0)!, $0) }].compactMap { $0 } as [(NWEndpoint, String?)]
+            guard !targets.isEmpty else {
+                (tasks[id], links[id]) = (nil, nil)
+                return
+            }
+            for (endpoint, address) in targets {
+                do {
+                    try await exchange(with: id, at: endpoint, address: address)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    links[id] = .failed(Self.describe(error))
+                }
+            }
+            await sleep(id)
+        }
     }
 
-    /// 连上并一直拉，直到出错。返回表示这台机器已经由另一个循环跟着。
-    private func exchange(with endpoint: NWEndpoint, key: String, address: String?) async throws {
-        guard let data, let group else { throw SyncError.closed }
+    private struct Peer {
+        let hello: SyncHello
+        /// 对方的时钟减本机的，收到 hello 时算一次。
+        let clockOffset: TimeInterval
+    }
+
+    /// 连上并互相确认身份。
+    private func open(_ endpoint: NWEndpoint) async throws -> (connection: SyncConnection, peer: Peer) {
+        guard let group else { throw SyncError.closed }
         let connection = SyncConnection(NWConnection(to: endpoint, using: SyncConnection.parameters()))
+        do {
+            let hello = try await connection.within(SyncConnection.handshakeTimeout) {
+                try await connection.open(group, isClient: true)
+                try await connection.send(SyncMessage(hello: self.hello()))
+                return try Self.checked(await connection.receive(SyncMessage.self))
+            }
+            guard hello.id != me, removed[hello.id] == nil else { throw SyncError.refused("removed") }
+            return (connection, Peer(hello: hello, clockOffset: Double(hello.now - Date().milliseconds) / 1000))
+        } catch {
+            connection.cancel()
+            throw error
+        }
+    }
+
+    /// 连上并一直拉，直到出错。
+    private func exchange(with id: String, at endpoint: NWEndpoint, address: String?) async throws {
+        guard let data else { throw SyncError.closed }
+        let (connection, peer) = try await open(endpoint)
         defer { connection.cancel() }
-        let hello = try await connection.within(SyncConnection.handshakeTimeout) {
-            try await connection.open(group, isClient: true)
-            try await connection.send(SyncMessage(hello: self.hello()))
-            let reply = try await connection.receive(SyncMessage.self)
-            return try Self.checked(reply)
+        guard peer.hello.id == id else {
+            // 这个地址现在是另一台机器的。
+            if let address { (known[id], known[peer.hello.id]) = (nil, address) }
+            follow(peer.hello.id)
+            throw SyncError.closed
         }
-        guard hello.id != me, removed[hello.id] == nil else { throw SyncError.refused("removed") }
-        if address != nil {
-            addresses[key] = nil
-            identified[key] = hello.id
-            if tasks[hello.id] != nil { return }
-        }
-        let id = hello.id
         while !Task.isCancelled {
             let (ticket, pull) = try await data.begin(id)
             var batch = SyncBatch(from: pull)
@@ -284,11 +329,13 @@ final class SyncCenter {
                 if !reply.usage.more && !reply.history.more { break }
             }
             try Task.checkCancellation()
-            try await data.apply(batch, from: hello, address: address, ticket: ticket)
-            let list = try await data.list(), cameOnline = links[id] != .online
+            try await data.apply(batch, from: peer.hello, clockOffset: peer.clockOffset, address: address, ticket: ticket)
+            let list = try await data.list()
+            try Task.checkCancellation()
+            let cameOnline = links[id] != .online
             links[id] = .online
             show(list, hasNews: cameOnline || batch.hasNews)
-            await sleep(key)
+            await sleep(id)
         }
     }
 
@@ -333,8 +380,7 @@ final class SyncCenter {
                     return hello
                 }
                 guard hello.v == SyncLimits.version else { return try await connection.send(SyncMessage(error: "version", v: SyncLimits.version)) }
-                let isRemoved = try await data.isRemoved(hello.id)
-                guard hello.id != me, !isRemoved else { return try await connection.send(SyncMessage(error: "removed")) }
+                guard hello.id != me, removed[hello.id] == nil else { return try await connection.send(SyncMessage(error: "removed")) }
                 guard served[key] != nil else { return } // 期间换了码或退出了
                 served[key] = (connection, hello.id)
                 try await connection.send(SyncMessage(hello: self.hello()))

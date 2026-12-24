@@ -320,7 +320,7 @@ struct QuotaTile: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
-            } else if let merged = entry.merged, merged.isExpired {
+            } else if let merged = entry.merged, !merged.expired.isEmpty {
                 HStack(spacing: 7) {
                     ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
                     Text(t("quota.expired", ["device": merged.resultDevice?.title ?? ""])).font(.system(size: 10)).foregroundStyle(Theme.textSecondary).lineLimit(4).minimumScaleFactor(0.9)

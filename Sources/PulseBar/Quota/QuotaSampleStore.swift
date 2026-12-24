@@ -37,6 +37,11 @@ struct QuotaSample: Equatable, Sendable {
 
 /// `quota_samples` 表：只存厂商返回的原值和 UTC 时间。
 /// 哪一天、每天多少都在查询时推算（见 `QuotaTrend`），换时区或改算法不用迁移。
+extension QuotaSample {
+    /// 合并历史时要不要读：余额只画最近的图，不用更早的。
+    func isKept(at now: Date) -> Bool { unit == QuotaReading.percentUnit || lastAt >= now.addingTimeInterval(-QuotaSampleTable.lookback) }
+}
+
 /// 连接和事务归 `QuotaHistoryStore` 管，和周期表一起提交。
 struct QuotaSampleTable {
     /// 图上最多看 30 天，再往前多读一个月周期，保证那时的周期是完整的。
@@ -89,6 +94,11 @@ struct QuotaSampleTable {
     /// 每个系列的记录，从旧到新。
     func load(_ sourceID: UUID, now: Date) throws -> [String: [QuotaSample]] {
         Dictionary(grouping: try samples(sourceID, since: now.addingTimeInterval(-Self.lookback)), by: \.seriesID)
+    }
+
+    /// 几台机器合并历史用：百分比的不限时间，否则较早的周期只能取各台记录里最大的，会漏掉重置卡。它每涨一点才多一行，一年也不多。
+    func loadForMerge(_ sourceID: UUID, now: Date) throws -> [QuotaSample] {
+        try samples(sourceID, since: .distantPast).filter { $0.isKept(at: now) }
     }
 
     func delete(_ sourceID: UUID) throws {

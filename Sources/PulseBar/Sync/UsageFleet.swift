@@ -90,13 +90,12 @@ actor UsageReader {
 
     /// 先定范围，再去重，最后按时间筛。
     private func forEachEvent(_ fleet: UsageFleet, scope: UsageMerge.Scope, since: Int64, until: Int64 = .max, _ body: (SyncMember, UsageEvent) -> Void) throws {
-        guard fleet.hasRemote(in: scope) else {
+        guard fleet.isSyncing else {
             return try store.forEachEvent(since: since, until: until) { id, event in
-                guard let member = fleet.locals[id], scope.contains(member), !fleet.isSyncing || SyncUsageRow(source: member.ref, event: event).isValid else { return }
-                body(member, event)
+                if let member = fleet.locals[id], scope.contains(member) { body(member, event) }
             }
         }
-        // 同一请求在两台上记的时间可能差一点，多读前后一天再去重，免得边界上的只看到一份。
+        // 同一请求在两份日志或两台上记的时间可能差一点，多读前后一天再去重，免得边界上的只看到一份。
         let day: Int64 = 86_400_000
         let from = max(0, since - day), to = until > .max - day ? .max : until + day
         var items: [UsageMerge.Item] = []
@@ -105,10 +104,10 @@ actor UsageReader {
             let row = SyncUsageRow(source: member.ref, event: event)
             if row.isValid { items.append(UsageMerge.Item(member: member, kind: fleet.sources[member]!.kind, row: row)) }
         }
-        try devices().usageRows(since: from, until: to) { device, row in
+        if fleet.hasRemote(in: scope) { try devices().usageRows(since: from, until: to) { device, row in
             let member = SyncMember(device: device, ref: row.source)
             if let source = fleet.sources[member], scope.contains(member) { items.append(UsageMerge.Item(member: member, kind: source.kind, row: row)) }
-        }
+        } }
         for item in UsageMerge.deduplicated(items) where item.row.ts >= since && item.row.ts < until { body(item.member, item.row.event) }
     }
 
@@ -119,8 +118,8 @@ actor UsageReader {
     }
 
     /// 别的机器上一个额度来源的历史。
-    func history(_ member: SyncMember, since: Date) throws -> HistoryMerge.Source {
-        HistoryMerge.Source(member: member, samples: try devices().samples(device: member.device, source: member.ref).map(QuotaSample.init).filter { $0.lastAt >= since },
+    func history(_ member: SyncMember, now: Date) throws -> HistoryMerge.Source {
+        HistoryMerge.Source(member: member, samples: try devices().samples(device: member.device, source: member.ref).map(QuotaSample.init).filter { $0.isKept(at: now) },
                             cycles: try devices().cycles(device: member.device, source: member.ref))
     }
 }
