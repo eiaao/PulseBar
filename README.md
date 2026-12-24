@@ -21,6 +21,7 @@ A macOS menu bar app that shows how much quota you have left across your AI codi
 - **Quota details**: pace markers, estimated run-out time, history by cycle, and reset credits with their expiry dates.
 - **Daily trend**: a continuous quota curve and daily bars for each subscription, with tokens and estimated value from the usage sources you link; pay-as-you-go accounts show balance and daily spend. Quota is recorded from the first launch of this version onward.
 - **Local usage**: tokens and estimated API value for today, 7 days or 30 days, by source and model, with request rates and an 18-week heatmap.
+- **Several computers together**: enter the same sync code on computers in one local network, and each shows every subscription and the combined usage. An account you use on more than one computer appears as one card. Off by default.
 - **11 languages**: switch at any time without restarting.
 - **Global shortcut**: ⌃⌥P opens or closes the popover from any app. You can change or clear it.
 - **Light, dark or system appearance** for the popover and settings window.
@@ -54,12 +55,13 @@ You can add the same provider more than once and give each source its own refres
 
 - **Existing sign-ins are read-only.** PulseBar asks before reading them and never refreshes or rewrites them, because a refresh could sign you out of the official client. If a sign-in expires, sign in again there.
 - **API keys you enter** are stored in the macOS Keychain.
-- **Quota requests go to the provider.** Local logs and usage statistics are never uploaded.
+- **Quota requests go to the provider.** Local logs and usage statistics are never sent to a server.
+- **Syncing between computers is off by default.** If you turn it on under **Settings → Devices**, quotas, usage statistics and source names go directly, encrypted, to computers in the same local network that use the same sync code. No server is involved. API keys, sign-in credentials, account emails, conversations and project paths are never sent. Anyone who knows the sync code can see this data, so keep it private. The format is described in [docs/sync-protocol.md](docs/sync-protocol.md) (in Chinese).
 - **Endpoints can change.** Apart from the DeepSeek balance API and `agy usage`, these are endpoints the official clients use internally. If a source fails to refresh entirely, PulseBar keeps its last snapshot and shows the reason. If only one part of a combined source such as Grok Bot / Cursor fails, the part that succeeded is updated and a note explains what is missing.
 
 ## Local usage
 
-PulseBar reads the local logs of **Claude Code**, **Codex** and **Antigravity CLI (`agy`)**. This part works entirely offline.
+PulseBar reads the local logs of **Claude Code**, **Codex** and **Antigravity CLI (`agy`)**. Reading and counting work entirely offline.
 
 - **Incremental**: the first launch reads all existing logs in the background. Later scans skip unchanged logs where possible and read resumable JSONL logs incrementally. Results are kept in `~/Library/Application Support/PulseBar/usage.sqlite`, even after the original logs are cleaned up.
 - **No double counting**: requests are deduplicated by provider request ID within each source, so resumed, forked, compressed and archived sessions count once.

@@ -209,6 +209,7 @@
   "trend.perPoint": "1% ≈ トークン",
   "trend.perPointPending": "{points}ポイント使用後",
   "trend.estimateNote": "1%あたりの値は推定で、このMacの分だけを含みます。",
+  "trend.estimateNoteShared": "1%あたりの値は推定で、同期中のほかのコンピュータの分も含みます。",
   "trend.dailyAverage": "1日平均",
   "trend.total": "合計",
   "trend.lastSevenDays": "過去7日間",
@@ -381,7 +382,7 @@
   "quotaSources.editor.usageTaken": "{source}に関連付け済み",
   "quotaSources.editor.usageDisabled": "オフのため対象外",
 
-  "usageSources.subtitle": "ローカルログを読み取るだけで、アップロードはしません。オフにしたソースは読み取りも表示もされませんが、データは残ります。",
+  "usageSources.subtitle": "ローカルログを読み取るだけで、サーバーには送信しません。オフにしたソースは読み取りも表示もされませんが、データは残ります。",
   "usageSources.add": "ソースを追加",
   "usageSources.builtIn": "内蔵",
   "usageSources.custom": "自分で追加",

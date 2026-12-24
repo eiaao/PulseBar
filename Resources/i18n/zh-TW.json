@@ -209,6 +209,7 @@
   "trend.perPoint": "1% ≈ Token",
   "trend.perPointPending": "漲滿 {points} 個百分點後顯示",
   "trend.estimateNote": "1% 的 token 和費用為估算，只含本機。",
+  "trend.estimateNoteShared": "1% 的 token 和費用為估算，已含同步的其他電腦。",
   "trend.dailyAverage": "日均",
   "trend.total": "合計",
   "trend.lastSevenDays": "近 7 天",
@@ -381,7 +382,7 @@
   "quotaSources.editor.usageTaken": "已關聯到 {source}",
   "quotaSources.editor.usageDisabled": "已關閉，不計入",
 
-  "usageSources.subtitle": "只讀取本機記錄檔，不會上傳。關閉的來源不再讀取或顯示，但會保留既有資料。",
+  "usageSources.subtitle": "只讀取本機記錄檔，不會上傳到任何伺服器。關閉的來源不再讀取或顯示，但會保留既有資料。",
   "usageSources.add": "加入來源",
   "usageSources.builtIn": "內建",
   "usageSources.custom": "由你加入",

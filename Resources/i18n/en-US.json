@@ -209,6 +209,7 @@
   "trend.perPoint": "1% ≈ tokens",
   "trend.perPointPending": "After {points} pp of use",
   "trend.estimateNote": "1% figures are estimates and only include this Mac.",
+  "trend.estimateNoteShared": "1% figures are estimates and include your other synced computers.",
   "trend.dailyAverage": "Daily average",
   "trend.total": "Total",
   "trend.lastSevenDays": "Last 7 days",
@@ -381,7 +382,7 @@
   "quotaSources.editor.usageTaken": "Linked to {source}",
   "quotaSources.editor.usageDisabled": "Turned off, not counted",
 
-  "usageSources.subtitle": "Reads local logs only; nothing is uploaded. Sources you turn off are no longer read or shown, but their data is kept.",
+  "usageSources.subtitle": "Reads local logs only; nothing is sent to a server. Sources you turn off are no longer read or shown, but their data is kept.",
   "usageSources.add": "Add source",
   "usageSources.builtIn": "Built-in",
   "usageSources.custom": "Added by you",

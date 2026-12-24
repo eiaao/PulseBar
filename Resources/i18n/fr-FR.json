@@ -209,6 +209,7 @@
   "trend.perPoint": "1% ≈ tokens",
   "trend.perPointPending": "Après {points} pts",
   "trend.estimateNote": "Les valeurs pour 1% sont estimées et n’incluent que ce Mac.",
+  "trend.estimateNoteShared": "Les valeurs pour 1% sont estimées et incluent les autres ordinateurs synchronisés.",
   "trend.dailyAverage": "Moyenne/jour",
   "trend.total": "Total",
   "trend.lastSevenDays": "7 derniers jours",
@@ -381,7 +382,7 @@
   "quotaSources.editor.usageTaken": "Associée à {source}",
   "quotaSources.editor.usageDisabled": "Désactivée, non comptée",
 
-  "usageSources.subtitle": "Lit uniquement les journaux locaux ; rien n’est envoyé. Les sources désactivées ne sont plus lues ni affichées, mais leurs données sont conservées.",
+  "usageSources.subtitle": "Lit uniquement les journaux locaux ; rien n’est envoyé à un serveur. Les sources désactivées ne sont plus lues ni affichées, mais leurs données sont conservées.",
   "usageSources.add": "Ajouter une source",
   "usageSources.builtIn": "Intégrées",
   "usageSources.custom": "Ajoutées par vous",

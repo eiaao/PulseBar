@@ -281,7 +281,7 @@ struct QuotaTrendCard: View {
             if metric == .cost, content.total.priceCoverage == .partial {
                 Text(t("trend.costPartial", ["tokens": MetricFormat.tokens(content.total.unpricedTokens)])).fixedSize(horizontal: false, vertical: true)
             }
-            if hasEstimate { Text(t("trend.estimateNote")).fixedSize(horizontal: false, vertical: true) }
+            if hasEstimate { Text(t(data.shares.isEmpty ? "trend.estimateNote" : "trend.estimateNoteShared")).fixedSize(horizontal: false, vertical: true) }
         }
         .font(.system(size: 9))
         .foregroundStyle(Theme.textMuted)

@@ -209,6 +209,7 @@
   "trend.perPoint": "1% ≈ 토큰",
   "trend.perPointPending": "{points}%p 사용 후 표시",
   "trend.estimateNote": "1%당 값은 추정치이며 이 Mac의 사용량만 포함합니다.",
+  "trend.estimateNoteShared": "1%당 값은 추정치이며 동기화된 다른 컴퓨터의 사용량도 포함합니다.",
   "trend.dailyAverage": "일평균",
   "trend.total": "합계",
   "trend.lastSevenDays": "최근 7일",
@@ -381,7 +382,7 @@
   "quotaSources.editor.usageTaken": "{source}에 연결됨",
   "quotaSources.editor.usageDisabled": "꺼져 있어 집계되지 않음",
 
-  "usageSources.subtitle": "로컬 로그만 읽으며 업로드하지 않습니다. 끈 소스는 더 이상 읽거나 표시하지 않지만 기존 데이터는 유지됩니다.",
+  "usageSources.subtitle": "로컬 로그만 읽으며 서버로 보내지 않습니다. 끈 소스는 더 이상 읽거나 표시하지 않지만 기존 데이터는 유지됩니다.",
   "usageSources.add": "소스 추가",
   "usageSources.builtIn": "내장",
   "usageSources.custom": "직접 추가함",

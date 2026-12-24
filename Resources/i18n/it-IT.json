@@ -209,6 +209,7 @@
   "trend.perPoint": "1% ≈ token",
   "trend.perPointPending": "Dopo {points} p.p.",
   "trend.estimateNote": "I valori dell’1% sono stime e includono solo questo Mac.",
+  "trend.estimateNoteShared": "I valori dell’1% sono stime e includono gli altri computer sincronizzati.",
   "trend.dailyAverage": "Media giornaliera",
   "trend.total": "Totale",
   "trend.lastSevenDays": "Ultimi 7 giorni",
@@ -381,7 +382,7 @@
   "quotaSources.editor.usageTaken": "Collegata a {source}",
   "quotaSources.editor.usageDisabled": "Disattivata, non conteggiata",
 
-  "usageSources.subtitle": "Legge solo i registri locali; non viene caricato nulla. Le fonti disattivate non vengono più lette né mostrate, ma i dati vengono conservati.",
+  "usageSources.subtitle": "Legge solo i registri locali; nulla viene inviato a un server. Le fonti disattivate non vengono più lette né mostrate, ma i dati vengono conservati.",
   "usageSources.add": "Aggiungi fonte",
   "usageSources.builtIn": "Integrate",
   "usageSources.custom": "Aggiunte da te",

@@ -209,6 +209,7 @@
   "trend.perPoint": "1% ≈ токены",
   "trend.perPointPending": "После {points} п. п.",
   "trend.estimateNote": "Значения для 1% — оценка, учитывается только этот Mac.",
+  "trend.estimateNoteShared": "Значения для 1% — оценка, учитываются и другие синхронизированные компьютеры.",
   "trend.dailyAverage": "В среднем за день",
   "trend.total": "Всего",
   "trend.lastSevenDays": "За 7 дней",
@@ -381,7 +382,7 @@
   "quotaSources.editor.usageTaken": "Привязан к {source}",
   "quotaSources.editor.usageDisabled": "Отключён, не учитывается",
 
-  "usageSources.subtitle": "Читаются только локальные журналы, ничего не отправляется. Отключенные источники больше не читаются и не отображаются, но их данные сохраняются.",
+  "usageSources.subtitle": "Читаются только локальные журналы, на серверы ничего не отправляется. Отключенные источники больше не читаются и не отображаются, но их данные сохраняются.",
   "usageSources.add": "Добавить источник",
   "usageSources.builtIn": "Встроенные",
   "usageSources.custom": "Добавленные вами",
