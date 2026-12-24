@@ -78,8 +78,9 @@ public sealed class AppStateTests : ChineseTests
         Log("a", @"C:\one", 10);
         await state.RefreshUsage();
         UsageMerge.Scope other = new("other");
+        var old = state.Usage.Projects(1)[0].Project; // 先取好：换电脑只要几毫秒，换完再点就不是这个场景了
         state.ShowUsage(other);
-        state.ShowProject(state.Usage.Projects(1)[0].Project);
+        state.ShowProject(old);
         for (var i = 0; i < 500 && (state.UsageScope != other || state.UsagePending); i++) await Task.Delay(10);
         Assert.Equal((other, null), (state.UsageScope, state.UsageProject));
     }
