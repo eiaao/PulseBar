@@ -2,6 +2,15 @@ import AppKit
 import SwiftUI
 
 @main
+enum Main {
+    @MainActor
+    static func main() {
+        // 要赶在任何地方读设置之前。截图、换了标识的测试包不迁移，不读写正式的设置。
+        if Bundle.main.bundleIdentifier == LegacyPreferences.appID, !CommandLine.arguments.contains("--snapshot") { LegacyPreferences.migrate() }
+        PulseBarApp.main()
+    }
+}
+
 struct PulseBarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 

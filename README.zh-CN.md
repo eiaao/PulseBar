@@ -114,7 +114,13 @@ dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:De
 
 ## 安装
 
-发布版本后，安装文件在 [Releases](https://github.com/eiaao/PulseBar/releases) 页面。文件名带 `unsigned` 的没有签名和公证，第一次打开会被系统拦下：在 macOS 上先打开一次，再到“系统设置 → 隐私与安全性”里点“仍要打开”。
+发布版本后，安装文件在 [Releases](https://github.com/eiaao/PulseBar/releases) 页面。文件名带 `unsigned` 的没有开发者签名和公证，第一次打开会被系统拦下。在 macOS 上：
+
+1. 用访达把 PulseBar 拖进“应用程序”，不要直接在磁盘映像里打开。
+2. 打开一次。系统提示无法验证时点“完成”，不要点“移到废纸篓”。
+3. 一小时内到“系统设置 → 隐私与安全性”，在“安全性”下面点“仍要打开”，再输入登录密码。
+
+更新到下一个未签名版本时要重做一遍，系统还会再问一次能不能读以前存的 API key 和同步码，选“始终允许”。
 
 ## 构建
 
@@ -162,7 +168,7 @@ open "$root/out"
 
 - `PULSEBAR_SUPPORT_DIR` 隔离来源配置、额度缓存和数据库。
 - `CFFIXED_USER_HOME` 改变读取本机日志的位置。终端里设置了 `CODEX_HOME` 时要先取消，否则仍会读那里的 Codex 日志。
-- **偏好设置不受这些变量隔离。** 打包的应用和已安装的版本共用 `com.local.pulsebar`；需要隔离时，换一个 bundle identifier 打测试包。
+- **偏好设置不受这些变量隔离。** 打包的应用和已安装的版本共用 `top.pulsebar.app`；需要隔离时，换一个 bundle identifier 打测试包。
 - 一定要带 `--snapshot`。不带就是正常启动，可能读取钥匙串并请求额度。
 - 加 `--light` 渲染浅色。`--lang` 可选任一正式语种，或检查布局用的伪语言 `qps-ploc`。
 

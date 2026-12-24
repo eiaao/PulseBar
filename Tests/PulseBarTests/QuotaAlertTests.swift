@@ -19,7 +19,12 @@ private final class FakeNotifier: Notifier {
         whileAsking()
         return allowed
     }
-    func requestPermission() async throws -> Bool { allowed }
+    /// 系统问用户时，用户怎么答。
+    var whenRequested: () -> Void = {}
+    func requestPermission() async throws -> Bool {
+        whenRequested()
+        return allowed
+    }
     func send(title: String, body: String) async throws {
         if let failure { throw Failed(message: failure) }
         bodies.append(body)
@@ -428,6 +433,38 @@ struct QuotaAlertTests {
         desk.notifier.failure = nil
         #expect(await desk.see(low, at: now).count == 1)
         #expect(desk.alerts.problem == nil && !desk.alerts.isDenied)
+    }
+
+    /// 换了应用标识，开关带过来了，系统的许可没有：启动时重新问，答应了马上能提醒。
+    @Test func asksAgainAtLaunch() async {
+        let desk = Desk()
+        desk.notifier.allowed = false
+        desk.notifier.whenRequested = { desk.notifier.allowed = true }
+        desk.entries = [entry(at: Date(), Reading(remaining: 5, resetsAt: Date().addingTimeInterval(week / 2)))]
+        await desk.alerts.resume()
+        #expect(!desk.alerts.isDenied && desk.notifier.bodies.count == 1)
+    }
+
+    @Test func showsDenialAtLaunch() async {
+        let desk = Desk()
+        desk.notifier.allowed = false
+        await desk.alerts.resume()
+        #expect(desk.alerts.isDenied)
+    }
+
+    /// 没打开提醒的不问；记录读不出来的说明不能被启动时这一问清掉。
+    @Test func launchLeavesTheRestAlone() async {
+        let desk = Desk()
+        var requests = 0
+        desk.notifier.whenRequested = { requests += 1 }
+        desk.defaults.set(Data("not json".utf8), forKey: "pb.weeklyAlertsSent")
+        desk.restart()
+        await desk.alerts.resume()
+        #expect(requests == 1 && desk.alerts.problem?.key == "settings.alerts.recordLost")
+        desk.defaults.set(false, forKey: "pb.weeklyAlerts")
+        desk.restart()
+        await desk.alerts.resume()
+        #expect(requests == 1)
     }
 
     @Test func offByDefault() async {

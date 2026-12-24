@@ -1157,7 +1157,8 @@ struct MergedQuotaTests {
     }
 
     private func host(_ view: some View, width: CGFloat, height: CGFloat) -> NSHostingView<AnyView> {
-        let hosting = NSHostingView(rootView: AnyView(view.usesInterfaceTypesetting()))
+        // 这组测试查的是滚动的字；系统开了“减弱动态效果”（GitHub 的 macOS 镜像默认开）时不滚动，所以固定成没开。
+        let hosting = NSHostingView(rootView: AnyView(view.usesInterfaceTypesetting().environment(\._accessibilityReduceMotion, false)))
         hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
         hosting.layoutSubtreeIfNeeded()
         return hosting
