@@ -98,7 +98,8 @@ public sealed class UsageRollupTests : ChineseTests
         foreach (var (key, want) in expected) Same($"{note} 值 {key.Day} {key.Source.Id} {key.Model}", summary.AllCells.GetValueOrDefault(key), want);
         if (summary.Rates is { } got)
         {
-            Eq($"{note} 速率", (got.Current, got.Buckets[..]), (rates.Current, rates.Buckets[..]));
+            Eq($"{note} 当前速率", got.Current, rates.Current);
+            Eq($"{note} 每段速率", got.Buckets[..], rates.Buckets[..]);
             var axis = got.AxisTimes();
             Assert.True(axis.Count is >= 3 and <= 4 && axis.Values.All(v => v.Contains(':') || v.Contains('/')), $"{note} 速率刻度 {axis.Count}");
         }
@@ -175,6 +176,8 @@ public sealed class UsageRollupTests : ChineseTests
             new[] { 1, 200_000, 300_000 }[random.Next(3)], random.Next(3), 0, 0, 0, 0);
 
         using var box = new Box();
+        // 多数时候接着上次的游标收，旧的行还在；偶尔对方换了库，从头发。
+        Dictionary<string, SyncCursor> cursors = [];
         for (var step = 0; step < 40; step++)
         {
             switch (random.Next(10))
@@ -189,12 +192,14 @@ public sealed class UsageRollupTests : ChineseTests
                     break;
                 case 6:
                     var gone = others[random.Next(2)];
+                    cursors.Remove(gone);
                     if (box.Devices.IsRemoved(gone)) box.Devices.Restore(gone); else box.Devices.Remove(gone, "gone");
                     break;
                 default:
                     var device = others[random.Next(2)];
                     box.Devices.Restore(device);
-                    var batch = new SyncBatch(new(null, new(null, 0), new(null, 0)));
+                    var known = random.Next(5) == 0 ? new(null, 0) : cursors.GetValueOrDefault(device, new(null, 0));
+                    var batch = new SyncBatch(new(null, known, new(null, 0)));
                     var changes = Enumerable.Range(0, random.Next(13)).Select(_ =>
                     {
                         var from = box.BuiltIn.Append(new UsageSource(custom, LogKind.Claude, "X", "zai", "", Custom: true)).Select(s => s.Id).ToArray();
@@ -205,8 +210,9 @@ public sealed class UsageRollupTests : ChineseTests
                     batch.Add(new("h",
                         new(now.Ms() - 1000, [], [.. box.BuiltIn.Select(b => new SyncState.UsagePart(b.Id, b.Kind.ToString().ToLowerInvariant(), b.Name, b.BrandId, true, true, false, 1)),
                             new(custom, "claude", "X", "zai", true, device == other, false, 1)]),
-                        new("u", [.. changes.OfType<SyncUsageRow>()], [.. changes.OfType<SyncUsageKey>()], 1, false),
+                        new("u", [.. changes.OfType<SyncUsageRow>()], [.. changes.OfType<SyncUsageKey>()], known.After + 1, false),
                         new("h", [], [], 1, false)));
+                    cursors[device] = batch.Usage.Cursor;
                     box.Devices.Apply(batch, new(device, device, "macos", "1", 0), 0, null, null, now, default);
                     break;
             }
@@ -224,6 +230,38 @@ public sealed class UsageRollupTests : ChineseTests
         var fleet2 = box.Fleet();
         var before = box.Reader.Summary(fleet2, UsageMerge.Scope.All, null, now, TimeZoneInfo.Utc).Totals(126);
         Same($"{seed} 重建", fresh.Summary(fleet2, UsageMerge.Scope.All, null, now, TimeZoneInfo.Utc).Totals(126), before);
+    }
+
+    /// 对方那条请求的时间更正到别的刻钟、又挪回来、最后没了，都是接着上次的游标收：旧刻钟里的要扣掉。
+    /// 从对方的日志入库一直走到本机的合计，每次都重新打开读取器。
+    [Fact]
+    public void IncrementalCorrectionsLeaveNothingBehind()
+    {
+        using var box = new Box();
+        using var sender = new UsageStore(Path.Combine(Temp(), "usage.sqlite"));
+        sender.SetSync(true);
+        var midnight = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
+        var cursor = new SyncCursor(null, 0);
+        var reference = SyncId.Source(other, "claude");
+        (long Total, long Yesterday, long Today) Receive(DateTimeOffset? at, long output)
+        {
+            List<UsageEvent> events = at is { } t ? [new("same", t.Ms(), "s", null, "claude-opus-5-6", null, 0, output, null, 0, 0, 0)] : [];
+            sender.Commit(new(true, events, Progress("/x")), Log(box.BuiltIn[0], "log"));
+            var batch = new SyncBatch(new(null, cursor, new(null, 0)));
+            var page = sender.SyncPage(me, cursor, other);
+            batch.Add(new("h", new(now.Ms(), [], [new SyncState.UsagePart(reference, "claude", "Claude", "claude", true, true, false, 1)]), page, new("h", [], [], 1, false)));
+            Assert.Equal(cursor.Store is null, batch.Usage.Replaces);
+            box.Devices.Apply(batch, new(other, "Test", "macos", "1", 0), 0, null, null, now, default);
+            cursor = batch.Usage.Cursor;
+            using var reader = new UsageReader(box.Database, box.DevicesPath);
+            var days = reader.Summary(box.Fleet(), UsageMerge.Scope.All, now, now, TimeZoneInfo.Utc).Daily(7);
+            return (days.Sum(d => d.Totals.Tokens), days[^2].Totals.Tokens, days[^1].Totals.Tokens);
+        }
+        Assert.Equal((10, 10, 0), Receive(midnight.AddSeconds(-10), 10));
+        Assert.Equal((25, 0, 25), Receive(midnight.AddSeconds(10), 25));
+        Assert.Equal((7, 7, 0), Receive(midnight.AddSeconds(-10), 7));
+        Assert.Equal((8, 0, 8), Receive(midnight.AddMinutes(40), 8));
+        Assert.Equal((0, 0, 0), Receive(null, 0));
     }
 
     /// 同一对库有两个读取器：一个重算过合计，另一个也要跟着更正，不能拿旧的更正去扣新的合计。
@@ -281,7 +319,7 @@ public sealed class UsageRollupTests : ChineseTests
         var writing = Task.Run(() =>
         {
             using var db = Sql.Open(box.DevicesPath);
-            for (; !stop.IsCancellationRequested; changes++) { db.Run("UPDATE usage SET output=?1", changes % 2 == 0 ? 5 : 20); second.Unsyncable(); Thread.Sleep(5); }
+            for (; !stop.IsCancellationRequested; changes++) { db.Run("UPDATE usage SET output=?1", changes % 2 == 0 ? 5 : 20); second.Unsyncable(); Thread.Sleep(changes % 10 == 9 ? 200 : 5); } // 等锁的一方每 150 毫秒试一次，一直不空出来会超时，那不是这里要测的
         });
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var step = 0;

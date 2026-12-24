@@ -125,7 +125,11 @@ public sealed class DeviceStore : IDisposable
             foreach (var change in batch.Usage.Changes.Concat(batch.History.Changes))
                 switch (change)
                 {
-                    case SyncUsageRow r: Run("INSERT OR REPLACE INTO usage VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", from.Id, r.Source, r.Id, r.Ts, r.Model, r.Input, r.Output, r.CacheRead, r.CacheWrite5m, r.CacheWrite1h); break;
+                    // 不用 REPLACE：它悄悄删掉旧行，触发器看不到旧的时间，旧刻钟的合计就不会重算。
+                    case SyncUsageRow r: Run("""
+                        INSERT INTO usage VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT DO UPDATE SET ts=excluded.ts, model=excluded.model, input=excluded.input, output=excluded.output,
+                            cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h
+                        """, from.Id, r.Source, r.Id, r.Ts, r.Model, r.Input, r.Output, r.CacheRead, r.CacheWrite5m, r.CacheWrite1h); break;
                     case SyncUsageKey k: Run("DELETE FROM usage WHERE device=?1 AND source=?2 AND event_id=?3", from.Id, k.Source, k.Id); break;
                     case SyncSample s: Run("INSERT OR REPLACE INTO samples VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)", from.Id, s.Source, s.Series, s.First, s.Last, s.Unit, s.Value, s.ResetsAt, s.Duration); break;
                     case SyncSampleKey k: Run("DELETE FROM samples WHERE device=?1 AND source=?2 AND series=?3 AND first_at=?4", from.Id, k.Source, k.Series, k.First); break;
