@@ -102,6 +102,10 @@ enum Snapshotter {
                      to: outputDirectory.appendingPathComponent("quota_trend_\(entry.source.providerID)_30d.png"), size: NSSize(width: 408, height: 440))
                 save(QuotaTrendCard(state: state, entry: entry, data: trend, now: now, showsCost: true).padding(14).background(Theme.canvasTop),
                      to: outputDirectory.appendingPathComponent("quota_trend_\(entry.source.providerID)_cost.png"), size: NSSize(width: 408, height: 440))
+                if !trend.comparisons.isEmpty {
+                    save(QuotaTrendCard(state: state, entry: entry, data: trend, now: now, showsComparison: true).padding(14).fixedSize(horizontal: false, vertical: true).frame(width: 408, height: 660, alignment: .top).background(Theme.canvasTop),
+                         to: outputDirectory.appendingPathComponent("quota_trend_\(entry.source.providerID)_change.png"), size: NSSize(width: 408, height: 660))
+                }
             }
         }
         save(QuotasTabView(state: state).background(Theme.canvasTop), to: outputDirectory.appendingPathComponent("quotas_full.png"),

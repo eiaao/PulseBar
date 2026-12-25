@@ -18,11 +18,13 @@ struct QuotaTrendCard: View {
     @State private var pickedMetric: Metric?
     @State private var pickedSeries: String?
     @State private var hoveredTime: Date?
+    /// 展开“1%”和之前相比的小图。
+    @State private var showsComparison: Bool
 
     private static let axisWidth: CGFloat = 38
 
-    /// 后三个是初始状态，截图时用来展示 30 天、悬停和费用图。
-    init(state: AppState, entry: QuotaStore.Entry, data: QuotaTrendData, now: Date, range: UsageRange = .sevenDays, hoveredTime: Date? = nil, showsCost: Bool = false) {
+    /// 后四个是初始状态，截图时用来展示 30 天、悬停、费用图和展开的“1%”。
+    init(state: AppState, entry: QuotaStore.Entry, data: QuotaTrendData, now: Date, range: UsageRange = .sevenDays, hoveredTime: Date? = nil, showsCost: Bool = false, showsComparison: Bool = false) {
         self.state = state
         self.entry = entry
         self.data = data
@@ -30,6 +32,7 @@ struct QuotaTrendCard: View {
         _range = State(initialValue: range)
         _hoveredTime = State(initialValue: hoveredTime)
         _pickedMetric = State(initialValue: showsCost ? .cost : nil)
+        _showsComparison = State(initialValue: showsComparison)
     }
 
     private struct Bar: Identifiable {
@@ -110,6 +113,9 @@ struct QuotaTrendCard: View {
             if let error = state.quotaStore.recordErrors[entry.id] { problem(t("trend.recordFailed", ["reason": error])) }
             if let metric = pickedMetric.flatMap({ content.metrics.contains($0) ? $0 : nil }) ?? content.metrics.first {
                 kpiRow(content)
+                if showsComparison, let id = content.window?.id, let comparison = data.comparisons[id], let estimate = data.perPoint[id] {
+                    PointComparisonView(comparison: comparison, recentTokens: estimate.tokens)
+                }
                 captionRow(content, hovered: hovered)
                 if let trend = content.trend { levelChart(trend, content: content, hovered: hovered) }
                 if content.metrics.count > 1 {
@@ -211,11 +217,7 @@ struct QuotaTrendCard: View {
                     KPITile(title: t("trend.today"), value: Self.points(day.amount), number: day.amount,
                             subtitle: day.includesOffline ? t("trend.includesOffline") : content.hasUsage ? MetricFormat.tokens(today.tokens) : " ",
                             tint: day.includesOffline ? Theme.amber : Theme.textSecondary)
-                    if content.hasUsage {
-                        let estimate = content.window.flatMap { data.perPoint[$0.id] }
-                        KPITile(title: t("trend.perPoint"), value: estimate.map { MetricFormat.tokens($0.tokens) } ?? "—", number: Double(estimate?.tokens ?? 0),
-                                subtitle: estimate.map(MetricFormat.cost) ?? t("trend.perPointPending", ["points": Int(QuotaTrendData.minimumGain)]), tint: Theme.cyan)
-                    }
+                    if content.hasUsage { perPointTile(content) }
                     forecastTile(trend.forecast)
                 }
             } else {
@@ -223,6 +225,20 @@ struct QuotaTrendCard: View {
                 usageTile(t("trend.dailyAverage"), content.total.divided(by: Double(range.dayCount)))
                 usageTile(t("trend.total"), content.total)
             }
+        }
+    }
+
+    /// 能和之前比较时可以点开，否则只是一格数字。
+    @ViewBuilder
+    private func perPointTile(_ content: Content) -> some View {
+        let estimate = content.window.flatMap { data.perPoint[$0.id] }, comparison = content.window.flatMap { data.comparisons[$0.id] }
+        let tile = KPITile(title: t("trend.perPoint"), value: estimate.map { MetricFormat.tokens($0.tokens) } ?? "—", number: Double(estimate?.tokens ?? 0),
+                           subtitle: estimate.map(MetricFormat.cost) ?? t("trend.perPointPending", ["points": Int(QuotaTrendData.minimumGain)]), tint: Theme.cyan,
+                           comparison: comparison, isExpanded: comparison != nil && showsComparison)
+        if comparison == nil {
+            tile
+        } else {
+            Button { showsComparison.toggle() } label: { tile.contentShape(Rectangle()) }.buttonStyle(.plain)
         }
     }
 
@@ -281,10 +297,16 @@ struct QuotaTrendCard: View {
             if metric == .cost, content.total.priceCoverage == .partial {
                 Text(t("trend.costPartial", ["tokens": MetricFormat.tokens(content.total.unpricedTokens)])).fixedSize(horizontal: false, vertical: true)
             }
-            if hasEstimate { Text(t(data.shares.isEmpty ? "trend.estimateNote" : "trend.estimateNoteShared")).fixedSize(horizontal: false, vertical: true) }
+            if hasEstimate { Text(estimateNote).fixedSize(horizontal: false, vertical: true) }
         }
         .font(.system(size: 9))
         .foregroundStyle(Theme.textMuted)
+    }
+
+    private var estimateNote: String {
+        let isShared = !data.shares.isEmpty
+        if entry.source.providerID == "claude" { return t(isShared ? "trend.estimateNoteRecentShared" : "trend.estimateNoteRecent", ["points": PointEstimate.recentPoints]) }
+        return t(isShared ? "trend.estimateNoteShared" : "trend.estimateNote")
     }
 
     private var linkHint: some View {

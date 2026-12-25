@@ -466,6 +466,73 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
     }
 }
 
+// MARK: - “1%”和之前相比
+
+@Suite struct PointEstimateTests {
+    /// 从旧到新：几个点，每个点的费用和 token。
+    private func points(_ groups: (count: Int, cost: Double, tokens: Int)...) -> [UsageTotals] {
+        groups.flatMap { Array(repeating: UsageTotals(cacheRead: $0.tokens, cost: $0.cost), count: $0.count) }
+    }
+
+    /// 40 个点共 $75、1.4 亿 token。最近每 1% $1.5，折合 1.5 × 140M / 75 = 2.8M；之前 $2，折合 3,733,333。
+    /// 直接比 token 会得出少一半，其中一部分只是缓存读少了。
+    @Test func lessIsMeasuredInCostNotTokens() throws {
+        let estimate = try #require(PointEstimate(points((30, 2, 4_000_000), (10, 1.5, 2_000_000)))), comparison = try #require(estimate.comparison)
+        #expect((estimate.perPoint.tokens, estimate.perPoint.cost) == (2_800_000, 1.5))
+        #expect((comparison.direction, comparison.change) == (.less, -0.25))
+        #expect((comparison.earlierPoints, comparison.earlierTokens) == (30, 3_733_333))
+        #expect(comparison.dots == Array(repeating: 3_733_333, count: 6) + [2_800_000, 2_800_000])
+    }
+
+    @Test(arguments: [(1.2, PointEstimate.Direction.more), (1.16, .more), (1.14, .steady), (1, .steady), (0.86, .steady), (0.84, .less)])
+    func fifteenPercentIsTheLine(cost: Double, direction: PointEstimate.Direction) throws {
+        let estimate = try #require(PointEstimate(points((20, 1, 1_000_000), (10, cost, 1_000_000)))), comparison = try #require(estimate.comparison)
+        #expect(comparison.direction == direction)
+        #expect(abs(comparison.change - (cost - 1)) < 1e-9)
+        #expect(comparison.earlierPoints == 20)
+    }
+
+    /// 大数字从 5 个点起显示，满 30 个点才比较；之前的部分取 20、25、30 个点，多出来的最旧几个不用。
+    @Test func comparisonNeedsThirtyPoints() throws {
+        #expect(PointEstimate(points((4, 1, 100))) == nil)
+        #expect(PointEstimate(points((5, 1, 100)))?.perPoint.tokens == 100)
+        let few = try #require(PointEstimate(points((19, 3, 300), (10, 1, 100))))
+        #expect((few.perPoint.tokens, few.comparison) == (100, nil))
+        #expect(PointEstimate(points((20, 3, 300), (10, 1, 100)))?.comparison?.earlierPoints == 20)
+        let comparison = try #require(PointEstimate(points((4, 90, 100), (20, 3, 300), (10, 1, 100)))?.comparison)
+        #expect((comparison.earlierPoints, comparison.earlierTokens, comparison.dots.count) == (20, 300, 6))
+    }
+
+    /// 有一个模型查不到价格：不比较，大数字用最近 10 个点直接平均。
+    @Test func unpricedModelsAreNotCompared() throws {
+        var usage = points((30, 2, 4_000_000), (10, 1, 1_000_000))
+        usage[5].unpricedTokens = 10
+        let estimate = try #require(PointEstimate(usage))
+        #expect(estimate.comparison == nil)
+        #expect(estimate.perPoint == UsageTotals(cacheRead: 1_000_000, cost: 1))
+    }
+
+    /// 之前或最近全在别处用，本机没有用量。
+    @Test func usageElsewhereIsNotCompared() throws {
+        let estimate = try #require(PointEstimate(points((30, 0, 0), (10, 1, 1_000_000))))
+        #expect((estimate.perPoint.tokens, estimate.comparison) == (1_000_000, nil))
+        #expect(PointEstimate(points((30, 1, 1_000_000), (10, 0, 0))) == nil)
+    }
+
+    /// 每个周期第一次涨只当起点；回落、换周期都断开；一次涨 2 个点的平分同一段时间；还没统计到的不算。
+    @Test func gainedPointsStopAtEveryReset() {
+        let start = Date(milliseconds: Int(Date().timeIntervalSince1970) * 1000), reset = start.addingTimeInterval(3 * 86400), next = reset.addingTimeInterval(week)
+        let readings: [(Double, Date)] = [(10, reset), (11, reset), (12, reset), (14, reset), (0, reset), (1, reset), (2, reset), (5, next), (6, next), (7, next), (8, next)]
+        let samples = readings.enumerated().map { index, reading in
+            let at = start.addingTimeInterval(Double(index) * 600)
+            return QuotaSample(seriesID: "weekly", unit: "percent", firstAt: at, lastAt: at.addingTimeInterval(300), value: reading.0, resetsAt: reading.1, duration: week)
+        }
+        let points = QuotaTrend.percent(samples, now: start.addingTimeInterval(7200), calendar: utc, usageAsOf: start.addingTimeInterval(9 * 600))!.gainedPoints
+        func reading(_ at: Date) -> Int { Int(at.timeIntervalSince(start) / 600) }
+        #expect(points.map { "\(reading($0.start))-\(reading($0.end))/\($0.sharedBy)" } == ["1-2/1", "2-3/2", "2-3/2", "5-6/1", "8-9/1"])
+    }
+}
+
 // MARK: - 详情页取数
 
 @MainActor @Suite struct TrendLoadingTests {
@@ -521,13 +588,87 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
             #expect(data.error == nil)
             return (try #require(data.windows["weekly"]?.span), try #require(data.perPoint["weekly"]))
         }
-        let single = try await load(fixture(window: first.window, log: log, earlier: [before], at: first.at), first.at)
+        let single = try await load(fixture(provider: "codex", window: first.window, log: log, earlier: [before], at: first.at), first.at)
         let end = start.addingTimeInterval(600)
-        let drifted = try await load(fixture(window: Self.weekly(60, resetsAt: reset.addingTimeInterval(30)), log: log, earlier: [before, first], at: end), end)
+        let drifted = try await load(fixture(provider: "codex", window: Self.weekly(60, resetsAt: reset.addingTimeInterval(30)), log: log, earlier: [before, first], at: end), end)
         #expect(single.0 == QuotaTrend.Span(start: start, end: first.at, gain: 60))
         #expect(drifted.0 == QuotaTrend.Span(start: start, end: end, gain: 60))
         #expect(drifted.1 == single.1)
         #expect(single.1.tokens == 172) // 10,259 / 60，各项分别取整
+    }
+
+    /// 从日志和额度记录一路算到界面用的数。额度每 10 分钟涨 1%，每次涨之前正好有一次请求：
+    /// 前 31 次写 100 token（$0.002238，共 232），后 10 次写 50（$0.001238，共 182），中间换过一次周期。
+    @Test(arguments: ["claude", "codex"]) func recentPointsAreComparedForClaudeOnly(provider: String) async throws {
+        let start = Date(milliseconds: Int(Date().timeIntervalSince1970) / 86400 * 86_400_000).addingTimeInterval(-2 * 86400), reset = start.addingTimeInterval(20 * 600)
+        var log = "", readings: [(at: Date, window: QuotaWindow)] = []
+        // 第一个周期 60…79，第二个 0…23；每个周期第一次涨只是起点，得 18 + 22 = 40 个点。
+        for index in 0...43 {
+            let at = start.addingTimeInterval(Double(index) * 600), used = index < 20 ? 60 + index : index - 20
+            readings.append((at, Self.weekly(Double(used), resetsAt: index < 20 ? reset : reset.addingTimeInterval(week))))
+            log += UsageTests.claude("r\(index)", output: index > 33 ? 50 : 100, at: at.addingTimeInterval(-60).formatted(.iso8601))
+        }
+        let last = readings.removeLast(), f = try await fixture(provider: provider, window: last.window, log: log, earlier: readings, at: last.at)
+        await f.state.loadTrend(for: f.entry, now: last.at, calendar: utc)
+        let data = try #require(f.state.trends[f.entry.id]), perPoint = try #require(data.perPoint["weekly"])
+        #expect(data.error == nil)
+        if provider == "claude" {
+            #expect(data.windows["weekly"]?.gainedPoints.count == 40)
+            // 40 个点共 30 × 232 + 10 × 182 = 8,780 token、30 × 2,238 + 10 × 1,238 = 79,520（百万分之一美元）。
+            // 最近每 1%：8,780 / 79,520 × 1,238 = 136.7；之前：× 2,238 = 247.1。四项各自取整，差不超过 2。
+            let comparison = try #require(data.comparisons["weekly"])
+            #expect(abs(perPoint.tokens - 137) <= 2)
+            #expect(abs(perPoint.cost - 0.001238) < 1e-9)
+            #expect(abs(comparison.earlierTokens - 247) <= 2)
+            #expect(abs(comparison.change + 0.4468) < 0.0001) // 1,238 / 2,238 − 1
+            #expect((comparison.direction, comparison.earlierPoints, comparison.dots.count) == (.less, 30, 8))
+        } else {
+            // 当前周期从 0 涨到 23，期间 13 × 232 + 10 × 182 = 4,836。
+            #expect(data.comparisons.isEmpty)
+            #expect(abs(perPoint.tokens - (13 * 232 + 10 * 182) / 23) <= 2)
+        }
+    }
+
+    /// 能比较时点“1%”那一格会展开；数据不足时没有下三角，点了也没有反应。
+    @Test(arguments: [40, 29]) func comparisonOpensOnlyWithEnoughData(points: Int) throws {
+        let now = Date(), state = AppState.isolated(try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")))
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.windows = [Self.weekly(30, resetsAt: now.addingTimeInterval(week / 2))]
+        let entry = QuotaStore.Entry(source: QuotaSource(id: UUID(), providerID: "claude", options: [:], addedAt: now),
+                                     provider: try #require(ProviderRegistry.provider("claude")), state: QuotaStore.SourceState(snapshot: snapshot), effectiveRefreshMinutes: 2)
+        let sample = QuotaSample(seriesID: "weekly", unit: "percent", firstAt: now.addingTimeInterval(-40 * 3600), lastAt: now, value: 30, resetsAt: nil, duration: week)
+        var data = QuotaTrendData(samples: ["weekly": [sample]], now: now, calendar: .current, usageAsOf: nil)
+        let estimate = try #require(PointEstimate(Array(repeating: UsageTotals(input: 9_500_000, cost: 5), count: points)))
+        data.usage["weekly"] = [data.days.last!: UsageTotals(input: 1_000_000, cost: 1)]
+        (data.perPoint["weekly"], data.comparisons["weekly"]) = (estimate.perPoint, estimate.comparison)
+
+        let size = NSSize(width: 408, height: 700)
+        let hosting = NSHostingView(rootView: QuotaTrendCard(state: state, entry: entry, data: data, now: now).frame(width: size.width, height: size.height, alignment: .top)
+            .transaction { $0.disablesAnimations = true })
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        window.orderBack(nil)
+        defer { window.close() }
+        func image() throws -> Data {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            hosting.layoutSubtreeIfNeeded()
+            let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            return try #require(rep.representation(using: .png, properties: [:]))
+        }
+        func click() throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: 204, y: size.height - 72), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            }
+        }
+        let closed = try image()
+        try click()
+        let clicked = try image()
+        #expect((clicked != closed) == (points == 40))
+        try click()
+        #expect(try image() == closed)
     }
 
     /// 换时区、跨零点后，额度和用量都按新的零点分天，不等下一次扫描。

@@ -630,20 +630,37 @@ struct KPITile: View {
     let number: Double
     let subtitle: String
     let tint: Color
+    /// 只有“1% ≈ Token”能比较时才有；有它就能展开。
+    var comparison: PointEstimate.Comparison?
+    var isExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2.5) {
-            Text(title)
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(Theme.textMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            RollingText(value, value: number)
-                .font(.system(size: 15, weight: .heavy, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+            HStack(spacing: 2) {
+                Text(title)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Theme.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if comparison != nil {
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+            }
+            HStack(spacing: 5) {
+                RollingText(value, value: number)
+                    .font(.system(size: 15, weight: .heavy, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                if let comparison { PointChangeBadge(comparison: comparison).fixedSize() }
+            }
+            .frame(height: 19) // 数字为了让出标记而缩小时，和旁边两格仍然一样高
             Text(subtitle)
                 .font(.system(size: 8.5, weight: .medium))
                 .foregroundStyle(tint)
@@ -658,7 +675,7 @@ struct KPITile: View {
                 .fill(Theme.well(0.26))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                        .strokeBorder(Theme.hairline, lineWidth: 0.75)
+                        .strokeBorder(isExpanded ? Theme.ink(0.3) : Theme.hairline, lineWidth: 0.75)
                 )
         )
     }

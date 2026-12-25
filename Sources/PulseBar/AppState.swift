@@ -486,8 +486,11 @@ final class AppState {
             if !daily.isEmpty { data.usage[windowID ?? ""] = daily }
         }
 
-        // 还要按时间段合计的 token：当前周期的“1%”，和 5 小时窗口的每一轮。
-        let estimates = data.windows.compactMap { id, trend in trend.span.map { (id: id, span: $0) } }
+        // 还要按时间段合计的 token：“1%”，和 5 小时窗口的每一轮。
+        // 第一版只有 Claude 按最近涨的点算并比较变化。
+        let byPoint = providerID == "claude"
+        let points = byPoint ? data.windows.flatMap { id, trend in trend.gainedPoints.map { (id: id, point: $0) } } : []
+        let estimates = byPoint ? [] : data.windows.compactMap { id, trend in trend.span.map { (id: id, span: $0) } }
             .filter { $0.span.gain >= QuotaTrendData.minimumGain }
         let rounds = (data.overview ?? quotaStore.historyOverview(for: entry, now: now)).short
             .filter { data.usage[$0.windowID] != nil }
@@ -501,13 +504,20 @@ final class AppState {
             }
         }
         let totals = try await reader.totals(
-            of: estimates.map { span($0.span.start, $0.span.end, $0.id) } + rounds.map { span($0.round.startAt, $0.round.endAt, $0.windowID) },
+            of: estimates.map { span($0.span.start, $0.span.end, $0.id) } + points.map { span($0.point.start, $0.point.end, $0.id) }
+                + rounds.map { span($0.round.startAt, $0.round.endAt, $0.windowID) },
             fleet, scope: scope
         )
         for (estimate, total) in zip(estimates, totals) where total.tokens > 0 {
             data.perPoint[estimate.id] = total.divided(by: estimate.span.gain)
         }
-        for (item, total) in zip(rounds, totals.dropFirst(estimates.count)) { data.rounds[item.round.id] = total }
+        let gained = zip(points, totals.dropFirst(estimates.count)).map { item, total in (id: item.id, usage: total.divided(by: Double(item.point.sharedBy))) }
+        for (id, usage) in Dictionary(grouping: gained, by: \.id) {
+            guard let estimate = PointEstimate(usage.map(\.usage)) else { continue }
+            data.perPoint[id] = estimate.perPoint
+            data.comparisons[id] = estimate.comparison
+        }
+        for (item, total) in zip(rounds, totals.dropFirst(estimates.count + points.count)) { data.rounds[item.round.id] = total }
     }
 
     /// 用量比本机旧 30 分钟以上的机器：合计还缺它们最近的部分。

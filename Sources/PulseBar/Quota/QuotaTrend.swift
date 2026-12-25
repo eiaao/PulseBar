@@ -55,6 +55,13 @@ struct QuotaTrend: Equatable, Sendable {
         let gain: Double
     }
 
+    /// 额度涨 1 个百分点的那段时间。一次涨了几个的，几个点共用同一段时间，用量平分。
+    struct GainedPoint: Equatable, Sendable {
+        let start: Date
+        let end: Date
+        let sharedBy: Int
+    }
+
     private(set) var points: [Point] = []
     private(set) var resets: [Date] = []
     private(set) var days: [Day]
@@ -62,6 +69,8 @@ struct QuotaTrend: Equatable, Sendable {
     private(set) var latest: Double
     private(set) var forecast = Forecast.collecting
     private(set) var span: Span?
+    /// 最近涨的 `PointEstimate.maxPoints` 个百分点，从旧到新，可以跨周期。
+    private(set) var gainedPoints: [GainedPoint] = []
     /// 近 7 天平均每天花费；只有按量付费用。
     private(set) var dailySpend = 0.0
 
@@ -157,7 +166,10 @@ struct QuotaTrend: Equatable, Sendable {
             }
         }
         trend.forecast = forecast(steps, now: now)
-        trend.span = usageAsOf.flatMap { span(steps, usageAsOf: $0) }
+        if let usageAsOf {
+            trend.span = span(steps, usageAsOf: usageAsOf)
+            trend.gainedPoints = gainedPoints(steps, usageAsOf: usageAsOf)
+        }
         return trend
     }
 
@@ -185,6 +197,23 @@ struct QuotaTrend: Equatable, Sendable {
         let end = min(steps.last!.sample.lastAt, usageAsOf)
         guard start < end else { return nil }
         return Span(start: start, end: end, gain: counted.filter { $0.sample.firstAt <= end }.reduce(0) { $0 + $1.increment })
+    }
+
+    /// 从刚涨到一个整数，到刚涨到下一个整数。额度一回落（换周期、用重置卡）就断开，从之后第一次涨重新算起：
+    /// 回落的那次和之后第一次涨之间，不知道额度的小数部分是多少。
+    private static func gainedPoints(_ steps: [Step], usageAsOf: Date) -> [GainedPoint] {
+        var result: [GainedPoint] = [], last = Int(steps[0].sample.value), reachedAt: Date?
+        for step in steps.dropFirst() where step.sample.firstAt <= usageAsOf {
+            let value = Int(step.sample.value), at = step.sample.firstAt
+            if step.kind != .sameCycle || value < last {
+                reachedAt = nil
+            } else if value > last {
+                if let reachedAt { result += Array(repeating: GainedPoint(start: reachedAt, end: at, sharedBy: value - last), count: value - last) }
+                reachedAt = at
+            }
+            last = value
+        }
+        return result.suffix(PointEstimate.maxPoints)
     }
 
     // MARK: - 余额
@@ -281,8 +310,10 @@ struct QuotaTrendData: Sendable {
     var usage: [String: [Date: UsageTotals]] = [:]
     /// 键是窗口 ID。
     var windows: [String: QuotaTrend] = [:]
-    /// 当前周期里 1% 约等于多少用量：键是窗口 ID。
+    /// 1% 约等于多少用量，键是窗口 ID。Claude 按最近涨的 10 个点（`PointEstimate`），其他厂商按当前周期的累计。
     var perPoint: [String: UsageTotals] = [:]
+    /// 1% 和之前相比，键是窗口 ID。只有 Claude 有，数据不足的窗口不在里面。
+    var comparisons: [String: PointEstimate.Comparison] = [:]
     /// 有余额的币种在前。
     var money: [Money] = []
     /// 5 小时窗口每一轮的用量，键是 `QuotaCycleRecord.id`。
