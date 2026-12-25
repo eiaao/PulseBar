@@ -168,6 +168,43 @@ struct QuotaAlertTests {
         #expect(sent.count == 1 && sent[0].split(separator: "\n").count == 2)
     }
 
+    /// 两端共用的样例，两种提醒都打开。
+    @Test(arguments: try AlertSamples.load().cases) func sharedSamples(sample: AlertSamples.Case) async throws {
+        let desk = Desk(), start = try AlertSamples.load().start
+        desk.defaults.set(true, forKey: "pb.fiveHourAlerts")
+        var ids: [String: UUID] = [:]
+        for step in sample.steps {
+            func time(_ minutes: Double) -> Date { start.addingTimeInterval(minutes * 60) }
+            desk.entries = step.sources.map { source in
+                let id = ids[source.id] ?? UUID()
+                ids[source.id] = id
+                var snapshot = ProviderSnapshot(fetchedAt: time(source.fetchedAt ?? step.at))
+                snapshot.windows = source.windows.map {
+                    QuotaWindow(id: $0.id, label: $0.pool.map { [kind = $0.kind] in LocalizedMessage("window.scoped.\(kind)", ["name": $0, "hours": 3]) } ?? LocalizedMessage("window.\($0.kind)"),
+                                usedPercent: 100 - $0.remaining, resetsAt: time($0.resetsAt), duration: $0.minutes * 60)
+                }
+                return QuotaStore.Entry(source: QuotaSource(id: id, providerID: source.provider, options: [:], addedAt: start), provider: ProviderRegistry.provider(source.provider)!,
+                                        state: QuotaStore.SourceState(snapshot: snapshot, error: source.isFailed == true ? .verbatim("x") : nil), effectiveRefreshMinutes: 2)
+            }
+            desk.restart()
+            let sent = await desk.alerts.check(now: time(step.at)).map { alert in "\(ids.first { $0.value == alert.source }!.key) \(alert.kind.period)" }
+            #expect(sent == step.sent, "第 \(step.at) 分钟")
+        }
+    }
+
+    /// 两个开关各管各的，都默认关。
+    @Test func switchesAreSeparate() async {
+        let now = moment(left: 50), five = Reading(id: "5h", label: LocalizedMessage("window.fiveHour"), remaining: 5, resetsAt: now.addingTimeInterval(7200), duration: 5 * 3600)
+        for (weekly, fiveHour, kinds) in [(false, false, []), (true, false, [.nearlyOut]), (false, true, [.fiveHour]), (true, true, [.nearlyOut, .fiveHour])] as [(Bool, Bool, [QuotaAlerts.Kind])] {
+            let desk = Desk()
+            desk.defaults.set(weekly, forKey: "pb.weeklyAlerts")
+            if fiveHour { desk.defaults.set(true, forKey: "pb.fiveHourAlerts") }
+            desk.restart()
+            desk.entries = [entry(at: now, Reading(remaining: 5), five)]
+            #expect(await desk.alerts.check(now: now).map(\.kind) == kinds)
+        }
+    }
+
     // MARK: 时点
 
     /// 剩余时间按要发的这一刻算：读到时还剩 20%，10 分钟后就不够了。恰好 20% 照发。
@@ -232,7 +269,7 @@ struct QuotaAlertTests {
         #expect(snapshot.windows.map(\.duration) == [week])
         let item = QuotaStore.Entry(source: QuotaSource(id: codex, providerID: "grokbot", options: [:], addedAt: now), provider: ProviderRegistry.provider("grokbot")!,
                                     state: QuotaStore.SourceState(snapshot: snapshot), effectiveRefreshMinutes: 2)
-        #expect(QuotaAlerts.pending([item], sent: [], now: now) == [])
+        #expect(QuotaAlerts.pending([item], period: .weekly, sent: [], now: now) == [])
     }
 
     /// 同一个账号加了两遍：同一次重置只说一次，两个来源先后刷新也一样。
@@ -491,7 +528,7 @@ struct QuotaAlertTests {
         func text(_ entry: QuotaStore.Entry, _ zone: String = "UTC") -> String {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = TimeZone(identifier: zone)!
-            return QuotaAlerts.text(QuotaAlerts.pending([entry], sent: [], now: now)[0], calendar: calendar)
+            return QuotaAlerts.text((QuotaAlerts.pending([entry], period: .weekly, sent: [], now: now) + QuotaAlerts.pending([entry], period: .fiveHour, sent: [], now: now))[0], calendar: calendar)
         }
         let now = moment(left: 50)
         // 过了 84 小时、还剩 33%：再过 41 小时用完，是周五。
@@ -501,9 +538,32 @@ struct QuotaAlertTests {
         let pools = entry(codex, "antigravity", at: now, Reading(id: "gemini-weekly", label: LocalizedMessage("window.scoped.weekly", ["name": "Gemini"]), remaining: 30),
                           Reading(id: "3p-weekly", label: LocalizedMessage("window.pool.weekly", ["name": "Claude"]), remaining: 6))
         #expect(text(pools) == "Antigravity · Claude 周额度只剩 6%，周日 14:00 重置")
+        let five = Reading(id: "5h", label: LocalizedMessage("window.fiveHour"), remaining: 8, resetsAt: now.addingTimeInterval(7200), duration: 5 * 3600)
+        #expect(text(entry(at: now, five)) == "Claude 5 小时额度只剩 8%，04:00 重置")
         for language in Catalog.languages {
             I18n.shared.preview(language)
+            #expect(!text(entry(at: now, five)).contains("{"))
             for remaining in [33.0, 5] { #expect(!text(entry(at: now, Reading(remaining: remaining))).contains("{")) }
         }
+    }
+}
+
+struct AlertSamples: Decodable {
+    struct Case: Decodable, CustomTestStringConvertible {
+        let name: String
+        let steps: [Step]
+        var testDescription: String { name }
+    }
+    struct Step: Decodable { let at: Double; let sources: [Source]; let sent: [String] }
+    struct Source: Decodable { let id: String; let provider: String; let fetchedAt: Double?; let isFailed: Bool?; let windows: [Window] }
+    struct Window: Decodable { let id: String; let kind: String; let pool: String?; let minutes: Double; let remaining: Double; let resetsAt: Double }
+
+    let start: Date
+    let cases: [Case]
+
+    static func load() throws -> AlertSamples {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(AlertSamples.self, from: Data(contentsOf: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/alerts/alerts.json")))
     }
 }

@@ -1,0 +1,79 @@
+{
+  "note": "额度提醒的规则样例，两端共用。规则见 docs/weekly-alerts.md。时间都是从 start 起的分钟数；两种提醒都打开；同一个 case 的几步接着跑，每一步前重启一次应用。window.kind 对应名称词条的结尾（有 pool 时是 window.scoped.*），minutes 是窗口长度。fetchedAt 不写就是 at。sent 是这一步发出去的，“来源 种类”，先周额度后 5 小时额度，同种里照来源次序。",
+  "start": "2027-01-15T10:00:00Z",
+  "cases": [
+    {"name": "剩余 10%、离重置 1 小时都算上，差一点都不算", "steps": [
+      {"at": 240, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 10.1, "resetsAt": 300}]}], "sent": []},
+      {"at": 241, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 300}]}], "sent": []},
+      {"at": 240, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 10, "resetsAt": 300}]}], "sent": ["a fiveHour"]}
+    ]},
+    {"name": "剩余时间按要发的这一刻算，不按读到的那一刻", "steps": [
+      {"at": 245, "sources": [{"id": "a", "provider": "claude", "fetchedAt": 235, "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 300}]}], "sent": []}
+    ]},
+    {"name": "连续三轮，每轮一次", "steps": [
+      {"at": 120, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300}]}], "sent": ["a fiveHour"]},
+      {"at": 122, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 2, "resetsAt": 300}]}], "sent": []},
+      {"at": 302, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 99, "resetsAt": 600}]}], "sent": []},
+      {"at": 420, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 9, "resetsAt": 600}]}], "sent": ["a fiveHour"]},
+      {"at": 425, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 0, "resetsAt": 600}]}], "sent": []},
+      {"at": 610, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 7, "resetsAt": 900}]}], "sent": ["a fiveHour"]}
+    ]},
+    {"name": "数字调回去又降下来，还是这一轮", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300}]}], "sent": ["a fiveHour"]},
+      {"at": 110, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 30, "resetsAt": 300}]}], "sent": []},
+      {"at": 120, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300}]}], "sent": []}
+    ]},
+    {"name": "重置时间晚 20 分钟以内是同一轮，再晚就是新的一轮", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300}]}], "sent": ["a fiveHour"]},
+      {"at": 110, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 320}]}], "sent": []},
+      {"at": 112, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 341}]}], "sent": ["a fiveHour"]}
+    ]},
+    {"name": "重置时间提前、差不到半轮，是厂商校正", "steps": [
+      {"at": 60, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300}]}], "sent": ["a fiveHour"]},
+      {"at": 70, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 240}]}], "sent": []},
+      {"at": 72, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 250}]}], "sent": []}
+    ]},
+    {"name": "同一个账号加了两遍，只说一次，写剩得少的；删掉一个也不重发", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300}]}, {"id": "b", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 7, "resetsAt": 305}]}], "sent": ["b fiveHour"]},
+      {"at": 110, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 6, "resetsAt": 300}]}], "sent": []},
+      {"at": 420, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 6, "resetsAt": 600}]}, {"id": "b", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 6.5, "resetsAt": 605}]}], "sent": ["a fiveHour"]}
+    ]},
+    {"name": "后来才读到的同一个账号也不重发", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300}]}], "sent": ["a fiveHour"]},
+      {"at": 110, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300}]}, {"id": "b", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 310}]}], "sent": []},
+      {"at": 112, "sources": [{"id": "b", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 310}]}], "sent": []}
+    ]},
+    {"name": "两个账号的重置时间差 21 分钟，各提醒各的；不同厂商也是", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300}]}, {"id": "b", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 321}]}, {"id": "c", "provider": "codex", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300}]}], "sent": ["a fiveHour", "b fiveHour", "c fiveHour"]}
+    ]},
+    {"name": "一个来源的两个池只出一条，到这一轮重置后另一个再说", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "antigravity", "windows": [{"id": "gemini-5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300, "pool": "Gemini"}, {"id": "3p-5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 350, "pool": "Claude"}]}], "sent": ["a fiveHour"]},
+      {"at": 110, "sources": [{"id": "a", "provider": "antigravity", "windows": [{"id": "gemini-5h", "kind": "fiveHour", "minutes": 300, "remaining": 4, "resetsAt": 300, "pool": "Gemini"}, {"id": "3p-5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 350, "pool": "Claude"}]}], "sent": []},
+      {"at": 360, "sources": [{"id": "a", "provider": "antigravity", "windows": [{"id": "gemini-5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 600, "pool": "Gemini"}, {"id": "3p-5h", "kind": "fiveHour", "minutes": 300, "remaining": 90, "resetsAt": 650, "pool": "Claude"}]}], "sent": ["a fiveHour"]}
+    ]},
+    {"name": "周额度和 5 小时额度各算各的，互不挡、不合并", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300}, {"id": "weekly", "kind": "weekly", "minutes": 10080, "remaining": 5, "resetsAt": 5000}]}], "sent": ["a weekly", "a fiveHour"]},
+      {"at": 110, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 300}, {"id": "weekly", "kind": "weekly", "minutes": 10080, "remaining": 5, "resetsAt": 5000}]}], "sent": []},
+      {"at": 420, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 600}, {"id": "weekly", "kind": "weekly", "minutes": 10080, "remaining": 4, "resetsAt": 5000}]}], "sent": ["a fiveHour"]}
+    ]},
+    {"name": "周额度和 5 小时额度同一刻重置，也各说各的", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 2200}, {"id": "weekly", "kind": "weekly", "minutes": 10080, "remaining": 5, "resetsAt": 2200}]}], "sent": ["a weekly", "a fiveHour"]}
+    ]},
+    {"name": "周额度的容差不变：重置时间差 6 小时以内还是同一次", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "weekly", "kind": "weekly", "minutes": 10080, "remaining": 5, "resetsAt": 5000}]}], "sent": ["a weekly"]},
+      {"at": 110, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "weekly", "kind": "weekly", "minutes": 10080, "remaining": 5, "resetsAt": 5360}]}], "sent": []},
+      {"at": 112, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "weekly", "kind": "weekly", "minutes": 10080, "remaining": 5, "resetsAt": 5721}]}], "sent": ["a weekly"]}
+    ]},
+    {"name": "不是 5 小时的短窗口不提醒", "steps": [
+      {"at": 30, "sources": [{"id": "a", "provider": "minimax", "windows": [{"id": "m-5h", "kind": "hours", "minutes": 180, "remaining": 5, "resetsAt": 180, "pool": "M3"}]}], "sent": []}
+    ]},
+    {"name": "刷新失败、超过 16 分钟、来自将来的读数不提醒，也不改记录", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "claude", "isFailed": true, "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 300}]}], "sent": []},
+      {"at": 100, "sources": [{"id": "a", "provider": "claude", "fetchedAt": 83, "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 300}]}], "sent": []},
+      {"at": 100, "sources": [{"id": "a", "provider": "claude", "fetchedAt": 101, "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 300}]}], "sent": []},
+      {"at": 100, "sources": [{"id": "a", "provider": "claude", "fetchedAt": 84, "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 300}]}], "sent": ["a fiveHour"]},
+      {"at": 102, "sources": [{"id": "a", "provider": "claude", "isFailed": true, "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 700}]}], "sent": []},
+      {"at": 104, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 300}]}], "sent": []}
+    ]}
+  ]
+}

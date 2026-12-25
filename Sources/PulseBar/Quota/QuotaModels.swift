@@ -20,6 +20,8 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
         return (6 * 86400...8 * 86400).contains(duration)
     }
 
+    var isFiveHour: Bool { label.key.hasSuffix(".fiveHour") && duration.map(WindowNaming.isFiveHours) == true }
+
     func pace(now: Date = Date()) -> PaceInfo? {
         guard let duration, duration > 0, let resetsAt else { return nil }
         let left = resetsAt.timeIntervalSince(now)

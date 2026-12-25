@@ -51,13 +51,16 @@ struct GeneralPane: View {
                 SettingsRow(title: t("settings.alerts.title"), detail: t("settings.alerts.detail")) {
                     Toggle(t("settings.alerts.title"), isOn: Bindable(state.alerts).isOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
-                if state.alerts.isOn, state.alerts.isDenied {
+                SettingsRow(title: t("settings.alerts.fiveHour.title"), detail: t("settings.alerts.fiveHour.detail")) {
+                    Toggle(t("settings.alerts.fiveHour.title"), isOn: Bindable(state.alerts).isFiveHourOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                if state.alerts.isAnyOn, state.alerts.isDenied {
                     SettingsProblem(text: t("settings.alerts.denied")) {
                         Button(t("settings.openSystemSettings")) {
                             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
                         }
                     }
-                } else if state.alerts.isOn, let problem = state.alerts.problem {
+                } else if state.alerts.isAnyOn, let problem = state.alerts.problem {
                     SettingsProblem(text: problem.text) {}
                 }
             }

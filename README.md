@@ -26,7 +26,7 @@ Shows how much quota you have left across your AI coding tools, and how many tok
 - **Daily trend**: a continuous quota curve and daily bars for each subscription, with tokens and estimated value from the usage sources you link; pay-as-you-go accounts show balance and daily spend. Quota is recorded from the first launch of this version onward.
 - **Local usage**: tokens and estimated API value for today, 7 days or 30 days, by source, model and project, with request rates and an 18-week heatmap. Pick a project to see only its usage.
 - **Several computers together**: enter the same sync code on computers in one local network, and each shows every subscription and the combined usage. An account you use on more than one computer appears as one card. Works between macOS and Windows. Off by default.
-- **Weekly quota alerts**: a notification when a weekly quota is being used too fast or is down to 10%. Off by default.
+- **Quota alerts**: a notification when a weekly quota is being used too fast or is down to 10%, or when a 5-hour quota is down to 10% with at least 1 hour until it resets. Two switches, both off by default.
 - **Your time zone**: follow the system or choose the time zone in which days start.
 - **Open at login and update checks**: PulseBar tells you when a new version is out. It downloads, verifies and installs it only after you click **Update and restart**.
 - **11 languages**: switch at any time without restarting.
@@ -101,7 +101,7 @@ The Windows version is a preview. It covers the same eight providers, quota hist
 - A small strip sits at the left, right or top edge of the screen. Point at it to open the panel, move away to close it, or drag the panel out to keep it floating. It gets out of the way of full-screen apps.
 - Claude Code, Codex and Antigravity CLI logs inside WSL are read as separate sources while WSL is running.
 - API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
-- Weekly alerts, opening at login and update checks work as on macOS and are in Settings → General. Antigravity quotas have not been checked against a real account.
+- Weekly alerts, opening at login and update checks work as on macOS and are in Settings → General. 5-hour alerts aren’t available yet. Antigravity quotas have not been checked against a real account.
 
 Building needs the .NET 10 SDK; the computer that runs it does not need .NET:
 
@@ -222,7 +222,7 @@ PulseBar/
 Design documents (in Chinese):
 
 - [Local usage](docs/local-usage.md): log formats, storage, deduplication, rates, time zones and projects
-- [Weekly quota alerts](docs/weekly-alerts.md): when an alert is sent
+- [Quota alerts](docs/weekly-alerts.md): when an alert is sent
 - [Sync protocol](docs/sync-protocol.md): what computers send each other, and how it is encrypted
 - [Releasing](docs/release.md): version numbers, signing and update checks
 - [Internationalization](docs/i18n.md): language selection, writing translations and layout checks
