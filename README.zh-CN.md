@@ -33,13 +33,25 @@
 - **全局快捷键**：默认 ⌃⌥P，在任何应用里打开或关闭弹窗，可修改或清除。
 - **外观**：弹窗和配置窗口可选跟随系统、浅色、深色。
 
-| 额度详情与每日变化 | 本机用量 |
-| :---: | :---: |
-| <img src="docs/screenshots/zh-CN/quota-detail.png" width="380" alt="Claude 额度详情：时间进度、每日变化、5 小时每轮 token 和重置卡"> | <img src="docs/screenshots/zh-CN/usage.png" width="380" alt="本机用量：每日折算费用、速率曲线、18 周热力图，按模型和项目的明细"> |
+<p align="center">
+  <strong>额度详情与每日变化</strong><br><br>
+  <img src="docs/screenshots/zh-CN/quota-detail.png" width="408" alt="Claude 额度详情：时间进度、每日变化、5 小时每轮 token 和重置卡">
+</p>
 
-| 通用设置 | 额度来源 |
-| :---: | :---: |
-| <img src="docs/screenshots/zh-CN/settings-general.png" width="400" alt="通用设置：语言、时区、外观、状态栏内容、提醒、启动与更新"> | <img src="docs/screenshots/zh-CN/settings-quota-sources.png" width="400" alt="额度来源设置：八家厂商"> |
+<p align="center">
+  <strong>本机用量</strong><br><br>
+  <img src="docs/screenshots/zh-CN/usage.png" width="408" alt="本机用量：每日折算费用、速率曲线、18 周热力图，按模型和项目的明细">
+</p>
+
+<p align="center">
+  <strong>通用设置</strong><br><br>
+  <img src="docs/screenshots/zh-CN/settings-general.png" width="740" alt="通用设置：语言、时区、外观、状态栏内容、提醒、启动与更新">
+</p>
+
+<p align="center">
+  <strong>额度来源</strong><br><br>
+  <img src="docs/screenshots/zh-CN/settings-quota-sources.png" width="740" alt="额度来源设置：八家厂商">
+</p>
 
 ## 额度来源
 

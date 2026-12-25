@@ -33,13 +33,25 @@ Shows how much quota you have left across your AI coding tools, and how many tok
 - **Global shortcut**: ⌃⌥P opens or closes the popover from any app. You can change or clear it.
 - **Light, dark or system appearance** for the popover and settings window.
 
-| Quota details and daily trend | Local usage |
-| :---: | :---: |
-| <img src="docs/screenshots/en/quota-detail.png" width="380" alt="Claude quota details with pace markers, daily trend charts, tokens per 5-hour session and reset credits"> | <img src="docs/screenshots/en/usage.png" width="380" alt="Local usage with daily value, request rate, 18-week heatmap, and breakdowns by model and project"> |
+<p align="center">
+  <strong>Quota details and daily trend</strong><br><br>
+  <img src="docs/screenshots/en/quota-detail.png" width="408" alt="Claude quota details with pace markers, daily trend charts, tokens per 5-hour session and reset credits">
+</p>
 
-| General settings | Quota sources |
-| :---: | :---: |
-| <img src="docs/screenshots/en/settings-general.png" width="400" alt="General settings with language, time zone, appearance, menu bar items, alerts, startup and updates"> | <img src="docs/screenshots/en/settings-quota-sources.png" width="400" alt="Quota source settings listing all eight providers"> |
+<p align="center">
+  <strong>Local usage</strong><br><br>
+  <img src="docs/screenshots/en/usage.png" width="408" alt="Local usage with daily value, request rate, 18-week heatmap, and breakdowns by model and project">
+</p>
+
+<p align="center">
+  <strong>General settings</strong><br><br>
+  <img src="docs/screenshots/en/settings-general.png" width="740" alt="General settings with language, time zone, appearance, menu bar items, alerts, startup and updates">
+</p>
+
+<p align="center">
+  <strong>Quota sources</strong><br><br>
+  <img src="docs/screenshots/en/settings-quota-sources.png" width="740" alt="Quota source settings listing all eight providers">
+</p>
 
 ## Quota sources
 
