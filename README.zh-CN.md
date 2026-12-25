@@ -236,7 +236,7 @@ PulseBar/
 - [openusage](https://github.com/robinebers/openusage)（MIT）
 - [codeburn](https://github.com/getagentseal/codeburn)（MIT）
 
-模型价格以各家官方价格页为准，官方已不列的旧型号取自 [LiteLLM](https://github.com/BerriAI/litellm)。解压 Codex 日志使用 [zstd](https://github.com/facebook/zstd)。
+模型价格以各家官方国际站的美元价格页为准，官方已不列的旧型号取自 [LiteLLM](https://github.com/BerriAI/litellm)。解压 Codex 日志使用 [zstd](https://github.com/facebook/zstd)。
 
 各家的名称和 logo 归其所有者所有，这里只用来标识对应的服务。PulseBar 与这些公司没有关联。
 

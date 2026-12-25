@@ -98,7 +98,7 @@ CREATE TABLE scan_logs (
 - `UsageScanner`：找出变化的日志并调度读取；`ClaudeLogReader`、`CodexLogReader`、`AgyLogReader` 各读一家。
 - `UsageStore`：建表、写入；`UsageRollup`：按刻钟的中间合计；`UsageReader`（在 `Sync/UsageFleet.swift`）：更新合计、去重、按范围和时间查询；`UsageSummary`：按日期汇总，供用量页、TODAY 和热力图使用。
 - `UsageRates`：近 24 小时的 RPM、TPM，读这段时间的明细。
-- `UsagePricing`：内置的标准 API 价格表。按系列维护（Claude、GPT、Gemini、GLM），官方在售的通用型号都列上，不只列用过的。没有价格的模型显示“未定价”，总额注明只含已定价部分。
+- `UsagePricing`：内置的标准 API 价格表。按系列维护（Claude、GPT、Gemini、GLM、Kimi、MiniMax、DeepSeek），官方在售的通用型号都列上，不只列用过的。没有价格的模型显示“未定价”，总额注明只含已定价部分。各家都用官方国际站的美元价，不按汇率折算人民币价；历史用量按现在的价格表算，促销到期这类写明了日期的除外。DeepSeek 高峰时段翻倍，按每次请求的时间算。
 - 外部依赖只有 `facebook/zstd`，用来解压 Codex 的 `.jsonl.zst`。
 
 ## 六、验收

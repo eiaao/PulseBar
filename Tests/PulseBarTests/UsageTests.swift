@@ -536,6 +536,30 @@ struct UsageTests {
         #expect(UsagePricing.price(for: "claude-haiku-4-5-20251001") != nil)
         #expect(UsagePricing.price(for: "codex-auto-review") == nil)
     }
+
+    /// 期望值照官方价格页（2026-12-25）手算，每次各 100 万：输入、输出、缓存读、5 分钟写、1 小时写。
+    @Test func kimiMiniMaxDeepSeekPrices() throws {
+        func cost(_ model: String, _ tokens: [Int], at time: String = "2026-12-21T00:00:00Z") throws -> Double {
+            let ts = Int64(try Date(time, strategy: .iso8601).timeIntervalSince1970 * 1000)
+            return try #require(UsagePricing.price(for: model), "\(model)").cost(of: UsageEvent(
+                id: "", ts: ts, sessionID: "", input: tokens[0], output: tokens[1], cacheRead: tokens[2], cacheWrite5m: tokens[3], cacheWrite1h: tokens[4]))
+        }
+        func isClose(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 1e-9 }
+        let m = 1_000_000
+        #expect(try isClose(cost("kimi-k3.1-pro", [m, m, m, m, m]), 2 + 10 + 0.2 + 2 + 4))
+        #expect(try isClose(cost("kimi-k3.1-pro-highspeed", [m, m, m, m, m]), 4 + 20 + 0.2 + 4 + 8))
+        #expect(try isClose(cost("MiniMax-M4[1m]", [m, m, m, 0, 0]), 0.8 + 3.1 + 0.05))
+        // MiniMax-M3 的分档看含缓存的输入，刚好 512k 还是低档
+        #expect(try isClose(cost("MiniMax-M3", [500_000, m, 12_000, 0, 0]), 0.15 + 1.2 + 0.00072))
+        #expect(try isClose(cost("MiniMax-M3", [500_000, m, 12_001, 0, 0]), 2 * (0.15 + 1.2 + 0.06 * 0.012001)))
+        // DeepSeek 高峰：UTC 周一到周五 1–4 点、6–10 点
+        for (time, factor) in [("2026-12-21T00:59:59Z", 1.0), ("2026-12-21T01:00:00Z", 2), ("2026-12-21T03:59:59Z", 2), ("2026-12-21T04:00:00Z", 1), ("2026-12-21T06:00:00Z", 2),
+                               ("2026-12-21T10:00:00Z", 1), ("2026-12-25T09:59:59Z", 2), ("2026-12-26T02:00:00Z", 1), ("2026-12-27T02:00:00Z", 1)] {
+            #expect(try isClose(cost("deepseek-v4-pro", [m, m, m, 0, 0], at: time), factor * (0.66 + 1.98 + 0.022)), "\(time)")
+        }
+        #expect(try cost("deepseek-v4-flash", [m, 0, 0, 0, 0]) == 0.15)
+        for unpublished in ["kimi-for-coding", "k3.1-pro", "MiniMax-M2.7", "deepseek-chat"] { #expect(UsagePricing.price(for: unpublished) == nil, "\(unpublished)") }
+    }
 }
 
 struct UsageRateTests {

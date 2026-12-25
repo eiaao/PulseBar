@@ -3,12 +3,15 @@ import Foundation
 
 /// 标准 API 价（美元 / 百万 token）。只用来折算，不是账单；不含 Codex priority、ultrafast 档位的加价。
 /// 2026-12-21 按 Claude、OpenAI、Gemini、Z.ai 官方价格页录入；官方页已不列的旧型号取自 LiteLLM 公开价格表。
+/// Kimi、MiniMax、DeepSeek 只收官方价格页上的，2026-12-25 录入；和 GLM 一样用国际站的美元价，不拿人民币价折算。
 enum UsagePricing {
     struct Price {
         fileprivate let input, output, cacheRead, write5m, write1h: Double
         fileprivate var long: Long?
         /// 从这个时间起改用另一份价格。
         fileprivate var later: (from: Int64, price: [Double])?
+        /// 高峰时段整次请求翻倍（DeepSeek）。
+        fileprivate var doublesAtPeak = false
     }
 
     /// 单次请求的输入（含缓存）超过阈值时，整次请求加价。
@@ -26,8 +29,18 @@ enum UsagePricing {
               long: Long(threshold: 272_000, inputFactor: 2, outputFactor: 1.5))
     }
 
-    private static func flat(_ input: Double, _ output: Double, read: Double) -> Price {
-        Price(input: input, output: output, cacheRead: read, write5m: 0, write1h: 0)
+    private static func flat(_ input: Double, _ output: Double, read: Double, long: Long? = nil) -> Price {
+        Price(input: input, output: output, cacheRead: read, write5m: 0, write1h: 0, long: long)
+    }
+
+    /// 缓存写 5 分钟档和输入同价，1 小时档翻倍；没有长上下文分档。
+    private static func kimi(_ input: Double, _ output: Double, read: Double) -> Price {
+        Price(input: input, output: output, cacheRead: read, write5m: input, write1h: input * 2)
+    }
+
+    /// 填平峰价。
+    private static func deepseek(_ input: Double, _ output: Double, read: Double) -> Price {
+        Price(input: input, output: output, cacheRead: read, write5m: 0, write1h: 0, doublesAtPeak: true)
     }
 
     private static func gemini(_ input: Double, _ output: Double, read: Double, long: Long? = nil, later: (from: Int64, price: [Double])? = nil) -> Price {
@@ -138,6 +151,27 @@ enum UsagePricing {
         "glm-4.5-airx": flat(1.1, 4.5, read: 0.22),
         "glm-4.5-flash": flat(0, 0, read: 0),
         "glm-4.5v": flat(0.6, 1.8, read: 0.11),
+
+        // Kimi，https://platform.kimi.ai/docs/pricing/chat 。套餐里的 kimi-for-coding 等没有公开价，不列。
+        "kimi-k3.2-flash": kimi(0.3, 1.2, read: 0.006),
+        "kimi-k3.1-pro": kimi(2, 10, read: 0.2),
+        "kimi-k3.1-pro-highspeed": kimi(4, 20, read: 0.2),
+        "kimi-k3": kimi(3, 15, read: 0.3),
+        "kimi-k2.7-code": flat(0.95, 4, read: 0.19),
+        "kimi-k2.7-code-highspeed": flat(1.9, 8, read: 0.38),
+        "kimi-k2.6": flat(0.95, 4, read: 0.16),
+
+        // MiniMax，https://platform.minimax.io/docs/pricing/overview 。不含美国托管和 priority 的加价：日志里分不出来。
+        "minimax-m4": flat(0.8, 3.1, read: 0.05),
+        "minimax-m4-highspeed": flat(1.6, 6.2, read: 0.1),
+        "minimax-m3.1-flash": flat(0.15, 0.6, read: 0.015),
+        "minimax-m3": flat(0.3, 1.2, read: 0.06, long: Long(threshold: 512_000, inputFactor: 2, outputFactor: 2)),
+
+        // DeepSeek，https://api-docs.deepseek.com/quick_start/pricing 。两个 v4-flash 旧名官方写明按 deepseek-flash 计费。
+        "deepseek-flash": deepseek(0.15, 0.6, read: 0.003),
+        "deepseek-v4-flash": deepseek(0.15, 0.6, read: 0.003),
+        "deepseek-v4-flash-vision-exp": deepseek(0.15, 0.6, read: 0.003),
+        "deepseek-v4-pro": deepseek(0.66, 1.98, read: 0.022),
     ]
 
     /// 价格表的指纹：存好的费用是按哪份价格算的，见 `UsageRollup`。
@@ -146,9 +180,15 @@ enum UsagePricing {
     /// 没有价格时返回 nil，界面显示“未定价”。
     static func price(for model: String) -> Price? { prices[baseName(model)] }
 
-    /// 去掉日期后缀和 agy 的推理强度后缀：`claude-haiku-4-5-20251001`、`gemini-4-neon-h`。
+    /// 不分大小写（官方写 `MiniMax-M4`），去掉 Claude Code 的 `[1m]`、日期后缀和 agy 的推理强度后缀：`claude-haiku-4-5-20251001`、`gemini-4-neon-h`。
     private static func baseName(_ model: String) -> String {
-        model.replacing(#/-(20\d{6}|(tiered-)?(low|medium|high|l|m|h))$/#, with: "")
+        model.lowercased().replacing("[1m]", with: "").replacing(#/-(20\d{6}|(tiered-)?(low|medium|high|l|m|h))$/#, with: "")
+    }
+
+    /// DeepSeek 的高峰：UTC 周一到周五 1–4 点、6–10 点。官方把中国法定节假日整天算平峰，这里没有节假日表，那几天的高峰时段会算高一倍。
+    fileprivate static func isPeak(_ ts: Int64) -> Bool {
+        let hours = ts / 3_600_000, weekday = (hours / 24 + 4) % 7 // 1970-01-01 是周四；0 是周日
+        return (1...5).contains(weekday) && [1, 2, 3, 6, 7, 8, 9].contains(hours % 24)
     }
 }
 
@@ -160,6 +200,6 @@ extension UsagePricing.Price {
         let long = long.flatMap { prompt > $0.threshold ? $0 : nil }
         let inputSide = Double(event.input) * input + Double(event.cacheRead) * read
             + Double(event.cacheWrite5m) * write5m + Double(event.cacheWrite1h) * write1h
-        return (inputSide * (long?.inputFactor ?? 1) + Double(event.output) * output * (long?.outputFactor ?? 1)) / 1_000_000
+        return (inputSide * (long?.inputFactor ?? 1) + Double(event.output) * output * (long?.outputFactor ?? 1)) / 1_000_000 * (doublesAtPeak && UsagePricing.isPeak(event.ts) ? 2 : 1)
     }
 }

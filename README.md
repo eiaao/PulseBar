@@ -236,7 +236,7 @@ Quota endpoint formats and handling rules were informed by these open source pro
 - [openusage](https://github.com/robinebers/openusage) (MIT)
 - [codeburn](https://github.com/getagentseal/codeburn) (MIT)
 
-Model prices come from each provider's official pricing page. Prices for older models no longer listed there come from [LiteLLM](https://github.com/BerriAI/litellm). Codex logs are decompressed with [zstd](https://github.com/facebook/zstd).
+Model prices come from each provider's official international pricing page, in US dollars. Prices for older models no longer listed there come from [LiteLLM](https://github.com/BerriAI/litellm). Codex logs are decompressed with [zstd](https://github.com/facebook/zstd).
 
 Provider names and logos belong to their respective owners and are used only to identify their services. PulseBar is not affiliated with these companies.
 
