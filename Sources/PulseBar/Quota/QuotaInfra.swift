@@ -73,7 +73,7 @@ enum HTTP {
     }
 
     /// 常见的网络错误用自己的说法：系统给的文字跟着系统语言走，不跟界面语言。
-    private static func describe(_ error: URLError, host: String) -> LocalizedMessage {
+    static func describe(_ error: URLError, host: String) -> LocalizedMessage {
         let kind = switch error.code {
         case .notConnectedToInternet: "offline"
         case .timedOut: "timeout"

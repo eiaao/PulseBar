@@ -111,15 +111,20 @@ struct GeneralPane: View {
             }
             SettingsRow(title: t("settings.update.version", ["version": updates.current.text]), detail: updateDetail) {
                 HStack(spacing: 8) {
-                    if updates.isChecking { ProgressView().controlSize(.small) }
-                    if updates.available != nil {
-                        Button(t("settings.update.download")) { NSWorkspace.shared.open(UpdateChecker.downloadPage) }.controlSize(.small)
+                    if updates.phase == .checking { ProgressView().controlSize(.small) }
+                    if let version = updates.available {
+                        Button(t("settings.update.notes")) { NSWorkspace.shared.open(AppUpdater.releasePage(version)) }.controlSize(.small).fixedSize()
+                        UpdateButton(updates: updates)
+                    } else {
+                        Button(t("settings.update.check")) { updates.check() }.controlSize(.small).disabled(updates.phase != .idle)
                     }
-                    Button(t("settings.update.check")) { Task { await updates.check() } }.controlSize(.small).disabled(updates.isChecking)
                 }
             }
-            if let failure = updates.failure {
+            if let failure = updates.checkFailure {
                 SettingsProblem(text: t("settings.update.failed", ["reason": failure])) {}
+            }
+            if let failure = updates.installFailure {
+                SettingsProblem(text: t("popover.updateFailed", ["reason": failure])) {}
             }
         }
         // 从系统设置回来时重新看一眼：登录项和通知权限都可能改过。
@@ -131,6 +136,7 @@ struct GeneralPane: View {
 
     /// 只有查成的那次才说得出是不是最新，时间一起写上。
     private var updateDetail: String {
+        if let progress = state.updates.progressText { return progress }
         guard let checkedAt = state.updates.checkedAt else { return t("settings.update.never") }
         let time = "\(DateText.day(checkedAt, state.calendar)) \(DateText.time(checkedAt, state.calendar))"
         return if let version = state.updates.available {

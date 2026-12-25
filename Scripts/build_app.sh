@@ -3,6 +3,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # UNIVERSAL=1：同时支持 Apple 芯片和 Intel，发布用。
+# RELEASE=1：正式发布，缺更新公钥或 Developer ID 签名就停下；不设时照样能打出本机测试用的包。
+PUBLIC_KEY=$(cat Resources/update-public-key.txt 2>/dev/null || true)
+if [ -n "${RELEASE:-}" ]; then
+  [ -n "$PUBLIC_KEY" ] || { echo "error: Resources/update-public-key.txt is missing; without it the app cannot update itself" >&2; exit 1; }
+  [[ "${SIGN_ID:-}" == "Developer ID Application:"* ]] || { echo "error: SIGN_ID is not a Developer ID Application identity" >&2; exit 1; }
+fi
+
 ARCHS=()
 if [ -n "${UNIVERSAL:-}" ]; then ARCHS=(--arch arm64 --arch x86_64); fi
 
@@ -12,7 +19,7 @@ BIN="$(swift build -c release --show-bin-path ${ARCHS[@]+"${ARCHS[@]}"})/PulseBa
 
 APP="dist/PulseBar.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/logos" "$APP/Contents/Resources/i18n"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/logos" "$APP/Contents/Resources/i18n" "$APP/Contents/Frameworks"
 
 cp "$BIN" "$APP/Contents/MacOS/PulseBar"
 chmod +x "$APP/Contents/MacOS/PulseBar"
@@ -22,6 +29,11 @@ cp -a Resources/logos/. "$APP/Contents/Resources/logos/"
 
 # Bundle translations (loaded by Sources/PulseBar/I18n/Catalog.swift)
 cp Resources/i18n/*.json "$APP/Contents/Resources/i18n/"
+
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+ditto .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework "$SPARKLE"
+# 这两个 XPC 服务只有开了沙盒的应用才用。
+rm -r "$SPARKLE/XPCServices" "$SPARKLE/Versions/B/XPCServices"
 
 cp LICENSE THIRD-PARTY-NOTICES.txt "$APP/Contents/Resources/"
 
@@ -46,9 +58,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key><true/>
     <key>NSLocalNetworkUsageDescription</key><string>PulseBar syncs quotas and usage directly with your other computers on the local network.</string>
     <key>NSBonjourServices</key><array><string>_pulsebar._tcp</string></array>
+    <key>SUFeedURL</key><string>https://pulsebar.top/updates/mac/appcast.xml</string>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SUEnableAutomaticChecks</key><false/>
+    <key>SUAllowsAutomaticUpdates</key><false/>
 </dict>
 </plist>
 PLIST
+[ -z "$PUBLIC_KEY" ] || plutil -insert SUPublicEDKey -string "$PUBLIC_KEY" "$APP/Contents/Info.plist"
 # 构建号就用版本号：每次发布都会变大，不用另外记一个数。
 plutil -insert CFBundleVersion -string "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" "$APP/Contents/Info.plist"
 
@@ -78,16 +96,20 @@ print(f"{len(languages)} languages, {len(keys)} entries each")
 PY
 echo "==> Translations verified"
 
-SIGN_ID="${SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F\" '/Apple Development:/ { print $2; exit }' || true)}"
+SIGN_ID="${SIGN_ID-$(security find-identity -v -p codesigning 2>/dev/null | awk -F\" '/Apple Development:/ { print $2; exit }' || true)}"
 if [ -n "$SIGN_ID" ]; then
   echo "==> Signing with: $SIGN_ID"
   # 公证要求带时间戳。
   case "$SIGN_ID" in "Developer ID"*) TIMESTAMP=--timestamp ;; *) TIMESTAMP=--timestamp=none ;; esac
-  codesign --force --options runtime "$TIMESTAMP" --sign "$SIGN_ID" "$APP"
+  SIGN=(--options runtime "$TIMESTAMP" --sign "$SIGN_ID")
 else
   echo "==> Ad-hoc signing"
-  codesign --force --sign - "$APP"
+  SIGN=(--sign -)
 fi
+# 从里到外逐个签。
+for part in "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE" "$APP"; do
+  codesign --force "${SIGN[@]}" "$part"
+done
 
 codesign --verify --deep --strict --verbose=2 "$APP"
 echo "==> Built $APP"

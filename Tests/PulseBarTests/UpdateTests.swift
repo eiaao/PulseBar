@@ -1,30 +1,29 @@
 import AppKit
 import Foundation
 import ServiceManagement
+import Sparkle
 import SwiftUI
 import Testing
 @testable import PulseBar
 
 @MainActor
 struct UpdateTests {
-    private final class Server {
-        var status = 200, body = #"{"tag_name":"v0.2.0"}"#
-        var error: ProviderError?
-        var headers: [String: String] = [:]
-        var requests: [(URL, [String: String])] = []
+    private final class FakeEngine: UpdateEngine {
+        var onEvent: (UpdateEvent) -> Void = { _ in }
+        var runs: [Bool] = []
+        var refusal: UpdateError?
+        func run(installing: Bool) throws {
+            runs.append(installing)
+            if let refusal { throw refusal }
+        }
+        func send(_ events: UpdateEvent...) { events.forEach(onEvent) }
     }
 
-    private let server = Server()
+    private let engine = FakeEngine()
     private let defaults = UserDefaults(suiteName: "pb-update-\(UUID().uuidString)")!
     private let now = Date(timeIntervalSince1970: 1_798_000_000)
 
-    private func checker(_ current: String = "0.1.0") -> UpdateChecker {
-        UpdateChecker(defaults: defaults, current: AppVersion(current)!) { [server] url, headers in
-            server.requests.append((url, headers))
-            if let error = server.error { throw error }
-            return HTTPResult(data: Data(server.body.utf8), response: HTTPURLResponse(url: url, statusCode: server.status, httpVersion: nil, headerFields: server.headers)!)
-        }
-    }
+    private func updater(_ current: String = "0.1.0") -> AppUpdater { AppUpdater(defaults: defaults, current: AppVersion(current)!, engine: engine) }
 
     @Test(arguments: [("0.1.0", "0.1.0", false), ("0.1.0", "v0.1.1", true), ("0.9.0", "0.10.0", true), ("1.0", "1.0.0", false), ("1.0.1", "1.0", false), ("2.0.0", "v1.9.9", false)])
     func compares(current: String, latest: String, isNewer: Bool) throws {
@@ -33,74 +32,77 @@ struct UpdateTests {
 
     @Test(arguments: ["", "v", "latest", "1.2-beta", "1..2", "１.2"]) func rejectsOtherTags(tag: String) { #expect(AppVersion(tag) == nil) }
 
-    @Test func findsANewerVersion() async {
-        let checker = checker()
-        #expect(checker.checkedAt == nil && checker.available == nil)
-        await checker.check(now: now)
-        #expect(checker.available?.text == "0.2.0" && checker.checkedAt == now && checker.failure == nil)
+    /// 查到新版只提示；用户点了才让引擎去装。
+    @Test func installsOnlyWhenAsked() throws {
+        let updater = updater()
+        updater.check()
+        #expect(updater.phase == .checking && engine.runs == [false])
+        engine.send(.found(AppVersion("0.2.0")!), .finished)
+        #expect(updater.available?.text == "0.2.0" && updater.checkedAt != nil && updater.phase == .idle && engine.runs == [false])
         // 重启后还记得；装了新版就不再提示。
-        #expect(self.checker().available?.text == "0.2.0")
-        #expect(self.checker("0.2.0").available == nil)
+        #expect(self.updater().available?.text == "0.2.0" && self.updater("0.2.0").available == nil)
+
+        let again = self.updater()
+        again.install()
+        #expect(again.phase == .downloading(nil) && engine.runs == [false, true])
+        again.install()
+        #expect(engine.runs.count == 2)
+        engine.send(.found(AppVersion("0.3.0")!), .downloading(0.5))
+        #expect(again.phase == .downloading(0.5) && again.available?.text == "0.3.0")
+        engine.send(.installing, .failed(LocalizedMessage("error.update.signature")))
+        #expect(again.phase == .idle && again.installFailure?.key == "error.update.signature" && again.checkFailure == nil && again.available != nil)
+        again.install()
+        #expect(again.installFailure == nil)
+        // 点的时候这一版已经撤回了。
+        engine.send(.upToDate)
+        #expect(again.phase == .idle && again.available == nil && self.updater().available == nil)
     }
 
-    /// 断网、限流、没有发布、内容不对：都要说没查成，不能当成“已是最新”。
-    @Test func failuresAreNotUpToDate() async {
-        let checker = checker()
-        server.error = .network(LocalizedMessage("error.network.offline", ["host": "api.github.com"]))
-        await checker.check(now: now)
-        #expect(checker.failure?.key == "error.network.offline" && checker.checkedAt == nil)
-        server.error = nil
-        for (status, body, key) in [(403, "{}", "error.http"), (404, "{}", "error.update.noRelease"), (200, "<html>", "error.responseChanged"), (200, #"{"tag_name":"nightly"}"#, "error.responseChanged")] {
-            (server.status, server.body) = (status, body)
-            await checker.check(now: now)
-            #expect(checker.failure?.key == key && checker.checkedAt == nil)
+    /// 没查成不能当成“已是最新”，上次查成的时间不变。
+    @Test func failuresAreNotUpToDate() {
+        let updater = updater()
+        updater.check()
+        engine.send(.failed(LocalizedMessage("error.network.offline", ["host": "pulsebar.top"])))
+        #expect(updater.checkFailure?.key == "error.network.offline" && updater.checkedAt == nil && updater.phase == .idle)
+        updater.check()
+        engine.send(.upToDate)
+        #expect(updater.checkFailure == nil && updater.checkedAt != nil && updater.available == nil)
+        let checkedAt = updater.checkedAt
+        engine.refusal = UpdateError(LocalizedMessage("error.update.localBuild"))
+        updater.check()
+        #expect(updater.checkFailure?.key == "error.update.localBuild" && updater.checkedAt == checkedAt && updater.phase == .idle)
+    }
+
+    @Test func automaticChecks() {
+        let updater = updater(), now = Date()
+        updater.checkIfDue(now: now)
+        engine.send(.failed(.verbatim("x")))
+        updater.checkIfDue(now: now + 3599)
+        #expect(engine.runs == [false])
+        updater.checkIfDue(now: now + 3600)
+        #expect(engine.runs == [false, false])
+        engine.send(.upToDate)
+        updater.checkIfDue(now: now + 86000)
+        #expect(engine.runs.count == 2)
+        updater.checkIfDue(now: now + 86500)
+        #expect(engine.runs.count == 3)
+        engine.send(.upToDate)
+        updater.isAutomatic = false
+        updater.checkIfDue(now: now + 9 * 86400)
+        #expect(engine.runs.count == 3 && !self.updater().isAutomatic)
+    }
+
+    /// Sparkle 把原因包在里层。
+    @Test func explainsSparkleErrors() {
+        func error(_ code: SUError, _ inner: NSError? = nil) -> NSError {
+            NSError(domain: SUSparkleErrorDomain, code: Int(code.rawValue), userInfo: inner.map { [NSUnderlyingErrorKey: $0] } ?? [:])
         }
-        (server.status, server.body) = (200, #"{"tag_name":"v0.1.0"}"#)
-        await checker.check(now: now)
-        #expect(checker.failure == nil && checker.checkedAt == now && checker.available == nil)
-        // 之后又断网：上次查成的时间不变，同时写明这次没查成。
-        server.error = .network(LocalizedMessage("error.network.offline", ["host": "api.github.com"]))
-        await checker.check(now: now.addingTimeInterval(60))
-        #expect(checker.failure != nil && checker.checkedAt == now)
-    }
-
-    /// 限流要写明原因和什么时候可以再试；普通的 403 照原样写。
-    @Test(arguments: [
-        (429, ["Retry-After": "60"], 60), (429, [:], 300), (403, ["Retry-After": "120"], 120),
-        (403, ["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "RESET"], 1800), (403, ["X-RateLimit-Remaining": "12"], nil), (403, [:], nil),
-    ] as [(Int, [String: String], Double?)]) func rateLimits(status: Int, headers: [String: String], wait: Double?) async {
-        let now = Date(), checker = checker()
-        server.status = status
-        server.headers = headers.mapValues { $0 == "RESET" ? String(Int(now.timeIntervalSince1970) + 1800) : $0 }
-        await checker.check(now: now)
-        guard let wait else { return #expect(checker.failure == ProviderError.http(status: 403, host: "api.github.com").message) }
-        // 只写到分钟，跨分钟时差一格。
-        let possible = [-1, 0, 1].map { ProviderError.rateLimited(retryAt: now + wait + $0).message }
-        #expect(checker.failure.map(possible.contains) == true && checker.checkedAt == nil)
-    }
-
-    @Test func automaticChecks() async {
-        let checker = checker()
-        await checker.checkIfDue(now: now)
-        await checker.checkIfDue(now: now.addingTimeInterval(86399))
-        #expect(server.requests.count == 1)
-        server.status = 500
-        await checker.checkIfDue(now: now.addingTimeInterval(86400))
-        await checker.checkIfDue(now: now.addingTimeInterval(86400 + 3599))
-        #expect(server.requests.count == 2)
-        await checker.checkIfDue(now: now.addingTimeInterval(86400 + 3600))
-        #expect(server.requests.count == 3)
-        checker.isAutomatic = false
-        await checker.checkIfDue(now: now.addingTimeInterval(9 * 86400))
-        #expect(server.requests.count == 3 && !self.checker().isAutomatic)
-    }
-
-    /// 请求里的内容都是固定的。
-    @Test func requestSaysNothingAboutTheUser() async throws {
-        await checker().check(now: now)
-        let (url, headers) = try #require(server.requests.first)
-        #expect(url.absoluteString == "https://api.github.com/repos/eiaao/PulseBar/releases/latest")
-        #expect(headers == ["Accept": "application/vnd.github+json", "Accept-Language": "en", "User-Agent": "PulseBar"])
+        let offline = NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet, userInfo: [NSURLErrorFailingURLErrorKey: URL(string: "https://github.com/x")!])
+        #expect(UpdateError(error(.downloadError, offline)).message == LocalizedMessage("error.network.offline", ["host": "github.com", "code": NSURLErrorNotConnectedToInternet]))
+        #expect(UpdateError(error(.installationError, error(.validationError))).message.key == "error.update.signature")
+        #expect(UpdateError(error(.runningFromDiskImageError)).message.key == "error.update.location")
+        #expect(UpdateError(error(.installationCanceledError)).message.key == "error.update.permission")
+        #expect(UpdateError(error(.relaunchError)).message.isVerbatim)
     }
 
     // MARK: 登录时打开

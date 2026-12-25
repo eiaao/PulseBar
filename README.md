@@ -28,7 +28,7 @@ Shows how much quota you have left across your AI coding tools, and how many tok
 - **Several computers together**: enter the same sync code on computers in one local network, and each shows every subscription and the combined usage. An account you use on more than one computer appears as one card. Works between macOS and Windows. Off by default.
 - **Weekly quota alerts**: a notification when a weekly quota is being used too fast or is down to 10%. Off by default.
 - **Your time zone**: follow the system or choose the time zone in which days start.
-- **Open at login and update checks**: PulseBar tells you when a new version is out and opens the download page. It never installs anything by itself.
+- **Open at login and update checks**: PulseBar tells you when a new version is out. On macOS it downloads, verifies and installs it only after you click **Update and restart**; on Windows it opens the download page.
 - **11 languages**: switch at any time without restarting.
 - **Global shortcut**: ⌃⌥P opens or closes the popover from any app. You can change or clear it.
 - **Light, dark or system appearance** for the popover and settings window.
@@ -75,7 +75,7 @@ You can add the same provider more than once and give each source its own refres
 - **Existing sign-ins are read-only.** PulseBar asks before reading them and never refreshes or rewrites them, because a refresh could sign you out of the official client. If a sign-in expires, sign in again there.
 - **API keys you enter** are stored in the macOS Keychain.
 - **Quota requests go to the provider.** Local logs and usage statistics are never sent to a server.
-- **Update checks** ask GitHub for the latest version number once a day. The request says nothing about you or your computer, and you can turn it off under **Settings → General**.
+- **Update checks** ask for the latest version number once a day: from pulsebar.top on macOS, which redirects to GitHub, and from GitHub on Windows. The request says nothing about you or your computer, and you can turn it off under **Settings → General**.
 - **Syncing between computers is off by default.** If you turn it on under **Settings → Devices**, quotas, usage statistics and source names go directly, encrypted, to computers in the same local network that use the same sync code. No server is involved. API keys, sign-in credentials, account emails, conversations and project paths are never sent. Anyone who knows the sync code can see this data, so keep it private. The format is described in [docs/sync-protocol.md](docs/sync-protocol.md) (in Chinese).
 - **Endpoints can change.** Apart from the DeepSeek balance API and `agy usage`, these are endpoints the official clients use internally. If a source fails to refresh entirely, PulseBar keeps its last snapshot and shows the reason. If only one part of a combined source such as Grok Bot / Cursor fails, the part that succeeded is updated and a note explains what is missing.
 

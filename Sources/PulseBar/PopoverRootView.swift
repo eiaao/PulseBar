@@ -54,6 +54,7 @@ struct PopoverRootView: View {
                     .fill(Theme.hairline)
                     .frame(height: 1)
 
+                if let version = state.updates.available { updateBar(version) }
                 footerBar
             }
         }
@@ -201,6 +202,25 @@ struct PopoverRootView: View {
         .background(Theme.amber.opacity(0.09))
     }
 
+    /// 有新版本时多出来的一行：点了才下载、安装并重启。
+    private func updateBar(_ version: AppVersion) -> some View {
+        let updates = state.updates
+        return HStack(spacing: 7) {
+            Image(systemName: updates.installFailure == nil ? "arrow.down.circle" : "exclamationmark.triangle.fill")
+                .font(.system(size: 10.5))
+                .foregroundStyle(updates.installFailure == nil ? Theme.cyan : Theme.amber)
+            Text(updates.progressText ?? updates.installFailure.map { t("popover.updateFailed", ["reason": $0]) } ?? t("popover.update", ["version": version.text]))
+                .font(.system(size: 10.5))
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            UpdateButton(updates: updates)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(Theme.cyan.opacity(0.09))
+    }
+
     private var footerBar: some View {
         HStack(spacing: 8) {
             let activeCount = state.entries.count
@@ -220,21 +240,6 @@ struct PopoverRootView: View {
             .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
 
             Spacer()
-
-            if let version = state.updates.available {
-                Button { NSWorkspace.shared.open(UpdateChecker.downloadPage) } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.down.circle").font(.system(size: 9, weight: .bold))
-                        Text(version.text).font(.system(size: 10, weight: .medium)).lineLimit(1)
-                    }
-                    .foregroundStyle(Theme.cyan)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Theme.cyan.opacity(0.12)).overlay(Capsule().strokeBorder(Theme.cyan.opacity(0.35), lineWidth: 0.75)))
-                }
-                .buttonStyle(.plain)
-                .hoverTip(t("popover.update", ["version": version.text]), isLabel: true)
-            }
 
             Button {
                 // 配置窗口里开着编辑框时，系统默认会拒绝退出。
