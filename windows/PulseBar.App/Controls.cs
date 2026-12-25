@@ -172,11 +172,22 @@ static class Controls
     }
 
     /// 三项指标里的一格：标题、数值、说明。说明放不下时换行。
-    public static Border Kpi(string title, string value, string note, Color tint)
+    /// `arrow` 在标题右边；`badge` 跟在数值后面，放不下时数值缩小，仍和旁边两格一样高。
+    public static Border Kpi(string title, string value, string note, Color tint, FrameworkElement? arrow = null, FrameworkElement? badge = null)
     {
         var detail = UI.Text(note, 8.5, tint, FontWeights.Medium);
         detail.TextWrapping = TextWrapping.Wrap;
-        return UI.Box(UI.V(1, UI.Text(title, 9, Theme.TextMuted, FontWeights.SemiBold), UI.Text(value, 15, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), detail), Theme.Well(0.26), new(8, 5, 6, 6), 8.5, Theme.Hairline);
+        FrameworkElement heading = UI.Text(title, 9, Theme.TextMuted, FontWeights.SemiBold), number = UI.Text(value, 15, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number);
+        if (arrow is not null) heading = UI.Between(heading, arrow, 2);
+        if (badge is not null)
+        {
+            number.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+            var height = number.DesiredSize.Height;
+            DockPanel.SetDock(badge, Dock.Right);
+            badge.Margin = new(5, 0, 0, 0);
+            number = new DockPanel { Height = height, HorizontalAlignment = HorizontalAlignment.Left, Children = { badge, new Viewbox { Child = number, StretchDirection = StretchDirection.DownOnly } } };
+        }
+        return UI.Box(UI.V(1, heading, number, detail), Theme.Well(0.26), new(8, 5, 6, 6), 8.5, Theme.Hairline);
     }
 }
 

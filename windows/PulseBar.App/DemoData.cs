@@ -87,7 +87,11 @@ static class DemoData
             var usage = Usage(false);
             foreach (var id in windows.Select(w => (string?)w.Id).Append(null))
                 if (usage.Daily(new HashSet<string> { link }, m => UsageLink.Includes(m, source.Provider, id)) is { Count: > 0 } daily) d.Usage[id ?? ""] = daily;
-            foreach (var (id, trend) in d.Windows) if (trend.Span is { Gain: > 5 }) d.PerPoint[id] = new(120_000, 38_000, 5_600_000, 70_000, 4.1, 0);
+            foreach (var (id, trend) in d.Windows)
+                if (trend.Span is not { Gain: > 5 }) continue;
+                // 之前每 1% 是 $5，最近是 $4.1，少了 18%。
+                else if (source.Provider == "claude") d.Estimate(id, [.. Enumerable.Range(0, 40).Select(i => new UsageTotals(120_000, 38_000, 5_600_000, 70_000, 4.1, 0).DividedBy(i < 30 ? 0.82 : 1))]);
+                else d.PerPoint[id] = new(120_000, 38_000, 5_600_000, 70_000, 4.1, 0);
             foreach (var round in d.Short.SelectMany(s => s.Rounds)) d.Rounds[round.Id] = new((long)(round.Total * 6e4), (long)(round.Total * 2e4), (long)(round.Total * 2.6e6), 0, round.Total * 1.7, 0);
         }
         if (entry.Merged is { Devices: { Count: > 1 } devices })

@@ -8,11 +8,11 @@ namespace PulseBar;
 
 abstract class Drawn : FrameworkElement
 {
-    protected void Label(DrawingContext dc, string text, double size, Color color, Point at, TextAlignment align = TextAlignment.Left, bool mono = true)
+    protected void Label(DrawingContext dc, string text, double size, Color color, Point at, TextAlignment align = TextAlignment.Left, bool mono = true, FontWeight? weight = null)
     {
         size = UI.Snap(size);
         var f = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-            new Typeface(mono ? Theme.Mono : Theme.Sans, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal), size, color.Brush(), VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            new Typeface(mono ? Theme.Mono : Theme.Sans, FontStyles.Normal, weight ?? FontWeights.Medium, FontStretches.Normal), size, color.Brush(), VisualTreeHelper.GetDpi(this).PixelsPerDip);
         dc.DrawText(f, new(at.X - (align == TextAlignment.Right ? f.Width : align == TextAlignment.Center ? f.Width / 2 : 0), at.Y - f.Height / 2));
     }
 

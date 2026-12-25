@@ -77,6 +77,8 @@ public sealed class QuotaTrend
     public sealed class Day { public DateTime Date; public double Amount, TopUp; public bool Offline; }
     /// 当前周期里额度和 token 都有记录的那段时间，以及期间额度涨了多少。
     public readonly record struct Range(DateTimeOffset Start, DateTimeOffset End, double Gain);
+    /// 额度涨 1 个百分点的那段时间。一次涨了几个的，几个点共用同一段时间，用量平分。
+    public readonly record struct GainedPoint(DateTimeOffset Start, DateTimeOffset End, int SharedBy);
 
     public List<Point> Points { get; } = [];
     public List<DateTimeOffset> Resets { get; } = [];
@@ -85,6 +87,8 @@ public sealed class QuotaTrend
     public double Latest { get; private set; }
     public Forecast Forecast { get; private set; }
     public Range? Span { get; private set; }
+    /// 最近涨的 `PointEstimate.MaxPoints` 个百分点，从旧到新，可以跨周期。
+    public GainedPoint[] GainedPoints { get; private set; } = [];
     /// 近 7 天平均每天花费；只有按量付费用。
     public double DailySpend { get; private set; }
 
@@ -168,7 +172,7 @@ public sealed class QuotaTrend
             trend.AddToDay(s.FirstAt, step.PreviousAt, step.Increment > 0 || step.ResetAt is not null, d => d.Amount += step.Increment);
         }
         trend.Forecast = Predict(steps, now);
-        trend.Span = usageAsOf is { } asOf ? Current(steps, asOf) : null;
+        if (usageAsOf is { } asOf) (trend.Span, trend.GainedPoints) = (Current(steps, asOf), Gained(steps, asOf));
         return trend;
     }
 
@@ -199,6 +203,27 @@ public sealed class QuotaTrend
         var start = steps[first].CycleStart ?? steps[first].Sample.FirstAt;
         var end = steps[^1].Sample.LastAt < usageAsOf ? steps[^1].Sample.LastAt : usageAsOf;
         return start < end ? new(start, end, steps.Skip(steps[first].CycleStart is null ? first + 1 : first).Where(s => s.Sample.FirstAt <= end).Sum(s => s.Increment)) : null;
+    }
+
+    /// 从刚涨到一个整数，到刚涨到下一个整数。额度一回落（换周期、用重置卡）就断开，从之后第一次涨重新算起：
+    /// 回落的那次和之后第一次涨之间，不知道额度的小数部分是多少。
+    static GainedPoint[] Gained(List<Step> steps, DateTimeOffset usageAsOf)
+    {
+        List<GainedPoint> result = [];
+        var last = (int)steps[0].Sample.Value;
+        DateTimeOffset? reachedAt = null;
+        foreach (var step in steps.Skip(1).Where(s => s.Sample.FirstAt <= usageAsOf))
+        {
+            var (value, at) = ((int)step.Sample.Value, step.Sample.FirstAt);
+            if (step.Kind != Kind.Same || value < last) reachedAt = null;
+            else if (value > last)
+            {
+                if (reachedAt is { } start) result.AddRange(Enumerable.Repeat(new GainedPoint(start, at, value - last), value - last));
+                reachedAt = at;
+            }
+            last = value;
+        }
+        return [.. result.TakeLast(PointEstimate.MaxPoints)];
     }
 
     // MARK: 余额
@@ -277,8 +302,10 @@ public sealed class QuotaDetails
     /// 每日用量，键是窗口 ID（整个订阅是空文字），再按当天零点；没有本机日志的窗口不在里面。
     public Dictionary<string, Dictionary<DateTime, UsageTotals>> Usage { get; } = [];
     public Dictionary<string, QuotaTrend> Windows { get; } = [];
-    /// 当前周期里 1% 约等于多少用量。
+    /// 1% 约等于多少用量，键是窗口 ID。Claude 按最近涨的 10 个点（`PointEstimate`），其他厂商按当前周期的累计。
     public Dictionary<string, UsageTotals> PerPoint { get; } = [];
+    /// `PerPoint` 是怎么估的、和之前相比怎样，键是窗口 ID。只有 Claude 有。
+    public Dictionary<string, PointEstimate> PointEstimates { get; } = [];
     /// 有余额的币种在前。
     public List<(string Currency, QuotaTrend Trend)> Money { get; private set; } = [];
     /// 5 小时窗口每一轮的用量，键是 `QuotaCycle.Id`。
@@ -290,6 +317,12 @@ public sealed class QuotaDetails
     /// 用量比本机旧 30 分钟以上的机器。
     public List<string> WaitingFor { get; set; } = [];
     public Msg? Error { get; set; }
+
+    /// `points`：这个窗口每涨 1 个百分点的用量，从旧到新。
+    public void Estimate(string window, UsageTotals[] points)
+    {
+        if (PointEstimate.Of(points) is { } estimate) (PerPoint[window], PointEstimates[window]) = (estimate.PerPoint, estimate);
+    }
 
     public void Fill(Dictionary<string, List<QuotaSample>> samples, DateTimeOffset now, TimeZoneInfo zone, DateTimeOffset? usageAsOf)
     {

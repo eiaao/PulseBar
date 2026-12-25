@@ -12,6 +12,8 @@ sealed class DetailChoices
     /// 每日变化：天数、指标、窗口或币种。
     public int Days = 7;
     public string? Metric, Series;
+    /// 每日变化：展开“1%”和之前相比的小图。
+    public bool Comparison;
     /// 消耗记录：5 小时还是周/月、哪个窗口。
     public bool? Short;
     public string? Window;
@@ -65,7 +67,11 @@ static class TrendCard
         if (metrics.Length > 0)
         {
             var metric = metrics.Contains(choices.Metric) ? choices.Metric! : metrics[0];
-            parts.Add(UI.Columns(6, [.. Kpis(data, bars, trend, window, currency, hasUsage, total)]));
+            // 能和之前比较时，“1%”那一格可以点开。
+            var estimate = window is null ? null : data.PointEstimates.GetValueOrDefault(window.Id);
+            var comparison = estimate?.Compared is { } compared ? new PointComparison(compared, estimate.PerPoint, choices) : null;
+            parts.Add(UI.Columns(6, [.. Kpis(data, bars, trend, window, currency, hasUsage, total, comparison)]));
+            parts.Add(comparison?.Panel);
 
             var idle = t(currency is not null ? "trend.level.balance" : trend is null ? "trend.daily" : "trend.level.quota");
             var caption = UI.Text(idle, 9.5, Theme.TextMuted, FontWeights.SemiBold);
@@ -112,7 +118,7 @@ static class TrendCard
                 notes.Add(UI.H(12, hasReset ? UI.H(4, new Border { Width = 1, Height = 9, Background = Theme.Ink(0.45).Brush() }, UI.Text(t("trend.reset"), 9, Theme.TextMuted)) : null,
                     hasOffline ? UI.H(4, UI.Dot(Theme.Amber, 4.5), UI.Text(t("trend.includesOffline"), 9, Theme.TextMuted)) : null));
             if (metric == "cost" && total.Cost > 0 && total.Unpriced > 0) notes.Add(Note(t("trend.costPartial", ("tokens", Metric.Tokens(total.Unpriced)))));
-            if (window is not null && data.PerPoint.ContainsKey(window.Id)) notes.Add(Note(t(data.Shares.Count == 0 ? "trend.estimateNote" : "trend.estimateNoteShared")));
+            if (window is not null && data.PerPoint.ContainsKey(window.Id)) notes.Add(Note(EstimateNote(estimate, data.Shares.Count > 0).Text));
             if (notes.Count > 0) parts.Add(UI.V(3, [.. notes]));
         }
         // 没有额度可记、又没关联用量来源时，等多久都不会有数据，只显示关联提示。
@@ -121,6 +127,10 @@ static class TrendCard
         if (canLink) parts.Add(UI.Button(UI.H(5, UI.Icon(Icons.Link, 10, Theme.TextSecondary), UI.Text(t("trend.linkHint"), 9.5, Theme.TextSecondary, FontWeights.Medium)), () => view.OpenSettings(SettingsPane.Quota, source.Id), t("trend.linkHint")));
         return UI.Card(UI.V(10, [.. parts]));
     }
+
+    /// `estimate` 为空时是按当前周期累计算的（Claude 以外的厂商）。
+    public static Msg EstimateNote(PointEstimate? estimate, bool shared) => estimate is null ? Msg.Of(shared ? "trend.estimateNoteShared" : "trend.estimateNote")
+        : Msg.Of(shared ? "trend.estimateNoteRecentShared" : "trend.estimateNoteRecent", ("points", estimate.UsedPoints));
 
     static TextBlock Note(string text) => Sheets.Wrap(text, 9.5, Theme.TextMuted);
     static TextBlock Problem(string text) => Sheets.Wrap(text, 10, Theme.Amber);
@@ -138,7 +148,7 @@ static class TrendCard
         return string.Join(" · ", parts);
     }
 
-    static IEnumerable<UIElement> Kpis(QuotaDetails data, Bar[] bars, QuotaTrend? trend, QuotaWindow? window, string? currency, bool hasUsage, UsageTotals total)
+    static IEnumerable<UIElement> Kpis(QuotaDetails data, Bar[] bars, QuotaTrend? trend, QuotaWindow? window, string? currency, bool hasUsage, UsageTotals total, PointComparison? comparison)
     {
         var today = bars[^1].Usage;
         Border Usage(string title, UsageTotals x) => Controls.Kpi(title, Metric.Tokens(x.Tokens), Metric.Cost(x), Theme.Emerald);
@@ -160,8 +170,8 @@ static class TrendCard
         }
         yield return Controls.Kpi(t("trend.today"), Points(day.Amount), day.Offline ? t("trend.includesOffline") : hasUsage ? Metric.Tokens(today.Tokens) : " ", day.Offline ? Theme.Amber : Theme.TextSecondary);
         if (hasUsage)
-            yield return data.PerPoint.TryGetValue(window!.Id, out var per) ? Controls.Kpi(t("trend.perPoint"), Metric.Tokens(per.Tokens), Metric.Cost(per), Theme.Cyan)
-                : Controls.Kpi(t("trend.perPoint"), "—", t("trend.perPointPending", ("points", QuotaDetails.MinimumGain)), Theme.Cyan);
+            yield return (FrameworkElement?)comparison?.Tile ?? (data.PerPoint.TryGetValue(window!.Id, out var per) ? Controls.Kpi(t("trend.perPoint"), Metric.Tokens(per.Tokens), Metric.Cost(per), Theme.Cyan)
+                : Controls.Kpi(t("trend.perPoint"), "—", t("trend.perPointPending", ("points", QuotaDetails.MinimumGain)), Theme.Cyan));
         var (value, note, tint) = trend.Forecast.Kind switch
         {
             ForecastKind.Collecting => ("—", "trend.forecast.collecting", Theme.TextMuted), ForecastKind.Stale => ("—", "history.waiting", Theme.TextMuted), ForecastKind.Idle => ("—", "trend.forecast.idle", Theme.TextMuted),

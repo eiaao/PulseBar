@@ -691,14 +691,19 @@ sealed class AppState : ISyncHost, IDisposable
     {
         foreach (var id in windows.Select(w => (string?)w.Id).Append(null))
             if (usage.Daily(shown, m => UsageLink.Includes(m, provider, id)) is { Count: > 0 } daily) d.Usage[id ?? ""] = daily;
-        // 还要按时间段合计的 token：当前周期的“1%”，和 5 小时窗口的每一轮。
-        var estimates = d.Windows.Where(w => w.Value.Span?.Gain >= QuotaDetails.MinimumGain).Select(w => (w.Key, Span: w.Value.Span!.Value)).ToList();
+        // 还要按时间段合计的 token：“1%”，和 5 小时窗口的每一轮。
+        // 第一版只有 Claude 按最近涨的点算并比较变化。
+        var byPoint = provider == "claude";
+        var points = byPoint ? d.Windows.SelectMany(w => w.Value.GainedPoints.Select(p => (w.Key, Point: p))).ToList() : [];
+        var estimates = byPoint ? [] : d.Windows.Where(w => w.Value.Span?.Gain >= QuotaDetails.MinimumGain).Select(w => (w.Key, Span: w.Value.Span!.Value)).ToList();
         var rounds = d.Short.Where(s => d.Usage.ContainsKey(s.Window)).SelectMany(s => s.Rounds.Concat(s.Recent).DistinctBy(r => r.Id)).ToList();
-        if (estimates.Count + rounds.Count == 0) return;
+        if (estimates.Count + points.Count + rounds.Count == 0) return;
         UsageReader.Span Span(DateTimeOffset from, DateTimeOffset to, string window) => new(from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds(), m => UsageLink.Includes(m, provider, window));
-        var totals = usageReader.Totals([.. estimates.Select(e => Span(e.Span.Start, e.Span.End, e.Key)), .. rounds.Select(r => Span(r.Start, r.End, r.Window))], fleet, scope);
+        var totals = usageReader.Totals([.. estimates.Select(e => Span(e.Span.Start, e.Span.End, e.Key)), .. points.Select(p => Span(p.Point.Start, p.Point.End, p.Key)), .. rounds.Select(r => Span(r.Start, r.End, r.Window))], fleet, scope);
         for (var i = 0; i < estimates.Count; i++) if (totals[i].Tokens > 0) d.PerPoint[estimates[i].Key] = totals[i].DividedBy(estimates[i].Span.Gain);
-        for (var i = 0; i < rounds.Count; i++) d.Rounds[rounds[i].Id] = totals[estimates.Count + i];
+        foreach (var gained in points.Select((p, i) => (p.Key, Usage: totals[estimates.Count + i].DividedBy(p.Point.SharedBy))).GroupBy(p => p.Key))
+            d.Estimate(gained.Key, [.. gained.Select(p => p.Usage)]);
+        for (var i = 0; i < rounds.Count; i++) d.Rounds[rounds[i].Id] = totals[estimates.Count + points.Count + i];
     }
 
     // MARK: 刷新用量
