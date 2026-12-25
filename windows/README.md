@@ -4,7 +4,7 @@ WPF + .NET 10。界面、配色和统计口径照 macOS 版；macOS 版的代码
 
 | 目录 | 内容 |
 |---|---|
-| `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、8 家额度接口（`Providers.cs`）、额度历史和每日变化，局域网同步（`Sync/`）、周额度提醒、更新的状态和规则（`AppUpdater.cs`）、登录项。不依赖界面 |
+| `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、8 家额度接口（`Providers.cs`）、额度历史和每日变化，局域网同步（`Sync/`）、Windows 防火墙（`Firewall.cs`）、周额度提醒、更新的状态和规则（`AppUpdater.cs`）、登录项。不依赖界面 |
 | `PulseBar.App` | 贴边信息条和面板（`Dock.cs`）、配置窗口（`SettingsWindow.cs`、`DevicesPane.cs`）、来源编辑框（`SourceEditors.cs`）、全局快捷键、托盘、图表、悬停提示（`HoverTips.cs`）、系统通知（`Toasts.cs`）、下载和安装更新（`VelopackEngine.cs`） |
 | `PulseBar.Tests` | 自动测试：8 家返回内容、周期和每日变化、日志、凭据、报错文字；数据库表结构直接和 macOS 版源码里的建表语句对照；同步用 `Tests/Fixtures/sync/` 里两边共用的样本 |
 | `tools/export_pricing.py` | 从 macOS 版的 `UsagePricing.swift` 导出 `pricing.json`，改了价格就重跑一次 |
@@ -67,7 +67,11 @@ pwsh -File Scripts/build_windows.ps1
 - 每台没移除的电脑有一个拉取循环，依次试刚发现的、上次连上的、手动输入的地址。断线后马上重试一次，再不行每 30 秒试一次；打开面板时立刻拉一次。
 - 广播用系统自带的 `dnsapi.dll`，不用第三方库。端口第一次由系统分配，之后固定。
 - 同步码在凭据管理器里，目标名是 `PulseBar/sync-code`；`--data` 启动的另存一份，不影响正式的。
-- 防火墙开着时，第一次打开同步可能要允许访问网络；还没有在防火墙开着的电脑上试过。
+- 防火墙没放行时，别的电脑连不进来，这台去拉别人的数据不受影响，所以只有别的电脑看得出问题。“设备”页会说明，点“允许局域网连接”并同意管理员授权后，删掉 Windows 给这个 exe 建的阻止规则，加一条名为 `PulseBar` 的放行规则：只限这个 exe、TCP、本地子网。应用不会自己改防火墙（`Firewall.cs`）。
+- 防火墙开着又没有规则时，先不监听也不广播，等放行了再开始。Windows 是在程序监听时弹窗的，没点允许就会建阻止规则，以后不再问。
+- 规则按 exe 的完整路径生效。应用内更新不改路径，不用重新放行；换了目录要重新点一次。
+- 卸载程序没有管理员权限，删不掉放行规则。它只对原来路径上的 exe 有效，要删就在“高级安全 Windows Defender 防火墙 → 入站规则”里删掉 `PulseBar`。
+- 防火墙由公司策略控制、不认本地规则时，“设备”页会写明放行没有用。
 
 ## 和 macOS 版不同的地方
 

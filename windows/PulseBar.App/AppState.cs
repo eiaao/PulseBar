@@ -114,7 +114,7 @@ sealed class AppState : ISyncHost, IDisposable
         Login = new(isReal ? new RunKeyLogin(Environment.ProcessPath!) : new MemoryLogin());
         Alerts = new(settings.Alerts, isReal ? new ToastNotifier(directory) : new SilentNotifier(), () => Added, SaveAndRedraw);
         Updates = new(settings.Updates, AppVersion.Parse(Version)!, new VelopackEngine(), Save, Redraw, () => Application.Current.Shutdown()) { Demo = demo };
-        timer.Tick += (_, _) => { RefreshQuotas(false); _ = Updates.CheckIfDue(DateTimeOffset.Now); if (Age(usageTriedAt) >= TimeSpan.FromMinutes(RefreshMinutes)) _ = RefreshUsage(); };
+        timer.Tick += (_, _) => { RefreshQuotas(false); _ = Updates.CheckIfDue(DateTimeOffset.Now); if (Age(usageTriedAt) >= TimeSpan.FromMinutes(RefreshMinutes)) _ = RefreshUsage(); if (Firewall != FirewallState.Open) _ = CheckFirewall(); };
     }
 
     // MARK: 存取
@@ -200,7 +200,7 @@ sealed class AppState : ISyncHost, IDisposable
 
     public void Start() { timer.Start(); Refresh(false); _ = Updates.CheckIfDue(DateTimeOffset.Now); _ = Resume(); }
 
-    async Task Resume() { await Sync.Resume(); await IdentifyAccounts(); }
+    async Task Resume() { await CheckFirewall(); await Sync.Resume(); await IdentifyAccounts(); }
 
     // MARK: 和别的电脑同步
 
@@ -342,7 +342,33 @@ sealed class AppState : ISyncHost, IDisposable
     static string Name(SyncMember m) => $"{m.Device} {m.Ref}";
     void GroupsChanged() { Save(); usageRevision++; Changed?.Invoke(); }
 
-    public async Task JoinSync(SyncCode code) { await Sync.Join(code); await IdentifyAccounts(); }
+    public async Task JoinSync(SyncCode code) { await CheckFirewall(joining: true); await Sync.Join(code); await IdentifyAccounts(); }
+
+    /// 同步开着时，防火墙挡没挡别的电脑连进来。挡着时每 30 秒重看一次：用户可能换了网络，或者自己去系统里放行了。
+    public FirewallState Firewall { get; set; }
+
+    public async Task CheckFirewall(bool joining = false)
+    {
+        if (Demo) return;
+        var now = joining || Sync.IsOn ? await Task.Run(() => PulseBar.Firewall.Read(Environment.ProcessPath!)) : FirewallState.Open;
+        var changed = (Firewall, Sync.HoldsPort) != (now, now == FirewallState.NoRule);
+        Firewall = now;
+        Sync.HoldPort(now == FirewallState.NoRule);
+        if (changed) Changed?.Invoke();
+    }
+
+    /// 只有这一步要管理员权限，所以另起一个提权的自己去做。用户取消授权时什么都不变。
+    public async Task AllowThroughFirewall()
+    {
+        try
+        {
+            using var helper = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, PulseBar.Firewall.AllowArgument) { UseShellExecute = true, Verb = "runas" })!;
+            await helper.WaitForExitAsync();
+            if (helper.ExitCode != 0) throw new Win32Exception(helper.ExitCode);
+        }
+        catch (Win32Exception e) when (e.NativeErrorCode == 1223) { }
+        await CheckFirewall();
+    }
 
     /// 打开同步以前读到的快照没有账号标识，补上，不用等下一次刷新成功：登录过期的可能一直等不到。
     async Task IdentifyAccounts()

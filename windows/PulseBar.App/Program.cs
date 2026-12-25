@@ -14,6 +14,7 @@ namespace PulseBar;
 ///   --data 目录        改用别的数据目录（测试时隔离真实数据）
 ///   --demo             用演示数据，不读凭据和日志、不联网
 ///   --snapshot 目录    用演示数据把各界面存成 PNG 后退出，可加 --shared（多台电脑）、--light、--dpi 1.5（屏幕缩放）、--size Small|Large、--lang en-US
+///   --allow-firewall   由“允许局域网连接”按钮提权启动：在 Windows 防火墙里放行后退出
 ///   --bench 文件       测内存和弹窗打开速度，写入文件后退出
 ///   --scan 文件        只扫描本机日志，把各来源的合计写入文件后退出
 static class Program
@@ -25,6 +26,7 @@ static class Program
     {
         // 要在最前面：安装和卸载时 Velopack 会带参数启动应用，处理完就退出。下载好的更新只在用户点了以后装，启动时不装。
         VelopackApp.Build().SetAutoApplyOnStartup(false).OnBeforeUninstallFastCallback(_ => RemoveTraces()).Run();
+        if (args is [Firewall.AllowArgument]) { Environment.ExitCode = Firewall.Allow(Environment.ProcessPath!); return; }
         var launched = Process.GetCurrentProcess().StartTime;
         // 弹窗小、画面简单，用 CPU 画就够快，省下显卡驱动占的内存。
         RenderOptions.ProcessRenderMode = args.Contains("--gpu") ? RenderMode.Default : RenderMode.SoftwareOnly;
@@ -177,6 +179,7 @@ static class Program
             Store(drawing, content.RenderSize, name);
         }
         foreach (var pane in Enum.GetValues<SettingsPane>()) Shot("settings-" + pane.ToString().ToLowerInvariant(), () => window.Go(pane));
+        if (shared) foreach (var firewall in new[] { FirewallState.NoRule, FirewallState.Managed }) { state.Firewall = firewall; Shot("settings-devices-" + firewall.ToString().ToLowerInvariant(), () => window.Go(SettingsPane.Devices)); }
         Shot("settings-general-end", () => { window.Go(SettingsPane.General); window.ScrollToEnd(); });
         Shot("settings-quota-search", () => window.Go(SettingsPane.Quota, "openai"));
         foreach (var id in new[] { "claude", "glm", "antigravity", "grokbot" }) Shot("add-" + id, () => QuotaEditor.Open(window, state, ProviderInfo.All.First(p => p.Id == id), null));

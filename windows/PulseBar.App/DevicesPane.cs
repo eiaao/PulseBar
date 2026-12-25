@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.IO;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Controls;
@@ -39,6 +38,8 @@ sealed partial class SettingsWindow
     {
         var sync = state.Sync;
         var code = sync.Code?.Display ?? "—";
+        if (state.Firewall != FirewallState.Open) groups.Add(Group(t("win.firewall.title"), state.Firewall == FirewallState.Managed ? Warning(t("win.firewall.managed"))
+            : UI.Between(Warning(t("win.firewall.detail")), Controls.Push(t("win.firewall.allow"), () => Attempt(state.AllowThroughFirewall), primary: true), 16)));
         var address = sync.Port is { } port && LocalAddress() is { } host ? $"{host}:{port}" : "—";
         groups.Add(Group(t("devices.this"),
             Row(t("devices.code"), t("devices.codeDetail"), UI.H(8, UI.Text(code, 13, Theme.TextPrimary, FontWeights.SemiBold, mono: true), Copy(code, t("devices.copy")),
@@ -134,9 +135,7 @@ sealed partial class SettingsWindow
         await CountSkipped();
     }
 
-    /// 本机在局域网里的地址，手动连接时给另一台用。只看有网关的有线和无线网卡：VPN、虚拟机网卡的地址别的机器连不上。
-    static string? LocalAddress() => NetworkInterface.GetAllNetworkInterfaces()
-        .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.Wireless80211)
-        .Select(n => n.GetIPProperties()).Where(p => p.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork))
-        .SelectMany(p => p.UnicastAddresses).FirstOrDefault(a => a.Address.AddressFamily == AddressFamily.InterNetwork)?.Address.ToString();
+    /// 本机在局域网里的地址，手动连接时给另一台用。
+    static string? LocalAddress() => Firewall.LanAdapters().SelectMany(n => n.GetIPProperties().UnicastAddresses)
+        .FirstOrDefault(a => a.Address.AddressFamily == AddressFamily.InterNetwork)?.Address.ToString();
 }

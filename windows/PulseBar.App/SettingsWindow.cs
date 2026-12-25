@@ -77,7 +77,7 @@ sealed partial class SettingsWindow : Window
         };
         Deactivated += (_, _) => StopRecording();
         // 从系统设置回来时重新看一眼：登录项和通知权限都可能改过。没变就不重搭，免得打断正在按下的按钮。
-        Activated += (_, _) => { if (state.Login.Refresh() | state.Alerts.UpdatePermission()) Render(); };
+        Activated += (_, _) => { if (state.Login.Refresh() | state.Alerts.UpdatePermission()) Render(); _ = state.CheckFirewall(); };
         Closed += async (_, _) =>
         {
             StopRecording();

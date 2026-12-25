@@ -106,6 +106,8 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
     public Msg? Problem { get; private set; }
     /// 正在监听的端口，手动输入地址时要告诉另一台。
     public int? Port { get; private set; }
+    /// 防火墙还没放行时先不监听，免得系统弹出那个容易点错的窗口。本来别的机器也连不进来；去它们那里拉数据照常。
+    public bool HoldsPort { get; private set; }
     /// 同步过的机器，按设备 ID 排；和已移除的机器，设备 ID 到名字。
     public List<SyncDevice> Devices { get; private set; } = [];
     public Dictionary<string, string> Removed { get; private set; } = [];
@@ -200,15 +202,29 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
         await host.History(h => { h.SetSync(true); return true; });
         await Task.Run(Reload);
         if (s != session) return; // 期间退出或又换了码
+        if (!HoldsPort) OpenPort(s);
+        // 停下以后才写完的一次拉取，不能再改这里的列表。
+        s.Puller = new(me, s.Group, devicesPath, Hello, () => { if (s == session) Changed?.Invoke(); }, () => { if (s == session) Reload(); }, () => { if (s == session) Updated(); });
+        s.Puller.Start(Devices, Removed.Keys, await Task.Run(LastAddresses));
+        Browse(s);
+    }
+
+    void OpenPort(Session s)
+    {
         s.Listener = Listen(settings.Port);
         Port = ((IPEndPoint)s.Listener.LocalEndPoint!).Port;
         if (settings.Port != Port) { settings.Port = Port.Value; host.SaveSettings(); }
         _ = Task.Run(() => Accept(s));
         Announce(s);
-        // 停下以后才写完的一次拉取，不能再改这里的列表。
-        s.Puller = new(me, s.Group, devicesPath, Hello, () => { if (s == session) Changed?.Invoke(); }, () => { if (s == session) Reload(); }, () => { if (s == session) Updated(); });
-        s.Puller.Start(Devices, Removed.Keys, await Task.Run(LastAddresses));
-        Browse(s);
+    }
+
+    /// 已经在监听的不停。同步正在打开时，由 `Run` 看着办。
+    public void HoldPort(bool hold)
+    {
+        HoldsPort = hold;
+        if (hold || session is not { Listener: null, Puller: not null } s) return;
+        try { OpenPort(s); }
+        catch (SocketException e) { Problem = Msg.From(e); }
     }
 
     void Browse(Session s)
@@ -273,10 +289,10 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
 
     async void Announce(Session s)
     {
-        if (!discovers) return;
+        if (!discovers || Port is not { } port) return;
         try
         {
-            s.Announcement = new(SyncLimits.Clipped(DeviceName), Service, (ushort)Port!.Value, ("v", $"{SyncLimits.Version}"), ("id", me), ("g", s.Group.Tag));
+            s.Announcement = new(SyncLimits.Clipped(DeviceName), Service, (ushort)port, ("v", $"{SyncLimits.Version}"), ("id", me), ("g", s.Group.Tag));
             await s.Announcement.Registered();
         }
         catch (System.ComponentModel.Win32Exception e) when (s == session) { Problem = Msg.Of("error.sync.network", ("reason", e.Message)); Changed?.Invoke(); }
