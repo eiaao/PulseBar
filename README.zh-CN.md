@@ -1,6 +1,6 @@
 # PulseBar
 
-[English](README.md) | **简体中文**
+[English](README.md) | **简体中文** · [官网](https://pulsebar.top/zh/)
 
 查看各家 AI 编程工具还剩多少额度，用掉了多少 token。macOS 上常驻菜单栏，Windows 上贴在屏幕边缘，还能把几台电脑合在一起看。
 

@@ -1,6 +1,6 @@
 # PulseBar
 
-**English** | [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md) · [Website](https://pulsebar.top)
 
 Shows how much quota you have left across your AI coding tools, and how many tokens you have used. It lives in the menu bar on macOS and at the edge of the screen on Windows, and can combine several computers.
 
