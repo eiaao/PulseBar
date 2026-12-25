@@ -37,6 +37,7 @@ def make(app, original, name, version):
     info |= {"CFBundleIdentifier": ident(name), "CFBundleShortVersionString": version, "CFBundleVersion": version, "SUPublicEDKey": public,
              "SUFeedURL": f"http://localhost:8124/{name}/appcast.xml", "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
              "LSEnvironment": {"PULSEBAR_SUPPORT_DIR": str(work / name / "data"), "CFFIXED_USER_HOME": str(work / name / "home")}}
+    if name == "scheduler": info["LSEnvironment"]["DYLD_INSERT_LIBRARIES"] = str(work / "fast_schedule.dylib")
     path.write_bytes(plistlib.dumps(info))
     authority = re.search(r"Authority=(Apple Development.*)", subprocess.run(["codesign", "-dvv", original], capture_output=True, text=True).stderr)
     run("codesign", "--force", "--timestamp=none", *(["--options", "runtime", "--sign", authority[1]] if authority else ["--sign", "-"]), app)
@@ -103,6 +104,18 @@ def scenario(name):
             if not login(app): raise RuntimeError("the login item is gone")
             say(f"login switch still on; appearance: {run('defaults', 'read', ident(name), 'pb.appearance')}; quarantine: {'quarantine' in run('xattr', '-r', app)}")
             set_login(app, False)
+        elif name == "scheduler":
+            # 打开 Sparkle 自己的定时检查（间隔改成 10 秒）：不点照样不能装，点了照样能装
+            run("defaults", "write", ident(name), "SUEnableAutomaticChecks", "-bool", "YES")
+            run("defaults", "write", ident(name), "SUScheduledCheckInterval", "-int", "10")
+            launch(app); first = pid(app)
+            wait("our own check", fetched, 45)
+            wait("Sparkle's own check", lambda: len(fetched()) > 1 or pid(app) != first, 40); time.sleep(5)
+            say(f"after Sparkle checked by itself: {version_of(app)}, same process: {pid(app) == first}, fetched: {fetched()}")
+            if pid(app) != first or any(f.endswith(".zip") for f in fetched()): raise RuntimeError("installed without a click")
+            popover(app, "Update and restart")
+            wait("update after the click", lambda: version_of(app) == "0.9.1" and pid(app) not in ("", first), 30)
+            say(f"clicked: {version_of(app)}, fetched: {fetched()}")
         else:
             run("defaults", "write", ident(name), "pb.updateLatest", "0.9.1"); launch(app); before = pid(app)
             settings(app); ui(app, "press", "Update and restart")
@@ -125,10 +138,11 @@ def set_login(app, on):
 
 work.mkdir(parents=True); (work / "www").mkdir()
 run("swiftc", "-o", work / "ui", root / "Scripts/update-test/ui.swift")
+run("clang", "-dynamiclib", "-fobjc-arc", "-framework", "Foundation", "-o", work / "fast_schedule.dylib", root / "Scripts/update-test/fast_schedule.m")
 key, public = run("swift", "-e", "import CryptoKit; let k = Curve25519.Signing.PrivateKey(); print(k.rawRepresentation.base64EncodedString()); print(k.publicKey.rawRepresentation.base64EncodedString())").split()
 for port in (8123, 8124): threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever, daemon=True).start()
-names = sys.argv[3:] or ["click", *(["to-signed"] if SIGNED else []), "tampered", "feed-edited", "truncated", "from-dmg"]
-with ThreadPoolExecutor(6) as pool: results = list(pool.map(scenario, names))
+names = sys.argv[3:] or ["click", "scheduler", *(["to-signed"] if SIGNED else []), "tampered", "feed-edited", "truncated", "from-dmg"]
+with ThreadPoolExecutor(7) as pool: results = list(pool.map(scenario, names))
 print("\n".join(results)); print("headers sent:", {r[2:] for r in requests})
 shutil.rmtree(work)
 sys.exit(any(r.startswith("FAIL") for r in results))

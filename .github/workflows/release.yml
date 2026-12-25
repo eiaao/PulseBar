@@ -135,4 +135,4 @@ jobs:
         run: |
           cd files
           sha256sum -- * > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "PulseBar ${GITHUB_REF_NAME#v}" --notes-file "../docs/releases/$GITHUB_REF_NAME.md" -- *
+          ../Scripts/create_draft.sh "$GITHUB_REF_NAME" "../docs/releases/$GITHUB_REF_NAME.md" *

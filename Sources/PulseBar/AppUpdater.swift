@@ -143,7 +143,7 @@ struct UpdateButton: View {
 
 // MARK: - Sparkle
 
-/// 界面都由自己画，所以 Sparkle 问什么都直接回答：能走到这里，用户已经点过“更新并重启”。
+/// 界面都由自己画，所以 Sparkle 问什么都直接回答：用户点过“更新并重启”的就装。
 @MainActor
 final class SparkleEngine: NSObject, UpdateEngine, SPUUpdaterDelegate, SPUUserDriver {
     var onEvent: (UpdateEvent) -> Void = { _ in }
@@ -183,7 +183,8 @@ final class SparkleEngine: NSObject, UpdateEngine, SPUUpdaterDelegate, SPUUserDr
 
     func show(_: SPUUpdatePermissionRequest, reply: @escaping (SUUpdatePermissionResponse) -> Void) { reply(SUUpdatePermissionResponse(automaticUpdateChecks: false, sendSystemProfile: false)) }
     func showUserInitiatedUpdateCheck(cancellation _: @escaping () -> Void) {}
-    func showUpdateFound(with _: SUAppcastItem, state _: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) { reply(.install) }
+    /// 偏好 `SUEnableAutomaticChecks` 能打开 Sparkle 自己的定时检查，那种不是用户点的，只提示、不装。
+    func showUpdateFound(with _: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) { reply(state.userInitiated ? .install : .dismiss) }
     func showUpdateReleaseNotes(with _: SPUDownloadData) {}
     func showUpdateReleaseNotesFailedToDownloadWithError(_: any Error) {}
     func showUpdateNotFoundWithError(_: any Error, acknowledgement: @escaping () -> Void) { acknowledgement() }

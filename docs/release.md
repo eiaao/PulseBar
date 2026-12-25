@@ -6,7 +6,7 @@
 2. 写更新说明 `docs/releases/v<版本>.md`，它会原样成为 Release 的说明。
 3. 提交并推送到 `main`，等 CI 通过。
 4. 运行 `./Scripts/release.sh`：核对版本、更新说明、更新公钥、CI 和 Secret 名称，都对才打 tag 并推送。只想核对就加 `--check`，它会把缺的一次列全。
-5. `Release` 工作流重跑一遍测试，两端打包，生成签过名的更新源 `appcast.xml`，和安装包、校验和一起放进**草稿** Release。任何一端失败，或者缺 Mac 的 Secret，就没有草稿。
+5. `Release` 工作流重跑一遍测试，两端打包，生成签过名的更新源 `appcast.xml`，和安装包、校验和一起放进**草稿** Release。任何一端失败，或者缺 Mac 的 Secret，就没有草稿；有文件传不上去，会删掉残缺的草稿，重跑即可。
 6. 在 GitHub 上检查草稿：`.dmg`、`.zip`、`appcast.xml`、`SHA256SUMS.txt` 齐不齐。点发布以后，应用才会提示有新版本。
 
 Mac 版一定是签名并公证过的。Windows 还没有证书，照样发正式版，文件名带 `-unsigned`。“预发布”只用来演练和撤回，和签没签名无关。
