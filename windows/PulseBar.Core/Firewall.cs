@@ -11,9 +11,9 @@ public enum FirewallState
 {
     /// 防火墙关着，或者已经放行。
     Open,
-    /// 还没有针对这个程序的规则。这时开始监听，系统就会弹窗。
+    /// 没放行，这个程序也还没有任何入站规则。这时开始监听，系统就会弹窗。
     NoRule,
-    /// 有阻止规则：在系统弹窗里没点允许时，Windows 会自动建。
+    /// 有规则，但局域网用到的网络里至少有一种没放行：在系统弹窗里没点允许，或者只允许了专用网络。系统不会再弹窗，照常监听，别的网络还能用。
     Blocked,
     /// 由管理策略控制，或设成了拒绝所有传入连接，加规则也没用。
     Managed,
@@ -37,13 +37,15 @@ public static class Firewall
     {
         if (profiles == 0) return FirewallState.Open;
         if (!rulesWork) return FirewallState.Managed;
-        var allowed = 0;
+        var (allowed, any) = (0, false);
         foreach (var r in rules)
         {
-            if (!r.Enabled || !r.Inbound || r.Protocol is not (FirewallRule.Tcp or FirewallRule.AnyProtocol) || !IsFor(program, r.Program)) continue;
+            if (!r.Enabled || !r.Inbound || !IsFor(program, r.Program)) continue;
+            any = true;
+            if (r.Protocol is not (FirewallRule.Tcp or FirewallRule.AnyProtocol)) continue;
             if (r.Allow) allowed |= r.Profiles; else if ((r.Profiles & profiles) != 0) return FirewallState.Blocked;
         }
-        return (profiles & ~allowed) == 0 ? FirewallState.Open : FirewallState.NoRule;
+        return (profiles & ~allowed) == 0 ? FirewallState.Open : any ? FirewallState.Blocked : FirewallState.NoRule;
     }
 
     static bool IsFor(string program, string? rule) => rule is not null && program.Equals(Environment.ExpandEnvironmentVariables(rule), StringComparison.OrdinalIgnoreCase);

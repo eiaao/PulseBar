@@ -16,7 +16,7 @@ public sealed class FirewallTests
         Is(FirewallState.NoRule, cafe);
         Is(FirewallState.Open, cafe, Allow(all));
         Is(FirewallState.NoRule, cafe, Allow(all, @"D:\别处\PulseBar.exe"));
-        Is(FirewallState.NoRule, cafe, Allow(all) with { Enabled = false }, Allow(all) with { Inbound = false }, Allow(all) with { Protocol = 17 });
+        Is(FirewallState.NoRule, cafe, Allow(all) with { Enabled = false }, Allow(all) with { Inbound = false });
         Is(FirewallState.Open, cafe, Allow(all, exe.ToLowerInvariant()) with { Protocol = FirewallRule.AnyProtocol });
     }
 
@@ -28,12 +28,21 @@ public sealed class FirewallTests
         Is(FirewallState.Open, cafe, Allow(all), Block(cafe) with { Enabled = false }, Block(all, @"D:\别处\PulseBar.exe"));
     }
 
+    /// 已经有规则时系统不会再弹窗，要照常监听：例如弹窗里只勾了专用网络，又同时连着公用 Wi-Fi。停用的规则等于没有。
+    [Fact] public void OnlyWithoutAnyRuleIsListeningHeld()
+    {
+        Is(FirewallState.Blocked, home | cafe, Allow(home));
+        Is(FirewallState.Blocked, cafe, Allow(home));
+        Is(FirewallState.Blocked, cafe, Block(home));
+        Is(FirewallState.Blocked, cafe, Block(all) with { Protocol = 17 });
+        Is(FirewallState.NoRule, home | cafe, Allow(all) with { Enabled = false }, Allow(all) with { Inbound = false }, Allow(all, @"D:\别处\PulseBar.exe"));
+    }
+
     [Fact] public void OnlyProfilesInUseCount()
     {
-        Is(FirewallState.NoRule, cafe, Allow(home));
         Is(FirewallState.Open, home, Allow(home), Block(cafe));
         // 有线和无线分别在两种网络里：两种都要放行。
-        Is(FirewallState.NoRule, home | cafe, Allow(home));
+        Is(FirewallState.Blocked, home | cafe, Allow(home));
         Is(FirewallState.Open, home | cafe, Allow(home), Allow(cafe));
         Is(FirewallState.Blocked, domain | home, Allow(all), Block(domain));
     }

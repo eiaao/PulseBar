@@ -106,7 +106,7 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
     public Msg? Problem { get; private set; }
     /// 正在监听的端口，手动输入地址时要告诉另一台。
     public int? Port { get; private set; }
-    /// 防火墙还没放行时先不监听，免得系统弹出那个容易点错的窗口。本来别的机器也连不进来；去它们那里拉数据照常。
+    /// 防火墙开着、又还没有这个程序的规则时先不监听，免得系统弹出那个容易点错的窗口。本来别的机器也连不进来；去它们那里拉数据照常。
     public bool HoldsPort { get; private set; }
     /// 同步过的机器，按设备 ID 排；和已移除的机器，设备 ID 到名字。
     public List<SyncDevice> Devices { get; private set; } = [];
