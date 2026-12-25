@@ -582,6 +582,56 @@ private extension LocalizedMessage {
     }
 }
 
+/// 两份样例逐字取自 https://docs.ollama.com/api/balance 。
+@Suite struct OllamaCloudParsing {
+    let p = OllamaCloudProvider()
+
+    @Test func includedCreditsSample() throws {
+        let s = try p.parse(json("""
+        {
+          "included": {
+            "balance_usd": 72.5,
+            "allowance_usd": 100,
+            "period": {
+              "from": "2026-09-15T09:30:00Z",
+              "until": "2026-10-15T09:30:00Z"
+            }
+          },
+          "purchased": {
+            "balance_usd": 25
+          }
+        }
+        """), now: now)
+        let month = try #require(s.windows.first)
+        #expect(s.windows.count == 1 && abs(month.remainingPercent - 72.5) < 1e-9)
+        #expect(month.resetsAt == QuotaDates.iso("2026-10-15T09:30:00Z") && month.duration == TimeInterval(30 * 86400))
+        #expect(s.balances.map(\.value.zh) == ["$72.50", "$25.00"])
+    }
+
+    @Test func legacyPlanSample() throws {
+        let s = try p.parse(json("""
+        {
+          "included": {
+            "session": {
+              "remaining_percent": 75,
+              "resets_at": "2026-10-01T07:00:00Z"
+            },
+            "weekly": {
+              "remaining_percent": 40,
+              "resets_at": "2026-10-05T00:00:00Z"
+            }
+          },
+          "purchased": {
+            "balance_usd": 25
+          }
+        }
+        """), now: now)
+        #expect(s.windows.map(\.remainingPercent) == [75, 40])
+        #expect(s.windows[0].isFiveHour && s.windows[1].isWeekly)
+        #expect(s.balances.map(\.value.zh) == ["$25.00"])
+    }
+}
+
 @Suite struct Infra {
     @Test func isoFractionalSecondsNormalized() {
         #expect(QuotaDates.iso("2027-01-15T08:00:00.123456789Z") == QuotaDates.iso("2027-01-15T08:00:00.123Z"))
@@ -1010,7 +1060,7 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 11), ("  ", 11), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1),
+        ("", 12), ("  ", 12), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1),
         ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {

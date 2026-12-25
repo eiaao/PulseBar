@@ -50,6 +50,7 @@ enum ProviderRegistry {
         OpenCodeGoProvider(),
         OpenRouterProvider(),
         MiMoProvider(),
+        OllamaCloudProvider(),
     ]
 
     static func provider(_ id: String) -> (any QuotaProvider)? {

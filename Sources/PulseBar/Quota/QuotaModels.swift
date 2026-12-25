@@ -93,7 +93,7 @@ struct ProviderSnapshot: Codable, Equatable, Sendable {
     var resetsRetryAt: Date? = nil
     /// 账号标识（哈希），认出几台机器登录的是不是同一个账号；读不到账号时为 nil。
     var accountKey: String? = nil
-    /// 只有按量付费的厂商给；旧缓存里没有这一项。
+    /// 有按量付费余额的厂商才给；旧缓存里没有这一项。
     var balanceAmounts: [BalanceAmount]? = nil
 
     /// 这次没读到重置卡：同一账号的沿用上次成功的结果，读取时间也不变。
