@@ -49,6 +49,7 @@ enum ProviderRegistry {
         DeepSeekProvider(),
         OpenCodeGoProvider(),
         OpenRouterProvider(),
+        MiMoProvider(),
     ]
 
     static func provider(_ id: String) -> (any QuotaProvider)? {

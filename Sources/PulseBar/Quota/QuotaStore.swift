@@ -28,6 +28,12 @@ final class QuotaStore {
         var merged: MergedQuota? = nil
         var id: UUID { source.id }
         var descriptor: ProviderDescriptor { provider.descriptor }
+        /// 有的厂商同一个来源可能是套餐，也可能是按量付费（MiMo）：只读到余额时按余额类显示。
+        /// 能关联本机用量的不算，它们没有窗口时还要看用量。
+        var kind: ProviderDescriptor.Kind {
+            if let snapshot = state.snapshot, snapshot.windows.isEmpty, !snapshot.balances.isEmpty, !UsageLink.isSupported(source.providerID) { return .balance }
+            return descriptor.kind
+        }
         var title: String { source.nickname?.isEmpty == false ? source.nickname! : descriptor.name }
         var regionName: LocalizedMessage? { descriptor.regions.isEmpty ? nil : descriptor.region(source.regionID)?.name }
         /// 历史按哪些窗口显示：别的机器离线后，过了重置时间的窗口不再显示当前额度，但历史还在。
@@ -128,7 +134,7 @@ final class QuotaStore {
 
     /// 有窗口的来源，按最紧的剩余从少到多排。
     static func subscriptions(_ entries: [Entry]) -> [Entry] {
-        entries.filter { $0.descriptor.kind == .subscription }
+        entries.filter { $0.kind == .subscription }
             .sorted { ($0.tightestRemaining ?? 101) < ($1.tightestRemaining ?? 101) }
     }
 

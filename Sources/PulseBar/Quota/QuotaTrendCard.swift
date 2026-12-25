@@ -65,7 +65,7 @@ struct QuotaTrendCard: View {
 
     private var content: Content {
         var content = Content()
-        if entry.descriptor.kind == .balance {
+        if entry.kind == .balance {
             content.series = data.money.map { ($0.currency, $0.currency) }
             let money = data.money.first { $0.currency == pickedSeries } ?? data.money.first
             content.selected = money?.currency
@@ -136,7 +136,7 @@ struct QuotaTrendCard: View {
                     dailyChart(content, metric: metric, hovered: hovered)
                 }
                 notes(content, metric: metric)
-            } else if let message = Self.emptyMessage(hasLevel: content.window != nil || entry.descriptor.kind == .balance, canLink: canLink) {
+            } else if let message = Self.emptyMessage(hasLevel: content.window != nil || entry.kind == .balance, canLink: canLink) {
                 placeholder(message.text)
             }
             if canLink { linkHint }

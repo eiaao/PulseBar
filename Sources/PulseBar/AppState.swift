@@ -394,7 +394,7 @@ final class AppState {
     }
 
     var subscriptionEntries: [QuotaStore.Entry] { QuotaStore.subscriptions(entries) }
-    var balanceEntries: [QuotaStore.Entry] { entries.filter { $0.descriptor.kind == .balance } }
+    var balanceEntries: [QuotaStore.Entry] { entries.filter { $0.kind == .balance } }
 
     /// 让这张卡和另一张合成一张；`nil` 表示拆开，每个来源各一张。
     func group(_ entry: QuotaStore.Entry, with other: QuotaStore.Entry?) {

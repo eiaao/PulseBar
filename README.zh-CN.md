@@ -69,6 +69,7 @@
 | DeepSeek | 账户余额 | API key |
 | OpenCode Go\* | 5 小时、每周、每月额度 | API key |
 | OpenRouter\* | 管理 key 显示账户余额；普通 key 只能显示这个 key 的限额 | API key |
+| 小米 MiMo\* | Token Plan 套餐额度；按量付费的 key 显示账户余额 | API key |
 
 \* 按厂商的官方文档和样例实现，还没有用真实账号验证过。
 

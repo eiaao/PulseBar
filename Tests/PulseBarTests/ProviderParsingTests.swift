@@ -552,6 +552,36 @@ private extension LocalizedMessage {
     }
 }
 
+@Suite struct MiMoParsing {
+    let p = MiMoProvider()
+
+    /// 样例逐字取自 https://mimo.mi.com/docs/en-US/api/asset/credits-get ；时间是 UTC。
+    @Test func officialPlanSample() throws {
+        let s = try p.parsePlan(json("""
+        {"object":"token_plan","plan_code":"pro","period":{"start_at":"2026-09-21 23:59:59","end_at":"2027-09-21 23:59:59"},
+         "quota":{"total_credits":10000000,"used_credits":1500000,"remaining_credits":8500000},"auto_renew":false,"claw_enabled":false}
+        """), now: now)
+        let plan = try #require(s.windows.first)
+        #expect(plan.remainingPercent == 85)
+        #expect(plan.resetsAt == QuotaDates.iso("2027-09-21T23:59:59Z"))
+        #expect(plan.duration == TimeInterval(365 * 86400))
+        #expect(s.plan == "Pro" && !s.notes.isEmpty)
+    }
+
+    /// 官方没给余额的样例，这一份按字段表手写：总可用 = 现金 + 赠送 + 可用授信。
+    @Test func payAsYouGoShowsAsBalance() throws {
+        let s = try p.parseBalance(json("""
+        {"object":"balance","is_available":true,"balance_infos":[{"currency":"CNY","cash_balance":"30.00","gift_balance":"5.50","frozen_balance":"0.00",
+         "credit_limit":"100.00","credit_available":"60.00","total_available":"95.50"}]}
+        """), now: now)
+        #expect(s.balances.map(\.value.zh) == ["¥95.50"])
+        #expect(s.notes.map(\.zh).contains { $0.contains("¥60.00") })
+        #expect(s.balanceAmounts?.map(\.value) == [30, 5.5])
+        let source = QuotaSource(id: UUID(), providerID: "mimo", options: [:], addedAt: now)
+        #expect(QuotaStore.Entry(source: source, provider: p, state: .init(snapshot: s), effectiveRefreshMinutes: 2).kind == .balance)
+    }
+}
+
 @Suite struct Infra {
     @Test func isoFractionalSecondsNormalized() {
         #expect(QuotaDates.iso("2027-01-15T08:00:00.123456789Z") == QuotaDates.iso("2027-01-15T08:00:00.123Z"))
@@ -980,7 +1010,7 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 10), ("  ", 10), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1),
+        ("", 11), ("  ", 11), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1),
         ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {

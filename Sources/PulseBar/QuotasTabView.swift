@@ -162,7 +162,7 @@ private struct TilePressStyle: ButtonStyle {
     }
 }
 
-/// 余额类来源（DeepSeek、OpenRouter）：一行，不画环。
+/// 余额类来源（DeepSeek、OpenRouter，MiMo 的按量付费）：一行，不画环。
 struct BalanceRow: View {
     let entry: QuotaStore.Entry
     let now: Date
@@ -245,7 +245,7 @@ private struct QuotaDetailView: View {
                             .staleDimmed(entry.staleAt != nil)
                             .instrumentCard(padding: 12, cornerRadius: 12)
                         }
-                        if entry.descriptor.kind == .subscription { trendCard }
+                        if entry.kind == .subscription { trendCard }
                         if !history.summaries.isEmpty || !history.short.isEmpty {
                             QuotaCycleHistoryCard(
                                 summaries: history.summaries,
@@ -258,7 +258,7 @@ private struct QuotaDetailView: View {
                         if let trend, trend.shares.count > 1 || !trend.waitingFor.isEmpty { deviceShares(trend) }
                         if !snapshot.resetCredits.isEmpty { resetCards(snapshot.resetCredits) }
                         if !snapshot.balances.isEmpty { balances(snapshot.balances) }
-                        if entry.descriptor.kind == .balance, snapshot.balanceAmounts != nil { trendCard }
+                        if entry.kind == .balance, snapshot.balanceAmounts != nil || trend?.money.isEmpty == false { trendCard } // key 限额没有余额可记
                         ForEach(snapshot.notes, id: \.self) { note in
                             Label(note.text, systemImage: "info.circle").font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                         }

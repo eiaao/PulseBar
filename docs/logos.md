@@ -6,3 +6,4 @@
 |---|---|
 | `opencode.png` | `opencode.svg` |
 | `openrouter.png` | `openrouter.svg` |
+| `mimo.png` | `xiaomimimo.svg` |
