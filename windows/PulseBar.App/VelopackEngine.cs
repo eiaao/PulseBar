@@ -17,15 +17,17 @@ sealed class VelopackEngine : IUpdateEngine
     /// 重启时带上要装的版本：打开后还是旧版，就是没换成。
     public const string UpdatedTo = "--updated-to";
 
-    readonly UpdateManager? manager;
+    /// 查更新时才创建：它要求 `VelopackApp` 先跑过，自动测试里没有。
+    readonly Lazy<UpdateManager?> created = new(Create);
+    UpdateManager? manager => created.Value;
     UpdateInfo? found;
 
-    public VelopackEngine()
+    static UpdateManager? Create()
     {
         var app = typeof(VelopackEngine).Assembly;
         using var key = app.GetManifestResourceStream("update-public-key.pem");
-        if (key is null) return;
-        manager = new(new SignedFeed(new(app.GetCustomAttributes<AssemblyMetadataAttribute>().First(a => a.Key == "UpdateFeed").Value!), new StreamReader(key).ReadToEnd()));
+        if (key is null) return null;
+        return new(new SignedFeed(new(app.GetCustomAttributes<AssemblyMetadataAttribute>().First(a => a.Key == "UpdateFeed").Value!), new StreamReader(key).ReadToEnd()));
     }
 
     public Task<AppVersion?> Find() => Explained(async () =>
