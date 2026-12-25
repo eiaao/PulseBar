@@ -1,5 +1,6 @@
 import Charts
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct UsageTabView: View {
     @Bindable var state: AppState
@@ -61,6 +62,16 @@ struct UsageTabView: View {
                         title: \.title
                     )
                     .frame(width: 168)
+
+                    Button { Task { await export() } } label: {
+                        Image(systemName: "square.and.arrow.up").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textSecondary)
+                            .frame(width: 26, height: 26)
+                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.ink(0.05)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(totals.tokens == 0)
+                    .hoverTip(t("usage.export.title"), isLabel: true)
                 }
 
                 if state.sync.isOn, !state.sync.devices.isEmpty { devicePicker }
@@ -250,6 +261,25 @@ struct UsageTabView: View {
             .padding(.vertical, 12)
         }
         .environment(\.calendar, state.calendar)
+    }
+
+    /// 先算好再问存到哪里：保存窗口一出来，弹窗就会关掉。
+    private func export() async {
+        do {
+            let file = try await state.usageCSV()
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = file.name
+            panel.allowedContentTypes = [.commaSeparatedText]
+            NSApp.activate()
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            try file.data.write(to: url, options: .atomic)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = t("usage.export.failed")
+            alert.informativeText = LocalizedMessage(error).text
+            NSApp.activate()
+            alert.runModal()
+        }
     }
 
     /// 正只看一个项目：上面的数字都是它的，在最上面写明，点一下回到全部。

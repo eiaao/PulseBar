@@ -330,6 +330,26 @@ actor UsageReader {
         return UsageSummary(days: days, cells: cells.filter { $0.value.tokens != 0 }, projectCells: projectCells.filter { $0.value.tokens != 0 }, rates: rates, context: DayContext(now: now, calendar: calendar))
     }
 
+    /// `days` 里最后 `count` 天，每天、每个来源、每种模型、每个项目一行，分天和去重与 `summary` 相同。`names`：设备 ID → 名字。
+    func export(_ fleet: UsageFleet, scope: UsageMerge.Scope, project: UsageProject?, days: [Date], last count: Int, names: [String: String]) throws -> [UsageExportRow] {
+        struct Key: Hashable { let day: Int, member: SyncMember, model: String?, project: UsageProject }
+        let days = Array(days.suffix(UsageSummary.projectDays)), starts = days.map(\.milliseconds)
+        var cells: [Key: UsageTotals] = [:], paths = Set<String>()
+        try reading {
+            try forEachPart(fleet, scope, from: starts[0], edges: starts) { part in
+                if let path = part.project.path { paths.insert(path) }
+                let day = starts.partitioningIndex { $0 > part.ts } - 1
+                guard day >= days.count - count, project == nil || project == part.project else { return }
+                cells[Key(day: day, member: part.member, model: part.model, project: part.project), default: UsageTotals()] += part.totals
+            }
+        }
+        let projectNames = UsageProject.exportNames(Array(paths)) // 和界面一样按 30 天里的全部项目起短名
+        return cells.filter { $0.value.tokens != 0 }.map { key, totals in
+            UsageExportRow(day: days[key.day], device: names[key.member.device]!, source: fleet.sources[key.member]!.display.name, model: key.model,
+                           project: key.project.path.map { projectNames[$0]! }, totals: totals)
+        }.sorted { ($0.day, $0.device, $0.source, $0.model ?? "", $0.project ?? "") < ($1.day, $1.device, $1.source, $1.model ?? "", $1.project ?? "") }
+    }
+
     /// 各时间段的合计，顺序和 `spans` 一致；各段可以重叠。
     func totals(of spans: [UsageStore.Span], _ fleet: UsageFleet, scope: UsageMerge.Scope) throws -> [UsageTotals] {
         var result = spans.map { _ in UsageTotals() }

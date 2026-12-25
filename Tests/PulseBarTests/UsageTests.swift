@@ -803,3 +803,23 @@ struct SampleScan {
         print("SAMPLE status", try store.status())
     }
 }
+
+/// 两端共用的导出样例。
+@Test func exportedCSVMatchesTheSharedSample() throws {
+    struct Sample: Decodable {
+        struct Row: Decodable { let day: Date, device: String, source: String, model: String?, project: String?, input: Int, output: Int, cacheRead: Int, cacheWrite: Int, cost: Double? }
+        let timeZone: String, header: [String], rows: [Row], csv: String, projects: [String: String]
+    }
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let sample = try decoder.decode(Sample.self, from: Data(contentsOf: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/export/usage.json")))
+    let rows = sample.rows.map { row in
+        var totals = UsageTotals(input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, cost: row.cost ?? 0)
+        if row.cost == nil { totals.unpricedTokens = totals.tokens }
+        return UsageExportRow(day: row.day, device: row.device, source: row.source, model: row.model, project: row.project, totals: totals)
+    }
+    let data = UsageExport.csv(rows, header: sample.header, timeZone: TimeZone(identifier: sample.timeZone)!)
+    #expect(UsageProject.exportNames(Array(sample.projects.keys), home: "/Users/me") == sample.projects)
+    #expect(data.prefix(3) == Data([0xEF, 0xBB, 0xBF]))
+    #expect(String(decoding: data.dropFirst(3), as: UTF8.self) == sample.csv)
+}

@@ -88,6 +88,7 @@ PulseBar reads the local logs of **Claude Code**, **Codex** and **Antigravity CL
 - **Heatmap**: the last 18 weeks of activity, with days starting in the time zone you choose (the system's by default).
 - **Projects**: requests are grouped by the folder they were made in. Claude Code worktrees under `.claude/worktrees` count toward their repository. Antigravity logs do not say which folder was used, and synced usage from other computers does not include projects, so both are shown separately.
 - **Rates**: RPM and TPM over 10-minute windows, with the current value, a 24-hour chart and the peak. Only requests with recognizable usage in the local logs are counted, so this does not show how much rate limit headroom you have left.
+- **Export**: saves the range you are viewing as CSV, one row per day, source, model and project, ready for Excel. Full paths and accounts are left out.
 - **Estimated value**: calculated from standard API prices. It is not a bill. Models without a known price are marked as unpriced.
 - **Codex directory**: if `CODEX_HOME` is set, both quotas and logs are read from there. Apps opened from Finder do not see variables set in your shell.
 - **Custom directories**: if you use `CLAUDE_CONFIG_DIR`, add that directory under **Settings → Usage sources → Add source**. It is counted as a separate source, and every source can be turned off.

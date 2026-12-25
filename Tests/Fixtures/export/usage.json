@@ -1,0 +1,88 @@
+{
+ "note": "用量导出的样例，两端共用。格式见 docs/local-usage.md 第十五节。cost 为 null 表示没有价格；day 是当地零点。csv 是去掉开头 BOM 以后的全部内容。 projects 是目录 → 导出的项目名，主目录是 /Users/me。",
+ "timeZone": "Asia/Kathmandu",
+ "header": [
+  "日期",
+  "电脑",
+  "来源",
+  "模型",
+  "项目",
+  "输入 Token",
+  "输出 Token",
+  "缓存读 Token",
+  "缓存写 Token",
+  "折算费用",
+  "币种"
+ ],
+ "rows": [
+  {
+   "day": "2026-12-23T18:15:00Z",
+   "device": "我的 Mac",
+   "source": "Claude Code",
+   "model": "claude-opus-5-6",
+   "project": "PulseBar",
+   "input": 120,
+   "output": 45,
+   "cacheRead": 90000,
+   "cacheWrite": 3000,
+   "cost": 0.03402
+  },
+  {
+   "day": "2026-12-23T18:15:00Z",
+   "device": "我的 Mac",
+   "source": "Claude Code",
+   "model": "mystery",
+   "project": "中文项目",
+   "input": 10,
+   "output": 20,
+   "cacheRead": 0,
+   "cacheWrite": 0,
+   "cost": null
+  },
+  {
+   "day": "2026-12-24T18:15:00Z",
+   "device": "我的 Mac",
+   "source": "GLM, \"家用\"",
+   "model": "glm-4.7-flash",
+   "project": "=1+1",
+   "input": 5,
+   "output": 6,
+   "cacheRead": 7,
+   "cacheWrite": 8,
+   "cost": 0
+  },
+  {
+   "day": "2026-12-24T18:15:00Z",
+   "device": "+Windows",
+   "source": "Codex",
+   "model": "gpt-6.2-sol",
+   "project": null,
+   "input": 1,
+   "output": 2,
+   "cacheRead": 3,
+   "cacheWrite": 0,
+   "cost": 2.23e-05
+  },
+  {
+   "day": "2026-12-24T18:15:00Z",
+   "device": "-old",
+   "source": "Antigravity CLI",
+   "model": null,
+   "project": "@scope/web",
+   "input": 1,
+   "output": 0,
+   "cacheRead": 0,
+   "cacheWrite": 0,
+   "cost": null
+  }
+ ],
+ "csv": "日期,电脑,来源,模型,项目,输入 Token,输出 Token,缓存读 Token,缓存写 Token,折算费用,币种\r\n2026-12-24,我的 Mac,Claude Code,claude-opus-5-6,PulseBar,120,45,90000,3000,0.034020,USD\r\n2026-12-24,我的 Mac,Claude Code,mystery,中文项目,10,20,0,0,,\r\n2026-12-25,我的 Mac,\"GLM, \"\"家用\"\"\",glm-4.7-flash,'=1+1,5,6,7,8,0.000000,USD\r\n2026-12-25,'+Windows,Codex,gpt-6.2-sol,,1,2,3,0,0.000022,USD\r\n2026-12-25,'-old,Antigravity CLI,,'@scope/web,1,0,0,0,,\r\n",
+ "projects": {
+  "/Users/me": "~",
+  "/Users/me/app": "app",
+  "/Users/me/shop/web": "shop/web",
+  "/Users/me/blog/web": "blog/web",
+  "/tmp/run/repo": "repo (2)",
+  "/private/tmp/run/repo": "repo (1)"
+ }
+}

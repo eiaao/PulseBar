@@ -128,6 +128,18 @@ struct UsageRollupTests {
             #expect(same(rows.reduce(into: UsageTotals()) { $0 += $1.totals }, summary.totals(last: count)), "\(note)")
             #expect(rows.map(\.totals.tokens) == rows.map(\.totals.tokens).sorted(by: >))
         }
+        // 导出的每一行加起来，按模型、按项目都和界面上的一样。
+        let names = Dictionary(uniqueKeysWithValues: fleet.devices.map { ($0, $0) })
+        for (count, picked) in [(1, nil), (7, nil), (30, nil), (30, summary.projects(last: 30).last?.project)] as [(Int, UsageProject?)] {
+            let shown = picked == nil ? summary : try await box.reader.summary(fleet, scope: scope, project: picked, scannedAt: nil, now: now, calendar: calendar)
+            let exported = try await box.reader.export(fleet, scope: scope, project: picked, days: summary.days, last: count, names: names)
+            func byModel<S: Sequence<(String, UsageTotals)>>(_ rows: S) -> [String: UsageTotals] { Dictionary(rows) { $0 + $1 } }
+            let a = byModel(exported.map { ("\($0.source) \($0.model ?? "")", $0.totals) }), b = byModel(shown.models(last: count).map { ("\($0.source.name) \($0.model ?? "")", $0.totals) })
+            #expect(a.keys == b.keys && a.allSatisfy { same($0.value, b[$0.key]!) }, "\(note) \(count)")
+            #expect(exported.allSatisfy { $0.totals.unpricedTokens == 0 || $0.totals.unpricedTokens == $0.totals.tokens && $0.totals.cost == 0 }) // 一行里不会有的有价格、有的没有
+            #expect(exported.allSatisfy { $0.project?.contains("/") != true && ($0.device == fleet.me || $0.project == nil || scope != .device($0.device)) })
+        }
+
         let expected = Dictionary(recent.map { (project($0.member, $0.event), pricer.totals(of: $0.event)) }) { $0 + $1 }.filter { $0.value.tokens > 0 }
         let rows = summary.projects(last: 30)
         #expect(Set(rows.map(\.project)) == Set(expected.keys), "\(note)")

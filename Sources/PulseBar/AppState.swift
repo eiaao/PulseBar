@@ -322,6 +322,23 @@ final class AppState {
         }
     }
 
+    /// 用量页正在看的内容导出成 CSV：同样的时间范围、电脑和项目。
+    func usageCSV() async throws -> (name: String, data: Data) {
+        // 先重新合计一遍，免得从上次刷新到现在的用量只出现在文件里、不在界面上。
+        let reader = try usageEngine().reader
+        try await reloadUsage(reader)
+        let days = usage.days, count = selectedRange.dayCount, zone = calendar.timeZone
+        let devices = [(id: sync.me, name: sync.deviceName)] + sync.devices.map { (id: $0.id, name: $0.title) }
+        let names = Dictionary(uniqueKeysWithValues: devices.map { device in
+            let isUnique = devices.count { $0.name == device.name } == 1
+            return (device.id, isUnique ? device.name : "\(device.name) (\(device.id.prefix(4)))")
+        })
+        let rows = try await reader.export(fleet, scope: usageScope, project: usageProject, days: days, last: count, names: names)
+        let style = Date.ISO8601FormatStyle(timeZone: zone).year().month().day()
+        let period = Set([days[days.count - count], days.last!].map { $0.formatted(style) }).sorted().joined(separator: "_")
+        return ("PulseBar-\(period).csv", UsageExport.csv(rows, header: UsageExport.header, timeZone: zone))
+    }
+
     // MARK: - 几台机器
 
     /// 内容超出协议限制、没有同步的请求数，显示在设备页。

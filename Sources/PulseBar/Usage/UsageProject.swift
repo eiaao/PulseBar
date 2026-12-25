@@ -38,6 +38,17 @@ enum UsageProject: Hashable, Sendable {
         }
         return names
     }
+
+    /// 导出用的短名：界面上要写出整条路径才分得清的，改成最后一段加编号，例如 `repo (1)`、`repo (2)`，不把路径写进文件。
+    static func exportNames(_ paths: [String], home: String = NSHomeDirectory()) -> [String: String] {
+        var names = names(paths, home: home)
+        for path in paths.sorted() where path != home {
+            let parts = path.split(separator: "/")
+            guard parts.count > 1, names[path]!.split(separator: "/").count == parts.count else { continue }
+            names[path] = (1...).lazy.map { "\(parts.last!) (\($0))" }.first { !names.values.contains($0) }!
+        }
+        return names
+    }
 }
 
 /// 一个项目在一段时间里的用量。
