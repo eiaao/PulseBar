@@ -271,10 +271,14 @@ enum ProviderBrands {
             red: 0.72, green: 0.76, blue: 0.82,
             logoFile: "ollama.png", monogram: "Ol"
         ),
+        "volcengine": ProviderBrand(
+            red: 0.16, green: 0.62, blue: 1.00,
+            logoFile: "volcengine.png", monogram: "V"
+        ),
     ]
 
     /// 可供选择的图标，按显示顺序。
-    static let ids = ["claude", "codex", "antigravity", "zai", "kimi", "minimax", "deepseek", "cursor", "opencode", "openrouter", "mimo", "ollama"]
+    static let ids = ["claude", "codex", "antigravity", "zai", "kimi", "minimax", "deepseek", "cursor", "opencode", "openrouter", "mimo", "ollama", "volcengine"]
 
     private static let logoDirectory: URL = {
         #if DEBUG

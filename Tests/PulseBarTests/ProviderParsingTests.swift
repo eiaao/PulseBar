@@ -632,6 +632,102 @@ private extension LocalizedMessage {
     }
 }
 
+@Suite struct ArkParsing {
+    let p = ArkProvider()
+    /// 样例逐字取自 https://github.com/volcengine/ark-cli 的 arkcli-usage-plan.md；团队版那一项的 `periods` 原文是省略号，这里写成空的。
+    static let viewer = """
+      "viewer": {
+        "auth_method": "sso",
+        "is_root": false,
+        "user_id": "12345",
+        "user_name": "alice",
+        "account_id": "210000",
+        "profile": "my-profile",
+        "tenant": "volc",
+        "region": "cn-beijing",
+        "project_name": "default"
+      }
+    """
+    static let agentPlan = """
+        {
+          "product": "agent-plan",
+          "edition": "personal",
+          "tier": "medium",
+          "subscribed": true,
+          "periods": [
+            { "label": "5h",      "used": 250,    "total": 1000,   "percent": 25,   "reset_at": "2024-05-30T05:26:40+08:00" },
+            { "label": "weekly",  "used": 12500,  "total": 50000,  "percent": 25,   "reset_at": "2024-06-06T00:26:40+08:00" },
+            { "label": "monthly", "used": 50000,  "total": 200000, "percent": 25,   "reset_at": "2024-06-29T05:06:40+08:00" }
+          ]
+        }
+    """
+    static let team = #"{ "product": "agent-plan-team", "edition": "team", "tier": "large", "seat_id": "seat-001", "subscribed": true, "periods": [] }"#
+
+    private func parse(_ items: String...) throws -> (ProviderSnapshot, account: String?) {
+        try p.parse(json("{ \(Self.viewer), \"items\": [\(items.joined(separator: ","))] }"), now: now)
+    }
+
+    @Test func officialSample() throws {
+        let (s, account) = try parse(Self.agentPlan, Self.team)
+        #expect(s.windows.map(\.label.zh) == ["5 小时", "每周", "每月"])
+        #expect(s.windows.map(\.remainingPercent) == [75, 75, 75])
+        #expect(s.windows[0].resetsAt == QuotaDates.iso("2024-05-29T21:26:40Z")) // 北京时间换成 UTC
+        #expect(s.windows[0].isFiveHour && s.windows[1].isWeekly)
+        #expect(s.plan == "Medium" && s.notes.isEmpty && account == "210000/12345")
+    }
+
+    /// 按字段说明写的 Coding Plan：只有百分比，5 小时那一项叫 session，还没用过的周期没有重置时间。
+    @Test func bothPlansAreTwoPools() throws {
+        let s = try parse(Self.agentPlan, #"{"product":"coding-plan","edition":"personal","subscribed":true,"periods":[{"label":"session","percent":0},{"label":"weekly","percent":60,"reset_at":"2024-06-03T00:00:00+08:00"}]}"#).0
+        guard case let .multiPool(pools, _) = s.windowLayout.mode else { Issue.record("没有分成两个池"); return }
+        #expect(pools.map(\.displayPoolName.zh) == ["Agent Plan", "Coding Plan"])
+        #expect(pools[1].fiveHour?.remainingPercent == 100 && pools[1].weekly?.remainingPercent == 40)
+    }
+
+    /// 没订阅、只有团队版、查询失败，都不能显示成“还有额度”。
+    @Test func noPersonalPlanIsAnError() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.ark.noPlan"))) { try parse(#"{"product":"agent-plan","subscribed":false,"periods":[]}"#, Self.team) }
+        #expect { try parse(#"{"product":"coding-plan","subscribed":false,"error":"AccessDenied"}"#) } throws: { ($0 as? ProviderError)?.message.zh.contains("AccessDenied") == true }
+    }
+
+    /// arkcli 1.0.106 没登录时的真实输出（在空的主目录里运行）：退出码 1，原因在 stderr。
+    @Test func signedOutSaysWhatToRun() {
+        let stderr = """
+        {
+          "ok": false,
+          "error": {
+            "type": "error",
+            "message": "not configured, run `arkcli config init --profile default` or `arkcli auth login`",
+            "trace_id": "00905afec7c256ebeeb571a0728c8204"
+          }
+        }
+        """
+        let error = p.failure(CLIResult(stdout: Data(), stderr: json(stderr), exitCode: 1))
+        #expect(error == .authExpired(LocalizedMessage("provider.ark.signedOut")))
+        #expect(error.message.zh.contains("arkcli auth login volc-sso"))
+    }
+
+    /// npm 装的入口是 node 脚本，应用里没有 node：要找到包里的程序直接运行。目录结构照官方安装后的样子。
+    @Test func runsTheProgramInsideTheNpmPackage() throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appending(path: UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: home) }
+        let package = home.appending(path: "lib/node_modules/@volcengine/ark-cli")
+        func add(_ path: String) throws -> String {
+            let url = package.appending(path: path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            fm.createFile(atPath: url.path, contents: Data(), attributes: [.posixPermissions: 0o755])
+            return url.path
+        }
+        let script = try add("scripts/run.js")
+        let programs = [try add("node_modules/@volcengine/ark-cli-darwin-arm64/bin/arkcli-darwin-arm64"), try add("node_modules/@volcengine/ark-cli-darwin-x64/bin/arkcli-darwin-amd64")]
+        let entry = home.appending(path: "arkcli").path
+        try fm.createSymbolicLink(atPath: entry, withDestinationPath: script)
+        #expect(programs.contains(URL(filePath: ArkProvider.executable(entry)).resolvingSymlinksInPath().path))
+        #expect(ArkProvider.executable("/usr/bin/true") == "/usr/bin/true") // 直接下载的程序照原样运行
+    }
+}
+
 @Suite struct Infra {
     @Test func isoFractionalSecondsNormalized() {
         #expect(QuotaDates.iso("2027-01-15T08:00:00.123456789Z") == QuotaDates.iso("2027-01-15T08:00:00.123Z"))
@@ -1060,7 +1156,7 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 12), ("  ", 12), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1),
+        ("", 13), ("  ", 13), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
         ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {

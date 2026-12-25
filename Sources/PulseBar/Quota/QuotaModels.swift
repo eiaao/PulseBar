@@ -348,7 +348,7 @@ struct QuotaSource: Codable, Equatable, Identifiable, Sendable {
     var regionID: String?
     /// 厂商自定义开关，比如 Claude 的“读取重置卡”。
     var options: [String: Bool]
-    /// 自定义 CLI 路径（Antigravity）。
+    /// 自定义 CLI 路径（Antigravity、火山方舟）。
     var toolPath: String?
     /// Claude、Codex 的数据目录，绝对路径；nil 表示默认目录。
     var root: String? = nil

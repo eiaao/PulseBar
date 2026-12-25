@@ -71,6 +71,7 @@ PulseBar only reads and queries the sources you add.
 | OpenRouter\* | Account balance with a management key, or the key’s own limit with a regular key | API key |
 | Xiaomi MiMo\* | Token Plan quota, or account balance with a pay-as-you-go key | API key |
 | Ollama Cloud\* | Monthly included credits, or 5-hour and weekly quotas on legacy plans; purchased credits | API key |
+| Volcengine Ark\* | 5-hour, weekly and monthly quotas for the personal Agent Plan and Coding Plan | Local `arkcli` CLI |
 
 \* Built from the provider’s official documentation and sample responses. Not yet checked with a real account.
 
@@ -83,7 +84,7 @@ You can add the same provider more than once and give each source its own refres
 - **Quota requests go to the provider.** Local logs and usage statistics are never sent to a server.
 - **Update checks** ask for the latest version number once a day from pulsebar.top, which redirects to GitHub. The request says nothing about you or your computer, and you can turn it off under **Settings → General**.
 - **Syncing between computers is off by default.** If you turn it on under **Settings → Devices**, quotas, usage statistics and source names go directly, encrypted, to computers in the same local network that use the same sync code. No server is involved. API keys, sign-in credentials, account emails, conversations and project paths are never sent. Anyone who knows the sync code can see this data, so keep it private. The format is described in [docs/sync-protocol.md](docs/sync-protocol.md) (in Chinese).
-- **Endpoints can change.** DeepSeek and the sources marked \* use documented public APIs, and Antigravity uses `agy usage`. The rest are endpoints the official clients use internally. If a source fails to refresh entirely, PulseBar keeps its last snapshot and shows the reason. If only one part of a combined source such as Grok Build / Grok Bot fails, the part that succeeded is updated and a note explains what is missing.
+- **Endpoints can change.** DeepSeek and the sources marked \* use documented public APIs or CLIs, and Antigravity uses `agy usage`. The rest are endpoints the official clients use internally. If a source fails to refresh entirely, PulseBar keeps its last snapshot and shows the reason. If only one part of a combined source such as Grok Build / Grok Bot fails, the part that succeeded is updated and a note explains what is missing.
 
 ## Local usage
 
