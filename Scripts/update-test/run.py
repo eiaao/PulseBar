@@ -1,5 +1,7 @@
 """用真正的 PulseBar 实测应用内更新：run.py <应用> <工作目录> [场景...]
 
+发布演练：run.py rehearsal <工作目录> [下载地址]。从 GitHub 的预发布 rehearsal 下载 9.0.0 的安装包，原样装上，点更新到 9.0.1；签名和公证也一起核对。下面说的是前一种。
+
 把 build_app.sh 打好的应用改成测试标识、测试密钥和本机更新源，打出 0.9.0 和 0.9.1，再像用户那样点按钮。
 更新源先从 localhost 跳转到 127.0.0.1，模拟 pulsebar.top 跳转到 GitHub。
 终端要有“辅助功能”授权。数据在工作目录里，偏好和登录项用测试标识；结束后自动清理；click 中途失败会留下登录项，再跑成功一次就清掉。
@@ -9,7 +11,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent.parent
-source, work = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+work = Path(sys.argv[2]).resolve()
+REHEARSAL = sys.argv[1] == "rehearsal"
+source = None if REHEARSAL else Path(sys.argv[1]).resolve()
 SIGNED = os.environ.get("SIGNED_APP")  # 另一份用证书签的应用，给 to-signed 用
 ui_lock = threading.Lock()
 requests = []
@@ -42,7 +46,7 @@ def make(app, original, name, version):
     authority = re.search(r"Authority=(Apple Development.*)", subprocess.run(["codesign", "-dvv", original], capture_output=True, text=True).stderr)
     run("codesign", "--force", "--timestamp=none", *(["--options", "runtime", "--sign", authority[1]] if authority else ["--sign", "-"]), app)
 
-def ident(name): return f"top.pulsebar.updatelab.{name}"
+def ident(name): return "top.pulsebar.PulseBarRehearsal" if name == "rehearsal" else f"top.pulsebar.updatelab.{name}"
 def version_of(app): return plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
 def pid(app): return run("pgrep", "-f", f"^{app}/Contents/MacOS/PulseBar", ok=False)
 def ui(app, *args): return run(work / "ui", pid(app), *args)
@@ -64,6 +68,40 @@ def popover(app, button):
 def settings(app):
     """打开设置窗口（弹窗会因为别的窗口激活而关掉，设置窗口不会）。"""
     popover(app, "Settings"); time.sleep(1.5)
+
+def rehearsal(address="https://github.com/eiaao/PulseBar/releases/download/rehearsal"):
+    """演练版不改一个字节，所以数据就在它自己的 PulseBarRehearsal 目录里，结束后删掉。"""
+    log = []; say = lambda text: log.append(f"  {text}")
+    app, data, dmg = Path("/Applications/PulseBarRehearsal.app"), Path.home() / "Library/Application Support/PulseBarRehearsal", work / "old.dmg"
+    if app.exists() or data.exists(): sys.exit(f"left from another run, look at them and delete them first: {app}, {data}")
+    problems = []
+    def gatekeeper(what, *args):
+        verdict = subprocess.run(["spctl", "--assess", "-vv", *map(str, args)], capture_output=True, text=True).stderr
+        say(f"Gatekeeper on the {what}: {' / '.join(verdict.splitlines()[:3])}")
+        if "source=Notarized Developer ID" not in verdict: problems.append(f"the {what} is not notarized")
+    try:
+        run("curl", "-fsSL", "-o", dmg, f"{address}/PulseBar-9.0.0-macos-universal.dmg")
+        gatekeeper("disk image", "--type", "open", "--context", "context:primary-signature", dmg)
+        run("hdiutil", "attach", "-quiet", "-readonly", "-nobrowse", "-mountpoint", work / "mount", dmg)
+        run("ditto", work / "mount/PulseBarRehearsal.app", app)
+        gatekeeper("old version", "--type", "execute", app)
+        data.mkdir(); (data / "usage-sources.json").write_text('{"disabled": ["claude", "codex", "agy"], "custom": []}')  # 不扫描这台电脑的日志
+        for k, *v in [("pb.language", "en-US"), ("pb.hotKey", "-data", "6e756c6c")]: run("defaults", "write", ident("rehearsal"), k, *v)
+        launch(app); first = pid(app)
+        wait("the daily check", lambda: run("defaults", "read", ident("rehearsal"), "pb.updateLatest", ok=False) == "9.0.1", 60)
+        say(f"{version_of(app)} found 9.0.1 by itself and did not install it")
+        popover(app, "Update and restart"); clicked = time.time()
+        wait("update", lambda: version_of(app) == "9.0.1" and pid(app) not in ("", first), 300); time.sleep(2)
+        say(f"clicked: {version_of(app)} running after {time.time() - clicked - 2:.0f} s")
+        gatekeeper("new version", "--type", "execute", app)
+    except Exception as error: problems.append(str(error))
+    finally:
+        run("pkill", "-f", f"^{app}/Contents/MacOS/PulseBar", ok=False); time.sleep(1)
+        run("hdiutil", "detach", "-quiet", "-force", work / "mount", ok=False)
+        for folder in (app, data, *(Path.home() / "Library" / place / ident("rehearsal") for place in ("Caches", "HTTPStorages"))): shutil.rmtree(folder, ignore_errors=True)
+        run("defaults", "delete", ident("rehearsal"), ok=False)
+        (Path.home() / f"Library/Preferences/{ident('rehearsal')}.plist").unlink(missing_ok=True)
+    return "\n".join([f"FAIL rehearsal: {'; '.join(problems)}" if problems else "PASS rehearsal", *log])
 
 def scenario(name):
     log = []; say = lambda text: log.append(f"  {text}")
@@ -138,6 +176,9 @@ def set_login(app, on):
 
 work.mkdir(parents=True); (work / "www").mkdir()
 run("swiftc", "-o", work / "ui", root / "Scripts/update-test/ui.swift")
+if REHEARSAL:
+    result = rehearsal(*sys.argv[3:]); print(result); shutil.rmtree(work)
+    sys.exit(result.startswith("FAIL"))
 run("clang", "-dynamiclib", "-fobjc-arc", "-framework", "Foundation", "-o", work / "fast_schedule.dylib", root / "Scripts/update-test/fast_schedule.m")
 key, public = run("swift", "-e", "import CryptoKit; let k = Curve25519.Signing.PrivateKey(); print(k.rawRepresentation.base64EncodedString()); print(k.publicKey.rawRepresentation.base64EncodedString())").split()
 for port in (8123, 8124): threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever, daemon=True).start()

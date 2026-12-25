@@ -2,7 +2,7 @@
 #   WINDOWS_UPDATE_KEY   更新签名的私钥（PEM）。没设就不出清单，只能本机装着用
 #   WINDOWS_CERTIFICATE、WINDOWS_CERTIFICATE_PASSWORD   代码签名证书（pfx 的 base64）和密码。没设就不签，安装程序的名字带 -unsigned
 #   RELEASE=1            正式发布：缺更新公钥或 WINDOWS_UPDATE_KEY 就停下
-# 参数只给实测自动更新用（Scripts/update-test/run_windows.py）：另起一个名字，数据、登录项和凭据都和正式的分开。
+# 参数只给发布演练和实测自动更新用：另起一个名字，数据、登录项和凭据都和正式的分开。
 #Requires -Version 7.4
 param(
     [string]$Version,

@@ -5,6 +5,9 @@ import SQLite3
 // MARK: - 路径
 
 enum QuotaPaths {
+    /// 数据目录和钥匙串条目用的名字。只有发布演练版会在 Info.plist 里写另一个，和正式版分开。
+    static let dataName = Bundle.main.object(forInfoDictionaryKey: "PulseBarDataName") as? String ?? "PulseBar"
+
     static let home = FileManager.default.homeDirectoryForCurrentUser
 
     /// `PULSEBAR_SUPPORT_DIR` 只用于截图和调试：指向一个临时目录，不碰真实的来源列表。
@@ -13,7 +16,7 @@ enum QuotaPaths {
             return URL(fileURLWithPath: dir, isDirectory: true)
         }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("PulseBar", isDirectory: true)
+        return base.appendingPathComponent(dataName, isDirectory: true)
     }
 
     /// 跑官方 CLI 的专用目录，避免 CLI 对“当前目录”弹信任提示。
@@ -365,7 +368,7 @@ enum LocalCredentials {
 // MARK: - PulseBar 自己保存的密钥（用户填的 API key）
 
 enum SecretStore {
-    private static let service = "com.local.pulsebar.quota"
+    private static let service = QuotaPaths.dataName == "PulseBar" ? "com.local.pulsebar.quota" : "\(QuotaPaths.dataName).quota"
 
     static func save(_ secret: String, for id: UUID) throws { try save(secret, account: id.uuidString) }
     static func read(_ id: UUID) throws -> String? { try read(account: id.uuidString) }

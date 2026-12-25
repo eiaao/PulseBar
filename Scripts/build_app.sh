@@ -4,6 +4,10 @@ cd "$(dirname "$0")/.."
 
 # UNIVERSAL=1：同时支持 Apple 芯片和 Intel，发布用。
 # RELEASE=1：正式发布，缺更新公钥或 Developer ID 签名就停下；不设时照样能打出本机测试用的包。
+# 下面三个只给发布演练用。换了名字，标识、数据目录、钥匙串条目都跟着换，和正式版互不相干。
+APP_VERSION=${APP_VERSION:-$(cat VERSION)}
+APP_NAME=${APP_NAME:-PulseBar}
+FEED_URL=${FEED_URL:-https://pulsebar.top/updates/mac/appcast.xml}
 PUBLIC_KEY=$(cat Resources/update-public-key.txt 2>/dev/null || true)
 if [ -n "${RELEASE:-}" ]; then
   [ -n "$PUBLIC_KEY" ] || { echo "error: Resources/update-public-key.txt is missing; without it the app cannot update itself" >&2; exit 1; }
@@ -42,8 +46,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>PulseBar</string>
-    <key>CFBundleDisplayName</key><string>PulseBar</string>
+    <key>CFBundleName</key><string>$APP_NAME</string>
+    <key>CFBundleDisplayName</key><string>$APP_NAME</string>
     <key>CFBundleIdentifier</key><string>top.pulsebar.app</string>
     <key>CFBundleExecutable</key><string>PulseBar</string>
     <key>CFBundlePackageType</key><string>APPL</string>
@@ -52,13 +56,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
         <string>zh-Hans</string><string>zh-Hant</string><string>en</string><string>ja</string><string>ko</string><string>es</string>
         <string>fr</string><string>de</string><string>pt-BR</string><string>ru</string><string>it</string>
     </array>
-    <key>CFBundleShortVersionString</key><string>$(cat VERSION)</string>
+    <key>CFBundleShortVersionString</key><string>$APP_VERSION</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSLocalNetworkUsageDescription</key><string>PulseBar syncs quotas and usage directly with your other computers on the local network.</string>
     <key>NSBonjourServices</key><array><string>_pulsebar._tcp</string></array>
-    <key>SUFeedURL</key><string>https://pulsebar.top/updates/mac/appcast.xml</string>
+    <key>SUFeedURL</key><string>$FEED_URL</string>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>
     <key>SURequireSignedFeed</key><true/>
     <key>SUEnableAutomaticChecks</key><false/>
@@ -67,6 +71,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 [ -z "$PUBLIC_KEY" ] || plutil -insert SUPublicEDKey -string "$PUBLIC_KEY" "$APP/Contents/Info.plist"
+if [ "$APP_NAME" != PulseBar ]; then
+  plutil -replace CFBundleIdentifier -string "top.pulsebar.$APP_NAME" "$APP/Contents/Info.plist"
+  plutil -insert PulseBarDataName -string "$APP_NAME" "$APP/Contents/Info.plist"
+fi
 # 构建号就用版本号：每次发布都会变大，不用另外记一个数。
 plutil -insert CFBundleVersion -string "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" "$APP/Contents/Info.plist"
 

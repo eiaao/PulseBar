@@ -6,8 +6,15 @@
 2. 写更新说明 `docs/releases/v<版本>.md`，它会原样成为 Release 的说明。
 3. 提交并推送到 `main`，等 CI 通过。
 4. 运行 `./Scripts/release.sh`：核对版本、更新说明、更新公钥、CI 和 Secret 名称，都对才打 tag 并推送。只想核对就加 `--check`，它会把缺的一次列全。
-5. `Release` 工作流重跑一遍测试，两端打包，生成两端各自签过名的更新源，和安装包、校验和一起放进**草稿** Release。任何一端失败，缺文件或者缺 Secret，就没有草稿；有文件传不上去，会删掉残缺的草稿，重跑即可。
-6. 在 GitHub 上检查草稿，下表的七个文件齐不齐。点发布以后，应用才会提示有新版本。
+5. `Release` 工作流重跑一遍测试，同时两端打包（`package.yml`，和发布演练共用），生成两端各自签过名的更新源，和安装包、校验和一起放进**草稿** Release。任何一端失败，缺文件或者缺 Secret，就没有草稿；有文件传不上去，会删掉残缺的草稿，重跑即可。
+6. 检查草稿：上传中途超时可能留下残缺的草稿，所以要对着下表看，七个文件一个不少才能发。
+
+   ```bash
+   gh release view v<版本> --json isDraft,assets --jq '.isDraft, (.assets[] | "\(.size)\t\(.name)")'
+   ```
+
+   少了就到 `Release` 那次运行里重跑失败的任务，它会删掉草稿从头再建；不要手动补传。
+7. 在 GitHub 上点发布，应用从这时起才会提示有新版本。`Check the published release` 随后自动从公开地址把更新源和全部文件取回来，核对版本、签名、大小和哈希。它变红就按“撤回坏版本”处理，它自己不会撤回。在本机也能查：`python3 Scripts/check_release.py v<版本>`（要 OpenSSL 3，系统自带的不行）。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -22,7 +29,9 @@ Mac 版一定是签名并公证过的。Windows 还没有证书，照样发正�
 
 ### 撤回坏版本
 
-在 GitHub 上把它改成预发布（Set as a pre-release）。更新源立刻回到上一个正式版，还没更新的人不会再收到。已经更新的人退不回去，修好后发一个更大的版本号。不删 Release，不重用版本号。
+在 GitHub 上把它改成预发布（Set as a pre-release），或者运行 `gh release edit v<版本> --prerelease`。更新源立刻回到上一个正式版，还没更新的人不会再收到。已经更新的人退不回去，修好后发一个更大的版本号。不删 Release，不重用版本号。
+
+第一个正式版没有上一版可退：撤回以后更新源是 404，应用会说没查成，修好发新版即可。
 
 ### macOS 任务分不到机器
 
@@ -34,29 +43,56 @@ GitHub 的 `xcode-27` 机器有时排队 15 分钟也分不到，任务会变成
 
 不要删掉 tag 重推，也不用改版本号。
 
-## Secrets
+## 发布演练
 
-放在 PulseBar 仓库的 `release` 环境里（Settings → Environments），部署范围只允许 `v*` 标签。必需的七个缺一不可，名单在 `Scripts/release-secrets.txt`。
+用正式的签名、公证和下载路径，把“旧版更新到新版”在两端各走一遍。第一次正式发版前必须做，以后改了打包、签名或更新的代码再做。
 
-| Secret | 内容 |
-| --- | --- |
-| `MACOS_CERTIFICATE` | Developer ID Application 证书和私钥，`.p12` 文件的 base64 |
-| `MACOS_CERTIFICATE_PASSWORD` | 上面那个文件的密码 |
-| `MACOS_NOTARY_KEY` | App Store Connect API 密钥，`.p8` 文件的 base64 |
-| `MACOS_NOTARY_KEY_ID` | API 密钥的编号 |
-| `MACOS_NOTARY_ISSUER` | API 密钥的 Issuer ID |
-| `SPARKLE_PRIVATE_KEY` | 更新签名的私钥，`generate_keys -x` 导出的内容 |
-| `WINDOWS_UPDATE_KEY` | Windows 更新签名的私钥，PEM 文件的全部内容 |
-| `WINDOWS_CERTIFICATE` | 可选。代码签名证书，`.pfx` 文件的 base64；放在仓库的 Secrets 里 |
-| `WINDOWS_CERTIFICATE_PASSWORD` | 可选。上面那个文件的密码；放在仓库的 Secrets 里 |
+演练版叫 `PulseBarRehearsal`，标识是 `top.pulsebar.PulseBarRehearsal`，数据目录、登录项和凭据都和正式版分开。它放在固定的预发布 `rehearsal` 里，每次重新建。应用和官网只看最新的正式版，看不到它；GitHub 的 Releases 页面上能看到，标题写明不要安装，演练完就删。
 
-### 更新签名的密钥
+1. 触发，等它变绿。缺 Secret 或公钥时，第一步就会失败并列出缺的，不会换成未签名的包。
 
-两端各用各的，互不通用。
+   ```bash
+   gh workflow run rehearsal.yml --ref main
+   ```
 
-#### macOS
+2. 在自己的 Mac 和 Windows 上各跑一遍，从公开地址下载、安装、点更新、核对、清理。屏幕上会短暂出现演练版。Mac 的终端要有“辅助功能”授权；脚本会用 `spctl` 核对磁盘映像、旧版和新版都通过了公证。
 
-私钥给更新包和更新源签名，公钥在 `Resources/update-public-key.txt`，打包时写进应用。只生成一次：
+   ```bash
+   python3 Scripts/update-test/run.py rehearsal /tmp/rehearsal
+   ```
+
+   ```powershell
+   python Scripts/update-test/run_windows.py rehearsal
+   ```
+
+3. 脚本下载的文件没有“来自网络”的标记，遇不到系统的拦截，所以再像用户那样手动各做一次，用浏览器从 `rehearsal` 下载 9.0.0：
+   - **Mac**：拖进“应用程序”再打开，系统应该只问一句要不要打开，不说“无法验证”。随便填一个 DeepSeek key，更新到 9.0.1 后手动刷新，不应该再要钥匙串授权。
+   - **Windows**：**用一台保持默认安全设置的电脑**，装一次、更新一次。安装程序没有签名，SmartScreen 会拦，点“更多信息 → 仍要运行”能装；更新时不应该再拦。开着“智能应用控制”的电脑可能直接不让装，没有放行的办法，遇到了记下来，更新说明里要写。
+4. 收尾。删掉预发布和手动装的演练版：
+
+   ```bash
+   gh release delete rehearsal --cleanup-tag --yes
+   rm -r /Applications/PulseBarRehearsal.app ~/Library/"Application Support"/PulseBarRehearsal
+   defaults delete top.pulsebar.PulseBarRehearsal
+   security delete-generic-password -s PulseBarRehearsal.quota
+   ```
+
+   Windows 上在“设置 → 应用”里卸载 `PulseBar PulseBarRehearsal`，再删掉 `%LOCALAPPDATA%\PulseBarRehearsal`。
+
+## 第一次发布前，Owner 要做的
+
+按顺序做，在 Mac 上的仓库目录里。命令里的 `<…>` 换成自己的；密码和编号由 `gh` 提示输入，不写进命令行。
+
+**1. 建 `release` 环境，限定谁能用。** 必须最先做：工作流用到不存在的环境时，GitHub 会自动建一个，不带任何限制。
+
+```bash
+gh api --method PUT repos/eiaao/PulseBar/environments/release --input - <<< '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'
+gh api --method POST repos/eiaao/PulseBar/environments/release/deployment-branch-policies -f name='v*' -f type=tag
+gh api --method POST repos/eiaao/PulseBar/environments/release/deployment-branch-policies -f name=main -f type=branch
+gh api repos/eiaao/PulseBar/environments/release/deployment-branch-policies --jq '.branch_policies[] | "\(.type) \(.name)"'   # 只应有 tag v* 和 branch main
+```
+
+**2. 生成 Mac 的更新密钥。** 给更新包和更新源签名，公钥打包时写进应用。只生成一次。
 
 ```bash
 swift package resolve
@@ -66,11 +102,7 @@ swift package resolve
 gh secret set SPARKLE_PRIVATE_KEY --env release < ~/sparkle-private-key
 ```
 
-把 `~/sparkle-private-key` 存进密码管理器，再离线存一份，然后删掉这个文件。丢了私钥，要靠同一个 Developer ID 才能换新的；换密钥和换 Developer ID 不能在同一版里做，否则旧版都会拒绝更新。
-
-#### Windows
-
-私钥给更新清单签名，公钥在 `Resources/update-public-key-windows.pem`，打包时写进应用。在 Mac 上、仓库目录里做，只生成一次：
+**3. 生成 Windows 的更新密钥。** 给更新清单签名，和 Mac 的互不通用。只生成一次。
 
 ```bash
 (umask 077 && openssl ecparam -name prime256v1 -genkey -noout -out ~/windows-update-key.pem)
@@ -78,7 +110,60 @@ openssl ec -in ~/windows-update-key.pem -pubout -out Resources/update-public-key
 gh secret set WINDOWS_UPDATE_KEY --env release < ~/windows-update-key.pem
 ```
 
-提交公钥文件。把 `~/windows-update-key.pem` 存进密码管理器，再离线存一份，然后删掉这个文件。丢了就换不了新的：已经装好的应用会拒绝以后的更新，只能手动下载安装。
+**4. 备份两把私钥。** 把 `~/sparkle-private-key` 和 `~/windows-update-key.pem` 存进密码管理器，再离线存一份，然后删掉这两个文件。
+
+- 丢了 Mac 的，要靠同一个 Developer ID 才能换新的；换密钥和换 Developer ID 不能在同一版里做，否则旧版都会拒绝更新。
+- 丢了 Windows 的就换不了：已经装好的应用会拒绝以后的更新，只能手动下载安装。
+
+**5. 提交两个公钥文件**（`Resources/update-public-key.txt`、`Resources/update-public-key-windows.pem`），推送到 `main`。私钥绝不能进仓库。
+
+**6. Apple 证书**，等开发者账号审核通过。在 Xcode 的 Settings → Accounts → Manage Certificates 里新建 **Developer ID Application**；再到“钥匙串访问”的“我的证书”里把它导出成 `~/developer-id.p12`，设一个密码。
+
+```bash
+base64 -i ~/developer-id.p12 | gh secret set MACOS_CERTIFICATE --env release
+gh secret set MACOS_CERTIFICATE_PASSWORD --env release      # 输入导出时设的密码
+```
+
+**7. 公证密钥。** 在 [App Store Connect](https://appstoreconnect.apple.com/access/integrations/api) 的“用户和访问 → 集成”里新建一个**团队密钥**，权限选 Developer。`.p8` 文件只能下载一次；编号和 Issuer ID 在同一页。先在本机试一下能不能用，再存：
+
+```bash
+xcrun notarytool history --key ~/Downloads/AuthKey_<编号>.p8 --key-id <编号> --issuer <Issuer ID>
+base64 -i ~/Downloads/AuthKey_<编号>.p8 | gh secret set MACOS_NOTARY_KEY --env release
+gh secret set MACOS_NOTARY_KEY_ID --env release
+gh secret set MACOS_NOTARY_ISSUER --env release
+```
+
+`.p12` 和 `.p8` 也存进密码管理器，然后删掉文件。
+
+**8. 核对七个 Secret 都在：** `gh secret list --env release`。
+
+**9. 做一遍上面的发布演练**，包括在默认安全设置的 Windows 上手动装一次、更新一次。
+
+**10. 按最上面的步骤发第一个正式版。** 已经装了 0.2.0 的要手动换一次。发布后在默认安全设置的 Windows 上，用官网的链接再装一次；这一版还没有更新的版本，应用内更新要到下一次发版才测得到，所以第 9 步不能省。
+
+## Secrets
+
+放在 PulseBar 仓库的 `release` 环境里，不放仓库级的 Secrets：那里的内容，本仓库分支开的 PR 读得到。必需的七个缺一不可，名单在 `Scripts/release-secrets.txt`。
+
+| Secret | 内容 |
+| --- | --- |
+| `MACOS_CERTIFICATE` | Developer ID Application 证书和私钥，`.p12` 文件的 base64 |
+| `MACOS_CERTIFICATE_PASSWORD` | 上面那个文件的密码 |
+| `MACOS_NOTARY_KEY` | App Store Connect API 密钥，`.p8` 文件的 base64 |
+| `MACOS_NOTARY_KEY_ID` | API 密钥的编号 |
+| `MACOS_NOTARY_ISSUER` | API 密钥的 Issuer ID |
+| `SPARKLE_PRIVATE_KEY` | Mac 更新签名的私钥，`generate_keys -x` 导出的内容 |
+| `WINDOWS_UPDATE_KEY` | Windows 更新签名的私钥，PEM 文件的全部内容 |
+| `WINDOWS_CERTIFICATE` | 可选。代码签名证书，`.pfx` 文件的 base64 |
+| `WINDOWS_CERTIFICATE_PASSWORD` | 可选。上面那个文件的密码 |
+
+### 谁拿得到
+
+`release` 环境只允许 `v*` 标签和 `main` 分支。`main` 是为了演练：手动触发的工作流，GitHub 按[触发时选的分支](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)判断，只允许标签的话演练拿不到 Secret。
+
+- **PR 拿不到。** PR 触发的运行，分支是 `refs/pull/<编号>/merge`，[和 `main` 对不上](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#deployment-branches-and-tags)，用到这个环境的任务会被直接拒绝。
+- **多出来的风险**：能往 `main` 推送的人，也能让工作流用到这些 Secret。这样的人本来就能推 `v*` 标签，所以没有多出新的人。
+- **绝不能做的**：在 `pull_request_target`、`workflow_run`、`issue_comment` 触发的工作流里写 `environment: release`。它们由外人的操作触发，却按 `main` 算，会绕过上面的限制。现在的 `rerun.yml` 是 `workflow_run`，没有用这个环境。
 
 ## 未签名版的限制
 

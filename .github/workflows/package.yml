@@ -1,0 +1,154 @@
+# 两端打包、签名、公证、写更新源。正式发布（release.yml）和发布演练（rehearsal.yml）共用这一份。
+# 需要的 Secrets 见 docs/release.md，缺任何一个就在第一步列出来并停下，不会换成未签名的。
+name: Package
+
+on:
+  workflow_call:
+    inputs:
+      versions:
+        description: 要打的版本，从旧到新，用空格隔开；更新源指向最后一个
+        type: string
+        required: true
+      tag:
+        description: 安装包所在 Release 的 tag
+        type: string
+        required: true
+      app_name:
+        type: string
+        default: PulseBar
+      feed:
+        description: 应用里写死的更新源目录，不带末尾的斜杠；不填就是官网
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  VERSIONS: ${{ inputs.versions }}
+
+jobs:
+  check:
+    name: Keys and secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./Scripts/require_env.sh $(cat Scripts/release-secrets.txt)
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          WINDOWS_UPDATE_KEY: ${{ secrets.WINDOWS_UPDATE_KEY }}
+      - name: Public keys are in the repository
+        if: ${{ !cancelled() }}
+        run: |
+          missing=0
+          for file in Resources/update-public-key.txt Resources/update-public-key-windows.pem; do
+            test -s "$file" || { echo "::error::Missing $file. See docs/release.md."; missing=1; }
+          done
+          exit $missing
+
+  macos:
+    name: macOS package
+    needs: check
+    runs-on: xcode-27
+    timeout-minutes: 60
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Import the signing certificate
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/certificate.p12"
+          sign_id=$(security find-identity -v -p codesigning "$keychain" | awk -F\" '/Developer ID Application:/ { print $2; exit }')
+          test -n "$sign_id" || { echo "::error::MACOS_CERTIFICATE has no Developer ID Application identity."; exit 1; }
+          echo "SIGN_ID=$sign_id" >> "$GITHUB_ENV"
+          printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+      - name: Build, sign and notarize
+        env:
+          APP_NAME: ${{ inputs.app_name }}
+          FEED_URL: ${{ inputs.feed && format('{0}/appcast.xml', inputs.feed) }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+        run: |
+          for version in $VERSIONS; do
+            APP_VERSION=$version RELEASE=1 UNIVERSAL=1 ./Scripts/build_app.sh
+            ./Scripts/build_dmg.sh
+          done
+      # 更新源只写最后一版，这时 dist/PulseBar.app 就是它。
+      - name: Sign the update and write its feed
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          dmg=$(ls dist/PulseBar-"${VERSIONS##* }"-macos-*.dmg)
+          ./Scripts/build_appcast.sh dist/PulseBar.app "$dmg" "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$(basename "$dmg")"
+      - name: Delete the signing files
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/certificate.p12"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: |
+            dist/*.dmg
+            dist/appcast.xml
+          if-no-files-found: error
+
+  windows:
+    name: Windows package
+    needs: check
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Build and sign
+        shell: pwsh
+        env:
+          RELEASE: 1
+          APP_NAME: ${{ inputs.app_name }}
+          FEED: ${{ inputs.feed || 'https://pulsebar.top/updates/windows' }}
+          WINDOWS_UPDATE_KEY: ${{ secrets.WINDOWS_UPDATE_KEY }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        # 每打一版都会清空 release 目录，所以先拷出来；更新清单最后留下的是最后一版的。
+        run: |
+          New-Item windows/dist/files -ItemType Directory
+          foreach ($version in $env:VERSIONS -split ' ') {
+            ./Scripts/build_windows.ps1 -Version $version -AppName $env:APP_NAME -Feed "$env:FEED/"
+            Copy-Item windows/dist/release/* windows/dist/files -Force
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: windows/dist/files/*
+          if-no-files-found: error

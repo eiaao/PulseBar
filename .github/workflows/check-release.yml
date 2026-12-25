@@ -1,0 +1,23 @@
+# 正式版发布后（或撤回后改回正式版），从公开地址把更新源和全部文件取回来核对。预发布不触发。
+# 失败只报错，不自动撤回；处理办法在 docs/release.md 的“撤回坏版本”。
+name: Check the published release
+
+on:
+  release:
+    types: [released]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # GitHub 的 latest 可能过一会儿才指向新版，所以没通过就隔两分钟再查一次。
+      - run: python3 Scripts/check_release.py "$TAG" || { sleep 120; python3 Scripts/check_release.py "$TAG"; }
+        env:
+          TAG: ${{ github.event.release.tag_name }}

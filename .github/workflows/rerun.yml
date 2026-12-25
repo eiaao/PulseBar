@@ -3,7 +3,7 @@ name: Rerun when no runner was available
 
 on:
   workflow_run:
-    workflows: [CI, Release]
+    workflows: [CI, Release, Rehearsal]
     types: [completed]
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   rerun:
-    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion != 'success'
+    if: github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.conclusion != 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:

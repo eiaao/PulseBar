@@ -2,15 +2,17 @@
 
     python Scripts/update-test/run_windows.py build   打 9.0.0 和 9.0.1 两个测试版
     python Scripts/update-test/run_windows.py         装、更新、卸载，最后清理
+    python Scripts/update-test/run_windows.py rehearsal   发布演练：不用先 build，从 GitHub 的预发布 rehearsal 下载来跑；跳过要在更新源上动手脚的几种失败
 
 测试版叫 PulseBarUpdateTest，安装目录、数据目录、登录项、凭据都和正式的分开；密钥随手生成。屏幕上会短暂出现测试版的面板和配置窗口。
 """
-import ctypes, ctypes.wintypes as wt, http.server, json, os, shutil, subprocess, sys, threading, time, winreg
+import ctypes, ctypes.wintypes as wt, http.server, json, os, shutil, subprocess, sys, threading, time, urllib.request, winreg
 from pathlib import Path
 
+REHEARSAL = "rehearsal" in sys.argv  # clean rehearsal 清理演练版
 REPO = Path(__file__).resolve().parents[2]
-WORK = REPO / "windows" / "dist" / "update-test"
-NAME = "PulseBarUpdateTest"
+WORK = REPO / "windows" / "dist" / ("rehearsal" if REHEARSAL else "update-test")
+NAME = "PulseBarRehearsal" if REHEARSAL else "PulseBarUpdateTest"
 LOCAL = Path(os.environ["LOCALAPPDATA"])
 DATA, ROOT = LOCAL / NAME, LOCAL / f"top.pulsebar.{NAME}"
 EXE = ROOT / "current" / "PulseBar.exe"
@@ -160,11 +162,19 @@ def login():
 
 def run():
     global fault
-    assert not ROOT.exists() and not DATA.exists(), "上次没清理干净，先跑 clean"
+    assert not ROOT.exists() and not DATA.exists(), "上次没清理干净，先跑 clean（演练版是 clean rehearsal）"
     zh, en = (json.loads((REPO / f"Resources/i18n/{l}.json").read_text("utf-8")) for l in ("zh-CN", "en-US"))
+    if REHEARSAL:
+        shutil.rmtree(WORK, ignore_errors=True)
+        (WORK / OLD / "release").mkdir(parents=True)
+        print("下载旧版")
+        release = json.load(urllib.request.urlopen("https://api.github.com/repos/eiaao/PulseBar/releases/tags/rehearsal"))
+        setup = next(a for a in release["assets"] if a["name"].startswith(f"PulseBar-{OLD}-windows-x64-setup"))
+        urllib.request.urlretrieve(setup["browser_download_url"], WORK / OLD / "release" / setup["name"])
+    else:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Site)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
     (WORK / "shots").mkdir(exist_ok=True)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Site)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
 
     print("安装旧版")
     # 面板悬浮，一启动就开着；不扫描这台电脑的日志，不占快捷键。假的 DeepSeek key 用来看新版读不读得到凭据。
@@ -178,7 +188,7 @@ def run():
     print("查到新版，不点")
     p = launch()
     check("面板提示新版", says(p.pid, zh["popover.update"].replace("{version}", NEW)))
-    check("只取了清单和签名，经过跨域跳转", [r[0] for r in requests] == ["releases.win.json", "releases.win.json.sig"] and requests[0][3].startswith("127.0.0.1"), requests[0])
+    if not REHEARSAL: check("只取了清单和签名，经过跨域跳转", [r[0] for r in requests] == ["releases.win.json", "releases.win.json.sig"] and requests[0][3].startswith("127.0.0.1"), requests[0])
     shots(p.pid, "zh-CN")
     press(p.pid, zh["settings.login.title"])
     check("打开登录项", wait(login) == f'"{EXE}"', login())
@@ -192,7 +202,7 @@ def run():
 
     p = launch()
     button, failed = zh["popover.update.install"], zh["popover.updateFailed"].split("{")[0]
-    for fault, reason in (("清单被改", "没有通过校验"), ("签名用了别的密钥", "没有通过校验"), ("包被改", "没有通过校验"), ("下载中断", "连不上")):
+    for fault, reason in () if REHEARSAL else (("清单被改", "没有通过校验"), ("签名用了别的密钥", "没有通过校验"), ("包被改", "没有通过校验"), ("下载中断", "连不上")):
         print(fault)
         before = downloads()
         clicked = press(p.pid, button)
@@ -209,8 +219,8 @@ def run():
 
     print("别的程序占着安装目录")
     fault = None
-    holder = subprocess.Popen(["cmd", "/c", "ping -n 60 127.0.0.1 >nul"], cwd=EXE.parent, creationflags=0x08000000)
-    t = time.time(); press(p.pid, button); p.wait(60)
+    holder = subprocess.Popen(["cmd", "/c", "ping -n 300 127.0.0.1 >nul"], cwd=EXE.parent, creationflags=0x08000000)
+    t = time.time(); press(p.pid, button); p.wait(300)
     back = reopened(p.pid)
     text = back and says(back, failed)
     check("旧版自己回来，说明原因", text and "占用" in text and version() == OLD, f"{time.time() - t:.0f} 秒 {text}")
@@ -221,7 +231,7 @@ def run():
 
     print("点了更新")
     before = (settings(), login())
-    t = time.time(); clicked = press(p.pid, zh["popover.update.install"]); p.wait(60); closed = time.time()
+    t = time.time(); clicked = press(p.pid, zh["popover.update.install"]); p.wait(300); closed = time.time()
     new = reopened(p.pid)
     check("更新并重启", clicked and new and version() == NEW, f"从点击到旧版退出 {closed - t:.1f} 秒，到新版打开 {time.time() - t:.1f} 秒")
     says(new, zh["popover.quit"]); after = settings()
@@ -240,7 +250,7 @@ def run():
     wait(lambda: not ROOT.exists(), 15)
     check("安装目录和登录项没了", not ROOT.exists() and login() is None, [str(f) for f in ROOT.rglob("*")][:5] if ROOT.exists() else "")
     check("数据和凭据还在", settings()["RefreshMinutes"] == 7 and has_key(), sorted(f.name for f in DATA.iterdir()))
-    print("请求头都一样：", {r[1:3] for r in requests})
+    if not REHEARSAL: print("请求头都一样：", {r[1:3] for r in requests})
 
 
 def clean():
@@ -254,7 +264,7 @@ def clean():
 
 sys.stdout.reconfigure(encoding="utf-8")
 if sys.argv[1:] == ["build"]: build()
-elif sys.argv[1:] == ["clean"]: clean()
+elif sys.argv[1:2] == ["clean"]: clean()
 else:
     ui = UI()
     try: run()

@@ -33,7 +33,8 @@ if [ -n "$SIGN_ID" ] && [ -n "${NOTARY_KEY:-}" ]; then
   rm "$STAGE/PulseBar.zip"
 fi
 
-ditto "$APP" "$STAGE/PulseBar.app"
+# 演练版在磁盘映像里就叫演练版的名字，拖进“应用程序”时不会盖掉正式版。
+ditto "$APP" "$STAGE/$(plutil -extract CFBundleName raw "$APP/Contents/Info.plist").app"
 ln -s /Applications "$STAGE/Applications"
 cp LICENSE THIRD-PARTY-NOTICES.txt "$STAGE/"
 hdiutil create -quiet -ov -fs HFS+ -format UDZO -volname "$VOLUME" -srcfolder "$STAGE" "$DMG"

@@ -1,5 +1,5 @@
 # 推送 v1.2.3 这样的 tag 时打包，产物放进一个草稿 Release，由人检查后发布。说明取自 docs/releases/v1.2.3.md。
-# 需要的 Secrets 见 docs/release.md，缺名单里的任何一个就在第一步停下。两端有一端失败，就没有草稿。
+# 打包在 package.yml，和发布演练共用。测试或任何一端打包失败，就没有草稿。
 name: Release
 
 on:
@@ -14,113 +14,32 @@ jobs:
     name: Version and release notes match the tag
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    environment: release
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
       - run: test -s "docs/releases/$GITHUB_REF_NAME.md"
-      - run: test -s Resources/update-public-key.txt
-      - run: test -s Resources/update-public-key-windows.pem
-      - run: ./Scripts/require_env.sh $(cat Scripts/release-secrets.txt)
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
-          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          WINDOWS_UPDATE_KEY: ${{ secrets.WINDOWS_UPDATE_KEY }}
+      - id: version
+        run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
 
   tests:
     needs: version
     uses: ./.github/workflows/ci.yml
 
-  macos:
-    name: macOS package
-    needs: tests
-    runs-on: xcode-27
-    timeout-minutes: 60
-    environment: release
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Import the signing certificate
-        env:
-          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY }}
-        run: |
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          password=$(openssl rand -hex 24)
-          printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 3600 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
-          security list-keychains -d user -s "$keychain" login.keychain-db
-          rm "$RUNNER_TEMP/certificate.p12"
-          sign_id=$(security find-identity -v -p codesigning "$keychain" | awk -F\" '/Developer ID Application:/ { print $2; exit }')
-          test -n "$sign_id" || { echo "::error::MACOS_CERTIFICATE has no Developer ID Application identity."; exit 1; }
-          echo "SIGN_ID=$sign_id" >> "$GITHUB_ENV"
-          printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
-          echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
-      - run: RELEASE=1 UNIVERSAL=1 ./Scripts/build_app.sh
-      - run: ./Scripts/build_dmg.sh
-        env:
-          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
-      - name: Sign the update and write its feed
-        env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: |
-          dmg=$(ls dist/*.dmg)
-          ./Scripts/build_appcast.sh dist/PulseBar.app "$dmg" "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$(basename "$dmg")"
-      - name: Delete the signing files
-        if: always()
-        run: |
-          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
-          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/certificate.p12"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos
-          path: |
-            dist/*.dmg
-            dist/appcast.xml
-          if-no-files-found: error
-
-  windows:
-    name: Windows package
-    needs: tests
-    runs-on: windows-2025
-    timeout-minutes: 30
-    environment: release
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: 10.0.x
-      - run: ./Scripts/build_windows.ps1
-        shell: pwsh
-        env:
-          RELEASE: 1
-          WINDOWS_UPDATE_KEY: ${{ secrets.WINDOWS_UPDATE_KEY }}
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows
-          path: windows/dist/release/*
-          if-no-files-found: error
+  package:
+    needs: version
+    uses: ./.github/workflows/package.yml
+    with:
+      versions: ${{ needs.version.outputs.version }}
+      tag: ${{ github.ref_name }}
+    secrets: inherit
 
   draft:
     name: Draft release
-    needs: [macos, windows]
+    needs: [version, tests, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
