@@ -1,5 +1,5 @@
 # 推送 v1.2.3 这样的 tag 时打包，产物放进一个草稿 Release，由人检查后发布。说明取自 docs/releases/v1.2.3.md。
-# 需要的 Secrets 见 docs/release.md；没有配置时照样打包，文件名写明 unsigned，草稿标成预发布版。
+# 需要的 Secrets 见 docs/release.md，缺 Mac 的任何一个就在第一步停下。两端有一端失败，就没有草稿。
 name: Release
 
 on:
@@ -14,12 +14,22 @@ jobs:
     name: Version and release notes match the tag
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: python3 Scripts/check_version.py "$GITHUB_REF_NAME"
+      - run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
       - run: test -s "docs/releases/$GITHUB_REF_NAME.md"
+      - run: test -s Resources/update-public-key.txt
+      - run: ./Scripts/require_env.sh $(cat Scripts/release-secrets.txt)
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
 
   tests:
     needs: version
@@ -30,6 +40,7 @@ jobs:
     needs: tests
     runs-on: xcode-27
     timeout-minutes: 60
+    environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,10 +51,6 @@ jobs:
           CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY }}
         run: |
-          if [ -z "$CERTIFICATE" ]; then
-            echo "::warning::No MACOS_CERTIFICATE secret. The app will not be signed or notarized."
-            exit 0
-          fi
           keychain="$RUNNER_TEMP/signing.keychain-db"
           password=$(openssl rand -hex 24)
           printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
@@ -57,17 +64,19 @@ jobs:
           sign_id=$(security find-identity -v -p codesigning "$keychain" | awk -F\" '/Developer ID Application:/ { print $2; exit }')
           test -n "$sign_id" || { echo "::error::MACOS_CERTIFICATE has no Developer ID Application identity."; exit 1; }
           echo "SIGN_ID=$sign_id" >> "$GITHUB_ENV"
-          if [ -n "$NOTARY_KEY_BASE64" ]; then
-            printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
-            echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
-          else
-            echo "::warning::No MACOS_NOTARY_KEY secret. The app will be signed but not notarized."
-          fi
-      - run: UNIVERSAL=1 ./Scripts/build_app.sh
+          printf '%s' "$NOTARY_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+      - run: RELEASE=1 UNIVERSAL=1 ./Scripts/build_app.sh
       - run: ./Scripts/build_dmg.sh
         env:
           NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+      - name: Sign the update and write its feed
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          dmg=$(ls dist/*.dmg)
+          ./Scripts/build_appcast.sh dist/PulseBar.app "$dmg" "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$(basename "$dmg")"
       - name: Delete the signing files
         if: always()
         run: |
@@ -76,7 +85,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos
-          path: dist/*.dmg
+          path: |
+            dist/*.dmg
+            dist/appcast.xml
           if-no-files-found: error
 
   windows:
@@ -124,8 +135,4 @@ jobs:
         run: |
           cd files
           sha256sum -- * > SHA256SUMS.txt
-          prerelease=()
-          if compgen -G "*-unsigned.*" > /dev/null || compgen -G "*-not-notarized.*" > /dev/null; then
-            prerelease=(--prerelease)
-          fi
-          gh release create "$GITHUB_REF_NAME" --draft "${prerelease[@]}" --verify-tag --title "PulseBar ${GITHUB_REF_NAME#v}" --notes-file "../docs/releases/$GITHUB_REF_NAME.md" -- *
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "PulseBar ${GITHUB_REF_NAME#v}" --notes-file "../docs/releases/$GITHUB_REF_NAME.md" -- *

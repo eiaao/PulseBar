@@ -1,0 +1,29 @@
+# Mac 任务等 15 分钟没分到机器会变成 cancelled，在这里自动重跑；测试真的失败不重跑。
+name: Rerun when no runner was available
+
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: rerun-${{ github.event.workflow_run.id }}
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./Scripts/rerun.sh "$RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}

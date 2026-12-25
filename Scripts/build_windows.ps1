@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Join-Path $PSScriptRoot '..')
 
-$version = ([xml](Get-Content windows/Directory.Build.props)).Project.PropertyGroup.Version
+$version = (Get-Content VERSION -Raw).Trim()
 $out = 'windows/dist/PulseBar'
 if (Test-Path $out) { Remove-Item $out -Recurse }
 dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:DebugType=none -o $out

@@ -25,7 +25,7 @@ cp Resources/i18n/*.json "$APP/Contents/Resources/i18n/"
 
 cp LICENSE THIRD-PARTY-NOTICES.txt "$APP/Contents/Resources/"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -40,7 +40,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
         <string>zh-Hans</string><string>zh-Hant</string><string>en</string><string>ja</string><string>ko</string><string>es</string>
         <string>fr</string><string>de</string><string>pt-BR</string><string>ru</string><string>it</string>
     </array>
-    <key>CFBundleShortVersionString</key><string>0.2.0</string>
+    <key>CFBundleShortVersionString</key><string>$(cat VERSION)</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
