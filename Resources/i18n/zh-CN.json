@@ -557,6 +557,7 @@
   "provider.regionChina": "国内站 {host}",
   "provider.regionInternational": "国际站 {host}",
   "provider.keyRejectedCheckRegion": "{provider} 拒绝了这个 API key：检查 key 是否有效、站点是否选对",
+  "provider.keyRejected": "{provider} 拒绝了这个 API key：检查 key 是否有效",
   "provider.credit.refillsFiveHour": "刷新 5 小时额度",
   "provider.credit.refillsWeekly": "刷新每周额度",
   "provider.credit.refillsBoth": "刷新 5 小时与每周额度",
@@ -665,6 +666,7 @@
   "provider.kimi.summary": "5 小时与套餐（每周或每月）额度",
   "provider.kimi.regionChina": "中国站 {host}",
   "provider.kimi.noQuota": "Kimi 用量里没有额度",
+  "provider.opencodego.summary": "5 小时、每周、每月额度",
 
   "provider.minimax.summary": "每个模型的短时段与每周额度",
   "provider.minimax.keyLabel": "M Plan API key（不是按量付费的 key）",

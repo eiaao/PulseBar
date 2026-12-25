@@ -557,6 +557,7 @@
   "provider.regionChina": "Китай · {host}",
   "provider.regionInternational": "Международный · {host}",
   "provider.keyRejectedCheckRegion": "{provider} отклонил этот ключ API. Проверьте, что ключ действителен и регион выбран верно.",
+  "provider.keyRejected": "{provider} отклонил этот ключ API. Проверьте, что ключ действителен.",
   "provider.credit.refillsFiveHour": "Восстанавливает 5 часов",
   "provider.credit.refillsWeekly": "Восстанавливает неделю",
   "provider.credit.refillsBoth": "Восстанавливает 5 ч и неделю",
@@ -665,6 +666,7 @@
   "provider.kimi.summary": "Лимиты на 5 часов и по тарифу (неделя или месяц)",
   "provider.kimi.regionChina": "Китай · {host}",
   "provider.kimi.noQuota": "в расходе Kimi нет лимита",
+  "provider.opencodego.summary": "Лимиты на 5 часов, неделю и месяц",
 
   "provider.minimax.summary": "Краткосрочные и недельные лимиты для каждой модели",
   "provider.minimax.keyLabel": "Ключ API M Plan (не ключ с оплатой по факту)",

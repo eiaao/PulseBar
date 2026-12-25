@@ -497,6 +497,32 @@ private extension LocalizedMessage {
     }
 }
 
+/// 样例逐字取自 https://opencode.ai/docs/console/go/ 的 Usage 一节。
+@Suite struct OpenCodeGoParsing {
+    @Test func officialSample() throws {
+        let s = try OpenCodeGoProvider().parse(json("""
+        {
+          "usage": {
+            "rolling": { "status": "ok", "percent": 30, "resetsAt": "2026-11-21T15:00:00.000Z" },
+            "weekly": { "status": "rate-limited", "percent": 100, "resetsAt": "2026-11-23T00:00:00.000Z" },
+            "monthly": { "status": "ok", "percent": 50, "resetsAt": "2026-12-01T00:00:00.000Z" }
+          }
+        }
+        """), now: now)
+        #expect(s.windows.map(\.id) == ["5h", "weekly", "monthly"])
+        #expect(s.windows.map(\.remainingPercent) == [70, 0, 50])
+        #expect(s.windows.map(\.resetsAt) == ["2026-11-21T15:00:00Z", "2026-11-23T00:00:00Z", "2026-12-01T00:00:00Z"].map(QuotaDates.iso))
+        #expect(s.windows[0].isFiveHour && s.windows[1].isWeekly) // 接上 5 小时和周额度的提醒
+    }
+
+    /// key 有效但没有订阅，不能说成 key 失效。
+    @Test func noSubscriptionShowsTheReason() throws {
+        let error = try OpenCodeGoProvider().notCovered(json(#"{ "type": "error", "error": { "type": "EntitlementError", "message": "OpenCode Go subscription required." } }"#))
+        #expect(error.kind == .other)
+        #expect(error.message.zh.contains("OpenCode Go subscription required."))
+    }
+}
+
 @Suite struct Infra {
     @Test func isoFractionalSecondsNormalized() {
         #expect(QuotaDates.iso("2027-01-15T08:00:00.123456789Z") == QuotaDates.iso("2027-01-15T08:00:00.123Z"))
@@ -925,7 +951,7 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 8), ("  ", 8), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1),
+        ("", 9), ("  ", 9), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1),
         ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {

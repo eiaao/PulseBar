@@ -2,8 +2,8 @@ import Foundation
 
 /// 本机用量怎么归到额度来源：关联的用量来源 ∩ 属于这家（或这个额度池）的模型。
 enum UsageLink {
-    /// 没有本机日志可关联的厂商（Grok Bot、DeepSeek）只看额度或余额。
-    static func isSupported(_ providerID: String) -> Bool { !["grokbot", "deepseek"].contains(providerID) }
+    /// 能从本机日志里认出模型的厂商。其余的只看额度或余额。
+    static func isSupported(_ providerID: String) -> Bool { ["claude", "codex", "antigravity", "glm", "kimi", "minimax"].contains(providerID) }
 
     /// 没选过时的默认关联：同一个目录里的日志。填 key 的厂商没有目录，默认不关联。
     private static func defaults(_ source: QuotaSource, _ usage: [UsageSource]) -> [String] {

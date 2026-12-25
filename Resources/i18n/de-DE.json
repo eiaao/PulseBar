@@ -557,6 +557,7 @@
   "provider.regionChina": "China · {host}",
   "provider.regionInternational": "International · {host}",
   "provider.keyRejectedCheckRegion": "{provider} hat diesen API-Schlüssel abgelehnt. Prüfe, ob er gültig ist und die Region stimmt.",
+  "provider.keyRejected": "{provider} hat diesen API-Schlüssel abgelehnt. Prüfe, ob er gültig ist.",
   "provider.credit.refillsFiveHour": "Füllt 5-Std.-Kontingent auf",
   "provider.credit.refillsWeekly": "Füllt Wochenkontingent auf",
   "provider.credit.refillsBoth": "Füllt 5 Std. und Woche auf",
@@ -665,6 +666,7 @@
   "provider.kimi.summary": "5-Stunden- und Tarifkontingent (wöchentlich oder monatlich)",
   "provider.kimi.regionChina": "China · {host}",
   "provider.kimi.noQuota": "kein Kontingent in der Kimi-Nutzung",
+  "provider.opencodego.summary": "5-Stunden-, Wochen- und Monatskontingent",
 
   "provider.minimax.summary": "Kurzzeit- und Wochenkontingente für jedes Modell",
   "provider.minimax.keyLabel": "M Plan API-Schlüssel (kein Schlüssel für nutzungsbasierte Abrechnung)",

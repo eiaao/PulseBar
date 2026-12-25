@@ -557,6 +557,7 @@
   "provider.regionChina": "China · {host}",
   "provider.regionInternational": "International · {host}",
   "provider.keyRejectedCheckRegion": "{provider} rejected this API key. Check that it’s valid and that the region is right.",
+  "provider.keyRejected": "{provider} rejected this API key. Check that it’s valid.",
   "provider.credit.refillsFiveHour": "Refills the 5-hour quota",
   "provider.credit.refillsWeekly": "Refills the weekly quota",
   "provider.credit.refillsBoth": "Refills 5-hour and weekly",
@@ -665,6 +666,7 @@
   "provider.kimi.summary": "5-hour and plan (weekly or monthly) quotas",
   "provider.kimi.regionChina": "China · {host}",
   "provider.kimi.noQuota": "no quota in Kimi usage",
+  "provider.opencodego.summary": "5-hour, weekly and monthly quotas",
 
   "provider.minimax.summary": "Short-window and weekly quotas for each model",
   "provider.minimax.keyLabel": "M Plan API key (not a pay-as-you-go key)",

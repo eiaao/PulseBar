@@ -557,6 +557,7 @@
   "provider.regionChina": "중국 · {host}",
   "provider.regionInternational": "글로벌 · {host}",
   "provider.keyRejectedCheckRegion": "{provider}에서 이 API 키를 거부했습니다. 키가 유효한지, 지역이 올바른지 확인하십시오.",
+  "provider.keyRejected": "{provider}에서 이 API 키를 거부했습니다. 키가 유효한지 확인하십시오.",
   "provider.credit.refillsFiveHour": "5시간 한도 복구",
   "provider.credit.refillsWeekly": "주간 한도 복구",
   "provider.credit.refillsBoth": "5시간 및 주간 한도 복구",
@@ -665,6 +666,7 @@
   "provider.kimi.summary": "5시간 및 요금제(주간 또는 월간) 한도",
   "provider.kimi.regionChina": "중국 · {host}",
   "provider.kimi.noQuota": "Kimi 사용량에 한도 정보가 없음",
+  "provider.opencodego.summary": "5시간, 주간 및 월간 한도",
 
   "provider.minimax.summary": "모델별 단기·주간 한도",
   "provider.minimax.keyLabel": "M Plan API 키(종량제 키 아님)",

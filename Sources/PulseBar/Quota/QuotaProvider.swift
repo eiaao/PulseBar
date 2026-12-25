@@ -47,6 +47,7 @@ enum ProviderRegistry {
         GLMProvider(),
         MiniMaxProvider(),
         DeepSeekProvider(),
+        OpenCodeGoProvider(),
     ]
 
     static func provider(_ id: String) -> (any QuotaProvider)? {

@@ -557,6 +557,7 @@
   "provider.regionChina": "China · {host}",
   "provider.regionInternational": "Internacional · {host}",
   "provider.keyRejectedCheckRegion": "{provider} rejeitou esta chave de API. Verifique se ela é válida e se a região está correta.",
+  "provider.keyRejected": "{provider} rejeitou esta chave de API. Verifique se ela é válida.",
   "provider.credit.refillsFiveHour": "Recarrega a cota de 5 horas",
   "provider.credit.refillsWeekly": "Recarrega a cota semanal",
   "provider.credit.refillsBoth": "Recarrega 5 horas e semanal",
@@ -665,6 +666,7 @@
   "provider.kimi.summary": "Cotas de 5 horas e do plano (semanal ou mensal)",
   "provider.kimi.regionChina": "China · {host}",
   "provider.kimi.noQuota": "nenhuma cota no uso do Kimi",
+  "provider.opencodego.summary": "Cotas de 5 horas, semanal e mensal",
 
   "provider.minimax.summary": "Cotas de curta duração e semanais para cada modelo",
   "provider.minimax.keyLabel": "Chave de API do M Plan (não é uma chave de pagamento por uso)",
