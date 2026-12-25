@@ -31,14 +31,27 @@ Mac 版一定是签名并公证过的。Windows 还没有证书，照样发正�
 
 在 GitHub 上把它改成预发布（Set as a pre-release），或者运行 `gh release edit v<版本> --prerelease`。更新源立刻回到上一个正式版，还没更新的人不会再收到。已经更新的人退不回去，修好后发一个更大的版本号。不删 Release，不重用版本号。
 
-第一个正式版没有上一版可退：撤回以后更新源是 404，应用会说没查成，修好发新版即可。
+第一个正式版没有上一版可退，撤回以后：
+
+- **应用**：更新源是 404，会说没查成。不用处理，发了新版就好。
+- **官网**：不会自动换。每小时跑的工作流发现没有正式版就保持现状，只留一条警告，下载按钮仍指向撤回的版本。官网已经换成这一版的，要在官网仓库 `pulsebar-site` 里手动退回 0.2.0 并上线：
+
+  ```bash
+  git pull
+  npm run release -- 0.2.0
+  npm run deploy
+  git commit -m "撤回后退回 PulseBar v0.2.0" release.json
+  git push
+  ```
+
+  最后两条不能省，否则下次从 `main` 上线又会变回撤回的版本。修好后发出新的正式版，官网会自己跟上。
 
 ### macOS 任务分不到机器
 
-GitHub 的 `xcode-27` 机器有时排队 15 分钟也分不到，任务会变成 cancelled。`rerun.yml` 会自动重跑没分到的任务，最多 18 次；有测试真的失败就不重跑。要手动重跑：
+GitHub 的 `xcode-27` 机器有时排队 15 分钟也分不到，任务会变成 cancelled。`rerun.yml` 会自动重跑没分到的任务，最多 18 次；有测试真的失败就不重跑。要手动重跑（加 `--check` 只判断，不重跑）：
 
 ```bash
-./Scripts/rerun.sh <运行编号>           # 加 --check 只判断，不重跑
+./Scripts/rerun.sh <运行编号>
 ```
 
 不要删掉 tag 重推，也不用改版本号。
@@ -49,7 +62,7 @@ GitHub 的 `xcode-27` 机器有时排队 15 分钟也分不到，任务会变成
 
 演练版叫 `PulseBarRehearsal`，标识是 `top.pulsebar.PulseBarRehearsal`，数据目录、登录项和凭据都和正式版分开。它放在固定的预发布 `rehearsal` 里，每次重新建。应用和官网只看最新的正式版，看不到它；GitHub 的 Releases 页面上能看到，标题写明不要安装，演练完就删。
 
-1. 触发，等它变绿。缺 Secret 或公钥时，第一步就会失败并列出缺的，不会换成未签名的包。
+1. 触发，等它变绿。要再来一次，等上一次跑完（包括自动重跑）再触发。缺 Secret 或公钥时，第一步就会失败并列出缺的，不会换成未签名的包。
 
    ```bash
    gh workflow run rehearsal.yml --ref main
@@ -89,16 +102,18 @@ GitHub 的 `xcode-27` 机器有时排队 15 分钟也分不到，任务会变成
 gh api --method PUT repos/eiaao/PulseBar/environments/release --input - <<< '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'
 gh api --method POST repos/eiaao/PulseBar/environments/release/deployment-branch-policies -f name='v*' -f type=tag
 gh api --method POST repos/eiaao/PulseBar/environments/release/deployment-branch-policies -f name=main -f type=branch
-gh api repos/eiaao/PulseBar/environments/release/deployment-branch-policies --jq '.branch_policies[] | "\(.type) \(.name)"'   # 只应有 tag v* 和 branch main
+gh api repos/eiaao/PulseBar/environments/release/deployment-branch-policies --jq '.branch_policies[] | "\(.type) \(.name)"'
 ```
 
-**2. 生成 Mac 的更新密钥。** 给更新包和更新源签名，公钥打包时写进应用。只生成一次。
+最后一条只应列出 `tag v*` 和 `branch main`。
+
+**2. 生成 Mac 的更新密钥。** 给更新包和更新源签名，公钥打包时写进应用。只生成一次。第二条命令把私钥存进登录钥匙串，第三条写出公钥，第四条把私钥导出成只有自己能读的文件。
 
 ```bash
 swift package resolve
-.build/artifacts/sparkle/Sparkle/bin/generate_keys                    # 私钥存进登录钥匙串
+.build/artifacts/sparkle/Sparkle/bin/generate_keys
 .build/artifacts/sparkle/Sparkle/bin/generate_keys -p > Resources/update-public-key.txt
-.build/artifacts/sparkle/Sparkle/bin/generate_keys -x ~/sparkle-private-key
+(umask 077 && .build/artifacts/sparkle/Sparkle/bin/generate_keys -x ~/sparkle-private-key)
 gh secret set SPARKLE_PRIVATE_KEY --env release < ~/sparkle-private-key
 ```
 
@@ -117,11 +132,11 @@ gh secret set WINDOWS_UPDATE_KEY --env release < ~/windows-update-key.pem
 
 **5. 提交两个公钥文件**（`Resources/update-public-key.txt`、`Resources/update-public-key-windows.pem`），推送到 `main`。私钥绝不能进仓库。
 
-**6. Apple 证书**，等开发者账号审核通过。在 Xcode 的 Settings → Accounts → Manage Certificates 里新建 **Developer ID Application**；再到“钥匙串访问”的“我的证书”里把它导出成 `~/developer-id.p12`，设一个密码。
+**6. Apple 证书**，等开发者账号审核通过。在 Xcode 的 Settings → Accounts → Manage Certificates 里新建 **Developer ID Application**；再到“钥匙串访问”的“我的证书”里把它导出成 `~/developer-id.p12`，设一个密码。第二条命令会提示输入，填的就是这个密码。
 
 ```bash
 base64 -i ~/developer-id.p12 | gh secret set MACOS_CERTIFICATE --env release
-gh secret set MACOS_CERTIFICATE_PASSWORD --env release      # 输入导出时设的密码
+gh secret set MACOS_CERTIFICATE_PASSWORD --env release
 ```
 
 **7. 公证密钥。** 在 [App Store Connect](https://appstoreconnect.apple.com/access/integrations/api) 的“用户和访问 → 集成”里新建一个**团队密钥**，权限选 Developer。`.p8` 文件只能下载一次；编号和 Issuer ID 在同一页。先在本机试一下能不能用，再存：
@@ -202,10 +217,11 @@ gh secret set MACOS_NOTARY_ISSUER --env release
 ## 在本机打包
 
 ```bash
-UNIVERSAL=1 ./Scripts/build_app.sh   # Apple 芯片和 Intel 通用；不设就只打本机的架构
+UNIVERSAL=1 ./Scripts/build_app.sh
 ./Scripts/build_dmg.sh
 ```
 
+- `UNIVERSAL=1` 打 Apple 芯片和 Intel 通用的包；不设就只打本机的架构。
 - 默认用本机的 Apple Development 证书；`SIGN_ID=` 打未签名版。
 - 没有 `Resources/update-public-key.txt` 时照样能打，只是应用不能自己更新，设置里会写明。
 - `RELEASE=1` 是正式发布用的：缺更新公钥或 Developer ID 签名就报错停下。
