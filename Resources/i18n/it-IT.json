@@ -674,7 +674,7 @@
   "provider.mimo.available": "Saldo disponibile",
   "provider.mimo.cashAndGift": "Contanti {cash} · concesso {gift}",
   "provider.mimo.credit": "Il saldo disponibile include una linea di credito di {amount}",
-  "provider.mimo.frozen": "{amount} del saldo disponibile sono congelati",
+  "provider.mimo.frozen": "Altri {amount} sono congelati e non rientrano nel saldo disponibile",
   "provider.mimo.unavailable": "Xiaomi MiMo segnala che questo account non ha saldo disponibile",
   "provider.ollama.summary": "Crediti mensili (quote di 5 ore e settimanale nei vecchi piani) e crediti acquistati",
   "provider.ollama.included": "Crediti inclusi residui",

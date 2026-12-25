@@ -674,7 +674,7 @@
   "provider.mimo.available": "Solde disponible",
   "provider.mimo.cashAndGift": "Espèces {cash} · offert {gift}",
   "provider.mimo.credit": "Le solde disponible comprend une ligne de crédit de {amount}",
-  "provider.mimo.frozen": "{amount} du solde disponible sont gelés",
+  "provider.mimo.frozen": "{amount} supplémentaires sont gelés et ne sont pas comptés dans le solde disponible",
   "provider.mimo.unavailable": "Xiaomi MiMo indique que ce compte n’a pas de solde disponible",
   "provider.ollama.summary": "Crédits mensuels (quotas de 5 h et hebdomadaire pour les anciens forfaits) et crédits achetés",
   "provider.ollama.included": "Crédits inclus restants",

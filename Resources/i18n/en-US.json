@@ -674,7 +674,7 @@
   "provider.mimo.available": "Available balance",
   "provider.mimo.cashAndGift": "Cash {cash} · granted {gift}",
   "provider.mimo.credit": "The available balance includes a credit line of {amount}",
-  "provider.mimo.frozen": "{amount} of the available balance is frozen",
+  "provider.mimo.frozen": "Another {amount} is frozen and not counted in the available balance",
   "provider.mimo.unavailable": "Xiaomi MiMo says this account has no available balance",
   "provider.ollama.summary": "Monthly credits (5-hour and weekly quotas on legacy plans) and purchased credits",
   "provider.ollama.included": "Included credits left",

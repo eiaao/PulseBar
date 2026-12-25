@@ -674,7 +674,7 @@
   "provider.mimo.available": "可用余额",
   "provider.mimo.cashAndGift": "现金 {cash} · 赠送 {gift}",
   "provider.mimo.credit": "可用余额里包含授信额度 {amount}",
-  "provider.mimo.frozen": "可用余额里有 {amount} 被冻结",
+  "provider.mimo.frozen": "另有 {amount} 被冻结，不算在可用余额里",
   "provider.mimo.unavailable": "小米 MiMo 显示账户没有可用余额",
   "provider.ollama.summary": "每月额度（旧套餐是 5 小时与每周额度）和另购额度",
   "provider.ollama.included": "套餐内剩余",

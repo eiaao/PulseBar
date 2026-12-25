@@ -674,7 +674,7 @@
   "provider.mimo.available": "Verfügbares Guthaben",
   "provider.mimo.cashAndGift": "Eingezahlt {cash} · geschenkt {gift}",
   "provider.mimo.credit": "Das verfügbare Guthaben enthält einen Kreditrahmen von {amount}",
-  "provider.mimo.frozen": "{amount} des verfügbaren Guthabens sind eingefroren",
+  "provider.mimo.frozen": "Weitere {amount} sind eingefroren und nicht im verfügbaren Guthaben enthalten",
   "provider.mimo.unavailable": "Laut Xiaomi MiMo hat dieser Account kein verfügbares Guthaben",
   "provider.ollama.summary": "Monatsguthaben (5-Stunden- und Wochenkontingent bei alten Tarifen) und gekauftes Guthaben",
   "provider.ollama.included": "Inklusivguthaben übrig",

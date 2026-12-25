@@ -674,7 +674,7 @@
   "provider.mimo.available": "사용 가능 잔액",
   "provider.mimo.cashAndGift": "현금 {cash} · 지급 {gift}",
   "provider.mimo.credit": "사용 가능 잔액에 신용 한도 {amount}이(가) 포함됩니다",
-  "provider.mimo.frozen": "사용 가능 잔액 중 {amount}이(가) 동결되어 있습니다",
+  "provider.mimo.frozen": "별도로 {amount}이(가) 동결되어 있으며 사용 가능 잔액에 포함되지 않습니다",
   "provider.mimo.unavailable": "Xiaomi MiMo에서 이 계정에 사용 가능한 잔액이 없다고 합니다",
   "provider.ollama.summary": "월간 크레딧(이전 요금제는 5시간 및 주간 한도)과 구매 크레딧",
   "provider.ollama.included": "요금제 포함 잔여",

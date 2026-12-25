@@ -674,7 +674,7 @@
   "provider.mimo.available": "利用可能な残高",
   "provider.mimo.cashAndGift": "現金 {cash} · 付与 {gift}",
   "provider.mimo.credit": "利用可能な残高には与信枠 {amount} が含まれます",
-  "provider.mimo.frozen": "利用可能な残高のうち {amount} は凍結されています",
+  "provider.mimo.frozen": "ほかに {amount} が凍結されており、利用可能な残高には含まれません",
   "provider.mimo.unavailable": "Xiaomi MiMoによると、このアカウントに利用可能な残高はありません",
   "provider.ollama.summary": "月間クレジット（旧プランは5時間と週間の利用枠）と購入済みクレジット",
   "provider.ollama.included": "プラン内の残り",

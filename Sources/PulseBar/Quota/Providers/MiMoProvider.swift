@@ -81,11 +81,14 @@ struct MiMoProvider: QuotaProvider {
         var snapshot = ProviderSnapshot(fetchedAt: now, balanceAmounts: [])
         for info in wallet.balance_infos {
             func amount(_ number: FlexNumber) -> String { MoneyFormat.amount(Decimal(number.value), currency: info.currency) }
-            snapshot.balances.append(Balance(label: LocalizedMessage("provider.mimo.available"), value: .verbatim(amount(info.total_available)),
+            // 官方的总额加回了冻结部分，能用的要减掉它。
+            let available = Decimal(info.total_available.value) - Decimal(info.frozen_balance.value)
+            snapshot.balances.append(Balance(label: LocalizedMessage("provider.mimo.available"), value: .verbatim(MoneyFormat.amount(available, currency: info.currency)),
                                              detail: LocalizedMessage("provider.mimo.cashAndGift", ["cash": amount(info.cash_balance), "gift": amount(info.gift_balance)])))
-            snapshot.balanceAmounts! += [BalanceAmount(currency: info.currency, kind: .toppedUp, value: info.cash_balance.value),
+            // 授信和现金记在一起：只花授信额度也算花费。冻结不算花费，所以这里不减。
+            snapshot.balanceAmounts! += [BalanceAmount(currency: info.currency, kind: .toppedUp, value: info.cash_balance.value + info.credit_available.value),
                                          BalanceAmount(currency: info.currency, kind: .granted, value: info.gift_balance.value)]
-            // 可用余额里还算进了这两项，不写明就和上面两笔对不上。
+            // 可用余额还受这两项影响，不写明就和上面两笔对不上。
             if info.credit_available.value > 0 { snapshot.notes.append(LocalizedMessage("provider.mimo.credit", ["amount": amount(info.credit_available)])) }
             if info.frozen_balance.value > 0 { snapshot.notes.append(LocalizedMessage("provider.mimo.frozen", ["amount": amount(info.frozen_balance)])) }
         }

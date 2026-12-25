@@ -568,7 +568,32 @@ private extension LocalizedMessage {
         #expect(s.plan == "Pro" && !s.notes.isEmpty)
     }
 
-    /// 官方没给余额的样例，这一份按字段表手写：总可用 = 现金 + 赠送 + 可用授信。
+    private func wallet(cash: Double = 0, gift: Double = 0, frozen: Double = 0, credit: Double = 0, isAvailable: Bool = true) throws -> ProviderSnapshot {
+        try p.parseBalance(json("""
+        {"object":"balance","is_available":\(isAvailable),"balance_infos":[{"currency":"CNY","cash_balance":"\(cash)","gift_balance":"\(gift)","frozen_balance":"\(frozen)",
+         "credit_limit":"500.00","credit_available":"\(credit)","total_available":"\(cash + gift + credit)"}]}
+        """), now: now)
+    }
+
+    /// 官方的总额加回了冻结部分，能用的要减掉它。
+    @Test func frozenMoneyIsNotAvailable() throws {
+        #expect(try wallet(cash: 100, frozen: 40).balances.map(\.value.zh) == ["¥60.00"])
+        #expect(try wallet(cash: 100, frozen: 100, isAvailable: false).balances.map(\.value.zh) == ["¥0.00"])
+    }
+
+    /// 只花授信额度也是花钱。
+    @Test func spendingCreditCounts() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), id = UUID(), later = now.addingTimeInterval(120)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = QuotaHistoryStore(databaseURL: dir.appending(path: "quota-history.sqlite"))
+        try await store.record(sourceID: id, providerID: "mimo", snapshot: wallet(credit: 380), at: now)
+        try await store.record(sourceID: id, providerID: "mimo", snapshot: wallet(credit: 370), at: later)
+        let money = QuotaTrendData(samples: try await store.samples(id, now: later), now: later, calendar: .current, usageAsOf: nil).money
+        let trend = try #require(money.first?.trend)
+        #expect(trend.latest == 370 && trend.days.last?.amount == 10)
+    }
+
+    /// 这一份按字段表手写：总可用 = 现金 + 赠送 + 可用授信。
     @Test func payAsYouGoShowsAsBalance() throws {
         let s = try p.parseBalance(json("""
         {"object":"balance","is_available":true,"balance_infos":[{"currency":"CNY","cash_balance":"30.00","gift_balance":"5.50","frozen_balance":"0.00",
@@ -576,7 +601,7 @@ private extension LocalizedMessage {
         """), now: now)
         #expect(s.balances.map(\.value.zh) == ["¥95.50"])
         #expect(s.notes.map(\.zh).contains { $0.contains("¥60.00") })
-        #expect(s.balanceAmounts?.map(\.value) == [30, 5.5])
+        #expect(s.balanceAmounts?.map(\.value) == [90, 5.5])
         let source = QuotaSource(id: UUID(), providerID: "mimo", options: [:], addedAt: now)
         #expect(QuotaStore.Entry(source: source, provider: p, state: .init(snapshot: s), effectiveRefreshMinutes: 2).kind == .balance)
     }
