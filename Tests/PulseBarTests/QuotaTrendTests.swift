@@ -503,6 +503,13 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         #expect((comparison.earlierPoints, comparison.earlierTokens, comparison.dots.count) == (20, 300, 6))
     }
 
+    /// 说明里写实际用了几个点，刚开始记录时不到 10 个。
+    @Test(arguments: [(5, 5), (9, 9), (10, 10), (40, 10)]) func noteSaysHowManyPointsWereUsed(count: Int, used: Int) throws {
+        let estimate = try #require(PointEstimate(points((count, 1, 100))))
+        #expect(QuotaTrendCard.estimateNote(estimate, isShared: false) == LocalizedMessage("trend.estimateNoteRecent", ["points": used]))
+        #expect(QuotaTrendCard.estimateNote(estimate, isShared: true) == LocalizedMessage("trend.estimateNoteRecentShared", ["points": used]))
+    }
+
     /// 有一个模型查不到价格：不比较，大数字用最近 10 个点直接平均。
     @Test func unpricedModelsAreNotCompared() throws {
         var usage = points((30, 2, 4_000_000), (10, 1, 1_000_000))
@@ -616,7 +623,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
             #expect(data.windows["weekly"]?.gainedPoints.count == 40)
             // 40 个点共 30 × 232 + 10 × 182 = 8,780 token、30 × 2,238 + 10 × 1,238 = 79,520（百万分之一美元）。
             // 最近每 1%：8,780 / 79,520 × 1,238 = 136.7；之前：× 2,238 = 247.1。四项各自取整，差不超过 2。
-            let comparison = try #require(data.comparisons["weekly"])
+            let comparison = try #require(data.pointEstimates["weekly"]?.comparison)
             #expect(abs(perPoint.tokens - 137) <= 2)
             #expect(abs(perPoint.cost - 0.001238) < 1e-9)
             #expect(abs(comparison.earlierTokens - 247) <= 2)
@@ -624,7 +631,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
             #expect((comparison.direction, comparison.earlierPoints, comparison.dots.count) == (.less, 30, 8))
         } else {
             // 当前周期从 0 涨到 23，期间 13 × 232 + 10 × 182 = 4,836。
-            #expect(data.comparisons.isEmpty)
+            #expect(data.pointEstimates.isEmpty)
             #expect(abs(perPoint.tokens - (13 * 232 + 10 * 182) / 23) <= 2)
         }
     }
@@ -640,7 +647,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         var data = QuotaTrendData(samples: ["weekly": [sample]], now: now, calendar: .current, usageAsOf: nil)
         let estimate = try #require(PointEstimate(Array(repeating: UsageTotals(input: 9_500_000, cost: 5), count: points)))
         data.usage["weekly"] = [data.days.last!: UsageTotals(input: 1_000_000, cost: 1)]
-        (data.perPoint["weekly"], data.comparisons["weekly"]) = (estimate.perPoint, estimate.comparison)
+        (data.perPoint["weekly"], data.pointEstimates["weekly"]) = (estimate.perPoint, estimate)
 
         let size = NSSize(width: 408, height: 700)
         let hosting = NSHostingView(rootView: QuotaTrendCard(state: state, entry: entry, data: data, now: now).frame(width: size.width, height: size.height, alignment: .top)

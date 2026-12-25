@@ -34,7 +34,7 @@ struct PointComparisonView: View {
     /// 就是上面那格的大数字。
     let recentTokens: Int
 
-    private static let height: CGFloat = 108, baseline: CGFloat = 90, top: CGFloat = 8, axisWidth: CGFloat = 14, gap: CGFloat = 14
+    private static let height: CGFloat = 122, baseline: CGFloat = 90, top: CGFloat = 8, axisWidth: CGFloat = 14, gap: CGFloat = 14
     private static let recentDots = PointEstimate.recentPoints / PointEstimate.dotPoints
 
     private var headline: String {
@@ -89,10 +89,11 @@ struct PointComparisonView: View {
         func line(_ from: CGFloat, _ to: CGFloat, _ height: CGFloat) -> Path {
             Path { $0.move(to: CGPoint(x: from, y: height)); $0.addLine(to: CGPoint(x: to, y: height)) }
         }
+        // 数字和名称都在基线下面：平均线可能落在绘图区的任何高度。
         func label(_ center: CGFloat, _ tokens: Int, _ name: String) -> some View {
             ZStack {
                 Text(MetricFormat.tokens(tokens)).font(.system(size: 12, weight: .bold, design: .monospaced)).foregroundStyle(Theme.textPrimary)
-                    .position(x: center, y: Self.baseline - 14)
+                    .position(x: center, y: Self.baseline + 12)
                 Text(name).font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.textMuted).position(x: center, y: Self.height - 6)
             }
             .lineLimit(1)

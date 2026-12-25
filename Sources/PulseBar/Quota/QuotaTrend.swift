@@ -312,8 +312,8 @@ struct QuotaTrendData: Sendable {
     var windows: [String: QuotaTrend] = [:]
     /// 1% 约等于多少用量，键是窗口 ID。Claude 按最近涨的 10 个点（`PointEstimate`），其他厂商按当前周期的累计。
     var perPoint: [String: UsageTotals] = [:]
-    /// 1% 和之前相比，键是窗口 ID。只有 Claude 有，数据不足的窗口不在里面。
-    var comparisons: [String: PointEstimate.Comparison] = [:]
+    /// `perPoint` 是怎么估的、和之前相比怎样，键是窗口 ID。只有 Claude 有。
+    var pointEstimates: [String: PointEstimate] = [:]
     /// 有余额的币种在前。
     var money: [Money] = []
     /// 5 小时窗口每一轮的用量，键是 `QuotaCycleRecord.id`。

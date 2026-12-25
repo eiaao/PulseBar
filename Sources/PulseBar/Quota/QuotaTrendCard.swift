@@ -113,8 +113,8 @@ struct QuotaTrendCard: View {
             if let error = state.quotaStore.recordErrors[entry.id] { problem(t("trend.recordFailed", ["reason": error])) }
             if let metric = pickedMetric.flatMap({ content.metrics.contains($0) ? $0 : nil }) ?? content.metrics.first {
                 kpiRow(content)
-                if showsComparison, let id = content.window?.id, let comparison = data.comparisons[id], let estimate = data.perPoint[id] {
-                    PointComparisonView(comparison: comparison, recentTokens: estimate.tokens)
+                if showsComparison, let estimate = content.window.flatMap({ data.pointEstimates[$0.id] }), let comparison = estimate.comparison {
+                    PointComparisonView(comparison: comparison, recentTokens: estimate.perPoint.tokens)
                 }
                 captionRow(content, hovered: hovered)
                 if let trend = content.trend { levelChart(trend, content: content, hovered: hovered) }
@@ -231,7 +231,7 @@ struct QuotaTrendCard: View {
     /// 能和之前比较时可以点开，否则只是一格数字。
     @ViewBuilder
     private func perPointTile(_ content: Content) -> some View {
-        let estimate = content.window.flatMap { data.perPoint[$0.id] }, comparison = content.window.flatMap { data.comparisons[$0.id] }
+        let estimate = content.window.flatMap { data.perPoint[$0.id] }, comparison = content.window.flatMap { data.pointEstimates[$0.id]?.comparison }
         let tile = KPITile(title: t("trend.perPoint"), value: estimate.map { MetricFormat.tokens($0.tokens) } ?? "—", number: Double(estimate?.tokens ?? 0),
                            subtitle: estimate.map(MetricFormat.cost) ?? t("trend.perPointPending", ["points": Int(QuotaTrendData.minimumGain)]), tint: Theme.cyan,
                            comparison: comparison, isExpanded: comparison != nil && showsComparison)
@@ -297,16 +297,16 @@ struct QuotaTrendCard: View {
             if metric == .cost, content.total.priceCoverage == .partial {
                 Text(t("trend.costPartial", ["tokens": MetricFormat.tokens(content.total.unpricedTokens)])).fixedSize(horizontal: false, vertical: true)
             }
-            if hasEstimate { Text(estimateNote).fixedSize(horizontal: false, vertical: true) }
+            if hasEstimate { Text(Self.estimateNote(content.window.flatMap { data.pointEstimates[$0.id] }, isShared: !data.shares.isEmpty).text).fixedSize(horizontal: false, vertical: true) }
         }
         .font(.system(size: 9))
         .foregroundStyle(Theme.textMuted)
     }
 
-    private var estimateNote: String {
-        let isShared = !data.shares.isEmpty
-        if entry.source.providerID == "claude" { return t(isShared ? "trend.estimateNoteRecentShared" : "trend.estimateNoteRecent", ["points": PointEstimate.recentPoints]) }
-        return t(isShared ? "trend.estimateNoteShared" : "trend.estimateNote")
+    /// `estimate` 为 nil 时是按当前周期累计算的（Claude 以外的厂商）。
+    static func estimateNote(_ estimate: PointEstimate?, isShared: Bool) -> LocalizedMessage {
+        guard let estimate else { return LocalizedMessage(isShared ? "trend.estimateNoteShared" : "trend.estimateNote") }
+        return LocalizedMessage(isShared ? "trend.estimateNoteRecentShared" : "trend.estimateNoteRecent", ["points": estimate.usedPoints])
     }
 
     private var linkHint: some View {

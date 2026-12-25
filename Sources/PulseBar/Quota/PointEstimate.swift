@@ -25,6 +25,8 @@ struct PointEstimate: Equatable, Sendable {
         var direction: Direction { abs(change) < threshold ? .steady : change < 0 ? .less : .more }
     }
 
+    /// 大数字实际用了最近几个点，刚开始记录时不到 `recentPoints` 个。
+    let usedPoints: Int
     let perPoint: UsageTotals
     let comparison: Comparison?
 
@@ -37,6 +39,7 @@ struct PointEstimate: Equatable, Sendable {
         let window = isEnough ? points.suffix(Self.recentPoints + earlier) : points[...]
         let recent = window.suffix(Self.recentPoints), total = window.sum
         guard recent.sum.tokens > 0 else { return nil }
+        usedPoints = recent.count
         guard total.unpricedTokens == 0 else {
             // 费用不全，没法按用法折算，直接平均。
             (perPoint, comparison) = (recent.sum.divided(by: Double(recent.count)), nil)

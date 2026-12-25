@@ -515,7 +515,7 @@ final class AppState {
         for (id, usage) in Dictionary(grouping: gained, by: \.id) {
             guard let estimate = PointEstimate(usage.map(\.usage)) else { continue }
             data.perPoint[id] = estimate.perPoint
-            data.comparisons[id] = estimate.comparison
+            data.pointEstimates[id] = estimate
         }
         for (item, total) in zip(rounds, totals.dropFirst(estimates.count + points.count)) { data.rounds[item.round.id] = total }
     }
