@@ -523,6 +523,35 @@ private extension LocalizedMessage {
     }
 }
 
+/// 样例逐字取自 https://openrouter.ai/docs/api/api-reference 的 credits 和 api-keys/get-current-key；后者去掉了不读的字段。
+@Suite struct OpenRouterParsing {
+    let p = OpenRouterProvider()
+
+    @Test func balanceIsCreditsMinusUsage() throws {
+        let s = try p.parseCredits(json(#"{"data":{"total_credits":100.5,"total_usage":25.75}}"#), now: now)
+        #expect(s.balances.map(\.value.zh) == ["$74.75"])
+        #expect(s.balanceAmounts == [BalanceAmount(currency: "USD", kind: .toppedUp, value: 74.75)])
+    }
+
+    /// 赠送的额度是另一池，不能加进账户余额。数值取自字段说明里的示例。
+    @Test func grantsAreSeparate() throws {
+        let s = try p.parseCredits(json(#"{"data":{"total_credits":100.5,"total_usage":25.75,"grant_credits":250,"grant_usage":102.43}}"#), now: now)
+        #expect(s.balances.map(\.value.zh) == ["$74.75", "$147.57"])
+    }
+
+    /// 普通 key 只读得到自己的限额：要写明是 key 限额，也不能当成余额记每日花费。
+    @Test func keyLimitIsNotTheBalance() throws {
+        let s = try p.parseKey(json(#"{"data":{"label":"sk-or-v1-au7...890","limit":100,"limit_remaining":74.5,"limit_reset":"monthly","usage":25.5}}"#), now: now)
+        let limit = try #require(s.balances.first)
+        #expect(limit.value.zh == "$74.50")
+        #expect(limit.label.zh.contains("key 限额") && limit.detail?.zh.contains("不是账户余额") == true)
+        #expect(s.balanceAmounts == nil && !s.notes.isEmpty)
+
+        let unlimited = try p.parseKey(json(#"{"data":{"limit":null,"limit_remaining":null,"limit_reset":null,"usage":25.5}}"#), now: now)
+        #expect(unlimited.balances.first?.value.zh == "不限额")
+    }
+}
+
 @Suite struct Infra {
     @Test func isoFractionalSecondsNormalized() {
         #expect(QuotaDates.iso("2027-01-15T08:00:00.123456789Z") == QuotaDates.iso("2027-01-15T08:00:00.123Z"))
@@ -951,7 +980,7 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 9), ("  ", 9), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1),
+        ("", 10), ("  ", 10), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1),
         ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {

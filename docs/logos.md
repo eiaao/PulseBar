@@ -5,3 +5,4 @@
 | 文件 | 原文件 |
 |---|---|
 | `opencode.png` | `opencode.svg` |
+| `openrouter.png` | `openrouter.svg` |

@@ -68,6 +68,7 @@ PulseBar only reads and queries the sources you add.
 | MiniMax | Short-window and weekly quotas for each model | API key |
 | DeepSeek | Account balance | API key |
 | OpenCode Go\* | 5-hour, weekly and monthly quotas | API key |
+| OpenRouter\* | Account balance with a management key, or the key’s own limit with a regular key | API key |
 
 \* Built from the provider’s official documentation and sample responses. Not yet checked with a real account.
 

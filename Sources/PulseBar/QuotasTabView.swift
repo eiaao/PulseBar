@@ -162,7 +162,7 @@ private struct TilePressStyle: ButtonStyle {
     }
 }
 
-/// 余额类来源（DeepSeek）：一行，不画环。
+/// 余额类来源（DeepSeek、OpenRouter）：一行，不画环。
 struct BalanceRow: View {
     let entry: QuotaStore.Entry
     let now: Date
@@ -258,7 +258,7 @@ private struct QuotaDetailView: View {
                         if let trend, trend.shares.count > 1 || !trend.waitingFor.isEmpty { deviceShares(trend) }
                         if !snapshot.resetCredits.isEmpty { resetCards(snapshot.resetCredits) }
                         if !snapshot.balances.isEmpty { balances(snapshot.balances) }
-                        if entry.descriptor.kind == .balance { trendCard }
+                        if entry.descriptor.kind == .balance, snapshot.balanceAmounts != nil { trendCard }
                         ForEach(snapshot.notes, id: \.self) { note in
                             Label(note.text, systemImage: "info.circle").font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                         }
