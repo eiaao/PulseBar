@@ -176,3 +176,108 @@ public sealed class ProviderTests : ChineseTests
         Eq("codex 不误配", $"{l.Pairs.Count} {string.Join(",", l.Primary.Select(w => w.Label.Text))}", "0 每周,Spark 5 小时");
     }
 }
+
+/// 用掉重置卡以后，卡数要跟着变。场景和 macOS 版的 ClaudeResetCardUse 相同：后台每 3 分钟读一次额度，上次查卡在 14 分钟前。
+public sealed class ClaudeResetCardTests : ChineseTests
+{
+    /// 重置时间按运行测试的时刻算，不会过期。
+    static readonly DateTimeOffset start = DateTimeOffset.Now;
+
+    /// 按次序给出回复，并记下每次请求带没带重置卡参数。状态 0 表示网络不通。
+    sealed class Server(params (int Status, string Body)[] replies)
+    {
+        readonly Queue<(int Status, string Body)> left = new(replies);
+        public List<bool> AskedResets { get; } = [];
+
+        public Task<HttpReply> Reply(string token, bool resets)
+        {
+            AskedResets.Add(resets);
+            var (status, body) = left.Dequeue();
+            if (status == 0) throw new ProviderException(Msg.Of("error.network.timeout", ("host", "test")));
+            return Task.FromResult(new HttpReply(status, System.Text.Encoding.UTF8.GetBytes(body), "test", DateTimeOffset.Now.AddMinutes(20)));
+        }
+    }
+
+    static (int, string) Usage(int five, int weekly, int? cards = null, int fiveResetsIn = 2)
+    {
+        var cedar = cards is null ? "" : $$""","cedar_ember":{"eligible":true,"grants":[{"resets_left":{{cards}},"ends_at":"{{start.AddDays(30):O}}"}]}""";
+        return (200, $$"""{"five_hour":{"utilization":{{five}},"resets_at":"{{start.AddHours(fiveResetsIn):O}}"},"seven_day":{"utilization":{{weekly}},"resets_at":"{{start.AddDays(4):O}}"}{{cedar}}}""");
+    }
+
+    /// 用卡之前的最后一次读数：2 张卡，是 14 分钟前查到的。
+    static ProviderSnapshot Before() => ClaudeProvider.Build(J(Usage(16, 76, 2).Item2), null, true, true, false, null, start.AddMinutes(-14)) with { FetchedAt = start.AddMinutes(-3) };
+
+    /// `previous` 先存成 JSON 再读回来，和重启应用一样。
+    static Task<ProviderSnapshot> Refresh(Server server, ProviderSnapshot previous, double minutes = 0, bool manual = false)
+    {
+        var root = Temp();
+        File.WriteAllText(Path.Combine(root, ".credentials.json"), """{"claudeAiOauth":{"accessToken":"test"}}""");
+        var saved = JsonSerializer.Deserialize<ProviderSnapshot>(JsonSerializer.Serialize(previous));
+        return ClaudeProvider.Fetch(new(new() { Id = "c", Provider = "claude", Root = root }, null, saved, manual, ""), DateTimeOffset.Now.AddMinutes(minutes), server.Reply);
+    }
+
+    static IEnumerable<int> Cards(ProviderSnapshot s) => s.Resets.Select(r => r.Count);
+    static IEnumerable<string?> Notes(ProviderSnapshot s) => s.Notes.Select(n => n.Key);
+
+    [Fact] public async Task UsingACardReadsTheCountAgainInTheSameRefresh()
+    {
+        var server = new Server(Usage(0, 0), Usage(0, 0, 1));
+        var after = await Refresh(server, Before());
+        Eq("张数", Cards(after), new[] { 1 });
+        Eq("没有提示", after.Notes.Count, 0);
+        Eq("请求", server.AskedResets, new[] { false, true });
+
+        // 查到以后回到每小时一次，不多发请求。
+        var next = new Server(Usage(1, 0));
+        Eq("下次沿用", Cards(await Refresh(next, after, 3)), new[] { 1 });
+        Eq("下次请求", next.AskedResets, new[] { false });
+    }
+
+    [Fact] public async Task OrdinaryRefreshAsksOnlyOnce()
+    {
+        var server = new Server(Usage(17, 76));
+        Eq("平常", Cards(await Refresh(server, Before())), new[] { 2 });
+        // 5 小时窗口到点换了一轮，不是用卡。
+        var rolled = new Server(Usage(0, 76, fiveResetsIn: 7));
+        Eq("换轮", Cards(await Refresh(rolled, Before())), new[] { 2 });
+        Eq("请求", server.AskedResets.Concat(rolled.AskedResets), new[] { false, false });
+    }
+
+    [Fact] public async Task RateLimitedCountIsNotShownAndWaitsForTheServer()
+    {
+        var after = await Refresh(new(Usage(0, 0), (429, "")), Before());
+        // 额度照常更新；旧卡数不再显示，写明还没查到。
+        Eq("额度", W(after, "weekly")!.UsedPercent, 0.0);
+        Eq("不显示旧张数", after.Resets.Count, 0);
+        Eq("提示", Notes(after), new[] { "provider.claude.resetsPending" });
+
+        // 服务端说 20 分钟后再来：没到时间，手动刷新也不查卡。
+        var waiting = new Server(Usage(1, 0));
+        var still = await Refresh(waiting, after, 19, manual: true);
+        Eq("没到时间", waiting.AskedResets, new[] { false });
+        Eq("提示还在", Notes(still), new[] { "provider.claude.resetsPending" });
+
+        var done = await Refresh(new(Usage(1, 0), Usage(1, 0, 1)), still, 21);
+        Eq("到时间查到", Cards(done), new[] { 1 });
+        Eq("提示没了", done.Notes.Count, 0);
+    }
+
+    /// 网络不通，或返回的不是 JSON：额度照常，下次刷新再查。
+    [Theory, InlineData(0, ""), InlineData(200, "<html>")] public async Task FailedCountIsReadAgainOnTheNextRefresh(int status, string body)
+    {
+        var after = await Refresh(new(Usage(0, 0), (status, body)), Before());
+        Eq("不显示旧张数", after.Resets.Count, 0);
+        Eq("下次查到", Cards(await Refresh(new(Usage(0, 0), Usage(0, 0, 1)), after)), new[] { 1 });
+    }
+
+    /// 服务端拒绝重置卡参数时不反复查，回到每小时一次。
+    [Fact] public async Task RejectedCountFallsBackToHourly()
+    {
+        var after = await Refresh(new(Usage(0, 0), (400, "")), Before());
+        Eq("不显示旧张数", after.Resets.Count, 0);
+        Eq("提示", Notes(after), new[] { "provider.claude.resetsRejected" });
+        var next = new Server(Usage(0, 0));
+        await Refresh(next, after, 3);
+        Eq("不反复查", next.AskedResets, new[] { false });
+    }
+}

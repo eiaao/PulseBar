@@ -63,6 +63,8 @@ public sealed record ProviderSnapshot(string? Plan, DateTimeOffset FetchedAt)
     public DateTimeOffset? ResetsFetchedAt { get; init; }
     /// 上次成功读到重置卡的时间，读到零张也算；查询被拒、沿用旧结果时不变。多台机器合并时取最新的那份。
     public DateTimeOffset? ResetsReadAt { get; init; }
+    /// 用了重置卡、张数还没补查到时，最早什么时候再查；不在等补查时为空（Claude）。
+    public DateTimeOffset? ResetsRetryAt { get; init; }
     /// 账号标识（哈希），认出几台机器登录的是不是同一个账号；读不到账号时为空。
     public string? AccountKey { get; init; }
 

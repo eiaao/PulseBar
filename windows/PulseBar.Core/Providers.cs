@@ -185,10 +185,25 @@ static partial class ClaudeProvider
     static readonly TimeSpan BackgroundReset = TimeSpan.FromMinutes(60), ManualReset = TimeSpan.FromMinutes(15);
 
     /// 重置卡查询限流很严：后台满 60 分钟、手动满 15 分钟才附带一次，其余时候沿用上次的结果。
+    /// 例外：发现刚用了重置卡，旧的张数已经不对，马上补查一次，见 `RereadResets`。
     public static bool ShouldQueryResets(bool enabled, ProviderSnapshot? previous, bool manual, DateTimeOffset now) =>
-        enabled && (previous?.ResetsFetchedAt is not { } last || now - last >= (manual ? ManualReset : BackgroundReset));
+        enabled && previous?.ResetsRetryAt is null && (previous?.ResetsFetchedAt is not { } last || now - last >= (manual ? ManualReset : BackgroundReset));
 
-    public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
+    /// 两次读数之间有没有用过重置卡，和周期历史用同一套判断。
+    static bool UsedResetCard(ProviderSnapshot previous, ProviderSnapshot current) => current.Windows.Any(w =>
+        previous.Windows.FirstOrDefault(o => o.Id == w.Id) is { } old
+        && CycleProgress.Start(old.UsedPercent, old.ResetsAt, old.DurationSeconds, previous.FetchedAt) is var progress
+        && progress.Contains(w.UsedPercent, w.ResetsAt, w.DurationSeconds, current.FetchedAt)
+        && progress.Add(w.UsedPercent, w.ResetsAt, w.DurationSeconds).ResetUses > 0);
+
+    /// 服务端不接受重置卡参数：400，或与权限无关的 403。
+    static bool RejectsResets(HttpReply reply) => reply.Status == 400 || reply.Status == 403 && !Encoding.UTF8.GetString(reply.Body).Contains("user:profile");
+
+    public static Task<ProviderSnapshot> Fetch(ProviderContext c) => Fetch(c, DateTimeOffset.Now, (token, resets) => HttpReply.Get("https://api.anthropic.com/api/oauth/usage" + (resets ? "?cedar_ember=1" : ""),
+        ("Authorization", "Bearer " + token), ("anthropic-beta", "oauth-2025-04-20"), ("User-Agent", resets ? $"claude-cli/{Version(c.Source.Directory)} (external, cli)" : "PulseBar")));
+
+    /// `request` 发一次请求：令牌、要不要带重置卡参数。测试里换成假的回复。
+    internal static async Task<ProviderSnapshot> Fetch(ProviderContext c, DateTimeOffset now, Func<string, bool, Task<HttpReply>> request)
     {
         var root = c.Source.Directory;
         var path = Path.Combine(root, ".credentials.json");
@@ -207,16 +222,32 @@ static partial class ClaudeProvider
                 var other => other.ToUpperInvariant(),
             };
         }
-        var query = ShouldQueryResets(c.Source.ReadResets, c.Previous, c.Manual, DateTimeOffset.Now);
-        Task<HttpReply> Request(bool resets) => HttpReply.Get("https://api.anthropic.com/api/oauth/usage" + (resets ? "?cedar_ember=1" : ""),
-            ("Authorization", "Bearer " + token), ("anthropic-beta", "oauth-2025-04-20"), ("User-Agent", resets ? $"claude-cli/{Version(root)} (external, cli)" : "PulseBar"));
-        var reply = await Request(query);
+        var query = ShouldQueryResets(c.Source.ReadResets, c.Previous, c.Manual, now);
+        var reply = await request(token, query);
         var rejected = false;
         // 带重置卡参数被拒时去掉它重试一次，额度照样能拿到。
-        if (query && (reply.Status == 400 || reply.Status == 403 && !Encoding.UTF8.GetString(reply.Body).Contains("user:profile"))) (reply, rejected) = (await Request(false), true);
+        if (query && RejectsResets(reply)) (reply, rejected) = (await request(token, false), true);
         using var doc = reply.Ok(Msg.Of("provider.claude.loginInvalid"));
         var snapshot = Build(doc.RootElement, plan, c.Source.ReadResets, query, rejected, c.Previous, DateTimeOffset.Now);
+        if (c.Source.ReadResets && !query && c.Previous is { } previous && (previous.Resets.Count > 0 && UsedResetCard(previous, snapshot) || now >= previous.ResetsRetryAt))
+            snapshot = await RereadResets(() => request(token, true), doc.RootElement, snapshot);
         return c.Syncing ? snapshot with { AccountKey = LocalAccountKey(c) } : snapshot;
+    }
+
+    /// 用了重置卡以后补查张数。没查到时不显示旧的张数，也不自己扣减：不知道用的是哪种、用了几张。
+    /// 额度已经读到了，补查失败不影响它。被限流就等到服务端给的时间，其他失败等下次刷新。
+    static async Task<ProviderSnapshot> RereadResets(Func<Task<HttpReply>> request, JsonElement usage, ProviderSnapshot snapshot)
+    {
+        var pending = snapshot with { Resets = [], Notes = [Msg.Of("provider.claude.resetsPending")] };
+        try
+        {
+            var reply = await request();
+            if (RejectsResets(reply)) return Build(usage, snapshot.Plan, true, true, true, pending, DateTimeOffset.Now);
+            using var latest = reply.Ok(Msg.Of("provider.claude.loginInvalid"));
+            return Build(latest.RootElement, snapshot.Plan, true, true, false, pending, DateTimeOffset.Now);
+        }
+        catch (Exception e) when (e is ProviderException or JsonException or FormatException or InvalidOperationException)
+        { return pending with { ResetsRetryAt = (e as ProviderException)?.RetryAt ?? pending.FetchedAt }; }
     }
 
     static bool IsDefault(string root) => root.Equals(ProviderInfo.DefaultRoot("claude"), StringComparison.OrdinalIgnoreCase) || Wsl.DistroOf(root) is not null && Path.GetFileName(root) == ".claude";
@@ -258,7 +289,7 @@ static partial class ClaudeProvider
     {
         var snapshot = ParseUsage(usage, plan, now);
         if (!withResets) return snapshot;
-        if (!queried) return previous is null ? snapshot : snapshot with { Resets = previous.Resets, Notes = previous.Notes, ResetsFetchedAt = previous.ResetsFetchedAt, ResetsReadAt = previous.ResetsReadAt };
+        if (!queried) return previous is null ? snapshot : snapshot with { Resets = previous.Resets, Notes = previous.Notes, ResetsFetchedAt = previous.ResetsFetchedAt, ResetsReadAt = previous.ResetsReadAt, ResetsRetryAt = previous.ResetsRetryAt };
         List<ResetCredit> resets = previous?.Resets ?? [];
         List<Msg> notes = [];
         var readAt = previous?.ResetsReadAt;
