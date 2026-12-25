@@ -1,18 +1,22 @@
 import CommonCrypto
 import Foundation
 
-/// Grok Bot 和 Cursor 用同一个 Cursor 账号，额度也从 Cursor 的接口查：
-/// - Grok Bot 周额度：`POST api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus`
-/// - Cursor 月额度：`GET cursor.com/api/usage-summary`
-/// 令牌只读：先找 Grok Bot 的 sand-secrets.json，再找 Cursor IDE 的 state.vscdb。两处都是 Electron safeStorage 加密。
+/// Grok Build（2026-11-30 之前叫 Cursor）和 Grok Bot 用同一个账号。改名后登录文件、钥匙串条目和接口都没变，仍叫 Cursor。额度有两种结构：
+/// - 旧套餐：Grok Bot 每周，加上 Grok Build 每月。
+/// - 合并进 The X Subscription 的账号：只有一个共用的每周额度，月度接口里剩下的是旧数字；超出的部分按月记在 `usage-status`。
+///
+/// 每周额度 `POST api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus`，每月额度 `GET cursor.com/api/usage-summary`。
+/// 官方只写了额度规则（docs.grok.com 的 usage-limits、legacy-cursor-plans）；`isUnified`、`unified_*` 和 `usage-status` 的字段依据 CodexBar v0.88.3、OpenUsage v0.8.2（都是 MIT）。
+/// 令牌只读：先找 Grok Bot 的 sand-secrets.json，再找 Grok Build 的 state.vscdb。两处都是 Electron safeStorage 加密。
 struct GrokBotProvider: QuotaProvider {
     static let grokBotSecrets = "~/Library/Application Support/Grok Bot/sand-secrets.json"
+    private static let grokBuild = "Grok Build / Cursor"
     static let cursorDatabase = "~/Library/Application Support/Cursor/User/globalStorage/state.vscdb"
     private static let sealedPrefix = "cursor-safe-storage:v1:"
 
     let descriptor = ProviderDescriptor(
         id: "grokbot",
-        name: "Grok Bot / Cursor",
+        name: "Grok Build / Grok Bot",
         brandID: "cursor",
         kind: .subscription,
         summary: LocalizedMessage("provider.grokbot.summary"),
@@ -29,7 +33,7 @@ struct GrokBotProvider: QuotaProvider {
         regions: [],
         options: [],
         toolCandidates: [],
-        keywords: ["xAI"]
+        keywords: ["Cursor", "xAI", "The X Subscription"]
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {
@@ -51,25 +55,36 @@ struct GrokBotProvider: QuotaProvider {
     /// 令牌里的 `sub` 形如 `auth0|user_01ABC`，取最后一段。
     static func userID(_ payload: [String: Any]?) -> String? { (payload?["sub"] as? String)?.split(separator: "|").last.map(String.init) }
 
-    private func combine(_ weekly: Result<ProviderSnapshot, any Error>, _ monthly: Result<ProviderSnapshot, any Error>) throws -> ProviderSnapshot {
+    /// 一个接口的读数。`isUnified`：账号合并进了 The X Subscription。
+    struct Reading {
+        var snapshot: ProviderSnapshot
+        let isUnified: Bool
+    }
+
+    func combine(_ weekly: Result<Reading, any Error>, _ monthly: Result<Reading, any Error>) throws -> ProviderSnapshot {
         switch (weekly, monthly) {
         case (.failure(let error), .failure):
             throw error
-        case (.success(var snapshot), .success(let month)):
-            snapshot.windows += month.windows
-            snapshot.balances += month.balances
-            snapshot.plan = snapshot.plan ?? month.plan
+        case (.success(let week), .success(let month)):
+            var snapshot = week.snapshot
+            if !week.isUnified { snapshot.windows += month.snapshot.windows }
+            snapshot.balances += month.snapshot.balances
+            snapshot.notes += month.snapshot.notes
+            snapshot.plan = snapshot.plan ?? month.snapshot.plan
             return snapshot
-        case (.success(var snapshot), .failure(let error)):
-            snapshot.notes.append(LocalizedMessage("provider.grokbot.monthlyUnreadable", ["reason": LocalizedMessage(error)]))
+        case (.success(let week), .failure(let error)):
+            var snapshot = week.snapshot
+            snapshot.notes.append(LocalizedMessage(week.isUnified ? "provider.grokbot.extraUnreadable" : "provider.grokbot.monthlyUnreadable", ["reason": LocalizedMessage(error)]))
             return snapshot
-        case (.failure(let error), .success(var snapshot)):
+        case (.failure(let error), .success(let month)):
+            if month.isUnified { throw error } // 合并的账号只有每周额度，没读到就是没有额度可看
+            var snapshot = month.snapshot
             snapshot.notes.append(LocalizedMessage("provider.grokbot.weeklyUnreadable", ["reason": LocalizedMessage(error)]))
             return snapshot
         }
     }
 
-    // MARK: Grok Bot 每周额度
+    // MARK: 每周额度
 
     struct SandUsage: Decodable {
         let usagePercent: Double?
@@ -77,9 +92,10 @@ struct GrokBotProvider: QuotaProvider {
         let hasNonZeroIncludedLimit: Bool?
         let usesPooledEnterpriseAllowance: Bool?
         let grokPlanLabel: String?
+        let isUnified: Bool?
     }
 
-    private func sandUsage(token: String, app: String) async throws -> ProviderSnapshot {
+    private func sandUsage(token: String, app: String) async throws -> Reading {
         let result = try await HTTP.post(
             URL(string: "https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus")!,
             headers: [
@@ -94,7 +110,7 @@ struct GrokBotProvider: QuotaProvider {
         return try parseSand(data, now: Date())
     }
 
-    func parseSand(_ data: Data, now: Date) throws -> ProviderSnapshot {
+    func parseSand(_ data: Data, now: Date) throws -> Reading {
         let usage = try QuotaJSON.decode(SandUsage.self, from: data, what: LocalizedMessage("provider.payload.weekly", ["provider": "Grok Bot"]))
         if usage.usesPooledEnterpriseAllowance == true {
             throw ProviderError.vendor(LocalizedMessage("provider.grokbot.enterprise"))
@@ -107,9 +123,10 @@ struct GrokBotProvider: QuotaProvider {
         }
         let label = usage.grokPlanLabel?.trimmingCharacters(in: .whitespaces)
         var snapshot = ProviderSnapshot(plan: label?.isEmpty == false ? label!.uppercased() : nil, fetchedAt: now)
-        snapshot.windows = [QuotaWindow(id: "grokbot-weekly", label: LocalizedMessage("window.grokBot.weekly"), usedPercent: min(percent, 100),
+        let isUnified = usage.isUnified == true
+        snapshot.windows = [QuotaWindow(id: "grokbot-weekly", label: LocalizedMessage(isUnified ? "window.weekly" : "window.grokBot.weekly"), usedPercent: min(percent, 100),
                                         resetsAt: Self.resetDate(usage.nextResetTimestampUtc), duration: 7 * 86400)]
-        return snapshot
+        return Reading(snapshot: snapshot, isUnified: isUnified)
     }
 
     /// Connect-RPC 的时间可能是 ISO 字符串，也可能是毫秒数字的字符串。
@@ -120,19 +137,48 @@ struct GrokBotProvider: QuotaProvider {
         return number > 1e11 ? QuotaDates.epochMillis(number) : QuotaDates.epochSeconds(number)
     }
 
-    // MARK: Cursor 本月额度
+    // MARK: Grok Build 本月额度
 
-    private func usageSummary(token: String, payload: [String: Any]?, app: String) async throws -> ProviderSnapshot {
+    private func usageSummary(token: String, payload: [String: Any]?, app: String) async throws -> Reading {
         guard let userID = Self.userID(payload), !userID.isEmpty else {
             throw ProviderError.authExpired(LocalizedMessage("provider.grokbot.noUserID", ["app": app]))
         }
-        let result = try await HTTP.get(URL(string: "https://cursor.com/api/usage-summary")!, headers: [
-            "Cookie": "WorkosCursorSessionToken=\(userID)%3A%3A\(token)",
-            "Accept": "application/json",
-            "User-Agent": "PulseBar",
-        ])
-        let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.grokbot.loginInvalid", ["app": app]))
-        return try parse(data, now: Date())
+        func get(_ path: String) async throws -> Data {
+            let result = try await HTTP.get(URL(string: "https://cursor.com/api/\(path)")!, headers: [
+                "Cookie": "WorkosCursorSessionToken=\(userID)%3A%3A\(token)",
+                "Accept": "application/json",
+                "User-Agent": "PulseBar",
+            ])
+            return try HTTP.requireOK(result, authHint: LocalizedMessage("provider.grokbot.loginInvalid", ["app": app]))
+        }
+        let summary = try decodeSummary(try await get("usage-summary"))
+        guard summary.isUnified else { return Reading(snapshot: try parse(summary, now: Date()), isUnified: false) }
+        var snapshot = ProviderSnapshot(plan: summary.membershipType.map { $0.dropFirst(Summary.unifiedPrefix.count).uppercased() }, fetchedAt: Date())
+        // 合并后 usage-summary 里的按量付费一直是 0，要另外查。
+        do {
+            snapshot.balances = try parseExtra(try await get("dashboard/v2/usage-status?scope=user"))
+        } catch {
+            snapshot.notes.append(LocalizedMessage("provider.grokbot.extraUnreadable", ["reason": LocalizedMessage(error)]))
+        }
+        return Reading(snapshot: snapshot, isUnified: true)
+    }
+
+    struct ExtraUsage: Decodable {
+        struct Month: Decodable { let usedCents: Double; let limitCents: Double?; let additionalUsageOff: Bool? }
+        let availability: String?
+        let monthlyUsage: Month?
+    }
+
+    /// 超出每周额度、从预付余额里扣的部分。没开通时没有这一项。
+    func parseExtra(_ data: Data) throws -> [Balance] {
+        let status = try QuotaJSON.decode(ExtraUsage.self, from: data, what: LocalizedMessage("provider.payload.monthly", ["provider": "Grok Build"]))
+        guard status.availability == "available", let month = status.monthlyUsage, month.additionalUsageOff != true, month.limitCents != 0 else { return [] }
+        return [Self.onDemand(used: month.usedCents, limit: month.limitCents)]
+    }
+
+    private static func onDemand(used: Double, limit: Double?) -> Balance {
+        Balance(label: LocalizedMessage("provider.grokbot.onDemandUsed"), value: .verbatim(MoneyFormat.amount(Decimal(used) / 100, currency: "USD")),
+                detail: limit.map { LocalizedMessage("provider.grokbot.onDemandLimit", ["amount": MoneyFormat.amount(Decimal($0) / 100, currency: "USD")]) })
     }
 
     // MARK: 令牌
@@ -147,12 +193,12 @@ struct GrokBotProvider: QuotaProvider {
                                                        binding: "cursorAuth/accessToken") {
             value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\" \n"))
             guard !value.isEmpty else {
-                throw ProviderError.authExpired(LocalizedMessage("provider.grokbot.signedOut", ["app": "Cursor"]))
+                throw ProviderError.authExpired(LocalizedMessage("provider.grokbot.signedOut", ["app": Self.grokBuild]))
             }
             if value.hasPrefix(Self.sealedPrefix) {
-                value = try await unseal(String(value.dropFirst(Self.sealedPrefix.count)), service: "Cursor Safe Storage", app: "Cursor")
+                value = try await unsealCursor(String(value.dropFirst(Self.sealedPrefix.count)))
             }
-            return (value, "Cursor")
+            return (value, Self.grokBuild)
         }
         throw ProviderError.notConfigured(LocalizedMessage("provider.grokbot.notFound"))
     }
@@ -181,13 +227,30 @@ struct GrokBotProvider: QuotaProvider {
 
     /// Electron safeStorage：钥匙串密码 → PBKDF2-SHA1（salt "saltysalt"，1003 轮）→ AES-128-CBC，IV 为 16 个空格，密文以 "v10" 开头。
     private func unseal(_ base64: String, service: String, app: String) async throws -> String {
-        guard let sealed = Data(base64Encoded: base64), sealed.starts(with: Data("v10".utf8)) else {
-            throw ProviderError.responseChanged(LocalizedMessage("provider.grokbot.unknownTokenFormat", ["app": app]))
-        }
+        let sealed = try Self.sealedData(base64, app: app)
         guard let password = try await LocalCredentials.keychainPassword(service: service) else {
             throw ProviderError.notConfigured(LocalizedMessage("provider.grokbot.noKeychainItem", ["item": service]))
         }
         return try Self.decrypt(sealed, password: password, app: app)
+    }
+
+    /// 升级过的电脑上，同一个名字下可能有新旧两个钥匙串条目，钥匙不同：先试新的，没有或者解不开再试旧的（做法同 CodexBar）。
+    private func unsealCursor(_ base64: String) async throws -> String {
+        let service = "Cursor Safe Storage"
+        let sealed = try Self.sealedData(base64, app: Self.grokBuild)
+        var failure: any Error = ProviderError.notConfigured(LocalizedMessage("provider.grokbot.noKeychainItem", ["item": service]))
+        for account in ["Cursor Key", "Cursor"] {
+            guard let password = try await LocalCredentials.keychainPassword(service: service, account: account) else { continue }
+            do { return try Self.decrypt(sealed, password: password, app: Self.grokBuild) } catch { failure = error }
+        }
+        throw failure
+    }
+
+    private static func sealedData(_ base64: String, app: String) throws -> Data {
+        guard let sealed = Data(base64Encoded: base64), sealed.starts(with: Data("v10".utf8)) else {
+            throw ProviderError.responseChanged(LocalizedMessage("provider.grokbot.unknownTokenFormat", ["app": app]))
+        }
+        return sealed
     }
 
     static func decrypt(_ sealed: Data, password: String, app: String) throws -> String {
@@ -244,10 +307,16 @@ struct GrokBotProvider: QuotaProvider {
         let billingCycleStart: String?
         let billingCycleEnd: String?
         let individualUsage: Individual?
+
+        static let unifiedPrefix = "unified_"
+        var isUnified: Bool { membershipType?.lowercased().hasPrefix(Self.unifiedPrefix) == true }
     }
 
-    func parse(_ data: Data, now: Date) throws -> ProviderSnapshot {
-        let summary = try QuotaJSON.decode(Summary.self, from: data, what: LocalizedMessage("provider.payload.monthly", ["provider": "Cursor"]))
+    func decodeSummary(_ data: Data) throws -> Summary {
+        try QuotaJSON.decode(Summary.self, from: data, what: LocalizedMessage("provider.payload.monthly", ["provider": "Grok Build"]))
+    }
+
+    func parse(_ summary: Summary, now: Date) throws -> ProviderSnapshot {
         var snapshot = ProviderSnapshot(plan: summary.membershipType?.uppercased(), fetchedAt: now)
         let end = QuotaDates.iso(summary.billingCycleEnd)
         let start = QuotaDates.iso(summary.billingCycleStart)
@@ -275,10 +344,7 @@ struct GrokBotProvider: QuotaProvider {
             snapshot.windows.append(QuotaWindow(id: "monthly", label: LocalizedMessage("window.monthlySpend"), usedPercent: used / limit * 100, resetsAt: end, duration: duration))
         }
         if let od = summary.individualUsage?.onDemand, od.enabled == true, let used = od.used {
-            let detail = od.limit.map { LocalizedMessage("provider.grokbot.onDemandLimit", ["amount": MoneyFormat.amount(Decimal($0) / 100, currency: "USD")]) }
-            snapshot.balances.append(Balance(
-                label: LocalizedMessage("provider.grokbot.onDemandUsed"), value: .verbatim(MoneyFormat.amount(Decimal(used) / 100, currency: "USD")), detail: detail
-            ))
+            snapshot.balances.append(Self.onDemand(used: used, limit: od.limit))
         }
         if snapshot.windows.isEmpty {
             if summary.isUnlimited == true { return snapshot } // 不限量套餐：只显示套餐，不画额度

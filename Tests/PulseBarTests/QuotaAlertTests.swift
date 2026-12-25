@@ -228,7 +228,7 @@ struct QuotaAlertTests {
     @Test func shortMonthlyCycleIsNotWeekly() throws {
         let now = try Date("2027-01-03T00:00:00Z", strategy: .iso8601)
         let data = Data(#"{"membershipType":"pro","billingCycleStart":"2027-01-01T00:00:00.000Z","billingCycleEnd":"2027-01-08T00:00:00.000Z","individualUsage":{"plan":{"totalPercentUsed":95}}}"#.utf8)
-        let snapshot = try GrokBotProvider().parse(data, now: now)
+        let snapshot = try GrokBotProvider().parse(GrokBotProvider().decodeSummary(data), now: now)
         #expect(snapshot.windows.map(\.duration) == [week])
         let item = QuotaStore.Entry(source: QuotaSource(id: codex, providerID: "grokbot", options: [:], addedAt: now), provider: ProviderRegistry.provider("grokbot")!,
                                     state: QuotaStore.SourceState(snapshot: snapshot), effectiveRefreshMinutes: 2)

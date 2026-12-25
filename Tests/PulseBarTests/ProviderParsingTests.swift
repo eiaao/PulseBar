@@ -309,7 +309,7 @@ private extension LocalizedMessage {
     let p = GrokBotProvider()
 
     @Test func sandWeeklyUsage() throws {
-        let s = try p.parseSand(json(#"{"usagePercent":62.5,"nextResetTimestampUtc":"2027-01-19T00:00:00Z","hasNonZeroIncludedLimit":true,"grokPlanLabel":"SuperGrok"}"#), now: now)
+        let s = try p.parseSand(json(#"{"usagePercent":62.5,"nextResetTimestampUtc":"2027-01-19T00:00:00Z","hasNonZeroIncludedLimit":true,"grokPlanLabel":"SuperGrok"}"#), now: now).snapshot
         #expect(s.plan == "SUPERGROK")
         #expect(s.windows.first?.label.zh == "Grok Bot 每周")
         #expect(s.windows.first?.remainingPercent == 37.5)
@@ -317,7 +317,7 @@ private extension LocalizedMessage {
     }
 
     @Test func sandResetAsMillisString() throws {
-        let s = try p.parseSand(json(#"{"usagePercent":10,"nextResetTimestampUtc":"1800086400000"}"#), now: now)
+        let s = try p.parseSand(json(#"{"usagePercent":10,"nextResetTimestampUtc":"1800086400000"}"#), now: now).snapshot
         #expect(s.windows.first?.resetsAt == Date(timeIntervalSince1970: 1_800_086_400))
     }
 
@@ -350,11 +350,11 @@ private extension LocalizedMessage {
     }
 
     @Test func planPercentsAndOnDemand() throws {
-        let s = try p.parse(json("""
+        let s = try p.parse(p.decodeSummary(json("""
         {"membershipType":"pro","billingCycleStart":"2027-01-01T00:00:00.000Z","billingCycleEnd":"2027-02-01T00:00:00.000Z",
          "individualUsage":{"plan":{"totalPercentUsed":37.5,"autoPercentUsed":12,"apiPercentUsed":-1},
                             "onDemand":{"enabled":true,"used":1234,"limit":5000}}}
-        """), now: now)
+        """)), now: now)
         #expect(s.plan == "PRO")
         #expect(s.windows.map(\.id) == ["monthly", "auto"])
         #expect(window(s, "monthly")?.duration == TimeInterval(31 * 86400), "\(String(describing: window(s, "monthly")?.duration))")
@@ -362,13 +362,41 @@ private extension LocalizedMessage {
     }
 
     @Test func enterpriseOverallInCents() throws {
-        let s = try p.parse(json(#"{"individualUsage":{"overall":{"enabled":true,"used":2500,"limit":10000}}}"#), now: now)
+        let s = try p.parse(p.decodeSummary(json(#"{"individualUsage":{"overall":{"enabled":true,"used":2500,"limit":10000}}}"#)), now: now)
         #expect(window(s, "monthly")?.usedPercent == 25)
     }
 
     @Test func unlimitedWithoutWindowsIsNotAnError() throws {
-        let s = try p.parse(json(#"{"membershipType":"ultra","isUnlimited":true,"individualUsage":{}}"#), now: now)
+        let s = try p.parse(p.decodeSummary(json(#"{"membershipType":"ultra","isUnlimited":true,"individualUsage":{}}"#)), now: now)
         #expect(s.windows.isEmpty)
+    }
+
+    /// 合并进 The X Subscription 的账号只有一个每周额度。返回内容照 CodexBar 测试里 2026-10-19 脱敏后的真实返回。
+    @Test func unifiedAccountHasOneWeeklyPool() throws {
+        let week = try p.parseSand(json(#"{"isUnified":true,"usagePercent":70,"hasNonZeroIncludedLimit":true,"nextResetTimestampUtc":"2027-01-19T00:00:00Z"}"#), now: now)
+        let summary = try p.decodeSummary(json("""
+        {"membershipType":"unified_ultra","limitType":"user","billingCycleStart":"2026-10-01T00:00:00.000Z","billingCycleEnd":"2026-11-01T00:00:00.000Z",
+         "individualUsage":{"onDemand":{"enabled":true,"used":0,"limit":1000,"remaining":1000}}}
+        """))
+        #expect(week.isUnified && summary.isUnified)
+        let extra = try p.parseExtra(json("""
+        {"availability":"available","monthlyUsage":{"usedCents":93,"limitCents":1000,"creditsUsedCents":0,
+         "periodStart":"2026-10-01T00:00:00.000Z","resetsAt":"2026-11-01T00:00:00.000Z"}}
+        """))
+        #expect(extra.map(\.value.zh) == ["$0.93"] && extra.first?.detail?.zh == "上限 $10.00")
+        #expect(try p.parseExtra(json(#"{"availability":"identity_unlinked"}"#)).isEmpty)
+
+        // 月度接口里剩下的旧数字不显示
+        var stale = ProviderSnapshot(plan: "ULTRA", fetchedAt: now)
+        stale.windows = [QuotaWindow(id: "monthly", label: LocalizedMessage("window.monthlyTotal"), usedPercent: 100, resetsAt: nil, duration: nil)]
+        stale.balances = extra
+        let month = GrokBotProvider.Reading(snapshot: stale, isUnified: false)
+        let shown = try p.combine(.success(week), .success(month))
+        #expect(shown.windows.map(\.label.key) == ["window.weekly"] && shown.balances == extra)
+        // 每周额度没读到，就是没有额度可看，不能显示成空的卡片
+        let failed: Result<GrokBotProvider.Reading, any Error> = .failure(ProviderError.vendor(.verbatim("x")))
+        #expect(throws: ProviderError.self) { try p.combine(failed, .success(.init(snapshot: stale, isUnified: true))) }
+        #expect(try p.combine(failed, .success(month)).windows.map(\.id) == ["monthly"])
     }
 }
 
@@ -897,7 +925,7 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 8), ("  ", 8), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1),
+        ("", 8), ("  ", 8), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1),
         ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {

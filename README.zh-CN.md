@@ -62,7 +62,7 @@
 | Claude | 5 小时、每周、模型周额度，Extra usage，重置卡 | 本机登录 |
 | Codex | 短时段、每周、额外额度，Credits，重置卡 | 本机登录 |
 | Antigravity | Gemini 池与 Claude 池的 5 小时、每周额度 | 本机 `agy` CLI |
-| Grok Bot / Cursor | Grok Bot 每周额度、Cursor 本月额度 | 本机登录 |
+| Grok Build（原 Cursor）/ Grok Bot | 每周与本月额度；The X Subscription 是共用的每周额度 | 本机桌面版登录 |
 | Kimi | 5 小时与套餐额度 | API key |
 | GLM | 5 小时、每周、每月、MCP 额度；国际站含重置卡 | API key |
 | MiniMax | 每个模型的短时段与每周额度 | API key |
@@ -77,7 +77,7 @@
 - **额度请求只发给对应厂商。** 本机日志和用量统计不会上传到任何服务器。
 - **检查更新**每天向 pulsebar.top 查一次最新版本号（会跳转到 GitHub），请求里不带你和电脑的信息，可在“配置 → 通用”里关掉。
 - **多机同步默认关闭。** 在“配置 → 设备”里打开后，额度、用量统计和来源名称直接加密传给同一局域网里输入了同一个同步码的电脑，不经过服务器。API key、登录凭据、账号邮箱、对话内容和项目路径不会传。知道同步码的人能看到这些数据，不要公开它。传输格式见 [docs/sync-protocol.md](docs/sync-protocol.md)。
-- **接口可能变化。** 除 DeepSeek 余额接口和 `agy usage` 外，用的都是官方客户端自用的接口。整个来源刷新失败时，保留上一次快照并显示原因；组合来源（如 Grok Bot / Cursor）仅一项失败时，以成功的部分更新，并加上备注。
+- **接口可能变化。** 除 DeepSeek 余额接口和 `agy usage` 外，用的都是官方客户端自用的接口。整个来源刷新失败时，保留上一次快照并显示原因；组合来源（如 Grok Build / Grok Bot）仅一项失败时，以成功的部分更新，并加上备注。
 
 ## 本机用量
 
