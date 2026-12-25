@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import Network
 import SwiftUI
 import Testing
 @testable import PulseBar
@@ -726,6 +727,32 @@ struct SyncCenterTests {
         #expect(try DeviceStore(url: a.home.appending(path: "devices.sqlite")).removedDevices().isEmpty)
         #expect(!a.center.isOn && a.center.port == nil)
         try await b.center.leave()
+    }
+
+    /// Windows 的防火墙没放行：它连得进来，我们连过去没有回应。
+    @Test func aBlockedWindowsPCSaysSo() async throws {
+        let a = try Machine("a"), code = SyncCode.generate(), idW = String(repeating: "c", count: 32)
+        try await a.center.join(code)
+        let port = NWEndpoint.Port(rawValue: UInt16(try await address(of: a).split(separator: ":")[1])!)!
+        let silent = try NWListener(using: .tcp) // 接了不回话，和被防火墙挡住一样等到超时
+        silent.newConnectionHandler = { $0.start(queue: SyncConnection.queue) }
+        silent.start(queue: SyncConnection.queue)
+        defer { silent.cancel() }
+        try await wait { silent.port.map { $0.rawValue > 0 } == true }
+
+        let windows = SyncConnection(NWConnection(to: .hostPort(host: "127.0.0.1", port: port), using: SyncConnection.parameters()))
+        try await windows.open(SyncGroup(code), isClient: true)
+        try await windows.send(SyncMessage(hello: SyncHello(id: idW, name: "PC", os: "windows", app: "1", now: Date().milliseconds)))
+        _ = try await windows.receive(SyncMessage.self)
+        a.center.discovered([idW: .hostPort(host: "127.0.0.1", port: silent.port!)])
+        try await wait { a.center.links[idW] == .failed(LocalizedMessage("error.sync.firewall")) }
+
+        // 它断开以后，只是超时。
+        windows.cancel()
+        try await Task.sleep(for: .milliseconds(300))
+        a.center.pullNow()
+        try await wait { a.center.links[idW] == .failed(LocalizedMessage("error.sync.timeout")) }
+        try await a.center.leave()
     }
 
     /// 同一台机器用两个地址连：只有一个循环在拉，移除以后不会从另一个地址回来。

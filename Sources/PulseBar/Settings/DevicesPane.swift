@@ -159,7 +159,7 @@ struct DevicesPane: View {
             Image(systemName: DeviceIcon.symbol(device.os)).font(.system(size: 17)).foregroundStyle(link == .online ? Theme.emerald : Theme.textMuted).frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                Text(status(device, link)).font(.system(size: 11)).foregroundStyle(Theme.textSecondary).lineLimit(2)
+                Text(status(device, link)).font(.system(size: 11)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
                 if abs(device.clockOffset) > 300 {
                     Text(t("devices.clock", ["count": Int((abs(device.clockOffset) / 60).rounded())])).font(.system(size: 11)).foregroundStyle(Theme.amber)
                 }

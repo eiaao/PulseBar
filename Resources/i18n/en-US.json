@@ -779,6 +779,7 @@
   "error.sync.undecryptable": "The sync codes don’t match",
   "error.sync.closed": "Disconnected. If this keeps happening, check that both codes match",
   "error.sync.timeout": "Connection timed out",
+  "error.sync.firewall": "That PC’s firewall may be blocking the connection. On that PC, open the Devices page and click “Allow local network connections”.",
   "error.sync.removed": "One of the two computers removed the other, so they no longer sync",
   "error.sync.refused": "The other computer refused the connection: {reason}",
   "error.sync.version": "Incompatible versions (the other uses {version}). Update both to the latest.",

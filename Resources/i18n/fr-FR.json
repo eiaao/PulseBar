@@ -779,6 +779,7 @@
   "error.sync.undecryptable": "Les codes de synchronisation diffèrent",
   "error.sync.closed": "Déconnecté. Si cela persiste, vérifiez que les deux codes sont identiques",
   "error.sync.timeout": "Délai de connexion dépassé",
+  "error.sync.firewall": "Le pare-feu de ce PC bloque peut-être la connexion. Sur ce PC, ouvrez la page Appareils et cliquez sur « Autoriser les connexions au réseau local ».",
   "error.sync.removed": "L’un des deux ordinateurs a retiré l’autre ; ils ne se synchronisent plus",
   "error.sync.refused": "L’autre ordinateur a refusé la connexion : {reason}",
   "error.sync.version": "Versions incompatibles (l’autre : {version}). Mettez les deux à jour.",

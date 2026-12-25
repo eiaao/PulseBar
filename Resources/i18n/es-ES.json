@@ -779,6 +779,7 @@
   "error.sync.undecryptable": "Los códigos no coinciden",
   "error.sync.closed": "Desconectado. Si se repite, comprueba que los códigos coincidan",
   "error.sync.timeout": "Se agotó el tiempo de conexión",
+  "error.sync.firewall": "Es posible que el firewall de ese PC esté bloqueando la conexión. En ese PC, abre la página Dispositivos y haz clic en «Permitir conexiones de red local».",
   "error.sync.removed": "Uno de los dos quitó al otro y ya no se sincronizan",
   "error.sync.refused": "El otro ordenador rechazó la conexión: {reason}",
   "error.sync.version": "Versiones incompatibles (la otra: {version}). Actualiza ambas.",

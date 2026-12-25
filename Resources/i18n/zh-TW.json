@@ -779,6 +779,7 @@
   "error.sync.undecryptable": "同步碼不一致",
   "error.sync.closed": "連線中斷了。如果一直這樣，請確認兩台的同步碼相同",
   "error.sync.timeout": "連線逾時",
+  "error.sync.firewall": "可能被那台電腦的防火牆擋住了：請到它的「裝置」頁點「允許區域網路連線」",
   "error.sync.removed": "其中一台已經移除了另一台，不再同步",
   "error.sync.refused": "對方拒絕了連線：{reason}",
   "error.sync.version": "兩台的版本不相容（對方是 {version}），請都更新到最新版",

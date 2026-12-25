@@ -68,7 +68,7 @@ final class SyncCenter {
     private var last: [String: String] = [:]
     /// 每台机器只有一个拉取循环，键是设备 ID；还不知道是谁的手动地址各有一个探测循环，键是地址。
     private var tasks: [String: Task<Void, Never>] = [:]
-    private var served: [ObjectIdentifier: (connection: SyncConnection, device: String?)] = [:]
+    private var served: [ObjectIdentifier: (connection: SyncConnection, device: String?, isWindows: Bool)] = [:]
     /// 睡着等下一轮的循环，提前叫醒用。
     private var sleepers: [String: CheckedContinuation<Void, Never>] = [:]
 
@@ -320,7 +320,7 @@ final class SyncCenter {
                     guard !Task.isCancelled else { return }
                     dropped = links[id] == .online
                     // 只剩上次的地址可试时，对方多半是关着，算离线，不算出错。
-                    links[id] = endpoints[id] == nil && known[id] == nil ? nil : .failed(Self.describe(error))
+                    links[id] = endpoints[id] == nil && known[id] == nil && error as? SyncError != .firewall ? nil : .failed(Self.describe(error))
                 }
             }
             // 刚马上重试过又断了，就照常等，免得一直连了又断。
@@ -355,11 +355,18 @@ final class SyncCenter {
         }
     }
 
+    /// 有没有一台 Windows 正连着我们、从这里拉数据。
+    private func isServingWindows(_ id: String) -> Bool { served.values.contains { $0.device == id && $0.isWindows } }
+
     /// 连上并一直拉，直到出错。
     private func exchange(with id: String, at endpoint: NWEndpoint, by route: Route) async throws {
         guard let data else { throw SyncError.closed }
-        let manual = known[id]
-        let (connection, peer) = try await open(endpoint)
+        let manual = known[id], wasServing = isServingWindows(id), connection: SyncConnection, peer: Peer
+        do {
+            (connection, peer) = try await open(endpoint)
+        } catch SyncError.timeout where wasServing && isServingWindows(id) {
+            throw SyncError.firewall // 从头到尾它都连着我们，说明它开着、网络也通
+        }
         defer { connection.cancel() }
         guard peer.hello.id == id else {
             // 这个地址现在是另一台机器的。
@@ -426,7 +433,7 @@ final class SyncCenter {
     private func serve(_ connection: SyncConnection) {
         guard let group, let data, served.values.filter({ $0.device == nil }).count < Self.maxUnverified else { return connection.cancel() }
         let key = ObjectIdentifier(connection)
-        served[key] = (connection, nil)
+        served[key] = (connection, nil, false)
         Task {
             defer {
                 connection.cancel()
@@ -442,7 +449,7 @@ final class SyncCenter {
                 guard hello.v == SyncLimits.version else { return try await connection.send(SyncMessage(error: "version", v: SyncLimits.version)) }
                 guard hello.id != me, removed[hello.id] == nil else { return try await connection.send(SyncMessage(error: "removed")) }
                 guard served[key] != nil else { return } // 期间换了码或退出了
-                served[key] = (connection, hello.id)
+                served[key] = (connection, hello.id, hello.os == "windows")
                 try await connection.send(SyncMessage(hello: self.hello()))
                 while let pull = try await connection.receive(SyncMessage.self).pull, let state = localState?() {
                     try await connection.send(data.reply(to: hello.id, pull, state: state))

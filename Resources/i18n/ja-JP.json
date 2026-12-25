@@ -779,6 +779,7 @@
   "error.sync.undecryptable": "同期コードが一致しません",
   "error.sync.closed": "切断されました。続く場合は、両方の同期コードが同じか確認してください",
   "error.sync.timeout": "接続がタイムアウトしました",
+  "error.sync.firewall": "相手のPCのファイアウォールが接続をブロックしている可能性があります。そのPCの「デバイス」ページで「ローカルネットワーク接続を許可」をクリックしてください。",
   "error.sync.removed": "どちらかが相手を削除したため、同期していません",
   "error.sync.refused": "相手が接続を拒否しました：{reason}",
   "error.sync.version": "バージョンに互換性がありません（相手は{version}）。両方を最新版に更新してください",

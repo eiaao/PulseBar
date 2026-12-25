@@ -779,6 +779,7 @@
   "error.sync.undecryptable": "Die Sync-Codes stimmen nicht überein",
   "error.sync.closed": "Verbindung getrennt. Falls das andauert, bitte prüfen, ob beide Codes gleich sind",
   "error.sync.timeout": "Zeitüberschreitung der Verbindung",
+  "error.sync.firewall": "Möglicherweise blockiert die Firewall dieses PCs die Verbindung. Öffne dort die Seite „Geräte“ und klicke auf „Verbindungen im lokalen Netzwerk zulassen“.",
   "error.sync.removed": "Einer der beiden Computer hat den anderen entfernt; keine Synchronisierung mehr",
   "error.sync.refused": "Der andere Computer hat die Verbindung abgelehnt: {reason}",
   "error.sync.version": "Inkompatible Versionen (Gegenseite: {version}). Bitte beide aktualisieren.",

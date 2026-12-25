@@ -9,6 +9,8 @@ enum SyncError: LocalizedMessageError, Equatable {
     case undecryptable
     case closed
     case timeout
+    /// 对方是 Windows，它连得进来，我们连过去却没有回应：多半是它的防火墙没放行。
+    case firewall
     /// 对方回了 `{"error":…}`。
     case refused(String)
     /// 对方的协议版本不同。
@@ -22,6 +24,7 @@ enum SyncError: LocalizedMessageError, Equatable {
         case .undecryptable: LocalizedMessage("error.sync.undecryptable")
         case .closed: LocalizedMessage("error.sync.closed")
         case .timeout: LocalizedMessage("error.sync.timeout")
+        case .firewall: LocalizedMessage("error.sync.firewall")
         case let .refused(reason): reason == "removed" ? LocalizedMessage("error.sync.removed") : LocalizedMessage("error.sync.refused", ["reason": reason])
         case let .version(version): LocalizedMessage("error.sync.version", ["version": version])
         case let .invalid(what): LocalizedMessage("error.sync.invalid", ["what": what])

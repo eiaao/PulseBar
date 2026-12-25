@@ -779,6 +779,7 @@
   "error.sync.undecryptable": "I codici non corrispondono",
   "error.sync.closed": "Disconnesso. Se continua, controlla che i codici coincidano",
   "error.sync.timeout": "Connessione scaduta",
+  "error.sync.firewall": "Il firewall di quel PC potrebbe bloccare la connessione. Su quel PC apri la pagina Dispositivi e fai clic su “Consenti connessioni di rete locale”.",
   "error.sync.removed": "Uno dei due ha rimosso l’altro: non si sincronizzano più",
   "error.sync.refused": "L’altro computer ha rifiutato la connessione: {reason}",
   "error.sync.version": "Versioni incompatibili (l’altra: {version}). Aggiorna entrambe.",
