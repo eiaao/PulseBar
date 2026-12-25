@@ -6,10 +6,19 @@
 2. 写更新说明 `docs/releases/v<版本>.md`，它会原样成为 Release 的说明。
 3. 提交并推送到 `main`，等 CI 通过。
 4. 运行 `./Scripts/release.sh`：核对版本、更新说明、更新公钥、CI 和 Secret 名称，都对才打 tag 并推送。只想核对就加 `--check`，它会把缺的一次列全。
-5. `Release` 工作流重跑一遍测试，两端打包，生成签过名的更新源 `appcast.xml`，和安装包、校验和一起放进**草稿** Release。任何一端失败，或者缺 Mac 的 Secret，就没有草稿；有文件传不上去，会删掉残缺的草稿，重跑即可。
-6. 在 GitHub 上检查草稿：`.dmg`、`.zip`、`appcast.xml`、`SHA256SUMS.txt` 齐不齐。点发布以后，应用才会提示有新版本。
+5. `Release` 工作流重跑一遍测试，两端打包，生成两端各自签过名的更新源，和安装包、校验和一起放进**草稿** Release。任何一端失败，缺文件或者缺 Secret，就没有草稿；有文件传不上去，会删掉残缺的草稿，重跑即可。
+6. 在 GitHub 上检查草稿，下表的七个文件齐不齐。点发布以后，应用才会提示有新版本。
 
-Mac 版一定是签名并公证过的。Windows 还没有证书，照样发正式版，文件名带 `-unsigned`。“预发布”只用来演练和撤回，和签没签名无关。
+| 文件 | 用途 |
+| --- | --- |
+| `PulseBar-<版本>-macos-….dmg` | Mac 用户下载 |
+| `appcast.xml` | Mac 的更新源 |
+| `PulseBar-<版本>-windows-x64-setup-unsigned.exe` | Windows 用户下载 |
+| `releases.win.json`、`releases.win.json.sig` | Windows 的更新清单和它的签名 |
+| `top.pulsebar.app-<版本>-full.nupkg` | Windows 应用更新时下载的包，名字写在清单里，不能改 |
+| `SHA256SUMS.txt` | 校验和 |
+
+Mac 版一定是签名并公证过的。Windows 还没有证书，照样发正式版，安装程序的名字带 `-unsigned`。“预发布”只用来演练和撤回，和签没签名无关。
 
 ### 撤回坏版本
 
@@ -27,7 +36,7 @@ GitHub 的 `xcode-27` 机器有时排队 15 分钟也分不到，任务会变成
 
 ## Secrets
 
-放在 PulseBar 仓库的 `release` 环境里（Settings → Environments），部署范围只允许 `v*` 标签。Mac 的六个缺一不可，名单在 `Scripts/release-secrets.txt`。
+放在 PulseBar 仓库的 `release` 环境里（Settings → Environments），部署范围只允许 `v*` 标签。必需的七个缺一不可，名单在 `Scripts/release-secrets.txt`。
 
 | Secret | 内容 |
 | --- | --- |
@@ -37,10 +46,15 @@ GitHub 的 `xcode-27` 机器有时排队 15 分钟也分不到，任务会变成
 | `MACOS_NOTARY_KEY_ID` | API 密钥的编号 |
 | `MACOS_NOTARY_ISSUER` | API 密钥的 Issuer ID |
 | `SPARKLE_PRIVATE_KEY` | 更新签名的私钥，`generate_keys -x` 导出的内容 |
+| `WINDOWS_UPDATE_KEY` | Windows 更新签名的私钥，PEM 文件的全部内容 |
 | `WINDOWS_CERTIFICATE` | 可选。代码签名证书，`.pfx` 文件的 base64；放在仓库的 Secrets 里 |
 | `WINDOWS_CERTIFICATE_PASSWORD` | 可选。上面那个文件的密码；放在仓库的 Secrets 里 |
 
 ### 更新签名的密钥
+
+两端各用各的，互不通用。
+
+#### macOS
 
 私钥给更新包和更新源签名，公钥在 `Resources/update-public-key.txt`，打包时写进应用。只生成一次：
 
@@ -53,6 +67,18 @@ gh secret set SPARKLE_PRIVATE_KEY --env release < ~/sparkle-private-key
 ```
 
 把 `~/sparkle-private-key` 存进密码管理器，再离线存一份，然后删掉这个文件。丢了私钥，要靠同一个 Developer ID 才能换新的；换密钥和换 Developer ID 不能在同一版里做，否则旧版都会拒绝更新。
+
+#### Windows
+
+私钥给更新清单签名，公钥在 `Resources/update-public-key-windows.pem`，打包时写进应用。在 Mac 上、仓库目录里做，只生成一次：
+
+```bash
+(umask 077 && openssl ecparam -name prime256v1 -genkey -noout -out ~/windows-update-key.pem)
+openssl ec -in ~/windows-update-key.pem -pubout -out Resources/update-public-key-windows.pem
+gh secret set WINDOWS_UPDATE_KEY --env release < ~/windows-update-key.pem
+```
+
+提交公钥文件。把 `~/windows-update-key.pem` 存进密码管理器，再离线存一份，然后删掉这个文件。丢了就换不了新的：已经装好的应用会拒绝以后的更新，只能手动下载安装。
 
 ## 未签名版的限制
 
@@ -99,7 +125,11 @@ UNIVERSAL=1 ./Scripts/build_app.sh   # Apple 芯片和 Intel 通用；不设就�
 - 没有 `Resources/update-public-key.txt` 时照样能打，只是应用不能自己更新，设置里会写明。
 - `RELEASE=1` 是正式发布用的：缺更新公钥或 Developer ID 签名就报错停下。
 
-Windows 版在 Windows 上用 PowerShell 7.4 或更新的版本跑 `Scripts/build_windows.ps1`，还要 .NET 10 SDK。Windows 自带的 PowerShell 5.1 会直接拒绝并返回 1。不带证书的路径已在 Windows 11 上跑通（2026-12-24）：编译或签名失败时返回 1，解压后不装 .NET 也能运行。带证书的路径还没有用真证书跑过。
+Windows 版在 Windows 上用 PowerShell 7.4 或更新的版本跑 `Scripts/build_windows.ps1`，还要 .NET 10 SDK。产物在 `windows/dist/release`。Windows 自带的 PowerShell 5.1 会直接拒绝并返回 1。
+
+- 没设 `WINDOWS_UPDATE_KEY` 时只出安装程序和完整包，不出更新清单。没有公钥时也能打，应用不能自己更新，设置里会写明。
+- `RELEASE=1` 是正式发布用的：缺公钥、缺私钥、两者对不上，都报错停下。
+- 以后有了代码签名证书，设好 `WINDOWS_CERTIFICATE` 两项就会签，文件名不再带 `-unsigned`，已经装好的未签名版照常更新过去。证书不是 `.pfx` 文件的（现在多半在云端），把脚本里的 `--signParams` 换成 `--signTemplate` 或 `--azureTrustedSignFile`。还没有用真证书跑过。
 
 ## 检查和安装更新
 
@@ -127,6 +157,17 @@ python3 Scripts/update-test/run.py /tmp/unsigned.app /tmp/update-test
 
 ### Windows
 
-- 查 `https://api.github.com/repos/eiaao/PulseBar/releases/latest`。tag 去掉开头的 `v`，按点分成数字逐段比较；认不出的 tag 算没查成。
-- 限流写明什么时候可以再试：429，或者带 `Retry-After`、`X-RateLimit-Remaining: 0` 的 403。
-- 点了打开 Release 页面，不下载，不安装。
+- 更新源固定为 `https://pulsebar.top/updates/windows/`，应用在它后面接文件名：清单、签名、完整包。官网把这个目录下的任何文件名都跳转到 GitHub 的 `releases/latest/download/<同一个文件名>`。
+- 每天那次只取清单和签名，不下载。提示和按钮跟 Mac 版一样；用户点了“更新并重启”才下载、校验、安装并重启。已经下载好但没装上的，下次启动也不会自己装。
+- 更新由 [Velopack](https://velopack.io) 完成。清单先用公钥验签，再相信里面的内容；包按清单里的 SHA256 核对。验签是自己加的（`VelopackEngine.cs`）：Velopack 不验清单，清单和包一起被改时照样会装上。
+- 每次下载完整包，约 63 MB，不做增量。
+- 安装在 `%LOCALAPPDATA%\top.pulsebar.app`，不要管理员权限。数据在 `%LOCALAPPDATA%\PulseBar`。这两个目录绝不能同名：Velopack 安装和卸载时会清空安装目录。
+- 卸载时删掉登录项和通知的登记，数据和凭据留着。
+- 别的程序占着安装目录时换不掉，约 10 秒后旧版自己重新打开，写明原因，可以再点。
+
+用真正的应用实测一遍，约一分钟（单独的标识和随手生成的密钥，结束后自动清理；屏幕上会短暂出现测试应用）：
+
+```powershell
+python Scripts/update-test/run_windows.py build
+python Scripts/update-test/run_windows.py
+```

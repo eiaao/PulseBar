@@ -12,10 +12,17 @@
     <TieredPGO>false</TieredPGO>
     <!-- 打包时预编译：启动更快，少占即时编译的内存 -->
     <PublishReadyToRun>true</PublishReadyToRun>
+    <!-- 更新源由官网跳转到 GitHub 最新正式版里的同名文件。更新签名的公钥只在 Resources 里这一处；没有它也能打包，只是应用不能自己更新 -->
+    <UpdateFeed Condition="'$(UpdateFeed)' == ''">https://pulsebar.top/updates/windows/</UpdateFeed>
+    <UpdatePublicKey Condition="'$(UpdatePublicKey)' == ''">$(MSBuildThisFileDirectory)../../Resources/update-public-key-windows.pem</UpdatePublicKey>
   </PropertyGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
     <InternalsVisibleTo Include="PulseBar.Tests" />
+    <!-- 打包用的 vpk 也按这个版本取，见 Scripts/build_windows.ps1 -->
+    <PackageReference Include="Velopack" Version="1.2.161" />
+    <AssemblyMetadata Include="UpdateFeed" Value="$(UpdateFeed)" />
+    <EmbeddedResource Include="$(UpdatePublicKey)" LogicalName="update-public-key.pem" Condition="Exists('$(UpdatePublicKey)')" />
     <ProjectReference Include="../PulseBar.Core/PulseBar.Core.csproj" />
     <Resource Include="../../Resources/logos/*.png" LogicalName="logos/%(Filename)%(Extension)" Link="logos/%(Filename)%(Extension)" />
   </ItemGroup>

@@ -227,8 +227,9 @@ sealed partial class SettingsWindow : Window
             Row(t("settings.login.title"), t("settings.login.detail"), UI.Switch(t("settings.login.title"), login.Status == LoginStatus.On, () => { login.Set(login.Status != LoginStatus.On); Render(); })),
             login.Status == LoginStatus.Blocked ? Trouble(t("settings.login.needsApproval"), "ms-settings:startupapps") : login.Problem is { } refused ? Warning(t("settings.login.failed", ("reason", refused.Text))) : null,
             Row(t("settings.update.automatic"), t("settings.update.automaticDetail"), UI.Switch(t("settings.update.automatic"), updates.IsAutomatic, () => _ = updates.SetAutomatic(!updates.IsAutomatic))),
-            Row(t("settings.update.version", ("version", updates.Current.Text)), UpdateDetail(updates), UI.H(8, updates.Available is null ? null : Controls.Push(t("settings.update.download"), () => state.Open(UpdateChecker.DownloadPage), primary: true), CheckButton(updates))),
-            updates.Failure is { } failure ? Warning(t("settings.update.failed", ("reason", failure.Text))) : null));
+            Row(t("settings.update.version", ("version", updates.Current.Text)), UpdateDetail(updates), updates.Available is not { } version ? CheckButton(updates) : UI.H(8, Controls.Push(t("settings.update.notes"), () => state.Open(AppUpdater.ReleasePage(version))), Controls.Update(updates))),
+            updates.CheckFailure is { } missed ? Warning(t("settings.update.failed", ("reason", missed.Text))) : null,
+            updates.InstallFailure is { } failure ? Warning(t("popover.updateFailed", ("reason", failure.Text))) : null));
         groups.Add(Group(t("settings.hotKey.group"), Row(t("settings.hotKey.title"), t("settings.hotKey.detail"), HotKeyRecorder())));
         groups.Add(Group(t("settings.refresh.group"), Row(t("settings.refresh.interval"), t("settings.refresh.detail"), Controls.Minutes(state.RefreshMinutes, m => state.RefreshMinutes = m!.Value, t("settings.refresh.interval")))));
         return (t("settings.general.subtitle"), bar, null, groups);
@@ -238,17 +239,18 @@ sealed partial class SettingsWindow : Window
     FrameworkElement Trouble(string text, string settings) => UI.Between(Warning(text), Controls.Push(t("settings.openSystemSettings"), () => state.Open(settings)), 16);
 
     /// 只有查成的那次才说得出是不是最新，时间一起写上。
-    static string UpdateDetail(UpdateChecker updates)
+    static string UpdateDetail(AppUpdater updates)
     {
+        if (updates.ProgressText is { } progress) return progress;
         if (updates.CheckedAt is not { } at) return t("settings.update.never");
         var time = at.Wall().ToString("MM'/'dd HH':'mm");
         return updates.Available is { } version ? t("settings.update.available", ("version", version.Text), ("time", time)) : t("settings.update.upToDate", ("time", time));
     }
 
-    Button CheckButton(UpdateChecker updates)
+    Button CheckButton(AppUpdater updates)
     {
         var button = Controls.Push(t("settings.update.check"), () => _ = updates.Check(DateTimeOffset.Now));
-        button.IsEnabled = !updates.Checking;
+        button.IsEnabled = updates.Phase == UpdatePhase.Idle;
         return button;
     }
 

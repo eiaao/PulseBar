@@ -141,12 +141,15 @@ readonly record struct HttpReply(int Status, byte[] Body, string Host, DateTimeO
             var at = after?.Date is { } date && date > now ? date : now + (after?.Delta is { } d && d > TimeSpan.Zero ? d : TimeSpan.FromMinutes(5));
             return new((int)response.StatusCode, await response.Content.ReadAsByteArrayAsync(), host, at) { Headers = response.Headers };
         }
-        catch (TaskCanceledException) { throw new ProviderException(Msg.Of("error.network.timeout", ("host", host))); }
-        catch (HttpRequestException e)
-        {
-            var kind = e.HttpRequestError switch { HttpRequestError.NameResolutionError => "dns", HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded => "refused", HttpRequestError.SecureConnectionError => "tls", _ => "other" };
-            throw new ProviderException(Msg.Of("error.network." + kind, ("host", host), ("code", e.HttpRequestError)));
-        }
+        catch (TaskCanceledException) { throw TimedOut(host); }
+        catch (HttpRequestException e) { throw Failed(e.HttpRequestError, host); }
+    }
+
+    public static ProviderException TimedOut(string host) => new(Msg.Of("error.network.timeout", ("host", host)));
+    public static ProviderException Failed(HttpRequestError error, string host)
+    {
+        var kind = error switch { HttpRequestError.NameResolutionError => "dns", HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded => "refused", HttpRequestError.SecureConnectionError => "tls", _ => "other" };
+        return new(Msg.Of("error.network." + kind, ("host", host), ("code", error)));
     }
 
     public static ProviderException Limited(DateTimeOffset retryAt) => new(Msg.Of("error.rateLimited", ("time", retryAt.Wall().ToString("HH:mm", CultureInfo.InvariantCulture))), retryAt);

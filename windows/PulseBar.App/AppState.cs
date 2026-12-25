@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Windows;
 using System.Windows.Threading;
 
 namespace PulseBar;
@@ -45,7 +46,7 @@ sealed class Settings
 sealed class AppState : ISyncHost, IDisposable
 {
     public const int MinMinutes = 1, MaxMinutes = 15;
-    public static string DefaultDirectory { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PulseBar");
+    public static string DefaultDirectory { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), App.Name);
     readonly string directory;
     readonly Settings settings;
     readonly Dictionary<string, QuotaState> states;
@@ -82,7 +83,7 @@ sealed class AppState : ISyncHost, IDisposable
     static string Version { get; } = typeof(AppState).Assembly.GetName().Version!.ToString(3);
     /// 登录时打开、检查更新、周额度提醒，都在配置窗口的“通用”页里。
     public LoginItem Login { get; }
-    public UpdateChecker Updates { get; }
+    public AppUpdater Updates { get; }
     public QuotaAlerts Alerts { get; }
     void SaveAndRedraw() { Save(); Changed?.Invoke(); }
 
@@ -112,7 +113,7 @@ sealed class AppState : ISyncHost, IDisposable
         var isReal = directory == DefaultDirectory && !demo;
         Login = new(isReal ? new RunKeyLogin(Environment.ProcessPath!) : new MemoryLogin());
         Alerts = new(settings.Alerts, isReal ? new ToastNotifier(directory) : new SilentNotifier(), () => Added, SaveAndRedraw);
-        Updates = new(settings.Updates, AppVersion.Parse(Version)!, SaveAndRedraw) { Demo = demo };
+        Updates = new(settings.Updates, AppVersion.Parse(Version)!, new VelopackEngine(), Save, Redraw, () => Application.Current.Shutdown()) { Demo = demo };
         timer.Tick += (_, _) => { RefreshQuotas(false); _ = Updates.CheckIfDue(DateTimeOffset.Now); if (Age(usageTriedAt) >= TimeSpan.FromMinutes(RefreshMinutes)) _ = RefreshUsage(); };
     }
 

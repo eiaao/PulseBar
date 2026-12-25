@@ -4,8 +4,8 @@ WPF + .NET 10。界面、配色和统计口径照 macOS 版；macOS 版的代码
 
 | 目录 | 内容 |
 |---|---|
-| `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、8 家额度接口（`Providers.cs`）、额度历史和每日变化，局域网同步（`Sync/`）、周额度提醒、检查更新、登录项。不依赖界面 |
-| `PulseBar.App` | 贴边信息条和面板（`Dock.cs`）、配置窗口（`SettingsWindow.cs`、`DevicesPane.cs`）、来源编辑框（`SourceEditors.cs`）、全局快捷键、托盘、图表、悬停提示（`HoverTips.cs`）、系统通知（`Toasts.cs`） |
+| `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、8 家额度接口（`Providers.cs`）、额度历史和每日变化，局域网同步（`Sync/`）、周额度提醒、更新的状态和规则（`AppUpdater.cs`）、登录项。不依赖界面 |
+| `PulseBar.App` | 贴边信息条和面板（`Dock.cs`）、配置窗口（`SettingsWindow.cs`、`DevicesPane.cs`）、来源编辑框（`SourceEditors.cs`）、全局快捷键、托盘、图表、悬停提示（`HoverTips.cs`）、系统通知（`Toasts.cs`）、下载和安装更新（`VelopackEngine.cs`） |
 | `PulseBar.Tests` | 自动测试：8 家返回内容、周期和每日变化、日志、凭据、报错文字；数据库表结构直接和 macOS 版源码里的建表语句对照；同步用 `Tests/Fixtures/sync/` 里两边共用的样本 |
 | `tools/export_pricing.py` | 从 macOS 版的 `UsagePricing.swift` 导出 `pricing.json`，改了价格就重跑一次 |
 
@@ -33,7 +33,7 @@ dotnet test windows/PulseBar.Tests
 pwsh -File Scripts/build_windows.ps1
 ```
 
-得到 `windows/dist/PulseBar-<版本>-windows-x64-unsigned.zip`，里面有 `LICENSE`、`THIRD-PARTY-NOTICES.txt` 和 .NET 自己的声明。签名见 [docs/release.md](../docs/release.md)。
+安装程序和更新包在 `windows/dist/release`，没打包的程序在 `windows/dist/PulseBar`，可以直接运行，但不能自己更新。签名和更新见 [docs/release.md](../docs/release.md)。
 
 不要用单文件打包：实测多占约 6 MB 内存，启动也更慢。
 
@@ -53,7 +53,7 @@ pwsh -File Scripts/build_windows.ps1
 
 ## 提醒、登录项和检查更新
 
-- 周额度提醒的规则见 [docs/weekly-alerts.md](../docs/weekly-alerts.md)。默认关闭；第一次打开时在 `HKCU\Software\Classes\AppUserModelId\PulseBar` 登记名字和图标，系统才认得是谁发的。关掉提醒不删这一项，删掉程序后可以手动删。
+- 周额度提醒的规则见 [docs/weekly-alerts.md](../docs/weekly-alerts.md)。默认关闭；第一次打开时在 `HKCU\Software\Classes\AppUserModelId\PulseBar` 登记名字和图标，系统才认得是谁发的。关掉提醒不删这一项，卸载时删掉。
 - 开关和发过的记录都在 `settings.json` 的 `Alerts` 里。
 - “登录时打开”写在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`。登记的不是现在运行的这个 `PulseBar.exe` 时算没开，所以换了目录要重新打开一次。在 Windows 设置或任务管理器里关掉的，要到那里重新打开。
 - 检查更新的规则见 [docs/release.md](../docs/release.md)。
@@ -88,4 +88,4 @@ Antigravity 的额度只用样例数据验证过，请求方式和字段照 macO
 
 ## 还没做
 
-安装程序，签名。
+代码签名。

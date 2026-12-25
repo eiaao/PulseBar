@@ -171,6 +171,14 @@ static class Controls
         return button;
     }
 
+    /// 面板底部和设置里共用。
+    public static Button Update(AppUpdater updates)
+    {
+        var button = Push(I18n.t(updates.InstallFailure is null ? "popover.update.install" : "popover.update.retry"), () => _ = updates.Install(DateTimeOffset.Now), primary: true);
+        button.IsEnabled = updates.Phase == UpdatePhase.Idle;
+        return button;
+    }
+
     /// 三项指标里的一格：标题、数值、说明。说明放不下时换行。
     /// `arrow` 在标题右边；`badge` 跟在数值后面，放不下时数值缩小，仍和旁边两格一样高。
     public static Border Kpi(string title, string value, string note, Color tint, FrameworkElement? arrow = null, FrameworkElement? badge = null)

@@ -3,6 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>PulseBar</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AppName Condition="'$(AppName)' == ''">PulseBar</AppName>
   </PropertyGroup>
   <ItemGroup>
     <!-- 用 Windows 自带的 SQLite，不另外打包 -->
@@ -10,6 +11,8 @@
     <PackageReference Include="SQLitePCLRaw.bundle_winsqlite3" Version="2.1.11" />
     <PackageReference Include="ZstdSharp.Port" Version="0.8.6" />
     <InternalsVisibleTo Include="PulseBar.Tests" />
+    <InternalsVisibleTo Include="PulseBar" />
+    <AssemblyMetadata Include="AppName" Value="$(AppName)" />
     <EmbeddedResource Include="pricing.json" LogicalName="pricing.json" />
     <EmbeddedResource Include="strings.json" LogicalName="strings.json" />
     <EmbeddedResource Include="../../Resources/i18n/*.json" LogicalName="i18n/%(Filename)%(Extension)" />

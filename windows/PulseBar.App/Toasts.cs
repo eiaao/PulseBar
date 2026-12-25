@@ -10,7 +10,8 @@ namespace PulseBar;
 /// 不打开提醒就不登记、也不碰通知中心。
 sealed class ToastNotifier(string directory) : INotifier
 {
-    const string AppId = "PulseBar";
+    static string AppId => App.Name;
+    static string KeyPath => @"Software\Classes\AppUserModelId\" + AppId;
     /// 还没发过通知时查不到这个应用的设置，这时只看系统的总开关。
     const int NotFound = unchecked((int)0x80070490);
 
@@ -26,16 +27,18 @@ sealed class ToastNotifier(string directory) : INotifier
         }
     }
 
-    /// 没有安装包和开始菜单快捷方式，通知上的名字和图标要写在这里。
+    /// 开始菜单快捷方式不带通知用的标识，通知上的名字和图标要写在这里。
     public bool Register()
     {
         var icon = Path.Combine(directory, "alert-icon.png");
         File.WriteAllBytes(icon, Tray.Render(64, null, Colors.Transparent, true));
-        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\AppUserModelId\" + AppId);
+        using var key = Registry.CurrentUser.CreateSubKey(KeyPath);
         key.SetValue("DisplayName", "PulseBar");
         key.SetValue("IconUri", icon);
         return IsAllowed;
     }
+
+    public static void Unregister() => Registry.CurrentUser.DeleteSubKeyTree(KeyPath, throwOnMissingSubKey: false);
 
     public Task Send(string title, string body)
     {

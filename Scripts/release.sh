@@ -12,6 +12,7 @@ problems=()
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || problems+=("VERSION is not like 1.2.3: $version")
 [ -s "docs/releases/$tag.md" ] || problems+=("no release notes: docs/releases/$tag.md")
 [ -s Resources/update-public-key.txt ] || problems+=("no update public key: Resources/update-public-key.txt")
+[ -s Resources/update-public-key-windows.pem ] || problems+=("no update public key: Resources/update-public-key-windows.pem")
 [ -z "$(git status --porcelain)" ] || problems+=("there are uncommitted changes")
 
 git fetch --quiet origin main

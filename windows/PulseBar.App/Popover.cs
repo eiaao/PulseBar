@@ -89,7 +89,7 @@ sealed class PopoverView : Border
             scroll.Content = body;
             Add(scroll, 2);
         }
-        Add(Lined(entry is not null ? DetailFooter(entry) : Footer(), bottom: false), 3);
+        Add(Lined(entry is not null ? DetailFooter(entry) : state.Updates.Available is { } version ? UI.V(0, UpdateBar(version), Footer()) : Footer(), bottom: false), 3);
 
         var accent = state.Entries.FirstOrDefault(e => e.State.Snapshot?.Tightest is not null) is { } first ? Theme.Brand(first.Source.BrandId) : Theme.Cyan;
         var glow = new RadialGradientBrush(Theme.Fade(accent, 0.14), Theme.Fade(accent, 0)) { MappingMode = BrushMappingMode.Absolute, Center = new(0, 0), GradientOrigin = new(0, 0), RadiusX = 260, RadiusY = 260 };
@@ -181,6 +181,16 @@ sealed class PopoverView : Border
         return UI.Box(text, Theme.Fade(Theme.Amber, 0.09), new(14, 7, 14, 7), 0);
     }
 
+    /// 有新版本时多出来的一行：点了才下载、安装并重启。
+    FrameworkElement UpdateBar(AppVersion version)
+    {
+        var (updates, failure) = (state.Updates, state.Updates.InstallFailure);
+        var text = UI.Text(updates.ProgressText ?? (failure is null ? t("popover.update", ("version", version.Text)) : t("popover.updateFailed", ("reason", failure.Text))), 10.5, Theme.TextSecondary);
+        text.TextWrapping = TextWrapping.Wrap;
+        var icon = failure is null ? UI.Icon(Icons.Download, 10.5, Theme.Cyan) : UI.Icon(Icons.Warning, 10.5, Theme.Amber);
+        return UI.Box(UI.Between(UI.Lead(7, icon, text), Controls.Update(updates), 10), Theme.Fade(Theme.Cyan, 0.09), new(14, 7, 14, 7), 0);
+    }
+
     FrameworkElement Footer()
     {
         TextBlock Label(string s, Color c) => UI.Text(s, 9.5, c, FontWeights.SemiBold, mono: true);
@@ -188,10 +198,7 @@ sealed class PopoverView : Border
             Label(state.LastUpdated is { } at && !state.Demo ? t("popover.synced", ("time", at.Wall().ToString("HH:mm:ss"))) : "PULSEBAR", Theme.TextMuted));
         var quit = UI.Button(UI.Box(UI.H(3, UI.Icon(Icons.Power, 9.5, Theme.TextSecondary), UI.Text(t("popover.quit"), 10, Theme.TextSecondary, FontWeights.Medium)),
             Theme.Ink(0.045), new(7, 2.5, 7, 2.5), 10, Theme.Hairline), () => Application.Current.Shutdown(), t("popover.quit"), slow: true);
-        var update = state.Updates.Available is not { } version ? null
-            : UI.Button(UI.Box(UI.H(3, UI.Icon(Icons.Download, 9.5, Theme.Cyan), UI.Text(version.Text, 10, Theme.Cyan, FontWeights.Medium)), Theme.Fade(Theme.Cyan, 0.12), new(7, 2.5, 7, 2.5), 10, Theme.Fade(Theme.Cyan, 0.35)),
-                () => state.Open(UpdateChecker.DownloadPage), t("popover.update", ("version", version.Text)));
-        var footer = UI.Between(left, UI.H(6, update, quit));
+        var footer = UI.Between(left, quit);
         footer.Margin = new(14, 8, 14, 8);
         return footer;
     }

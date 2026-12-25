@@ -21,7 +21,7 @@ public static class SecretStore
     [DllImport("advapi32")] static extern void CredFree(IntPtr credential);
 
     const int Generic = 1, LocalMachine = 2, NotFound = 1168;
-    static string Target(string id) => "PulseBar/" + id;
+    static string Target(string id) => $"{App.Name}/{id}";
 
     public static void Save(string id, string secret)
     {

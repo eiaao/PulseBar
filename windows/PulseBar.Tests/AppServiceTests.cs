@@ -1,4 +1,6 @@
+using System.Net;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
 using static PulseBar.TestTools;
@@ -8,21 +10,23 @@ namespace PulseBar;
 /// 检查更新和登录时打开。前半和 macOS 版的 UpdateTests 对应。
 public sealed class AppServiceTests : ChineseTests
 {
-    readonly UpdateSettings settings = new();
-    readonly List<(string Url, (string, string)[] Headers)> requests = [];
-    int status = 200;
-    string body = """{"tag_name":"v0.2.0","draft":false,"prerelease":false}""";
-    ProviderException? error;
-    (string, string)[] headers = [];
-
-    UpdateChecker Checker(string current = "0.1.0") => new(settings, AppVersion.Parse(current)!, () => { }, (url, sent) =>
+    sealed class FakeEngine : IUpdateEngine
     {
-        requests.Add((url, sent));
-        if (error is not null) throw error;
-        var response = new HttpResponseMessage();
-        foreach (var (name, value) in headers) response.Headers.TryAddWithoutValidation(name, value);
-        return Task.FromResult(new HttpReply(status, Encoding.UTF8.GetBytes(body), "api.github.com", now.AddMinutes(5)) { Headers = response.Headers });
-    });
+        public AppVersion? Latest = AppVersion.Parse("0.2.0");
+        public Exception? FindError, DownloadError;
+        /// 按顺序记下做过什么：find、download、install、quit。
+        public readonly List<string> Done = [];
+        public Action WhileDownloading = () => { };
+        public Task<AppVersion?> Find() { Done.Add("find"); return FindError is null ? Task.FromResult(Latest) : Task.FromException<AppVersion?>(FindError); }
+        public Task Download(IProgress<int> progress) { Done.Add("download"); WhileDownloading(); return DownloadError is null ? Task.CompletedTask : Task.FromException(DownloadError); }
+        public void InstallAfterExit() => Done.Add("install");
+    }
+
+    static readonly MsgException offline = new(Msg.Of("error.network.dns", ("host", "pulsebar.top")));
+    readonly UpdateSettings settings = new();
+    readonly FakeEngine engine = new();
+
+    AppUpdater Updater(string current = "0.1.0", bool demo = false) => new(settings, AppVersion.Parse(current)!, engine, () => { }, () => { }, () => engine.Done.Add("quit")) { Demo = demo };
 
     [Theory, InlineData("0.1.0", "0.1.0", 0), InlineData("0.1.0", "v0.1.1", 1), InlineData("0.9.0", "0.10.0", 1), InlineData("1.0", "1.0.0", 0), InlineData("1.0.1", "1.0", -1), InlineData("2.0.0", "v1.9.9", -1)]
     public void Compares(string current, string latest, int order) => Assert.Equal(order, Math.Sign(AppVersion.Parse(latest)!.CompareTo(AppVersion.Parse(current))));
@@ -30,99 +34,149 @@ public sealed class AppServiceTests : ChineseTests
     [Theory, InlineData(""), InlineData("v"), InlineData("latest"), InlineData("1.2-beta"), InlineData("1..2"), InlineData("１.2"), InlineData("1. 2"), InlineData("+1.2")]
     public void RejectsOtherTags(string tag) => Assert.Null(AppVersion.Parse(tag));
 
-    [Fact] public async Task FindsANewerVersion()
+    [Fact] public async Task CheckingNeverDownloads()
     {
-        var checker = Checker();
-        Assert.True(checker.CheckedAt is null && checker.Available is null);
-        await checker.Check(now);
-        Assert.Equal(("0.2.0", now, null), (checker.Available?.Text, checker.CheckedAt!.Value, checker.Failure));
+        var updater = Updater();
+        Assert.True(updater.CheckedAt is null && updater.Available is null);
+        await updater.Check(now);
+        Assert.Equal(("0.2.0", now, null, UpdatePhase.Idle), (updater.Available?.Text, updater.CheckedAt!.Value, updater.CheckFailure, updater.Phase));
+        Assert.Equal(["find"], engine.Done);
         // 重启后还记得；装了新版就不再提示。
-        Assert.Equal("0.2.0", Checker().Available?.Text);
-        Assert.Null(Checker("0.2.0").Available);
+        Assert.Equal("0.2.0", Updater().Available?.Text);
+        Assert.Null(Updater("0.2.0").Available);
+        // 新版撤回了，提示跟着消失。
+        engine.Latest = null;
+        await updater.Check(now.AddMinutes(1));
+        Assert.True(updater.Available is null && updater.CheckedAt == now.AddMinutes(1));
     }
 
-    /// 断网、没有发布、草稿和预发布版、内容不对：都要说没查成，不能当成“已是最新”。
+    /// 没查成不能当成“已是最新”：上次查成的时间和结果不变，同时写明这次没查成。
     [Fact] public async Task FailuresAreNotUpToDate()
     {
-        var checker = Checker();
-        var offline = new ProviderException(Msg.Of("error.network.dns", ("host", "api.github.com")));
-        error = offline;
-        await checker.Check(now);
-        Assert.Equal(("error.network.dns", null), (checker.Failure?.Key, checker.CheckedAt));
-        error = null;
-        foreach (var (code, text, key) in new[]
-        {
-            (403, "{}", "error.http"), (404, "{}", "error.update.noRelease"), (500, "{}", "error.http"), (302, "", "error.http"), (200, "<html>", "error.responseChanged"), (200, "[]", "error.responseChanged"), (200, "{}", "error.responseChanged"),
-            (200, """{"tag_name":"nightly"}""", "error.responseChanged"), (200, """{"tag_name":"v9.0.0","draft":true}""", "error.update.noRelease"), (200, """{"tag_name":"v9.0.0","prerelease":true}""", "error.update.noRelease"),
-        })
-        {
-            (status, body) = (code, text);
-            await checker.Check(now);
-            Assert.Equal((key, null, null), (checker.Failure?.Key, checker.CheckedAt, checker.Available));
-        }
-        (status, body) = (200, """{"tag_name":"v0.1.0"}""");
-        await checker.Check(now);
-        Assert.True(checker.Failure is null && checker.CheckedAt == now && checker.Available is null);
-        // 之后又断网：上次查成的时间不变，同时写明这次没查成。
-        error = offline;
-        await checker.Check(now.AddMinutes(1));
-        Assert.True(checker.Failure is not null && checker.CheckedAt == now && !checker.Checking);
-    }
-
-    /// 限流要写明原因和什么时候可以再试；普通的 403 照原样写。`HttpReply.RetryAt` 在这里固定是 5 分钟后。
-    [Fact] public async Task RateLimits()
-    {
-        var reset = now.AddMinutes(30).ToUnixTimeSeconds().ToString();
-        DateTimeOffset soon = now.AddMinutes(5), later = now.AddMinutes(30);
-        foreach (var (code, sent, until) in new (int, (string, string)[], DateTimeOffset?)[]
-        {
-            (429, [], soon), (429, [("Retry-After", "300")], soon), (403, [("Retry-After", "300")], soon), (403, [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", reset)], later), (429, [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", reset)], later),
-            (403, [("X-RateLimit-Remaining", "12")], null), (403, [], null), (403, [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", "99999999999999")], DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.MaxValue.ToUnixTimeSeconds())),
-        })
-        {
-            (status, headers) = (code, sent);
-            var checker = Checker();
-            await checker.Check(now);
-            Assert.Equal((until is { } at ? HttpReply.Limited(at).Msg : Msg.Of("error.http", ("host", "api.github.com"), ("status", 403))).Encoded, checker.Failure!.Encoded);
-        }
+        var updater = Updater();
+        engine.FindError = offline;
+        await updater.Check(now);
+        Assert.Equal(("error.network.dns", null, UpdatePhase.Idle), (updater.CheckFailure?.Key, updater.CheckedAt, updater.Phase));
+        engine.FindError = null;
+        await updater.Check(now);
+        engine.FindError = offline;
+        await updater.Check(now.AddMinutes(1));
+        Assert.Equal(("error.network.dns", now, "0.2.0"), (updater.CheckFailure?.Key, updater.CheckedAt!.Value, updater.Available?.Text));
     }
 
     [Fact] public async Task AutomaticChecks()
     {
-        var checker = Checker();
-        await checker.CheckIfDue(now);
-        await checker.CheckIfDue(now.AddDays(1).AddSeconds(-1));
-        Assert.Single(requests);
-        status = 500;
-        await checker.CheckIfDue(now.AddDays(1));
-        await checker.CheckIfDue(now.AddDays(1).AddMinutes(59));
-        Assert.Equal(2, requests.Count);
-        await checker.CheckIfDue(now.AddDays(1).AddHours(1));
-        Assert.Equal(3, requests.Count);
-        await checker.SetAutomatic(false);
-        await checker.CheckIfDue(now.AddDays(9));
-        Assert.Equal((3, false), (requests.Count, Checker().IsAutomatic));
+        var updater = Updater();
+        await updater.CheckIfDue(now);
+        await updater.CheckIfDue(now.AddDays(1).AddSeconds(-1));
+        Assert.Single(engine.Done);
+        engine.FindError = offline;
+        await updater.CheckIfDue(now.AddDays(1));
+        await updater.CheckIfDue(now.AddDays(1).AddMinutes(59));
+        Assert.Equal(2, engine.Done.Count);
+        await updater.CheckIfDue(now.AddDays(1).AddHours(1));
+        Assert.Equal(3, engine.Done.Count);
+        await updater.SetAutomatic(false);
+        await updater.CheckIfDue(now.AddDays(9));
+        Assert.Equal((3, false), (engine.Done.Count, Updater().IsAutomatic));
     }
 
-    /// 演示模式不联网：打开自动检查、手动检查都不发请求，开关照样能切。
+    /// 装之前重新查一次，装的是当时最新的；下载时再点不起作用。
+    [Fact] public async Task InstallsTheNewestVersion()
+    {
+        var updater = Updater();
+        await updater.Check(now);
+        engine.Latest = AppVersion.Parse("0.3.0");
+        engine.WhileDownloading = () =>
+        {
+            Assert.Equal((UpdatePhase.Downloading, "0.3.0"), (updater.Phase, updater.Available?.Text));
+            Assert.True(updater.Install(now).IsCompleted && updater.Check(now).IsCompleted);
+        };
+        await updater.Install(now);
+        Assert.Equal(["find", "find", "download", "install", "quit"], engine.Done);
+        Assert.Equal(UpdatePhase.Installing, updater.Phase);
+    }
+
+    [Fact] public async Task FailedInstallsCanBeRetried()
+    {
+        var updater = Updater();
+        engine.DownloadError = new MsgException(Msg.Of("error.update.signature"));
+        await updater.Install(now);
+        Assert.Equal(("error.update.signature", null, UpdatePhase.Idle, "0.2.0"), (updater.InstallFailure?.Key, updater.CheckFailure, updater.Phase, updater.Available?.Text));
+        Assert.Equal(["find", "download"], engine.Done);
+        engine.DownloadError = null;
+        await updater.Install(now);
+        Assert.True(updater.InstallFailure is null && engine.Done[^1] == "quit");
+        // 点的时候新版已经撤回：不装，也不退出。
+        (updater, engine.Latest) = (Updater(), null);
+        engine.Done.Clear();
+        await updater.Install(now);
+        Assert.Equal((UpdatePhase.Idle, null), (updater.Phase, updater.Available));
+        Assert.Equal(["find"], engine.Done);
+    }
+
+    /// 重启后还是旧版，要说没换成；换成了就不说。
+    [Fact] public void SaysWhenTheOldVersionCameBack()
+    {
+        var (old, updated) = (Updater(), Updater("0.2.0"));
+        old.NotReplaced(AppVersion.Parse("0.2.0")!);
+        updated.NotReplaced(AppVersion.Parse("0.2.0")!);
+        Assert.Equal(("win.update.notReplaced", null), (old.InstallFailure?.Key, updated.InstallFailure));
+    }
+
+    /// 演示模式不联网：怎么点都不查，开关照样能切。
     [Fact] public async Task DemoNeverAsks()
     {
-        var checker = new UpdateChecker(settings, AppVersion.Parse("0.1.0")!, () => { }, (url, sent) => { requests.Add((url, sent)); throw new InvalidOperationException(); }) { Demo = true };
-        await checker.SetAutomatic(false);
-        await checker.SetAutomatic(true);
-        await checker.Check(now);
-        Assert.Equal((0, true, false), (requests.Count, checker.IsAutomatic, checker.Checking));
+        var updater = Updater(demo: true);
+        await updater.SetAutomatic(false);
+        await updater.SetAutomatic(true);
+        await updater.Check(now);
+        await updater.Install(now);
+        Assert.Equal((0, true, UpdatePhase.Idle), (engine.Done.Count, updater.IsAutomatic, updater.Phase));
     }
 
-    /// 请求里的内容都是固定的；打开的也只有这一个网页，不管服务端返回什么。
-    [Fact] public async Task RequestSaysNothingAboutTheUser()
+    /// 清单被改过、签名用了别的密钥、签名不成样子，都不能用。请求里的内容都是固定的。
+    [Fact] public async Task OnlyTrustsASignedFeed()
     {
-        await Checker().Check(now);
-        var (url, sent) = Assert.Single(requests);
-        Assert.Equal("https://api.github.com/repos/eiaao/PulseBar/releases/latest", url);
-        Assert.Equal([("Accept", "application/vnd.github+json"), ("Accept-Language", "en"), ("User-Agent", "PulseBar")], sent);
-        Assert.Equal("https://github.com/eiaao/PulseBar/releases/latest", UpdateChecker.DownloadPage);
+        using ECDsa ours = ECDsa.Create(ECCurve.NamedCurves.nistP256), theirs = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var list = """{"Assets":[{"PackageId":"top.pulsebar.app","Version":"0.2.0","Type":"Full","FileName":"a.nupkg","SHA1":"","SHA256":"","Size":1}]}""";
+        string Sign(ECDsa key) => Convert.ToBase64String(key.SignData(Encoding.UTF8.GetBytes(list), HashAlgorithmName.SHA256));
+        async Task<(string? Version, List<string> Requests)> Read(string body, string signature)
+        {
+            using var server = new HttpListener();
+            var port = Random.Shared.Next(20000, 40000);
+            server.Prefixes.Add($"http://localhost:{port}/updates/");
+            server.Start();
+            List<string> requests = [];
+            _ = Task.Run(async () =>
+            {
+                for (var i = 0; i < 2; i++)
+                {
+                    var context = await server.GetContextAsync();
+                    lock (requests) requests.Add($"{context.Request.RawUrl} {context.Request.UserAgent} {context.Request.Headers["Accept-Language"]}");
+                    context.Response.Close(Encoding.UTF8.GetBytes(context.Request.RawUrl!.EndsWith(".sig") ? signature : body), false);
+                }
+            });
+            var feed = await new SignedFeed(new($"http://localhost:{port}/updates/"), ours.ExportSubjectPublicKeyInfoPem()).GetReleaseFeed(null!, null, "win", null, null);
+            return (feed.Assets.Single().Version.ToString(), requests);
+        }
+        var (version, requests) = await Read(list, Sign(ours));
+        Assert.Equal("0.2.0", version);
+        Assert.Equal(["/updates/releases.win.json PulseBar en", "/updates/releases.win.json.sig PulseBar en"], requests);
+        foreach (var (body, signature) in new[] { (list.Replace("0.2.0", "9.9.9"), Sign(ours)), (list, Sign(theirs)), (list, "<html>") })
+            Assert.Equal("error.update.signature", (await Assert.ThrowsAsync<MsgException>(() => Read(body, signature))).Msg.Key);
     }
+
+    /// 服务器一直没动静时要报超时，不能永远停在“正在下载”。
+    [Fact] public async Task GivesUpWhenNothingArrives()
+    {
+        using var silent = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        silent.Start();
+        var feed = new SignedFeed(new($"http://127.0.0.1:{((IPEndPoint)silent.LocalEndpoint).Port}/"), "", stall: TimeSpan.FromMilliseconds(200));
+        Assert.Equal("error.network.timeout", (await Assert.ThrowsAsync<ProviderException>(() => feed.GetReleaseFeed(null!, null, "win", null, null))).Msg.Key);
+    }
+
+    [Fact] public void ReleasePage() => Assert.Equal("https://github.com/eiaao/PulseBar/releases/tag/v0.2.0", AppUpdater.ReleasePage(AppVersion.Parse("0.2.0")!));
 
     // MARK: 登录时打开
 
@@ -164,7 +218,7 @@ public sealed class AppServiceTests : ChineseTests
             login.Register();
             using var run = Registry.CurrentUser.OpenSubKey(root + @"\Run")!;
             Assert.Equal(("\"C:\\Program Files\\PulseBar\\PulseBar.exe\"", LoginStatus.On), ((string)run.GetValue("PulseBar")!, login.Status));
-            Assert.Equal(LoginStatus.Off, new RunKeyLogin(@"D:\PulseBar\PulseBar.exe", root).Status); // 解压到了别处
+            Assert.Equal(LoginStatus.Off, new RunKeyLogin(@"D:\PulseBar\PulseBar.exe", root).Status); // 别处的另一份
             using var approved = Registry.CurrentUser.CreateSubKey(root + @"\Explorer\StartupApproved\Run");
             foreach (var (first, expected) in new[] { ((byte)3, LoginStatus.Blocked), ((byte)2, LoginStatus.On), ((byte)7, LoginStatus.Blocked), ((byte)6, LoginStatus.On) })
             {

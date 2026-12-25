@@ -28,7 +28,7 @@ Shows how much quota you have left across your AI coding tools, and how many tok
 - **Several computers together**: enter the same sync code on computers in one local network, and each shows every subscription and the combined usage. An account you use on more than one computer appears as one card. Works between macOS and Windows. Off by default.
 - **Weekly quota alerts**: a notification when a weekly quota is being used too fast or is down to 10%. Off by default.
 - **Your time zone**: follow the system or choose the time zone in which days start.
-- **Open at login and update checks**: PulseBar tells you when a new version is out. On macOS it downloads, verifies and installs it only after you click **Update and restart**; on Windows it opens the download page.
+- **Open at login and update checks**: PulseBar tells you when a new version is out. It downloads, verifies and installs it only after you click **Update and restart**.
 - **11 languages**: switch at any time without restarting.
 - **Global shortcut**: ⌃⌥P opens or closes the popover from any app. You can change or clear it.
 - **Light, dark or system appearance** for the popover and settings window.
@@ -75,7 +75,7 @@ You can add the same provider more than once and give each source its own refres
 - **Existing sign-ins are read-only.** PulseBar asks before reading them and never refreshes or rewrites them, because a refresh could sign you out of the official client. If a sign-in expires, sign in again there.
 - **API keys you enter** are stored in the macOS Keychain.
 - **Quota requests go to the provider.** Local logs and usage statistics are never sent to a server.
-- **Update checks** ask for the latest version number once a day: from pulsebar.top on macOS, which redirects to GitHub, and from GitHub on Windows. The request says nothing about you or your computer, and you can turn it off under **Settings → General**.
+- **Update checks** ask for the latest version number once a day from pulsebar.top, which redirects to GitHub. The request says nothing about you or your computer, and you can turn it off under **Settings → General**.
 - **Syncing between computers is off by default.** If you turn it on under **Settings → Devices**, quotas, usage statistics and source names go directly, encrypted, to computers in the same local network that use the same sync code. No server is involved. API keys, sign-in credentials, account emails, conversations and project paths are never sent. Anyone who knows the sync code can see this data, so keep it private. The format is described in [docs/sync-protocol.md](docs/sync-protocol.md) (in Chinese).
 - **Endpoints can change.** Apart from the DeepSeek balance API and `agy usage`, these are endpoints the official clients use internally. If a source fails to refresh entirely, PulseBar keeps its last snapshot and shows the reason. If only one part of a combined source such as Grok Bot / Cursor fails, the part that succeeded is updated and a note explains what is missing.
 
@@ -101,7 +101,7 @@ The Windows version is a preview. It covers the same eight providers, quota hist
 - A small strip sits at the left, right or top edge of the screen. Point at it to open the panel, move away to close it, or drag the panel out to keep it floating. It gets out of the way of full-screen apps.
 - Claude Code, Codex and Antigravity CLI logs inside WSL are read as separate sources while WSL is running.
 - API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
-- Weekly alerts, opening at login and update checks work as on macOS and are in Settings → General. It comes as a `.zip` to extract, without an installer. Antigravity quotas have not been checked against a real account.
+- Weekly alerts, opening at login and update checks work as on macOS and are in Settings → General. Antigravity quotas have not been checked against a real account.
 
 Building needs the .NET 10 SDK; the computer that runs it does not need .NET:
 
@@ -124,7 +124,7 @@ PulseBar follows the system language by default. Change it under **Settings → 
 
 ## Install
 
-Each release on the [Releases](https://github.com/eiaao/PulseBar/releases) page has a `.dmg` for macOS and a `.zip` for Windows. Files whose names contain `unsigned` have no developer signature, so the system blocks them the first time.
+Each release on the [Releases](https://github.com/eiaao/PulseBar/releases) page has a `.dmg` for macOS and a `setup` `.exe` for Windows. Files whose names contain `unsigned` have no developer signature, so the system blocks them the first time.
 
 Update checks only look for regular releases. For a newer pre-release, check the Releases page yourself.
 
@@ -138,12 +138,12 @@ You need to do this again for each new unsigned version. macOS also asks again w
 
 ### Windows
 
-1. Extract the whole `.zip` and put the `PulseBar` folder somewhere it can stay. You do not need to install .NET.
-2. Run `PulseBar.exe`. When Windows says it protected your PC, choose **More info**, then **Run anyway**.
+1. Run the `setup` file. It needs no administrator rights and no separate .NET.
+2. When Windows says it protected your PC, choose **More info**, then **Run anyway**.
 
-You may need to do this again for each new unsigned version. If Smart App Control is on in Windows 11, it blocks unsigned apps and has no way to allow just one.
+If Smart App Control is on in Windows 11, it blocks unsigned apps and has no way to allow just one.
 
-To update, quit PulseBar and replace the folder. Settings and history are stored elsewhere and are kept.
+Uninstall PulseBar in Windows Settings. Settings, history and saved keys are kept.
 
 ## Build
 

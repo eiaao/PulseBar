@@ -6,6 +6,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Velopack;
 
 namespace PulseBar;
 
@@ -22,6 +23,8 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        // 要在最前面：安装和卸载时 Velopack 会带参数启动应用，处理完就退出。下载好的更新只在用户点了以后装，启动时不装。
+        VelopackApp.Build().SetAutoApplyOnStartup(false).OnBeforeUninstallFastCallback(_ => RemoveTraces()).Run();
         var launched = Process.GetCurrentProcess().StartTime;
         // 弹窗小、画面简单，用 CPU 画就够快，省下显卡驱动占的内存。
         RenderOptions.ProcessRenderMode = args.Contains("--gpu") ? RenderMode.Default : RenderMode.SoftwareOnly;
@@ -30,10 +33,11 @@ static class Program
 
         if (Option(args, "--snapshot") is { } output) { Snapshot(Option(args, "--lang"), output, data, args.Contains("--shared"), light: args.Contains("--light"), double.Parse(Option(args, "--dpi") ?? "1"), Enum.Parse<PanelSize>(Option(args, "--size") ?? "Normal")); return; }
 
-        using var single = new Mutex(true, "PulseBar.SingleInstance", out var first);
+        using var single = new Mutex(true, App.Name + ".SingleInstance", out var first);
         if (!first && Option(args, "--data") is null) return;
 
         using var state = args.Contains("--demo") ? AppState.CreateDemo(data, args.Contains("--shared")) : new AppState(data);
+        if (Option(args, VelopackEngine.UpdatedTo) is { } target && AppVersion.Parse(target) is { } version) state.Updates.NotReplaced(version);
         if (Option(args, "--scan") is { } report)
         {
             app.Startup += async (_, _) => { var watch = Stopwatch.StartNew(); await state.RefreshUsage(); WriteScan(report, state, watch); app.Shutdown(); };
@@ -53,6 +57,14 @@ static class Program
         Task.Run(state.Sync.Stop).Wait(); // 撤掉广播，别的电脑马上看到它离开
         dock.Dispose();
         tray.Dispose();
+    }
+
+    /// 卸载时撤掉登录项和通知的登记。数据和凭据留着，重装后还能用。
+    static void RemoveTraces()
+    {
+        var login = new RunKeyLogin(Environment.ProcessPath!);
+        if (login.Status != LoginStatus.Off) login.Unregister();
+        ToastNotifier.Unregister();
     }
 
     static void WriteScan(string path, AppState state, Stopwatch watch)
