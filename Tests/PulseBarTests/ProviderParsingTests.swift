@@ -129,6 +129,109 @@ private extension LocalizedMessage {
     }
 }
 
+/// 用掉重置卡以后，卡数要跟着变。样本照 2026-12-24 那次：后台每 3 分钟读一次额度，上次查卡在 14 分钟前。
+@Suite struct ClaudeResetCardUse {
+    /// 按次序给出回复，并记下每次请求带没带重置卡参数。
+    private actor Server {
+        private var replies: [Result<(Int, String), ProviderError>]
+        private(set) var askedResets: [Bool] = []
+        init(_ replies: [Result<(Int, String), ProviderError>]) { self.replies = replies }
+
+        func reply(_ withResets: Bool) throws -> HTTPResult {
+            askedResets.append(withResets)
+            let (status, body) = try replies.removeFirst().get()
+            let headers = status == 429 ? ["Retry-After": "1200"] : [:]
+            return HTTPResult(data: json(body), response: HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: status, httpVersion: nil, headerFields: headers)!)
+        }
+    }
+
+    private static func usage(fiveHour: Int, weekly: Int, cards: Int? = nil) -> String {
+        let cedar = cards.map { #","cedar_ember":{"eligible":true,"grants":[{"resets_left":\#($0),"ends_at":"2027-01-25T00:00:00Z"}]}"# } ?? ""
+        return #"{"five_hour":{"utilization":\#(fiveHour),"resets_at":"2027-01-15T10:00:00Z"},"seven_day":{"utilization":\#(weekly),"resets_at":"2027-01-19T00:00:00Z"}\#(cedar)}"#
+    }
+
+    /// 用卡之前的最后一次读数：2 张卡，是 14 分钟前查到的。
+    private func before() throws -> ProviderSnapshot {
+        let p = ClaudeProvider()
+        let read = try QuotaJSON.decode(ClaudeProvider.UsageResponse.self, from: json(Self.usage(fiveHour: 16, weekly: 76, cards: 2)), what: .verbatim("t"))
+        var snapshot = try p.buildSnapshot(usage: read, plan: nil, withResets: true, queriedResets: true, previous: nil, now: now.addingTimeInterval(-14 * 60))
+        snapshot.fetchedAt = now.addingTimeInterval(-3 * 60)
+        return snapshot
+    }
+
+    private func refresh(_ server: Server, previous: ProviderSnapshot, at time: Date = now, isManual: Bool = false) async throws -> ProviderSnapshot {
+        let root = FileManager.default.temporaryDirectory.appending(path: "pulsebar-claude-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try json(#"{"claudeAiOauth":{"accessToken":"test"}}"#).write(to: root.appending(path: ".credentials.json"))
+        let source = QuotaSource(id: UUID(), providerID: "claude", options: [:], root: root.path, addedAt: now)
+        return try await ClaudeProvider(request: { _, withResets in try await server.reply(withResets) })
+            .fetch(ProviderContext(source: source, secret: nil, now: time, previousSnapshot: previous, isManual: isManual))
+    }
+
+    @Test func usingACardReadsTheCountAgainInTheSameRefresh() async throws {
+        let server = Server([.success((200, Self.usage(fiveHour: 0, weekly: 0))), .success((200, Self.usage(fiveHour: 0, weekly: 0, cards: 1)))])
+        let after = try await refresh(server, previous: before())
+        #expect(after.resetCredits.map(\.count) == [1])
+        #expect(after.notes.isEmpty)
+        #expect(await server.askedResets == [false, true])
+
+        // 查到以后回到每小时一次，不多发请求。
+        let next = Server([.success((200, Self.usage(fiveHour: 1, weekly: 0)))])
+        #expect(try await refresh(next, previous: after, at: Date().addingTimeInterval(180)).resetCredits.map(\.count) == [1])
+        #expect(await next.askedResets == [false])
+    }
+
+    @Test func ordinaryRefreshAsksOnlyOnce() async throws {
+        let server = Server([.success((200, Self.usage(fiveHour: 17, weekly: 76)))])
+        #expect(try await refresh(server, previous: before()).resetCredits.map(\.count) == [2])
+        // 5 小时窗口到点换了一轮，不是用卡。
+        let rolled = Server([.success((200, #"{"five_hour":{"utilization":0,"resets_at":"2027-01-15T15:00:00Z"},"seven_day":{"utilization":76,"resets_at":"2027-01-19T00:00:00Z"}}"#))])
+        #expect(try await refresh(rolled, previous: before()).resetCredits.map(\.count) == [2])
+        #expect(await server.askedResets + rolled.askedResets == [false, false])
+    }
+
+    @Test func rateLimitedCountIsNotShownAndWaitsForTheServer() async throws {
+        let server = Server([.success((200, Self.usage(fiveHour: 0, weekly: 0))), .success((429, ""))])
+        let after = try await refresh(server, previous: before())
+        // 额度照常更新；旧卡数不再显示，写明还没查到。
+        #expect(window(after, "weekly")?.usedPercent == 0)
+        #expect(after.resetCredits.isEmpty)
+        #expect(after.notes.map(\.key) == ["provider.claude.resetsPending"])
+
+        // 服务端说 20 分钟后再来：没到时间，手动刷新也不查卡。
+        let waiting = Server([.success((200, Self.usage(fiveHour: 1, weekly: 0)))])
+        let still = try await refresh(waiting, previous: after, at: Date().addingTimeInterval(19 * 60), isManual: true)
+        #expect(await waiting.askedResets == [false])
+        #expect(still.notes.map(\.key) == ["provider.claude.resetsPending"])
+
+        let ready = Server([.success((200, Self.usage(fiveHour: 1, weekly: 0))), .success((200, Self.usage(fiveHour: 1, weekly: 0, cards: 1)))])
+        let done = try await refresh(ready, previous: still, at: Date().addingTimeInterval(21 * 60))
+        #expect(done.resetCredits.map(\.count) == [1])
+        #expect(done.notes.isEmpty)
+    }
+
+    @Test func failedCountIsReadAgainOnTheNextRefresh() async throws {
+        let server = Server([.success((200, Self.usage(fiveHour: 0, weekly: 0))), .failure(.network(.verbatim("t")))])
+        let after = try await refresh(server, previous: before())
+        #expect(after.resetCredits.isEmpty)
+
+        let next = Server([.success((200, Self.usage(fiveHour: 0, weekly: 0))), .success((200, Self.usage(fiveHour: 0, weekly: 0, cards: 1)))])
+        #expect(try await refresh(next, previous: after, at: Date()).resetCredits.map(\.count) == [1])
+    }
+
+    /// 服务端拒绝重置卡参数时不反复查，回到每小时一次。
+    @Test func rejectedCountFallsBackToHourly() async throws {
+        let server = Server([.success((200, Self.usage(fiveHour: 0, weekly: 0))), .success((400, ""))])
+        let after = try await refresh(server, previous: before())
+        #expect(after.resetCredits.isEmpty)
+        #expect(after.notes.map(\.key) == ["provider.claude.resetsRejected"])
+        let next = Server([.success((200, Self.usage(fiveHour: 0, weekly: 0)))])
+        _ = try await refresh(next, previous: after, at: Date().addingTimeInterval(180))
+        #expect(await next.askedResets == [false])
+    }
+}
+
 @Suite struct CodexParsing {
     let p = CodexProvider()
 

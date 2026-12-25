@@ -4,6 +4,7 @@ import Foundation
 /// Claude：读 Claude Code 的 OAuth 登录（只读），请求 `/api/oauth/usage`。
 /// 裸 `/api/oauth/usage` 按用户配置的 1–15 分钟周期（及手动刷新）请求；
 /// 带 `?cedar_ember=1` 的重置卡查询限流极严，后台满 60 分钟、手动刷新满 15 分钟才附带一次，其余时候沿用上次重置卡缓存。
+/// 例外：发现刚用了重置卡，旧的张数已经不对，马上补查一次。
 struct ClaudeProvider: QuotaProvider {
     static let resetOption = "resetCredits"
     /// 后台自动刷新时，两次 `?cedar_ember=1` 查询的最小间隔。
@@ -45,6 +46,9 @@ struct ClaudeProvider: QuotaProvider {
         keywords: ["Anthropic"]
     )
 
+    /// 发一次请求：令牌、要不要带 `?cedar_ember=1`。测试里换成假的回复。
+    var request: @Sendable (_ token: String, _ withResets: Bool) async throws -> HTTPResult = ClaudeProvider.requestUsage
+
     static func credentialsPath(_ root: String) -> String { root + "/.credentials.json" }
 
     /// 用 `CLAUDE_CONFIG_DIR` 另设目录时，Claude Code 在条目名后面加上目录路径 SHA-256 的前 8 位。
@@ -64,9 +68,21 @@ struct ClaudeProvider: QuotaProvider {
         now: Date
     ) -> Bool {
         guard enabled else { return false }
+        if previous?.resetsRetryAt != nil { return false } // 等着补查，见 `rereadResets`
         guard let lastResetsAt = previous?.resetsFetchedAt else { return true }
         let minAge = isManual ? manualResetInterval : backgroundResetInterval
         return now.timeIntervalSince(lastResetsAt) >= minAge
+    }
+
+    /// 两次读数之间有没有用过重置卡，和周期历史用同一套判断。
+    static func usedResetCard(from previous: ProviderSnapshot, to current: ProviderSnapshot) -> Bool {
+        current.windows.contains { window in
+            guard let old = previous.windows.first(where: { $0.id == window.id }) else { return false }
+            var progress = QuotaCycleProgress(used: old.usedPercent, resetsAt: old.resetsAt, duration: old.duration, at: previous.fetchedAt)
+            guard progress.contains(used: window.usedPercent, resetsAt: window.resetsAt, duration: window.duration, now: current.fetchedAt) else { return false }
+            progress.add(used: window.usedPercent, resetsAt: window.resetsAt, duration: window.duration)
+            return progress.resetCardUses > 0
+        }
     }
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {
@@ -78,13 +94,11 @@ struct ClaudeProvider: QuotaProvider {
             isManual: context.isManual,
             now: context.now
         )
-        let version = queryResets ? await ClaudeVersionCache.shared.version(candidates: Self.cliCandidates, fallback: Self.fallbackVersion) : Self.fallbackVersion
-
-        var result = try await request(token: credential.token, version: version, withResets: queryResets)
+        var result = try await request(credential.token, queryResets)
         var resetRejectedFallback = false
-        // 带 cedar_ember 被拒（400，或与权限无关的 403）时，去掉它重试一次，额度照样能拿到。
-        if queryResets, result.status == 400 || (result.status == 403 && !String(decoding: result.data, as: UTF8.self).contains("user:profile")) {
-            result = try await request(token: credential.token, version: version, withResets: false)
+        // 带 cedar_ember 被拒时，去掉它重试一次，额度照样能拿到。
+        if queryResets, Self.rejectsResets(result) {
+            result = try await request(credential.token, false)
             resetRejectedFallback = true
         }
         let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.claude.loginInvalid"))
@@ -99,8 +113,39 @@ struct ClaudeProvider: QuotaProvider {
             previous: context.previousSnapshot,
             now: Date()
         )
+        if withResets, !queryResets, let previous = context.previousSnapshot {
+            let used = !previous.resetCredits.isEmpty && Self.usedResetCard(from: previous, to: snapshot)
+            if used || previous.resetsRetryAt.map({ context.now >= $0 }) == true {
+                snapshot = try await rereadResets(token: credential.token, usage: usage, snapshot: snapshot)
+            }
+        }
         if context.isSyncing { snapshot.accountKey = localAccountKey(context) }
         return snapshot
+    }
+
+    /// 用了重置卡以后补查张数。没查到时不显示旧的张数，也不自己扣减：不知道用的是哪种、用了几张。
+    /// 额度已经读到了，补查失败不影响它。被限流就等到服务端给的时间，其他失败等下次刷新。
+    private func rereadResets(token: String, usage: UsageResponse, snapshot: ProviderSnapshot) async throws -> ProviderSnapshot {
+        var pending = snapshot
+        pending.resetCredits = []
+        pending.notes = [LocalizedMessage("provider.claude.resetsPending")]
+        do {
+            let result = try await request(token, true)
+            let rejected = Self.rejectsResets(result)
+            let latest = rejected ? usage : try QuotaJSON.decode(
+                UsageResponse.self, from: HTTP.requireOK(result, authHint: LocalizedMessage("provider.claude.loginInvalid")),
+                what: LocalizedMessage("provider.payload.usage", ["provider": "Claude"])
+            )
+            return try buildSnapshot(usage: latest, plan: snapshot.plan, withResets: true, queriedResets: true, resetRejectedFallback: rejected, previous: pending, now: Date())
+        } catch let error as ProviderError {
+            pending.resetsRetryAt = if case .rateLimited(let at) = error { at } else { pending.fetchedAt }
+            return pending
+        }
+    }
+
+    /// 服务端不接受 `?cedar_ember=1`：400，或与权限无关的 403。
+    private static func rejectsResets(_ result: HTTPResult) -> Bool {
+        result.status == 400 || (result.status == 403 && !String(decoding: result.data, as: UTF8.self).contains("user:profile"))
     }
 
     func localAccountKey(_ context: ProviderContext) -> String? { context.accountKey(Self.account(root: context.source.root ?? Self.defaultRoot)) }
@@ -160,6 +205,7 @@ struct ClaudeProvider: QuotaProvider {
             snapshot.resetCredits = previous.resetCredits
             snapshot.resetsFetchedAt = previous.resetsFetchedAt
             snapshot.resetsReadAt = previous.resetsReadAt
+            snapshot.resetsRetryAt = previous.resetsRetryAt
             snapshot.notes = previous.notes
         }
         return snapshot
@@ -207,13 +253,14 @@ struct ClaudeProvider: QuotaProvider {
         return type.uppercased()
     }
 
-    private func request(token: String, version: String, withResets: Bool) async throws -> HTTPResult {
+    private static func requestUsage(token: String, withResets: Bool) async throws -> HTTPResult {
         let url = URL(string: "https://api.anthropic.com/api/oauth/usage" + (withResets ? "?cedar_ember=1" : ""))!
+        let agent = withResets ? "claude-cli/\(await ClaudeVersionCache.shared.version(candidates: cliCandidates, fallback: fallbackVersion)) (external, cli)" : "PulseBar"
         return try await HTTP.get(url, headers: [
             "Authorization": "Bearer \(token)",
             "Accept": "application/json",
             "anthropic-beta": "oauth-2025-04-20",
-            "User-Agent": withResets ? "claude-cli/\(version) (external, cli)" : "PulseBar",
+            "User-Agent": agent,
         ])
     }
 

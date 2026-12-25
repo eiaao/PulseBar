@@ -87,6 +87,8 @@ struct ProviderSnapshot: Codable, Equatable, Sendable {
     var resetsFetchedAt: Date? = nil
     /// 上次成功读到重置卡的时间，读到零张也算；查询被拒、沿用旧结果时不变。多台机器合并时取最新的那份。
     var resetsReadAt: Date? = nil
+    /// 用了重置卡、张数还没补查到时，最早什么时候再查；不在等补查时为 nil（Claude）。
+    var resetsRetryAt: Date? = nil
     /// 账号标识（哈希），认出几台机器登录的是不是同一个账号；读不到账号时为 nil。
     var accountKey: String? = nil
     /// 只有按量付费的厂商给；旧缓存里没有这一项。
