@@ -146,7 +146,7 @@ private extension LocalizedMessage {
     }
 
     private static func usage(fiveHour: Int, weekly: Int, cards: Int? = nil) -> String {
-        let cedar = cards.map { #","cedar_ember":{"eligible":true,"grants":[{"resets_left":\#($0),"ends_at":"2027-01-25T00:00:00Z"}]}"# } ?? ""
+        let cedar = cards.map { #","cedar_ember":{"eligible":true,"grants":[{"resets_left":\#($0),"ends_at":"2099-01-01T00:00:00Z"}]}"# } ?? ""
         return #"{"five_hour":{"utilization":\#(fiveHour),"resets_at":"2027-01-15T10:00:00Z"},"seven_day":{"utilization":\#(weekly),"resets_at":"2027-01-19T00:00:00Z"}\#(cedar)}"#
     }
 
