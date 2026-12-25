@@ -1,5 +1,5 @@
 {
-  "note": "额度提醒的规则样例，两端共用。规则见 docs/weekly-alerts.md。时间都是从 start 起的分钟数；两种提醒都打开；同一个 case 的几步接着跑，每一步前重启一次应用。window.kind 对应名称词条的结尾（有 pool 时是 window.scoped.*），minutes 是窗口长度。fetchedAt 不写就是 at。sent 是这一步发出去的，“来源 种类”，先周额度后 5 小时额度，同种里照来源次序。",
+  "note": "额度提醒的规则样例，两端共用。规则见 docs/weekly-alerts.md。时间都是从 start 起的分钟数；两种提醒都打开；同一个 case 的几步接着跑，每一步前重启一次应用。window.kind 对应名称词条的结尾（有 pool 时是 window.scoped.*），minutes 是窗口长度。fetchedAt 不写就是 at。account 是账号标识，不写就是读不到。sent 是这一步发出去的，“来源 种类”，先周额度后 5 小时额度，同种里照来源次序。",
   "start": "2027-01-15T10:00:00Z",
   "cases": [
     {"name": "剩余 10%、离重置 1 小时都算上，差一点都不算", "steps": [
@@ -74,6 +74,27 @@
       {"at": 100, "sources": [{"id": "a", "provider": "claude", "fetchedAt": 84, "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 300}]}], "sent": ["a fiveHour"]},
       {"at": 102, "sources": [{"id": "a", "provider": "claude", "isFailed": true, "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 700}]}], "sent": []},
       {"at": 104, "sources": [{"id": "a", "provider": "claude", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 300}]}], "sent": []}
+    ]},
+    {"name": "已知是不同账号，重置时间接近也各提醒各的", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "codex", "account": "p", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 35, "resetsAt": 220}]}, {"id": "b", "provider": "codex", "account": "w", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 7, "resetsAt": 230}]}], "sent": ["b fiveHour"]},
+      {"at": 102, "sources": [{"id": "a", "provider": "codex", "account": "p", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 4, "resetsAt": 220}]}, {"id": "b", "provider": "codex", "account": "w", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 6, "resetsAt": 230}]}], "sent": ["a fiveHour"]},
+      {"at": 104, "sources": [{"id": "a", "provider": "codex", "account": "p", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 3, "resetsAt": 221}]}, {"id": "b", "provider": "codex", "account": "w", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 5, "resetsAt": 229}]}], "sent": []}
+    ]},
+    {"name": "已知是不同账号，周额度也一样", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "codex", "account": "p", "windows": [{"id": "weekly", "kind": "weekly", "minutes": 10080, "remaining": 8, "resetsAt": 5000}]}, {"id": "b", "provider": "codex", "account": "w", "windows": [{"id": "weekly", "kind": "weekly", "minutes": 10080, "remaining": 7, "resetsAt": 5100}]}], "sent": ["a weekly", "b weekly"]},
+      {"at": 102, "sources": [{"id": "a", "provider": "codex", "account": "p", "windows": [{"id": "weekly", "kind": "weekly", "minutes": 10080, "remaining": 8, "resetsAt": 5000}]}, {"id": "b", "provider": "codex", "account": "w", "windows": [{"id": "weekly", "kind": "weekly", "minutes": 10080, "remaining": 7, "resetsAt": 5100}]}], "sent": []}
+    ]},
+    {"name": "账号相同，或者有一个读不到账号，仍按重置时间合并", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "codex", "account": "p", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 220}]}, {"id": "b", "provider": "codex", "account": "p", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 7, "resetsAt": 220}]}], "sent": ["b fiveHour"]},
+      {"at": 102, "sources": [{"id": "a", "provider": "codex", "account": "p", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 220}]}, {"id": "b", "provider": "codex", "account": "p", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 7, "resetsAt": 220}]}, {"id": "c", "provider": "codex", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 3, "resetsAt": 225}]}], "sent": []}
+    ]},
+    {"name": "填 key 的厂商，标识来自 key，不同的 key 可能是同一个账号，仍按重置时间合并", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "kimi", "account": "p", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 220}]}, {"id": "b", "provider": "kimi", "account": "w", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 7, "resetsAt": 220}]}], "sent": ["b fiveHour"]}
+    ]},
+    {"name": "同一个来源换了账号，新账号重新提醒", "steps": [
+      {"at": 100, "sources": [{"id": "a", "provider": "codex", "account": "p", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 220}]}], "sent": ["a fiveHour"]},
+      {"at": 102, "sources": [{"id": "a", "provider": "codex", "account": "w", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 225}]}], "sent": ["a fiveHour"]},
+      {"at": 104, "sources": [{"id": "a", "provider": "codex", "account": "w", "windows": [{"id": "5h", "kind": "fiveHour", "minutes": 300, "remaining": 8, "resetsAt": 225}]}], "sent": []}
     ]}
   ]
 }

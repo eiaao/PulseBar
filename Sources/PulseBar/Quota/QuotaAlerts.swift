@@ -39,6 +39,8 @@ final class QuotaAlerts {
         }
 
         let provider: String
+        /// 提醒里写的来源是哪个账号；读不到时为 nil。
+        let account: String?
         let kind: Kind
         /// 提醒里写的来源。
         let source: UUID
@@ -55,6 +57,7 @@ final class QuotaAlerts {
     struct Alert: Equatable {
         let source: UUID
         let provider: String
+        let account: String?
         let kind: Kind
         let window: QuotaWindow
         let resetsAt: Date
@@ -143,7 +146,16 @@ final class QuotaAlerts {
         return snapshot.windows.filter { window in period.includes(window) && window.resetsAt.map { $0 > now } == true }
     }
 
-    /// 现在要发哪些。同一厂商、同一次重置的只出一条，不管分在几个来源、几个额度池里：“快用完了”优先，同类里取剩得最少的。
+    /// 来源登录的是哪个账号。填 key 的厂商，标识是从 key 算的，不同的 key 可能属于同一个账号，不能拿来区分。
+    private static func account(of entry: QuotaStore.Entry) -> String? {
+        guard case .localCredential = entry.descriptor.access else { return nil }
+        return entry.state.snapshot?.accountKey
+    }
+
+    /// 两边都读得到账号，而且不同。有一边读不到就不知道，仍按重置时间判断。
+    private static func areDifferent(_ a: String?, _ b: String?) -> Bool { a != nil && b != nil && a != b }
+
+    /// 现在要发哪些。同一厂商、同一次重置的只出一条（已知是不同账号的除外），不管分在几个来源、几个额度池里：“快用完了”优先，同类里取剩得最少的。
     /// 一个来源也只出一条；说过的、合并掉的额度池不占这个名额。
     static func pending(_ entries: [QuotaStore.Entry], period: Period, sent: [Record], now: Date) -> [Alert] {
         var result: [Alert] = []
@@ -151,7 +163,8 @@ final class QuotaAlerts {
         for alert in entries.flatMap({ candidates(period, $0, now: now) }).sorted(by: Alert.isMoreUrgent) {
             // 说过“快用完了”，这个周期就不再说“用得太快”。
             let isSaid = sent.contains { ($0.kind != .tooFast || alert.kind == .tooFast) && covers($0, alert, entries, now: now) }
-            let isMerged = result.contains { $0.source == alert.source || $0.provider == alert.provider && period.resetsTogether($0.resetsAt, alert.resetsAt) }
+            let isMerged = result.contains { $0.source == alert.source
+                || $0.provider == alert.provider && !areDifferent($0.account, alert.account) && period.resetsTogether($0.resetsAt, alert.resetsAt) }
             if !isSaid, !isMerged { result.append(alert) }
         }
         return entries.compactMap { entry in result.first { $0.source == entry.id } } // 照额度页的次序写
@@ -168,7 +181,7 @@ final class QuotaAlerts {
             case .fiveHour: leftNow >= 3600 && remaining <= 10 ? .fiveHour : nil
             }
             guard let kind else { return nil }
-            return Alert(source: entry.id, provider: entry.source.providerID, kind: kind, window: window, resetsAt: resetsAt,
+            return Alert(source: entry.id, provider: entry.source.providerID, account: account(of: entry), kind: kind, window: window, resetsAt: resetsAt,
                          runsOutAt: fetchedAt.addingTimeInterval(remaining * (duration - left) / (100 - remaining)),
                          name: entry.title, pool: snapshot.windows.count(where: period.includes) > 1 ? QuotaWindowLayout.poolName(of: window) : nil)
         }
@@ -176,7 +189,7 @@ final class QuotaAlerts {
 
     /// 这条提醒说的是不是这个周期：同一次重置，或者提醒里写的就是这个来源，那个周期还没结束。
     private static func covers(_ record: Record, _ alert: Alert, _ entries: [QuotaStore.Entry], now: Date) -> Bool {
-        guard record.provider == alert.provider else { return false }
+        guard record.provider == alert.provider, !areDifferent(record.account, alert.account) else { return false }
         let period = record.kind.period
         if record.resets.contains(where: { period.resetsTogether($0, alert.resetsAt) }) { return true }
         guard record.source == alert.source, let cycle = record.sources[alert.source], let entry = entries.first(where: { $0.id == alert.source }) else { return false }
@@ -194,6 +207,7 @@ final class QuotaAlerts {
         sent.map { record in
             var record = record
             let period = record.kind.period
+            let entries = entries.filter { !areDifferent(record.account, account(of: $0)) }
             for entry in entries {
                 guard let cycle = record.sources[entry.id], let current = currentReset(period, cycle, entry, now: now),
                       period.isSameCycle(cycle.resetsAt, current, now: now) else { continue }
@@ -218,7 +232,7 @@ final class QuotaAlerts {
     /// 发出去以后要记下的。合并进来的来源一起记，以后删掉哪一个都不会重发。
     private static func record(_ alert: Alert, _ entries: [QuotaStore.Entry], now: Date) -> Record {
         let winner = Record.Cycle(windowID: alert.window.id, resetsAt: alert.resetsAt, gap: 0)
-        let record = Record(provider: alert.provider, kind: alert.kind, source: alert.source, resetsAt: alert.resetsAt, sources: [alert.source: winner])
+        let record = Record(provider: alert.provider, account: alert.account, kind: alert.kind, source: alert.source, resetsAt: alert.resetsAt, sources: [alert.source: winner])
         return following([record], entries, now: now)[0] // 还没到重置时间，不会被去掉
     }
 

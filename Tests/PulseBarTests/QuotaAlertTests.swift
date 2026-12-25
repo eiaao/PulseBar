@@ -179,6 +179,7 @@ struct QuotaAlertTests {
                 let id = ids[source.id] ?? UUID()
                 ids[source.id] = id
                 var snapshot = ProviderSnapshot(fetchedAt: time(source.fetchedAt ?? step.at))
+                snapshot.accountKey = source.account
                 snapshot.windows = source.windows.map {
                     QuotaWindow(id: $0.id, label: $0.pool.map { [kind = $0.kind] in LocalizedMessage("window.scoped.\(kind)", ["name": $0, "hours": 3]) } ?? LocalizedMessage("window.\($0.kind)"),
                                 usedPercent: 100 - $0.remaining, resetsAt: time($0.resetsAt), duration: $0.minutes * 60)
@@ -555,7 +556,7 @@ struct AlertSamples: Decodable {
         var testDescription: String { name }
     }
     struct Step: Decodable { let at: Double; let sources: [Source]; let sent: [String] }
-    struct Source: Decodable { let id: String; let provider: String; let fetchedAt: Double?; let isFailed: Bool?; let windows: [Window] }
+    struct Source: Decodable { let id: String; let provider: String; let account: String?; let fetchedAt: Double?; let isFailed: Bool?; let windows: [Window] }
     struct Window: Decodable { let id: String; let kind: String; let pool: String?; let minutes: Double; let remaining: Double; let resetsAt: Double }
 
     let start: Date
