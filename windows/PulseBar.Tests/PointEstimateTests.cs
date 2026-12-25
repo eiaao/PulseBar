@@ -197,6 +197,7 @@ public sealed class PointEstimateTests : ChineseTests
         void Check()
         {
             using var state = new AppState(data);
+            I18n.Use("zh-CN"); // 新建的状态没有设过语言，会换成系统的
             var now = DateTimeOffset.Now;
             QuotaEntry entry = new(new() { Id = "q", Provider = "claude", UsageSources = [] }, new() { Snapshot = new(null, now) { Windows = [Weekly(30, now.AddDays(3))] } });
             QuotaDetails details = new() { Days = QuotaTrend.DayStarts(now, Clock.Zone) };
