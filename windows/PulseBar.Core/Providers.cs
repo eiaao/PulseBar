@@ -123,6 +123,7 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
         },
         new("mistral", "Mistral", "mistral", KeyProviders.Mistral) { Keywords = ["Vibe", "Le Chat"], Key = ("Mistral API key", "", "https://console.mistral.ai/api-keys"), ApiHost = "api.mistral.ai" },
         new("xai", "xAI API", "xai", KeyProviders.XAI) { IsBalance = true, Keywords = ["Grok API"], Key = (Msg.Of("provider.xai.keyLabel"), "", "https://docs.x.ai/developers/management-api-guide"), ApiHost = "management-api.x.ai" },
+        new("sakana", "Sakana AI", "sakana", KeyProviders.Sakana) { Keywords = ["SakanaCode"], Key = ("Sakana AI API key", "", "https://platform.sakana.ai"), ApiHost = "api.sakana.ai" },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。

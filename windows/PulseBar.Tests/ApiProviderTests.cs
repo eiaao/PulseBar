@@ -38,4 +38,20 @@ public sealed class ApiProviderTests : ChineseTests
         Eq("团队", KeyProviders.ReadXAITeam(J("""{"scope":"SCOPE_TEAM","scopeId":"65C1E471-205f-4566-9c5a-07198badf4ce"}""")), "65c1e471-205f-4566-9c5a-07198badf4ce");
         Throws("组织的 key", () => KeyProviders.ReadXAITeam(J("""{"scope":"SCOPE_ORGANIZATION","scopeId":"65c1e471-205f-4566-9c5a-07198badf4ce"}""")), I18n.t("provider.xai.organizationKey"));
     }
+
+    [Fact] public void Sakana()
+    {
+        var s = KeyProviders.ReadSakana(J("""
+            {"billing_mode":"subscription","plan":null,"window_seconds":18000,"window_usage":{"usage_percent":10.5,"reset_at":"2027-01-15T10:43:32Z"},
+             "weekly_usage":{"usage_percent":13.25,"reset_at":"2027-01-18T00:00:00Z"},"pay_as_you_go":{"available_amount_micro_usd":-2510000}}
+            """), now);
+        Eq("窗口", (Kinds(s), string.Join("|", s.Windows.Select(w => w.UsedPercent)), s.Windows[0].ResetsAt), ("5h|week", "10.5|13.25", Iso("2027-01-15T10:43:32Z")));
+        Eq("欠费", (Values(s), Amounts(s)), ("-$2.51", "USD:topped_up:-2.51"));
+        // 没有订阅的也会带着窗口数据：按量付费只看余额，后付费和不认识的什么都不显示。
+        ProviderSnapshot Mode(string mode) => KeyProviders.ReadSakana(J($$$"""{"billing_mode":"{{{mode}}}","window_seconds":18000,"window_usage":{"usage_percent":40},"weekly_usage":{"usage_percent":50},"pay_as_you_go":{"available_amount_micro_usd":12345678}}"""), now);
+        Eq("先订阅后按量", Mode("subscription_then_payasyougo").Windows.Count, 2);
+        Eq("按量付费", (Mode("payasyougo").Windows.Count, Values(Mode("payasyougo"))), (0, "$12.35"));
+        foreach (var mode in new[] { "postpaid_invoice", "something_new" }) Throws(mode, () => Mode(mode), I18n.t("provider.sakana.otherBilling", ("mode", mode)));
+        Throws("什么都没给", () => KeyProviders.ReadSakana(J("""{"window_usage":null,"weekly_usage":null}"""), now), I18n.t("provider.sakana.noQuota"));
+    }
 }

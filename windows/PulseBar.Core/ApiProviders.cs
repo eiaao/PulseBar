@@ -76,4 +76,39 @@ static partial class KeyProviders
         if (owed > 0) snapshot.Balances.Add(new(Msg.Of("provider.xai.invoice"), Cents(owed), Msg.Of("provider.xai.invoiceDetail")));
         return snapshot;
     }
+
+    // MARK: Sakana AI
+
+    /// 短时段和每周两个额度，另有按量付费余额。
+    /// 接口没写进公开文档，格式取自官方开源的 SakanaCode：https://github.com/SakanaAI/SakanaCode 的 core/src/providers.rs
+    public static async Task<ProviderSnapshot> Sakana(ProviderContext c)
+    {
+        using var doc = (await HttpReply.Get("https://api.sakana.ai/v1/usage", Auth(c))).Ok(KeyRejected("Sakana AI"));
+        return Known(c, ReadSakana(doc.RootElement, DateTimeOffset.Now));
+    }
+
+    public static ProviderSnapshot ReadSakana(JsonElement root, DateTimeOffset now)
+    {
+        // 没有订阅的账号也会带着窗口的数据，不能当成额度。
+        var subscribed = root.Str("billing_mode") switch
+        {
+            "subscription" or "subscription_then_payasyougo" => true, "payasyougo" => false,
+            null => throw new ProviderException(Msg.Of("provider.sakana.noQuota")), var mode => throw new ProviderException(Msg.Of("provider.sakana.otherBilling", ("mode", mode))),
+        };
+        var snapshot = new ProviderSnapshot(null, now);
+        void Add(string id, string field, double? seconds)
+        {
+            // 这个周期还没用过时没有重置时间。
+            if (subscribed && root.Get(field) is { } limit) snapshot.Windows.Add(new(id, QuotaWindow.LabelFor(seconds), limit.Number("usage_percent"), Parse.Iso(limit.Str("reset_at")), seconds));
+        }
+        Add("window", "window_usage", root.Num("window_seconds"));
+        Add("weekly", "weekly_usage", 7 * 86400);
+        if (root.Get("pay_as_you_go") is { } wallet)
+        {
+            var dollars = wallet.Number("available_amount_micro_usd") / 1_000_000;
+            snapshot.Balances.Add(new(Msg.Of("provider.sakana.payg"), Usd((decimal)dollars), null));
+            snapshot.Amounts.Add(new("USD", "topped_up", dollars));
+        }
+        return snapshot.Windows.Count + snapshot.Balances.Count > 0 ? snapshot : throw new ProviderException(Msg.Of("provider.sakana.noQuota"));
+    }
 }
