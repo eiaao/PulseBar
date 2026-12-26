@@ -78,6 +78,7 @@ actor UsageScanner {
         case .claude: return try ClaudeLogReader.read(job.log, previous: job.previous)
         case .codex: return try CodexLogReader.read(job.log, previous: job.previous)
         case .agy: return try AgyLogReader.read(job.log)
+        case .copilot: return try CopilotLogReader.read(job.log, previous: job.previous)
         }
     }
 
@@ -106,11 +107,17 @@ actor UsageScanner {
             return try files(under: source.root + "/conversations", suffixes: [".db"]).map { path, signature in
                 UsageLog(source: source, id: String((path as NSString).lastPathComponent.dropLast(3)), path: path, signature: signature)
             }
+        case .copilot:
+            // 会话目录里还有快照、附件等，只看第二层的 events.jsonl。
+            let root = source.root + "/session-state"
+            return try files(under: root, suffixes: ["/events.jsonl"], depth: 2).map { path, signature in
+                UsageLog(source: source, id: String(path.dropFirst(root.count + 1).dropLast(13)), path: path, signature: signature)
+            }
         }
     }
 
-    /// 目录不存在表示没装这个工具，不算错误。目录本身是符号链接时跟进去，里面的链接不跟。
-    private static func files(under root: String, suffixes: [String]) throws -> [(String, FileSignature)] {
+    /// 目录不存在表示没装这个工具，不算错误。目录本身是符号链接时跟进去，里面的链接不跟。`depth`：最多看到第几层。
+    private static func files(under root: String, suffixes: [String], depth: Int = .max) throws -> [(String, FileSignature)] {
         guard FileManager.default.fileExists(atPath: root) else { return [] }
         var rootPath = Array(root.utf8CString)
         return try rootPath.withUnsafeMutableBufferPointer { buffer in
@@ -123,6 +130,8 @@ actor UsageScanner {
                 case FTS_F:
                     let path = String(cString: entry.pointee.fts_path)
                     if suffixes.contains(where: path.hasSuffix) { found.append((path, FileSignature(entry.pointee.fts_statp.pointee))) }
+                case FTS_D where Int(entry.pointee.fts_level) >= depth:
+                    fts_set(stream, entry, FTS_SKIP)
                 case FTS_DNR, FTS_ERR:
                     throw UsageError.posix(.readDirectory(String(cString: entry.pointee.fts_path)), entry.pointee.fts_errno)
                 default: // 含 FTS_NS：列目录期间文件被移走，下轮会在新位置看到

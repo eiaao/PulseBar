@@ -1,10 +1,10 @@
 import Foundation
 
-/// 一个用量来源。内置三个，其余由用户在配置页添加；各算各的，互不去重。
+/// 一个用量来源。内置的几个应用自己发现，其余由用户在配置页添加；各算各的，互不去重。
 struct UsageSource: Codable, Hashable, Identifiable, Sendable {
     /// 日志格式，决定用哪个读取器。
     enum Kind: String, Codable, Sendable {
-        case claude, codex, agy
+        case claude, codex, agy, copilot
     }
 
     /// 数据库 `source` 列的值，添加后不变。
@@ -26,7 +26,14 @@ struct UsageSource: Codable, Hashable, Identifiable, Sendable {
             UsageSource(id: "claude", kind: .claude, name: "Claude Code", brandID: "claude", root: home.appending(path: ".claude").path),
             UsageSource(id: "codex", kind: .codex, name: "Codex", brandID: "codex", root: CodexProvider.defaultRoot(home: home, environment: environment)),
             UsageSource(id: "agy", kind: .agy, name: "Antigravity CLI", brandID: "antigravity", root: home.appending(path: ".gemini/antigravity-cli").path),
+            UsageSource(id: "copilot", kind: .copilot, name: "Copilot CLI", brandID: "copilot", root: root(environment["COPILOT_HOME"], default: home.appending(path: ".copilot"))),
         ]
+    }
+
+    /// 工具允许用环境变量换数据目录；没设或设成空的就是默认位置。
+    private static func root(_ custom: String?, default url: URL) -> String {
+        guard let custom, !custom.isEmpty else { return url.path }
+        return URL(filePath: QuotaPaths.expand(custom)).standardizedFileURL.path
     }
 }
 

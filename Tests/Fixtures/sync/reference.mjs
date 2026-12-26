@@ -16,7 +16,9 @@ const by = (...keys) => (a, b) => { for (const k of keys) { const x = k(a), y = 
 // MARK: 一、标识
 const deviceID = (hardware, user) => id('pulsebar-device-v1', hardware.toLowerCase(), user).slice(0, 32)
 const accountKey = (provider, site, account) => id('pulsebar-account-v1', provider, site, account)
-const sourceRef = (device, local) => ['claude', 'codex', 'agy'].includes(local) ? local : id('pulsebar-source-v1', device, local).slice(0, 16)
+const sourceRef = (device, local) => ['claude', 'codex', 'agy', 'copilot'].includes(local) ? local : id('pulsebar-source-v1', device, local).slice(0, 16)
+// 日志里没有现成的、能直接外传的请求 ID 时，两端要算出相同的。
+const copilotRequest = (session, sequence) => id('pulsebar-copilot-v1', session, String(sequence)).slice(0, 32)
 const groupTag = key => id('pulsebar-group-v1', hex(key)).slice(0, 16)
 
 // MARK: 二、三、同步码和加密通道
@@ -215,6 +217,11 @@ files['identity.json'] = {
     ['glm', 'china', 'example.key'], ['glm', 'international', 'example.key'], ['deepseek', '', 'sk-example'], ['antigravity', '', 'someone@example.com'],
   ].map(([provider, site, account]) => ({ provider, site, account, key: accountKey(provider, site, account) })),
   source: ['claude', 'codex', 'agy', 'claude@Ubuntu/someone', '2B1F6C1E-0000-4000-8000-000000000001'].map(local => ({ device, local, ref: sourceRef(device, local) })),
+  // 新加的来源：编号固定，不哈希；请求 ID 见协议第一节。
+  request: [
+    ...[['0b6f8f0e-6a3c-4f0e-9d53-2f3f4f1f0c11', 1], ['0b6f8f0e-6a3c-4f0e-9d53-2f3f4f1f0c11', 12]]
+      .map(([session, sequence]) => ({ source: sourceRef(device, 'copilot'), log: { session, sequence }, id: copilotRequest(session, sequence) })),
+  ],
 }
 
 const code = newCode(sha('fixture code').subarray(0, 16)), group = groupKey(code), C = sha('fixture client random'), S = sha('fixture server random')

@@ -88,6 +88,37 @@ enum JSONLReader {
         return try file.tailHash(before: old.offset) == tail
     }
 
+    /// 读上次之后新增的完整行。`state` 是跨行、跨轮都要记住的东西，`line` 按行更新它并交出用量；抛错的行只计数，其余照常统计。
+    static func read<State: Codable>(
+        _ log: UsageLog, previous: LogProgress?, state initial: State, _ line: (Data, inout State) throws -> UsageEvent?,
+        where matches: (UnsafeRawBufferPointer) -> Bool
+    ) throws -> LogReadResult {
+        let version = log.source.parserVersion
+        let file = try OpenFile(path: log.path)
+        let resume = try previous.flatMap { try canResume(file, path: log.path, from: $0, version: version) ? $0 : nil }
+        var state = try resume.map { try JSONDecoder().decode(State.self, from: Data($0.resumeState!.utf8)) } ?? initial
+        var badLines = resume?.badLines ?? 0
+        var events: [UsageEvent] = []
+        var splitter = LineSplitter(start: resume?.offset ?? 0)
+        try file.read(from: splitter.consumed) { chunk in
+            splitter.feed(chunk) { bytes, _ in
+                guard matches(bytes) else { return }
+                do {
+                    if let event = try line(bytes.data, &state), !event.isEmpty { events.append(event) }
+                } catch {
+                    badLines += 1
+                }
+            }
+        }
+        return LogReadResult(
+            replacesAll: resume == nil, events: events,
+            progress: LogProgress(
+                path: log.path, signature: file.signature, offset: splitter.consumed, tailHash: try file.tailHash(before: splitter.consumed),
+                resumeState: String(decoding: try JSONEncoder().encode(state), as: UTF8.self), badLines: badLines, parserVersion: version
+            )
+        )
+    }
+
     /// 逐行读取整个 `.zst`；没有完整解压到结尾就抛错。
     static func readZstd(_ file: OpenFile, _ body: (UnsafeRawBufferPointer) throws -> Void) throws {
         guard let stream = ZSTD_createDStream() else { throw UsageError.zstd(LocalizedMessage("error.usage.zstdUnavailable")) }

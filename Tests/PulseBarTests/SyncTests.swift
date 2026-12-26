@@ -37,12 +37,20 @@ struct SyncTests {
             struct Device: Decodable { let hardware, user, id: String }
             struct Account: Decodable { let provider, site, account, key: String }
             struct Source: Decodable { let device, local, ref: String }
-            let device: [Device], account: [Account], source: [Source]
+            struct Request: Decodable {
+                struct Log: Decodable { let session: String?, sequence: Int? }
+                let source, id: String, log: Log
+            }
+            let device: [Device], account: [Account], source: [Source], request: [Request]
         }
         let samples: Samples = try syncFixture("identity")
         for s in samples.device { #expect(SyncID.device(hardware: s.hardware, user: s.user) == s.id) }
         for s in samples.account { #expect(SyncID.account(provider: s.provider, site: s.site, account: s.account) == s.key) }
         for s in samples.source { #expect(SyncID.source(device: s.device, local: s.local) == s.ref) }
+        for s in samples.request {
+            #expect(SyncID.source(device: samples.device[0].id, local: s.source) == s.source)
+            #expect(CopilotLogReader.requestID(session: s.log.session!, sequence: s.log.sequence!) == s.id)
+        }
     }
 
     struct ChannelSamples: Decodable {
@@ -1087,8 +1095,8 @@ struct SyncCenterTests {
         let json = String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
         for secret in ["someone", "glm-claude", ".claude-work", source.id.uuidString, usage.custom[0].id] { #expect(!json.contains(secret), "\(secret)") }
         #expect(result.sources[0].error == .setup)
-        #expect(result.sources[0].links == ["claude", result.usage[3].ref])
-        #expect(result.usage.map(\.enabled) == [true, true, false, true])
+        #expect(result.sources[0].links == ["claude", result.usage.last!.ref])
+        #expect(result.usage.filter { !$0.enabled }.map(\.ref) == ["agy"])
         #expect(result.sources[0].snapshot?.local.windows == snapshot.windows)
         #expect(result.sources[0].snapshot?.local.notes == [snapshot.notes[0]])
     }

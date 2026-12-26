@@ -316,6 +316,38 @@ struct UsageTests {
         #expect(try box.events().count == 2)
     }
 
+    // MARK: - Copilot CLI
+
+    static let copilotLog = ".copilot/session-state/one/events.jsonl"
+
+    /// 字段和官方 CLI 写出的一致：input 含缓存读写，output 含推理。`event` 是这一行自己的 ID，抄到别处会变。
+    static func copilot(_ sequence: Int, event: String = "e1", session: String = "one") -> String {
+        #"{"type":"session.usage_record","id":"\#(event)","parentId":null,"timestamp":"2026-12-20T10:00:0\#(sequence).000Z","data":{"usage":{"model":"claude-opus-4.6-1m","inputTokens":1200,"outputTokens":80,"cacheReadTokens":1000,"cacheWriteTokens":150,"reasoningTokens":20,"accounting":{"sourceSessionId":"\#(session)","sequence":\#(sequence),"usageId":"call"}}}}"# + "\n"
+    }
+
+    /// 累计值、分叉出来的副本都不能再算一遍；目录写在别的行里，续读时也要记得。
+    @Test func copilotCountsEachCallOnce() async throws {
+        let box = try Sandbox()
+        let start = #"{"type":"session.start","id":"s","parentId":null,"timestamp":"2026-12-20T10:00:00.000Z","data":{"sessionId":"one","version":1,"context":{"cwd":"/p"}}}"# + "\n"
+        let shutdown = #"{"type":"session.shutdown","id":"d","timestamp":"2026-12-20T11:00:00.000Z","data":{"modelMetrics":{"claude-opus-4.6-1m":{"requests":{"count":1},"usage":{"inputTokens":1200,"outputTokens":80,"cacheReadTokens":1000,"cacheWriteTokens":150}}},"usageAccountingWatermarks":{"one":1}}}"# + "\n"
+        try box.write(Self.copilotLog, start + Self.copilot(1) + shutdown)
+        try await box.scan()
+        try box.append(Self.copilotLog, Self.copilot(2, event: "e2"))
+        try box.write(".copilot/session-state/two/events.jsonl", Self.copilot(1, event: "copied"))
+        try box.write(".copilot/session-state/one/files/copy/events.jsonl", Self.copilot(9, event: "attachment"))
+        try await box.scan()
+        let events = try box.events().values.sorted { $0.ts < $1.ts }
+        #expect(events.count == 2)
+        for e in events {
+            #expect((e.input, e.output, e.cacheRead, e.cacheWrite5m, e.cacheWrite1h) == (50, 80, 1000, 150, 0))
+            #expect((e.reasoning, e.project) == (20, "/p"))
+        }
+        #expect(try box.status(.copilot)?.badLines == 0)
+        // 请求 ID 会同步出去，不能带会话 ID。
+        #expect(events.allSatisfy { !$0.id.contains("one") && $0.id.count == 32 })
+        #expect(try await box.summary().totals(last: 7).priceCoverage == .full)
+    }
+
     // MARK: - agy
 
     static func field(_ number: Int, _ value: Int) -> Data { varint(number << 3) + varint(value) }

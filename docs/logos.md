@@ -9,3 +9,4 @@
 | `mimo.png` | `xiaomimimo.svg` |
 | `ollama.png` | `ollama.svg` |
 | `volcengine.png` | `volcengine-color.svg` |
+| `copilot.png` | `githubcopilot.svg` |

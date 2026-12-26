@@ -172,6 +172,10 @@ enum UsagePricing {
         "deepseek-v4-flash": deepseek(0.15, 0.6, read: 0.003),
         "deepseek-v4-flash-vision-exp": deepseek(0.15, 0.6, read: 0.003),
         "deepseek-v4-pro": deepseek(0.66, 1.98, read: 0.022),
+
+        // Copilot CLI 里的 Grok，https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing 。
+        "grok-4.5": flat(2, 6, read: 0.5, long: Long(threshold: 200_000, inputFactor: 2, outputFactor: 2)),
+        "grok-4.7": flat(2, 6, read: 0.5, long: Long(threshold: 200_000, inputFactor: 2, outputFactor: 2)),
     ]
 
     /// 价格表的指纹：存好的费用是按哪份价格算的，见 `UsageRollup`。
@@ -181,8 +185,10 @@ enum UsagePricing {
     static func price(for model: String) -> Price? { prices[baseName(model)] }
 
     /// 不分大小写（官方写 `MiniMax-M4`），去掉 Claude Code 的 `[1m]`、日期后缀和 agy 的推理强度后缀：`claude-haiku-4-5-20251001`、`gemini-4-neon-h`。
+    /// Copilot 把 Claude 的版本号写成小数，长上下文版带 `-1m`：`claude-opus-4.6-1m`。
     private static func baseName(_ model: String) -> String {
-        model.lowercased().replacing("[1m]", with: "").replacing(#/-(20\d{6}|(tiered-)?(low|medium|high|l|m|h))$/#, with: "")
+        let name = model.lowercased().replacing("[1m]", with: "").replacing(#/-(1m(-internal)?|20\d{6}|(tiered-)?(low|medium|high|l|m|h))$/#, with: "")
+        return name.hasPrefix("claude-") ? name.replacing(".", with: "-") : name
     }
 
     /// DeepSeek 的高峰：UTC 周一到周五 1–4 点、6–10 点。官方把中国法定节假日整天算平峰，这里没有节假日表，那几天的高峰时段会算高一倍。

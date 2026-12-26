@@ -19,7 +19,19 @@ Mac 版和 Windows 版都按本文实现。`Tests/Fixtures/sync/` 里的样本�
 
 - **硬件标识**：Mac 用 `IOPlatformUUID`，Windows 用注册表的 `MachineGuid`，都转小写。**系统用户标识**：Mac 用 uid，Windows 用 SID。迁移助理或重装系统后设备 ID 会变，等于一台新机器。
 - **站点**：有站点选项的厂商用站点 ID（`china`、`international`；`mimo` 是 `china`、`singapore`、`europe`，按量付费的 key 不分站点），没有的用空字符串。
-- **来源编号**：内置用量来源直接用 `claude`、`codex`、`agy`，不哈希。其余都哈希，因为 Windows 的 WSL 来源 ID 里有用户名。
+- **来源编号**：内置用量来源直接用 `claude`、`codex`、`agy`、`copilot`，不哈希。其余都哈希，因为 Windows 的 WSL 来源 ID 里有用户名。
+
+### 请求 ID
+
+一般直接用日志里厂商给的 ID。没有能直接外传的，两端要算出相同的，同一次请求在几台机器上才只算一次；样本在 `identity.json` 的 `request`。
+
+| 来源 | 请求 ID |
+|---|---|
+| `copilot` | `pulsebar-copilot-v1`、`sourceSessionId`、十进制的 `sequence` 按上面的方法取哈希，前 32 个字符。原文里有会话 ID，不许外传 |
+
+### 对方不认识的来源
+
+消息格式和版本号不变。旧版收到不认识的 `kind`：照常接收、计入合计，按“名字 · 设备名”单独成行，不和别的合并；`builtIn` 的来源按 `kind` 的原文去重，所以三台机器里有两台是新版时也不会算两遍。0.2.0 及以前的 Windows 版遇到不认识的图标会打不开用量页，之后的版本已修。
 
 ### 账号
 

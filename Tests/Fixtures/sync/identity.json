@@ -81,5 +81,23 @@
    "local": "2B1F6C1E-0000-4000-8000-000000000001",
    "ref": "9f3c2912613505af"
   }
+ ],
+ "request": [
+  {
+   "source": "copilot",
+   "log": {
+    "session": "0b6f8f0e-6a3c-4f0e-9d53-2f3f4f1f0c11",
+    "sequence": 1
+   },
+   "id": "05a28d8d826212992e2b59c6775193ab"
+  },
+  {
+   "source": "copilot",
+   "log": {
+    "session": "0b6f8f0e-6a3c-4f0e-9d53-2f3f4f1f0c11",
+    "sequence": 12
+   },
+   "id": "ae520cef3e8e54c0db0d5a04c18105eb"
+  }
  ]
 }
