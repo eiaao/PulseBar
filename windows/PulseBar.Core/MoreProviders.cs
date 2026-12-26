@@ -1,0 +1,272 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace PulseBar;
+
+/// 额度、说明和账号都和 macOS 版相同。
+static partial class KeyProviders
+{
+    static Msg KeyRejected(string provider) => Msg.Of("provider.keyRejected", ("provider", provider));
+    static double Number(this JsonElement e, string field) => e.Num(field) ?? throw new FormatException(field);
+    static JsonElement Part(this JsonElement e, string field) => e.Get(field) ?? throw new FormatException(field);
+    static string Usd(decimal value) => Parse.Money(value, "USD");
+    /// `medium` 写成 `Medium`。
+    internal static string? PlanName(string? code) => code is null ? null : CultureInfo.InvariantCulture.TextInfo.ToTitleCase(code.ToLowerInvariant());
+
+    // MARK: OpenCode Go
+
+    /// 文档：https://opencode.ai/docs/console/go/ 的 Usage 一节。
+    public static async Task<ProviderSnapshot> OpenCodeGo(ProviderContext c)
+    {
+        var reply = await HttpReply.Get("https://opencode.ai/inference/go/v1/usage", Auth(c));
+        if (reply.Status == 403) { using var refused = JsonDocument.Parse(reply.Body); throw NotCovered(refused.RootElement); }
+        using var doc = reply.Ok(KeyRejected("OpenCode Go"));
+        return Known(c, ReadOpenCodeGo(doc.RootElement, DateTimeOffset.Now));
+    }
+
+    public static ProviderSnapshot ReadOpenCodeGo(JsonElement root, DateTimeOffset now)
+    {
+        var usage = root.Part("usage");
+        QuotaWindow Window(string id, string label, string meter, double? seconds) => new(id, Msg.Of(label), usage.Part(meter).Number("percent"), Parse.Iso(usage.Part(meter).Str("resetsAt")), seconds);
+        return new(null, now) { Windows = [Window("5h", "window.fiveHour", "rolling", 5 * 3600), Window("weekly", "window.weekly", "weekly", 7 * 86400), Window("monthly", "window.monthly", "monthly", null)] };
+    }
+
+    /// 403：key 有效，但 Go 不管它，例如没有订阅。原因在返回的文字里。
+    public static ProviderException NotCovered(JsonElement root) => new(Reply("OpenCode Go", root.Part("error").Need("message")));
+
+    // MARK: OpenRouter
+
+    /// 账户余额只有管理 key（management key）能读，普通 key 只能读到这个 key 自己的限额。
+    /// 文档：https://openrouter.ai/docs/api/api-reference/credits/get-credits 、 /api-keys/get-current-key
+    public static async Task<ProviderSnapshot> OpenRouter(ProviderContext c)
+    {
+        var credits = await HttpReply.Get("https://openrouter.ai/api/v1/credits", Auth(c));
+        if (credits.Status == 403) // 不是管理 key
+        {
+            using var key = (await HttpReply.Get("https://openrouter.ai/api/v1/key", Auth(c))).Ok(KeyRejected("OpenRouter"));
+            return Known(c, ReadOpenRouterKey(key.RootElement, DateTimeOffset.Now));
+        }
+        using var doc = credits.Ok(KeyRejected("OpenRouter"));
+        return Known(c, ReadOpenRouterCredits(doc.RootElement, DateTimeOffset.Now));
+    }
+
+    public static ProviderSnapshot ReadOpenRouterCredits(JsonElement root, DateTimeOffset now)
+    {
+        var data = root.Part("data");
+        var snapshot = new ProviderSnapshot(null, now);
+        void Add(string kind, string label, string total, string used)
+        {
+            var (all, spent) = ((decimal)data.Number(total), (decimal)data.Number(used));
+            snapshot.Balances.Add(new(Msg.Of(label), Usd(all - spent), Msg.Of("provider.openrouter.totalAndUsed", ("total", Usd(all)), ("used", Usd(spent)))));
+            snapshot.Amounts.Add(new("USD", kind, (double)(all - spent)));
+        }
+        Add("topped_up", "provider.openrouter.balance", "total_credits", "total_usage");
+        // 赠送的额度，单独一池；没有就不返回。
+        if (data.Get("grant_credits") is not null && data.Get("grant_usage") is not null) Add("granted", "provider.openrouter.grants", "grant_credits", "grant_usage");
+        return snapshot;
+    }
+
+    /// 限额不是余额：不写进 `Amounts`，免得当成账户余额去算每日花费。
+    public static ProviderSnapshot ReadOpenRouterKey(JsonElement root, DateTimeOffset now)
+    {
+        var data = root.Part("data");
+        var label = Msg.Of("provider.openrouter.keyLimit");
+        // 没设限额时，这两项都是 null；重置周期为 null 是不重置。
+        var reset = data.Str("limit_reset") switch { null => "never", "daily" => "daily", "weekly" => "weekly", "monthly" => "monthly", _ => throw new FormatException("limit_reset") };
+        var balance = data.Num("limit") is { } limit && data.Num("limit_remaining") is { } left
+            ? new Balance(label, Usd((decimal)left), Msg.Of("provider.openrouter.keyLimit." + reset, ("limit", Usd((decimal)limit))))
+            : new Balance(label, Msg.Of("provider.openrouter.unlimited"), Msg.Of("provider.openrouter.keyUsed", ("used", Usd((decimal)data.Number("usage")))));
+        return new(null, now) { Balances = [balance], Notes = [Msg.Of("provider.openrouter.keyOnly")] };
+    }
+
+    // MARK: 小米 MiMo
+
+    /// `tp-`、`ttp-` 开头的 key 查 Token Plan 套餐额度，其余的（`sk-`）查按量付费余额，不分站点。
+    /// 文档：https://mimo.mi.com/docs/en-US/api/asset/credits-get 、 /balance-get
+    public static async Task<ProviderSnapshot> MiMo(ProviderContext c)
+    {
+        var auth = Auth(c);
+        var key = c.Secret!.Trim();
+        if (key.StartsWith("tp-") || key.StartsWith("ttp-"))
+        {
+            using var plan = (await HttpReply.Get($"https://{c.Source.Site!.Host}/v1/platform/token_plan", auth)).Ok(Rejected("Xiaomi MiMo"));
+            return Known(c, ReadMiMoPlan(plan.RootElement, DateTimeOffset.Now));
+        }
+        using var doc = (await HttpReply.Get("https://api.xiaomimimo.com/v1/platform/balance", auth)).Ok(KeyRejected("Xiaomi MiMo"));
+        return ReadMiMoBalance(doc.RootElement, DateTimeOffset.Now) with { AccountKey = c.AccountKey(key, site: "") };
+    }
+
+    public static ProviderSnapshot ReadMiMoPlan(JsonElement root, DateTimeOffset now)
+    {
+        // 文档写明是 UTC。
+        DateTimeOffset Time(string field) => DateTimeOffset.TryParseExact(root.Part("period").Str(field), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : throw new FormatException(field);
+        var (start, end, quota) = (Time("start_at"), Time("end_at"), root.Part("quota"));
+        var (total, used) = (quota.Number("total_credits"), quota.Number("used_credits"));
+        return new(PlanName(root.Need("plan_code")), now)
+        {
+            Windows = [new("plan", Msg.Of("window.plan"), total > 0 ? used / total * 100 : 100, end, (end - start).TotalSeconds)],
+            Notes = root.Bool("auto_renew") == true ? [] : [Msg.Of("provider.mimo.noAutoRenew")],
+        };
+    }
+
+    public static ProviderSnapshot ReadMiMoBalance(JsonElement root, DateTimeOffset now)
+    {
+        var snapshot = new ProviderSnapshot(null, now);
+        foreach (var info in root.Part("balance_infos").EnumerateArray())
+        {
+            var currency = info.Need("currency");
+            decimal N(string field) => (decimal)info.Number(field);
+            string Amount(decimal value) => Parse.Money(value, currency);
+            var (cash, gift, frozen, credit) = (N("cash_balance"), N("gift_balance"), N("frozen_balance"), N("credit_available"));
+            // 官方的总额加回了冻结部分，能用的要减掉它。
+            snapshot.Balances.Add(new(Msg.Of("provider.mimo.available"), Amount(N("total_available") - frozen), Msg.Of("provider.mimo.cashAndGift", ("cash", Amount(cash)), ("gift", Amount(gift)))));
+            // 授信和现金记在一起：只花授信额度也算花费。冻结不算花费，所以这里不减。
+            snapshot.Amounts.AddRange([new(currency, "topped_up", (double)(cash + credit)), new(currency, "granted", (double)gift)]);
+            // 可用余额还受这两项影响，不写明就和上面两笔对不上。
+            if (credit > 0) snapshot.Notes.Add(Msg.Of("provider.mimo.credit", ("amount", Amount(credit))));
+            if (frozen > 0) snapshot.Notes.Add(Msg.Of("provider.mimo.frozen", ("amount", Amount(frozen))));
+        }
+        if (root.Bool("is_available") == false) snapshot.Notes.Add(Msg.Of("provider.mimo.unavailable"));
+        return snapshot;
+    }
+
+    // MARK: Ollama Cloud
+
+    /// 新套餐给每月美元额度，旧套餐给 session 和每周的剩余比例；另有单独购买的额度。
+    /// 文档：https://docs.ollama.com/api/balance 。每个用户每分钟最多 10 次，刷新间隔最短 1 分钟，不会超。
+    public static async Task<ProviderSnapshot> Ollama(ProviderContext c)
+    {
+        var reply = await HttpReply.Get("https://ollama.com/api/balance", Auth(c));
+        if (reply.Status == 403) throw new ProviderException(Msg.Of("provider.ollama.suspended"));
+        using var doc = reply.Ok(KeyRejected("Ollama Cloud"));
+        return Known(c, ReadOllama(doc.RootElement, DateTimeOffset.Now));
+    }
+
+    public static ProviderSnapshot ReadOllama(JsonElement root, DateTimeOffset now)
+    {
+        var (included, purchased) = (root.Part("included"), (decimal)root.Part("purchased").Number("balance_usd"));
+        var snapshot = new ProviderSnapshot(null, now) { Amounts = [new("USD", "topped_up", (double)purchased)] };
+        if (included.Get("session") is { } session)
+        {
+            // 接口文档没写长度；官方定价页对旧套餐写的是：session 每 5 小时重置，每周额度每 7 天重置。
+            var weekly = included.Part("weekly");
+            snapshot.Windows.AddRange([new("5h", Msg.Of("window.fiveHour"), 100 - session.Number("remaining_percent"), Parse.Iso(session.Str("resets_at")), 5 * 3600),
+                new("weekly", Msg.Of("window.weekly"), 100 - weekly.Number("remaining_percent"), Parse.Iso(weekly.Str("resets_at")), 7 * 86400)]);
+        }
+        else if (included.Number("allowance_usd") is > 0 and var allowance) // 没有套餐额度的账号，额度是 0，不画环
+        {
+            var (left, period) = (included.Number("balance_usd"), included.Part("period"));
+            DateTimeOffset? from = Parse.Iso(period.Str("from")), until = Parse.Iso(period.Str("until"));
+            snapshot.Windows.Add(new("monthly", Msg.Of("window.monthly"), (1 - left / allowance) * 100, until, (until - from)?.TotalSeconds));
+            snapshot.Balances.Add(new(Msg.Of("provider.ollama.included"), Usd((decimal)left), Msg.Of("provider.ollama.allowance", ("amount", Usd((decimal)allowance)))));
+        }
+        snapshot.Balances.Add(new(Msg.Of("provider.ollama.purchased"), Usd(purchased), null));
+        return snapshot;
+    }
+}
+
+/// 火山方舟个人版 Agent Plan、Coding Plan：只调用官方 CLI `arkcli usage plan`，登录由 arkcli 自己管。
+/// 文档：https://github.com/volcengine/ark-cli 的 skills/arkcli-usage/references/arkcli-usage-plan.md
+static partial class ArkProvider
+{
+    /// 官方安装脚本的两个位置（有没有 npm），和直接 `npm install -g` 的位置。
+    public static readonly string[] Tools = [@"%USERPROFILE%\.local\share\arkcli-npm\volc\arkcli.cmd", @"%USERPROFILE%\.local\share\arkcli\bin\arkcli.exe", @"%APPDATA%\npm\arkcli.cmd"];
+    /// 只做个人版；团队版的席位额度不显示。
+    static readonly (string Product, string Name)[] plans = [("agent-plan", "Agent Plan"), ("coding-plan", "Coding Plan")];
+
+    public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
+    {
+        var tool = CommandLine.Find(c.Source, "arkcli.exe", "arkcli.cmd") ?? throw new ProviderException(Msg.Of("provider.ark.notFound"));
+        var (code, output, errors) = await CommandLine.Run(Program(tool), "arkcli", c.ProbeDirectory, 30, ("ARKCLI_NO_UPDATE_NOTIFIER", "1"), "usage", "plan", "--format", "json");
+        if (code != 0) throw Failure(output, errors);
+        using var doc = JsonDocument.Parse(output);
+        var (snapshot, account) = Read(doc.RootElement, DateTimeOffset.Now);
+        return snapshot with { AccountKey = c.AccountKey(account) };
+    }
+
+    /// npm 装的 arkcli.cmd 要靠 node 去启动包里的程序，应用的 PATH 里不一定有 node，所以直接运行那个程序。
+    public static string Program(string tool)
+    {
+        var packages = Path.Combine(Path.GetDirectoryName(tool)!, @"node_modules\@volcengine\ark-cli\node_modules\@volcengine");
+        return new[] { @"ark-cli-win32-x64\bin\arkcli-windows-amd64.exe", @"ark-cli-win32-arm64\bin\arkcli-windows-arm64.exe" }.Select(p => Path.Combine(packages, p)).FirstOrDefault(File.Exists) ?? tool;
+    }
+
+    /// 出错时原因是 stderr 里的 JSON。
+    public static ProviderException Failure(string output, string errors)
+    {
+        string? reason = null;
+        try { using var doc = JsonDocument.Parse(errors); reason = doc.RootElement.Get("error")?.Str("message"); }
+        catch (JsonException) { } // 不是 JSON 就显示原文
+        if (reason is null) { var text = (errors + output).Trim(); reason = text[..Math.Min(200, text.Length)]; }
+        return new(SignedOut().IsMatch(reason) ? Msg.Of("provider.ark.signedOut") : Msg.Of("error.vendorReply", ("provider", "arkcli"), ("reason", reason)));
+    }
+
+    [GeneratedRegex("not configured|auth login|unauthorized|not logged in|expired", RegexOptions.IgnoreCase)] private static partial Regex SignedOut();
+
+    /// 第二项是账号：主账号编号 / 子用户编号。
+    public static (ProviderSnapshot Snapshot, string? Account) Read(JsonElement root, DateTimeOffset now)
+    {
+        var items = root.Items("items").ToList();
+        var mine = plans.Select(p => (Item: items.FirstOrDefault(i => i.Str("product") == p.Product && (i.Bool("subscribed") == true || i.Str("error") is not null)), p.Name)).Where(p => p.Item.ValueKind == JsonValueKind.Object).ToList();
+        var active = mine.Where(p => p.Item.Items("periods").Any()).ToList();
+        List<QuotaWindow> windows = [];
+        foreach (var (item, name) in active)
+            foreach (var period in item.Items("periods"))
+            {
+                // Coding Plan 的 session 就是控制台里的“每 5 小时限额”。
+                var (id, label, seconds) = period.Need("label") switch
+                {
+                    "5h" or "session" => ("5h", "fiveHour", 5 * 3600), "weekly" => ("weekly", "weekly", 7 * 86400), "monthly" => ("monthly", "monthly", (double?)null), var other => (other, "generic", null),
+                };
+                // 这个周期还没用过时不给重置时间。
+                windows.Add(new($"{item.Str("product")}-{id}", active.Count > 1 ? Msg.Of("window.scoped." + label, ("name", name)) : Msg.Of("window." + label),
+                    period.Num("percent") ?? throw new FormatException("percent"), Parse.Iso(period.Str("reset_at")), seconds));
+            }
+        // 两个套餐分别查，其中一个失败时另一个照常显示。
+        List<Msg> errors = [.. mine.Where(p => p.Item.Str("error") is not null).Select(p => Msg.Of("error.vendorReply", ("provider", p.Name), ("reason", p.Item.Str("error")!)))];
+        if (windows.Count == 0) throw new ProviderException(errors.Count > 0 ? errors[0] : Msg.Of("provider.ark.noPlan"));
+        var viewer = root.Get("viewer") ?? throw new FormatException("viewer");
+        return (new(active.Count == 1 ? KeyProviders.PlanName(active[0].Item.Str("tier")) : null, now) { Windows = windows, Notes = errors },
+            viewer.Str("account_id") is { Length: > 0 } account ? $"{account}/{viewer.Str("user_id")}" : null);
+    }
+}
+
+/// 找到并运行厂商的官方 CLI。
+static class CommandLine
+{
+    /// 用户指定的路径优先，其次是常见位置，最后是 PATH。
+    public static string? Find(QuotaSource source, params string[] names)
+    {
+        var onPath = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries).SelectMany(d => names.Select(n => Path.Combine(d.Trim('"'), n)));
+        return new[] { source.ToolPath }.OfType<string>().Concat(source.Info.Tools).Select(Environment.ExpandEnvironmentVariables).Concat(onPath).FirstOrDefault(File.Exists);
+    }
+
+    /// 在 `directory` 里运行，超时就结束整个进程树。
+    public static async Task<(int Code, string Output, string Errors)> Run(string tool, string name, string directory, int seconds, (string Name, string Value) variable, params string[] arguments)
+    {
+        Directory.CreateDirectory(directory);
+        var start = new ProcessStartInfo(tool, arguments)
+        { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
+        start.Environment[variable.Name] = variable.Value;
+        Process process;
+        try { process = Process.Start(start)!; }
+        catch (System.ComponentModel.Win32Exception e) { throw new ProviderException(Msg.Of("error.tool.cannotStart", ("tool", tool), ("reason", e.Message))); }
+        using (process)
+        {
+            process.StandardInput.Close();
+            Task<string> output = process.StandardOutput.ReadToEndAsync(), errors = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+            try { await process.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync(); // 退出后才删得掉它写的文件
+                throw new ProviderException(Msg.Of("error.tool.timeout", ("tool", name), ("seconds", seconds)));
+            }
+            return (process.ExitCode, await output, await errors);
+        }
+    }
+}

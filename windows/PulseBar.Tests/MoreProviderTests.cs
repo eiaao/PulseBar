@@ -1,0 +1,131 @@
+using static PulseBar.TestTools;
+
+namespace PulseBar;
+
+/// 后加的五家。样例和 macOS 版的 ProviderParsingTests 相同，取自各家官方文档。
+public sealed class MoreProviderTests : ChineseTests
+{
+    static IEnumerable<string> Values(ProviderSnapshot s) => s.Balances.Select(b => b.Value.Text);
+    static IEnumerable<string> Amounts(ProviderSnapshot s) => s.Amounts.Select(a => $"{a.Currency}:{a.Kind}:{a.Value}");
+
+    [Fact] public void OpenCodeGo()
+    {
+        var s = KeyProviders.ReadOpenCodeGo(J("""
+            {"usage":{"rolling":{"status":"ok","percent":30,"resetsAt":"2026-11-21T15:00:00.000Z"},"weekly":{"status":"rate-limited","percent":100,"resetsAt":"2026-11-23T00:00:00.000Z"},
+             "monthly":{"status":"ok","percent":50,"resetsAt":"2026-12-01T00:00:00.000Z"}}}
+            """), now);
+        Eq("窗口", s.Windows.Select(w => $"{w.Id} {w.Remaining} {w.ResetsAt:MM-dd HH}"), new[] { "5h 70 11-21 15", "weekly 0 11-23 00", "monthly 50 12-01 00" });
+        Assert.True(s.Windows[0].IsFiveHour && s.Windows[1].IsWeekly); // 接上 5 小时和周额度的提醒
+        // key 有效但没有订阅，不能说成 key 失效。
+        var error = KeyProviders.NotCovered(J("""{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}"""));
+        Assert.Contains("OpenCode Go subscription required.", error.Msg.Text);
+        Assert.Equal(SyncFailure.Other, error.Failure);
+    }
+
+    [Fact] public void OpenRouter()
+    {
+        var s = KeyProviders.ReadOpenRouterCredits(J("""{"data":{"total_credits":100.5,"total_usage":25.75}}"""), now);
+        Eq("余额", Values(s), new[] { "$74.75" });
+        Eq("记账", Amounts(s), new[] { "USD:topped_up:74.75" });
+        // 赠送的额度是另一池，不能加进账户余额。
+        s = KeyProviders.ReadOpenRouterCredits(J("""{"data":{"total_credits":100.5,"total_usage":25.75,"grant_credits":250,"grant_usage":102.43}}"""), now);
+        Eq("赠送", Values(s), new[] { "$74.75", "$147.57" });
+
+        // 普通 key 只读得到自己的限额：要写明是 key 限额，也不能当成余额记每日花费。
+        s = KeyProviders.ReadOpenRouterKey(J("""{"data":{"label":"sk-or-v1-au7...890","limit":100,"limit_remaining":74.5,"limit_reset":"monthly","usage":25.5}}"""), now);
+        Eq("限额", s.Balances[0].Label.Text + s.Balances[0].Value.Text + s.Balances[0].Detail!.Text, "key 限额剩余$74.50key 限额，不是账户余额 · $100.00 每月重置");
+        Assert.True(s.Amounts.Count == 0 && s.Notes.Count == 1);
+        Eq("不限额", Values(KeyProviders.ReadOpenRouterKey(J("""{"data":{"limit":null,"limit_remaining":null,"limit_reset":null,"usage":25.5}}"""), now)), new[] { "不限额" });
+    }
+
+    static ProviderSnapshot Wallet(double cash = 0, double gift = 0, double frozen = 0, double credit = 0, bool available = true) => KeyProviders.ReadMiMoBalance(J($$"""
+        {"object":"balance","is_available":{{(available ? "true" : "false")}},"balance_infos":[{"currency":"CNY","cash_balance":"{{cash}}","gift_balance":"{{gift}}","frozen_balance":"{{frozen}}","credit_limit":"500.00","credit_available":"{{credit}}","total_available":"{{cash + gift + credit}}"}]}
+        """), now);
+
+    [Fact] public void MiMo()
+    {
+        var s = KeyProviders.ReadMiMoPlan(J("""
+            {"object":"token_plan","plan_code":"pro","period":{"start_at":"2026-09-21 23:59:59","end_at":"2027-09-21 23:59:59"},"quota":{"total_credits":10000000,"used_credits":1500000,"remaining_credits":8500000},"auto_renew":false,"claw_enabled":false}
+            """), now);
+        Eq("套餐", $"{s.Plan} {s.Windows[0].Remaining} {s.Windows[0].ResetsAt == Iso("2027-09-21T23:59:59Z")} {s.Windows[0].DurationSeconds} {s.Notes.Count}", $"Pro 85 True {365 * 86400} 1");
+
+        // 官方的总额加回了冻结部分，能用的要减掉它。
+        Eq("冻结", Values(Wallet(cash: 100, frozen: 40)), new[] { "¥60.00" });
+        Eq("全冻结", Values(Wallet(cash: 100, frozen: 100, available: false)), new[] { "¥0.00" });
+        s = Wallet(cash: 30, gift: 5.5, credit: 60);
+        Eq("按量付费", Values(s), new[] { "¥95.50" });
+        Eq("分项", Amounts(s), new[] { "CNY:topped_up:90", "CNY:granted:5.5" });
+        Assert.Contains("¥60.00", s.Notes.Single().Text);
+        Assert.True(new QuotaEntry(new() { Id = "a", Provider = "mimo" }, new() { Snapshot = s }).IsBalance);
+
+        // 只花授信额度也是花钱。
+        using var history = new QuotaHistory(Path.Combine(Temp(), "history.sqlite"));
+        history.Record("a", "mimo", Wallet(credit: 380), now);
+        history.Record("a", "mimo", Wallet(credit: 370), now.AddMinutes(2));
+        var data = new QuotaDetails { Days = QuotaTrend.DayStarts(now.AddMinutes(2), TimeZoneInfo.Utc) };
+        data.Fill(history.Load("a", now.AddMinutes(2)), now.AddMinutes(2), TimeZoneInfo.Utc, null);
+        Eq("花费", (data.Money[0].Trend.Latest, data.Money[0].Trend.Days[^1].Amount), (370.0, 10.0));
+    }
+
+    [Fact] public void Ollama()
+    {
+        var s = KeyProviders.ReadOllama(J("""{"included":{"balance_usd":72.5,"allowance_usd":100,"period":{"from":"2026-09-15T09:30:00Z","until":"2026-10-15T09:30:00Z"}},"purchased":{"balance_usd":25}}"""), now);
+        Eq("每月", s.Windows.Select(w => $"{w.Id} {w.Remaining:0.0} {w.ResetsAt == Iso("2026-10-15T09:30:00Z")} {w.DurationSeconds}"), new[] { $"monthly 72.5 True {30 * 86400}" });
+        Eq("额度", Values(s), new[] { "$72.50", "$25.00" });
+        s = KeyProviders.ReadOllama(J("""{"included":{"session":{"remaining_percent":75,"resets_at":"2026-10-01T07:00:00Z"},"weekly":{"remaining_percent":40,"resets_at":"2026-10-05T00:00:00Z"}},"purchased":{"balance_usd":25}}"""), now);
+        Eq("旧套餐", s.Windows.Select(w => w.Remaining), new[] { 75.0, 40.0 });
+        Assert.True(s.Windows[0].IsFiveHour && s.Windows[1].IsWeekly);
+        Eq("另购", Values(s), new[] { "$25.00" });
+    }
+
+    const string viewer = """{"auth_method":"sso","is_root":false,"user_id":"12345","user_name":"alice","account_id":"210000","profile":"my-profile","tenant":"volc","region":"cn-beijing","project_name":"default"}""",
+        agentPlan = """
+            {"product":"agent-plan","edition":"personal","tier":"medium","subscribed":true,"periods":[
+             {"label":"5h","used":250,"total":1000,"percent":25,"reset_at":"2024-05-30T05:26:40+08:00"},{"label":"weekly","used":12500,"total":50000,"percent":25,"reset_at":"2024-06-06T00:26:40+08:00"},
+             {"label":"monthly","used":50000,"total":200000,"percent":25,"reset_at":"2024-06-29T05:06:40+08:00"}]}
+            """,
+        team = """{"product":"agent-plan-team","edition":"team","tier":"large","seat_id":"seat-001","subscribed":true,"periods":[]}""";
+    static (ProviderSnapshot Snapshot, string? Account) Ark(params string[] items) => ArkProvider.Read(J($"{{\"viewer\":{viewer},\"items\":[{string.Join(",", items)}]}}"), now);
+
+    [Fact] public void ArkPlans()
+    {
+        var (s, account) = Ark(agentPlan, team);
+        Eq("个人版", s.Windows.Select(w => $"{w.Label.Text} {w.Remaining}"), new[] { "5 小时 75", "每周 75", "每月 75" });
+        Eq("时间和账号", (s.Windows[0].ResetsAt == Iso("2024-05-29T21:26:40Z"), s.Plan, s.Notes.Count, account), (true, "Medium", 0, "210000/12345"));
+        Assert.True(s.Windows[0].IsFiveHour && s.Windows[1].IsWeekly);
+        // Coding Plan 只有百分比，5 小时那一项叫 session，还没用过的周期没有重置时间。
+        s = Ark(agentPlan, """{"product":"coding-plan","edition":"personal","subscribed":true,"periods":[{"label":"session","percent":0},{"label":"weekly","percent":60,"reset_at":"2024-06-03T00:00:00+08:00"}]}""").Snapshot;
+        Eq("两个池", QuotaLayout.Build(s.Windows).Pairs.Select(p => $"{p.Name} {p.Five.Remaining} {p.Week.Remaining}"), new[] { "Agent Plan 75 75", "Coding Plan 100 40" });
+        // 没订阅、只有团队版、查询失败，都不能显示成“还有额度”。
+        Throws("没有个人版", () => Ark("""{"product":"agent-plan","subscribed":false,"periods":[]}""", team), I18n.t("provider.ark.noPlan"));
+        Throws("查询失败", () => Ark("""{"product":"coding-plan","subscribed":false,"error":"AccessDenied"}"""), "AccessDenied");
+    }
+
+    /// arkcli 1.0.106 在 Windows 上没登录时的真实输出：退出码 1，原因在 stderr。
+    [Fact] public void ArkSignedOut()
+    {
+        var error = ArkProvider.Failure("", """{"ok":false,"error":{"type":"error","message":"not configured, run `arkcli config init --profile default` or `arkcli auth login`","trace_id":"0"}}""");
+        Eq("未登录", (error.Msg.Key, error.Failure), ("provider.ark.signedOut", SyncFailure.Auth));
+        Assert.Contains("boom", ArkProvider.Failure("", "boom").Msg.Text);
+    }
+
+    /// npm 装的入口要靠 node 启动，应用里不一定有：要找到包里的程序直接运行。目录结构是在 Windows 上实际安装后的样子。
+    [Fact] public void ArkRunsTheProgramInsideTheNpmPackage()
+    {
+        var home = Temp();
+        var shim = Path.Combine(home, "arkcli.cmd");
+        Assert.Equal(shim, ArkProvider.Program(shim)); // 不是 npm 装的照原样运行
+        var program = Path.Combine(home, @"node_modules\@volcengine\ark-cli\node_modules\@volcengine\ark-cli-win32-x64\bin\arkcli-windows-amd64.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(program)!);
+        File.WriteAllText(program, "");
+        Assert.Equal(program, ArkProvider.Program(shim));
+    }
+
+    /// 账号标识两个平台要一样：站点不同的 key 不是同一个账号，按量付费的 MiMo 不分站点。
+    [Theory, InlineData("mimo", "singapore", null, "singapore"), InlineData("mimo", "singapore", "", ""), InlineData("ollama", null, null, "")]
+    public void AccountKeys(string provider, string? region, string? site, string expected)
+    {
+        var context = new ProviderContext(new() { Id = "a", Provider = provider, Region = region }, "k", null, false, "");
+        Assert.Equal(SyncId.Account(provider, expected, "k"), context.AccountKey("k", site));
+    }
+}

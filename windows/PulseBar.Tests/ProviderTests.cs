@@ -3,7 +3,7 @@ using static PulseBar.TestTools;
 
 namespace PulseBar;
 
-/// 八家返回内容的解析。样例和 macOS 版的 ProviderParsingTests 相同。
+/// 前八家返回内容的解析，后加的五家在 MoreProviderTests。样例和 macOS 版的 ProviderParsingTests 相同。
 public sealed class ProviderTests : ChineseTests
 {
     static ProviderSnapshot ReadClaude(string s, bool resets = false, bool queried = false, ProviderSnapshot? prev = null, DateTimeOffset? at = null) => ClaudeProvider.Build(J(s), "MAX", resets, queried, false, prev, at ?? now);
@@ -154,7 +154,7 @@ public sealed class ProviderTests : ChineseTests
         Eq("名字跟着语言变", m.Windows[1].Label.Text, I18n.t("window.scoped.weekly", ("name", I18n.t("provider.minimax.modelName"))));
     }
 
-    [Theory, InlineData("", 8), InlineData("  ", 8), InlineData("claude", 1), InlineData("CLAUDE", 1), InlineData("ｃｌａｕｄｅ", 1), InlineData("anthropic", 1), InlineData("chatgpt", 1), InlineData("gemini", 1), InlineData("cursor", 1), InlineData("grok build", 1),
+    [Theory, InlineData("", 13), InlineData("  ", 13), InlineData("claude", 1), InlineData("CLAUDE", 1), InlineData("ｃｌａｕｄｅ", 1), InlineData("anthropic", 1), InlineData("chatgpt", 1), InlineData("gemini", 1), InlineData("cursor", 1), InlineData("grok build", 1), InlineData("opencode go", 1), InlineData("豆包", 1),
      InlineData("智谱", 1), InlineData("z.ai", 1), InlineData("grok cursor", 1), InlineData("claude openai", 0), InlineData("nothing", 0)]
     public void SearchByNameAndAlias(string query, int count) => Assert.Equal(count, ProviderInfo.All.Count(p => p.Matches(query)));
 

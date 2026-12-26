@@ -223,7 +223,7 @@ sealed class QuotaEditor
 /// 添加或编辑一个 Claude Code 数据目录。
 static class UsageEditor
 {
-    static readonly string[] brands = ["claude", "codex", "antigravity", "cursor", "kimi", "zai", "minimax", "deepseek"];
+    static readonly string[] brands = ["claude", "codex", "antigravity", "cursor", "kimi", "zai", "minimax", "deepseek", "opencode", "openrouter", "mimo", "ollama", "volcengine"];
 
     public static void Open(SettingsWindow window, AppState state, UsageSource? existing)
     {
@@ -250,11 +250,14 @@ static class UsageEditor
                 directory = Sheets.Field(t("usageSources.editor.directory"), new DockPanel { Children = { choose, Detach(path.View) } }, Sheets.Hint(t("usageSources.editor.directoryHint")));
             }
             else directory = Sheets.Field(t("usageSources.editor.directory"), Sheets.Wrap(existing.Root, 11.5, Theme.TextPrimary), Sheets.Hint(t("usageSources.editor.directoryFixed")));
-            var icons = UI.H(6, [.. brands.Select(b =>
+            var icons = new WrapPanel { Margin = new(0, 0, -6, -6) };
+            foreach (var b in brands)
             {
                 var box = new Border { Child = UI.Badge(b, 30), Padding = new(3), CornerRadius = new(11), BorderThickness = new(1.5), BorderBrush = (b == brand ? Theme.Cyan : Colors.Transparent).Brush() };
-                return (UIElement)UI.Button(box, () => { brand = b; window.UpdateSheet(Build); }, b);
-            })]);
+                var button = UI.Button(box, () => { brand = b; window.UpdateSheet(Build); }, b);
+                button.Margin = new(0, 0, 6, 6);
+                icons.Children.Add(button);
+            }
             var save = Controls.Push(t(existing is null ? "common.add" : "common.save"), Save, primary: true);
             save.IsDefault = true;
             var buttons = UI.H(8, Controls.Push(t("common.cancel"), window.CloseSheet), save);

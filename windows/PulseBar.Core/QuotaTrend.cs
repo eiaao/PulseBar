@@ -336,8 +336,8 @@ public sealed class QuotaDetails
 /// 本机用量怎么归到额度来源：关联的用量来源里，属于这家（或这个额度池）的模型。
 public static class UsageLink
 {
-    /// Grok Bot、DeepSeek 没有本机日志可关联，只看额度或余额。
-    public static bool Supported(string provider) => provider is not ("grokbot" or "deepseek");
+    /// 能从本机日志里认出模型的厂商。其余的只看额度或余额。
+    public static bool Supported(string provider) => provider is "claude" or "codex" or "antigravity" or "glm" or "kimi" or "minimax";
 
     /// 每个额度来源实际关联的用量来源。同一厂商下一个用量来源只归一个订阅，否则同一批 token 会算两次：
     /// 用户选过的优先，其次按添加顺序给默认值（同一个目录里的日志）。

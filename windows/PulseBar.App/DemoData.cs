@@ -75,7 +75,7 @@ static class DemoData
                 }
                 if (at.Wall().Hour is >= 9 and < 23) money -= random.NextDouble() * 0.23;
                 if (at.AddMinutes(25) > now) money = Math.Min(money, 86.4);
-                history.Record(source.Id, source.Provider, new(null, at) { Windows = [.. windows.Select((w, i) => w with { UsedPercent = used[i], ResetsAt = ends[i] })], Amounts = source.Info.IsBalance ? [new("CNY", "topped_up", money)] : [] }, at);
+                history.Record(source.Id, source.Provider, new(null, at) { Windows = [.. windows.Select((w, i) => w with { UsedPercent = used[i], ResetsAt = ends[i] })], Amounts = entry.IsBalance ? [new("CNY", "topped_up", money)] : [] }, at);
             }
             var (cycles, brief) = history.Overview(source.Id, windows, now);
             d = new() { Days = QuotaTrend.DayStarts(now, Clock.Zone), Cycles = cycles, Short = brief };

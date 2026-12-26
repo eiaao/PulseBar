@@ -31,7 +31,7 @@ static class TrendCard
     public static FrameworkElement Build(AppState state, PopoverView view, QuotaEntry entry, QuotaDetails data)
     {
         var (source, choices) = (entry.Source, view.Choices);
-        var balance = source.Info.IsBalance;
+        var balance = entry.IsBalance;
         List<(string Id, string Label)> series;
         QuotaWindow? window = null;
         QuotaTrend? trend;

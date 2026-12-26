@@ -107,8 +107,8 @@ public sealed class ProviderException(Msg message, DateTimeOffset? retryAt = nul
     {
         "provider.antigravity.signedOut" or "provider.claude.tokenExpired" or "provider.claude.loginInvalid" or "provider.codex.loginInvalid" or "provider.codex.loginInvalidShort"
             or "provider.grokbot.loginExpired" or "provider.grokbot.loginInvalid" or "provider.grokbot.noUserID" or "provider.grokbot.signedOut"
-            or "provider.keyRejectedCheckRegion" or "provider.glm.resetsRejected" or "provider.minimax.keyRejected" or "provider.deepseek.keyRejected" => SyncFailure.Auth,
-        "error.database.cannotOpen" or "error.file.unreadable" or "error.keychain.readFailed" or "error.missingKey" or "provider.antigravity.notFound" or "provider.claude.notFound" or "provider.claude.notFoundIn"
+            or "provider.keyRejected" or "provider.keyRejectedCheckRegion" or "provider.glm.resetsRejected" or "provider.minimax.keyRejected" or "provider.deepseek.keyRejected" or "provider.ark.signedOut" => SyncFailure.Auth,
+        "error.database.cannotOpen" or "error.file.unreadable" or "error.keychain.readFailed" or "error.missingKey" or "provider.antigravity.notFound" or "provider.ark.notFound" or "provider.claude.notFound" or "provider.claude.notFoundIn"
             or "provider.claude.noSubscription" or "provider.codex.noSubscription" or "provider.codex.notFound" or "provider.grokbot.noKeychainItem" or "provider.grokbot.notFound" => SyncFailure.Setup,
         "error.rateLimited" => SyncFailure.Limited,
         "error.responseChanged" or "provider.grokbot.decryptFailed" or "provider.grokbot.unknownTokenFormat" => SyncFailure.Changed,
@@ -139,6 +139,9 @@ public sealed record QuotaEntry(QuotaSource Source, QuotaState State)
     public string Id => Source.Id;
     /// 只在别的机器上有：本机不能刷新、不能改。
     public bool IsRemote => Merged?.IsRemote == true;
+    /// 按余额显示，不画环。有的厂商同一个来源可能是套餐，也可能是按量付费（MiMo）：只读到余额时按余额类。
+    /// 能关联本机用量的不算，它们没有窗口时还要看用量。
+    public bool IsBalance => State.Snapshot is { Windows.Count: 0, Balances.Count: > 0 } && !UsageLink.Supported(Source.Provider) || Source.Info.IsBalance;
     /// 历史按哪些窗口显示：过了重置时间的窗口不再显示当前额度，但历史还在。
     public List<QuotaWindow> HistoryWindows => [.. State.Snapshot?.Windows ?? [], .. Merged?.Expired ?? []];
     /// 结果来自早已离线的机器时，它是什么时候读到的。
@@ -161,7 +164,7 @@ public sealed record QuotaSource
     public string? Root { get; init; }
     /// Claude 的“读取重置卡”。
     public bool ReadResets { get; init; } = true;
-    /// 自定义的 agy 路径。
+    /// 自定义的 agy、arkcli 路径。
     public string? ToolPath { get; init; }
     /// 为空表示跟随通用设置。
     public int? RefreshMinutes { get; init; }

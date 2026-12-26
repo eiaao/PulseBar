@@ -17,9 +17,9 @@ static class QuotasView
 
     static FrameworkElement Overview(AppState state, List<QuotaEntry> entries, PopoverView view)
     {
-        var rows = entries.Where(e => !e.Source.Info.IsBalance).Chunk(2).Select(row => (UIElement)UI.Columns(8, row
+        var rows = entries.Where(e => !e.IsBalance).Chunk(2).Select(row => (UIElement)UI.Columns(8, row
             .Select(e => (UIElement)UI.Button(Tile(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title, slow: true)).Concat(row.Length == 1 ? [new Border()] : []).ToArray()));
-        var balances = entries.Where(e => e.Source.Info.IsBalance).Select(e => (UIElement)UI.Button(BalanceRow(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title, slow: true));
+        var balances = entries.Where(e => e.IsBalance).Select(e => (UIElement)UI.Button(BalanceRow(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title, slow: true));
         return UI.V(9, Summary(state, entries, view), UI.V(8, [.. rows, .. balances]), Link(t("quota.manageSources"), () => view.OpenSettings(SettingsPane.Quota)));
     }
 
@@ -30,7 +30,7 @@ static class QuotasView
         return button;
     }
 
-    /// 余额类来源（DeepSeek）：一行，不画环。
+    /// 余额类来源（例如 DeepSeek）：一行，不画环。
     static Border BalanceRow(QuotaEntry entry, bool showsOrigin, PopoverView view)
     {
         var now = DateTimeOffset.Now;
@@ -237,7 +237,7 @@ static class QuotasView
         var history = details is null ? null : HistoryCard.Build(view, entry, details);
         if (snapshot is null && s.Error is null && history is null) parts.Add(UI.Text(t("quota.waitingFirstRefreshDetail"), 11, Theme.TextMuted));
         var trend = details is null || snapshot is null ? null : TrendCard.Build(state, view, entry, details);
-        if (!source.Info.IsBalance) parts.Add(trend);
+        if (!entry.IsBalance) parts.Add(trend);
         parts.Add(history);
         if (details is { Shares.Count: > 1 } or { WaitingFor.Count: > 0 }) parts.Add(Shares(entry, details));
         if (snapshot is { Resets.Count: > 0 })
@@ -251,7 +251,7 @@ static class QuotasView
             parts.Add(UI.Card(UI.V(8, [.. snapshot.Balances.Select(b => UI.Between(
                 UI.V(1, UI.Text(b.Label.Text, 11, Theme.TextSecondary), b.Detail is null ? null : UI.Text(b.Detail.Text, 9.5, Theme.TextMuted)),
                 UI.Text(b.Value.Text, 14, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number)))])));
-        if (source.Info.IsBalance) parts.Add(trend);
+        if (entry.IsBalance && (snapshot is { Amounts.Count: > 0 } || details?.Money.Count > 0)) parts.Add(trend); // key 限额没有余额可记
         foreach (var note in snapshot?.Notes ?? []) parts.Add(UI.H(5, UI.Icon(Icons.Info, 10, Theme.TextMuted), new Border { MaxWidth = 340, Child = Sheets.Wrap(note.Text, 10, Theme.TextMuted) }));
         return UI.V(12, [.. parts]);
     }

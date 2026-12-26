@@ -552,7 +552,7 @@ sealed class AppState : ISyncHost, IDisposable
     public IEnumerable<QuotaEntry> Added => demoEntries ?? settings.Quotas.Select(s => new QuotaEntry(s, State(s)));
 
     /// 额度页的卡片：同一账号只有一张，不管在几台电脑上；没打开同步时就是本机的来源。订阅在前、剩余最少的在最前；只有余额的排在后面。
-    public List<QuotaEntry> Entries => [.. Cards().OrderBy(e => e.Source.Info.IsBalance).ThenBy(e => e.State.Snapshot?.Tightest?.Remaining ?? 101)];
+    public List<QuotaEntry> Entries => [.. Cards().OrderBy(e => e.IsBalance).ThenBy(e => e.State.Snapshot?.Tightest?.Remaining ?? 101)];
 
     List<QuotaEntry> Cards()
     {

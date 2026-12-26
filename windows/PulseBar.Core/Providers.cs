@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text;
@@ -16,7 +15,8 @@ public enum DisclosureKind { File, Key, Database, Command, Network }
 public sealed record ProviderContext(QuotaSource Source, string? Secret, ProviderSnapshot? Previous, bool Manual, string ProbeDirectory, bool Syncing = false)
 {
     /// 账号读不到时标识为空，不能用别的值代替，否则会把两个账号当成一个。
-    public string? AccountKey(string? account) => string.IsNullOrEmpty(account) ? null : SyncId.Account(Source.Provider, Source.Site?.Id ?? "", account);
+    /// `site` 只在和来源选的站点不同时给。
+    public string? AccountKey(string? account, string? site = null) => string.IsNullOrEmpty(account) ? null : SyncId.Account(Source.Provider, site ?? Source.Site?.Id ?? "", account);
 }
 
 /// 一家厂商。`Key` 不为空表示要用户填 API key，否则读本机登录，添加前先列出 `Disclosures`。
@@ -89,6 +89,20 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
         { Keywords = ["稀宇"], Key = (Msg.Of("provider.minimax.keyLabel"), "eyJ…", "https://platform.minimaxi.com/user-center/payment/token-plan"), Regions = [China("api.minimaxi.com", "minimaxi.com"), International("api.minimax.io", "minimax.io")] },
         new("deepseek", "DeepSeek", "deepseek", KeyProviders.DeepSeek)
         { IsBalance = true, Keywords = ["深度求索"], Key = ("DeepSeek API key", "sk-…", "https://platform.deepseek.com/api_keys") },
+        new("opencodego", "OpenCode Go", "opencode", KeyProviders.OpenCodeGo) { Keywords = ["Zen"], Key = ("OpenCode Go API key", "sk-…", "https://opencode.ai/docs/console/go/") },
+        new("openrouter", "OpenRouter", "openrouter", KeyProviders.OpenRouter) { IsBalance = true, Key = ("OpenRouter API key", "sk-or-v1-…", "https://openrouter.ai/settings/management-keys") },
+        new("mimo", "Xiaomi MiMo", "mimo", KeyProviders.MiMo)
+        {
+            Keywords = ["小米"], Key = (Msg.Of("provider.mimo.keyLabel"), "tp-… / sk-…", "https://mimo.mi.com/platform/console/plan-manage"),
+            Regions = [China("token-plan-cn.xiaomimimo.com", "token-plan-cn"), new("singapore", Msg.Of("provider.mimo.regionSingapore", ("host", "token-plan-sgp")), "token-plan-sgp.xiaomimimo.com"),
+                new("europe", Msg.Of("provider.mimo.regionEurope", ("host", "token-plan-ams")), "token-plan-ams.xiaomimimo.com")],
+        },
+        new("ollama", "Ollama Cloud", "ollama", KeyProviders.Ollama) { Key = ("Ollama API key", "", "https://ollama.com/settings/keys") },
+        new("ark", "Volcengine Ark", "volcengine", ArkProvider.Fetch)
+        {
+            Keywords = ["火山方舟", "火山引擎", "豆包", "Doubao", "arkcli", "Coding Plan", "Agent Plan"], Tools = ArkProvider.Tools,
+            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.ark.command.title"), "provider.ark.command.detail")],
+        },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。
@@ -429,9 +443,7 @@ static partial class AntigravityProvider
 {
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
     {
-        var onPath = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries).Select(d => Path.Combine(d.Trim('"'), "agy.exe"));
-        var tool = new[] { c.Source.ToolPath }.OfType<string>().Concat(c.Source.Info.Tools).Select(Environment.ExpandEnvironmentVariables).Concat(onPath).FirstOrDefault(File.Exists)
-            ?? throw new ProviderException(Msg.Of("provider.antigravity.notFound"));
+        var tool = CommandLine.Find(c.Source, "agy.exe") ?? throw new ProviderException(Msg.Of("provider.antigravity.notFound"));
         Directory.CreateDirectory(c.ProbeDirectory);
         // 输出里没有账号，只有日志里有。让它写到单独的文件，读到的就一定是这次查询的账号。
         var log = Path.Combine(c.ProbeDirectory, $"agy-{Guid.NewGuid()}.log");
@@ -461,29 +473,7 @@ static partial class AntigravityProvider
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    static async Task<(int Code, string Output, string Errors)> Run(string tool, string directory, params string[] arguments)
-    {
-        var start = new ProcessStartInfo(tool, arguments)
-        { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
-        start.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true";
-        Process process;
-        try { process = Process.Start(start)!; }
-        catch (System.ComponentModel.Win32Exception e) { throw new ProviderException(Msg.Of("error.tool.cannotStart", ("tool", tool), ("reason", e.Message))); }
-        using (process)
-        {
-            process.StandardInput.Close();
-            Task<string> output = process.StandardOutput.ReadToEndAsync(), errors = process.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-            try { await process.WaitForExitAsync(timeout.Token); }
-            catch (OperationCanceledException)
-            {
-                process.Kill(entireProcessTree: true);
-                await process.WaitForExitAsync(); // 退出后才删得掉日志
-                throw new ProviderException(Msg.Of("error.tool.timeout", ("tool", "agy"), ("seconds", 25)));
-            }
-            return (process.ExitCode, await output, await errors);
-        }
-    }
+    static Task<(int Code, string Output, string Errors)> Run(string tool, string directory, params string[] arguments) => CommandLine.Run(tool, "agy", directory, 25, ("AGY_CLI_DISABLE_AUTO_UPDATE", "true"), arguments);
 
     static readonly (string Id, string Kind, string Name, double Seconds)[] known =
     [
@@ -667,8 +657,8 @@ static class Jwt
     }
 }
 
-/// 用户填 API key 的四家。
-static class KeyProviders
+/// 用户填 API key 的几家；后加的在 MoreProviders.cs。
+static partial class KeyProviders
 {
     public const string ZaiHost = "api.z.ai";
 
