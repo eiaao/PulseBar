@@ -115,7 +115,7 @@ static class QuotasView
             grid.Children.Add(metrics);
             body = grid;
             if (layout.Pairs.Count != 1 && snapshot.Windows.Count > 1)
-                footnote = t("quota.windowReset", ("window", snapshot.Tightest!.Label.Short), ("reset", UI.Reset(snapshot.Tightest.ResetsAt, now)));
+                footnote = t("quota.windowReset", ("window", snapshot.Tightest!.Label.Short), ("reset", UI.Reset(snapshot.Tightest, now)));
         }
         else
         {
@@ -170,7 +170,7 @@ static class QuotasView
         {
             var only = layout.Primary[0];
             return UI.V(1, UI.Text(Metric.Percent(only.Remaining), 21, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), UI.Text(only.Label.Text, 10, Theme.TextSecondary, FontWeights.Medium),
-                UI.Text(UI.Reset(only.ResetsAt, now), 9, Theme.TextMuted));
+                UI.Text(UI.Reset(only, now), 9, Theme.TextMuted));
         }
         var paired = layout.Pairs.Count == 1;
         if (paired && layout.Pairs[0].Name is { } pool) rows.Add(UI.Text(pool.Text, 8.5, Theme.TextMuted, FontWeights.SemiBold));
@@ -287,7 +287,7 @@ static class QuotasView
         var chip = UI.Box(UI.H(3, UI.Icon(status.Icon(), status == QuotaStatus.Warn ? 7 : 9.5, status.Color()), UI.Text(status.Label(), 10, status.Color(), FontWeights.SemiBold)), Theme.Fade(status.Color(), 0.13), new(6, 1.5, 6, 1.5), 9);
         chip.HorizontalAlignment = HorizontalAlignment.Left;
         FrameworkElement Column(QuotaWindow w) => UI.V(1, UI.H(4, UI.Dot(w.Status().Color()), UI.Text(w.Label.Text, 10.5, Theme.TextSecondary, FontWeights.SemiBold)),
-            UI.H(2, UI.Text($"{Math.Round(w.Remaining)}", 27, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), Percent()), UI.Text(UI.Reset(w.ResetsAt, now), 9.5, Theme.TextMuted));
+            UI.H(2, UI.Text($"{Math.Round(w.Remaining)}", 27, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), Percent()), UI.Text(UI.Reset(w, now), 9.5, Theme.TextMuted));
         FrameworkElement body;
         if (layout.Pairs.Count >= 2)
         {
@@ -301,7 +301,7 @@ static class QuotasView
             UIElement Cell(QuotaWindow w) => UI.H(3, UI.Dot(w.Status().Color(), 4.5), UI.Text(Metric.Percent(w.Remaining), 13.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number));
             body = UI.V(4, [Row("", UI.Text(t("window.fiveHour"), 9, Theme.TextMuted, FontWeights.Bold), UI.Text(t("window.weekly"), 9, Theme.TextMuted, FontWeights.Bold)),
                 .. layout.Pairs.Take(3).Select(p => Row(p.Name?.Text ?? t("quota.mainPool"), Cell(p.Five), Cell(p.Week))),
-                UI.Text(t("quota.tightestReset", ("window", tight.Label.Short), ("reset", UI.Reset(tight.ResetsAt, now))), 9.5, Theme.TextMuted)]);
+                UI.Text(t("quota.tightestReset", ("window", tight.Label.Short), ("reset", UI.Reset(tight, now))), 9.5, Theme.TextMuted)]);
         }
         else body = UI.Columns(10, [.. layout.Primary.Select(Column)]);
         var legendText = UI.Text(t("quota.paceLegend"), 9, Theme.TextMuted);
@@ -332,7 +332,7 @@ static class QuotasView
         var exhaust = w.RunsOutIn(now) is { } left && UI.Until(now + left, now) is { } text
             ? UI.Text(t("quota.pace.exhaustIn", ("duration", text)), 10, w.Status() == QuotaStatus.Good ? Theme.TextMuted : w.Status().Color()) : UI.Text("", 10, Theme.TextMuted);
         return UI.V(3, UI.Between(name, UI.H(6, UI.Text(Metric.Percent(w.Remaining), 12.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), UI.Text(t("quota.remaining"), 9.5, Theme.TextMuted))),
-            new RemainingBar(w), UI.Between(exhaust, UI.Text(UI.Reset(w.ResetsAt, now), 10, Theme.TextMuted)));
+            new RemainingBar(w), UI.Between(exhaust, UI.Text(UI.Reset(w, now), 10, Theme.TextMuted)));
     }
 
     static Border ResetCard(ResetCredit credit, string brand, double hue, DateTimeOffset now, PopoverView view)

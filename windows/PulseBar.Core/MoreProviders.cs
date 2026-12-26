@@ -226,6 +226,53 @@ static partial class KeyProviders
         }
         return snapshot;
     }
+
+    // MARK: 阶跃 Step Plan
+
+    /// 按月发放的套餐额度和另购的加油包各是一个额度桶，用完或到期就没有了，不会重置。只有国内地址。
+    /// 文档：https://platform.stepfun.com/docs/zh/step-plan/usage.md
+    public static async Task<ProviderSnapshot> StepFun(ProviderContext c)
+    {
+        using var doc = (await HttpReply.Get("https://api.stepfun.com/step_plan/v1/usage", Auth(c))).Ok(KeyRejected("StepFun"));
+        var (snapshot, account) = ReadStepFun(doc.RootElement, DateTimeOffset.Now);
+        return snapshot with { AccountKey = c.AccountKey(account) };
+    }
+
+    public static (ProviderSnapshot Snapshot, string Account) ReadStepFun(JsonElement root, DateTimeOffset now)
+    {
+        var (account, plan, quota) = (root.Part("account").Need("id"), root.Part("plan"), root.Part("quota"));
+        if (quota.Need("state") is var state && state != "known") throw new ProviderException(Msg.Of("provider.stepfun.unknownState", ("state", state)));
+        // 官方先扣先到期的，也按这个顺序列。
+        var buckets = quota.Items("credit_buckets").OrderBy(b => b.Number("expires_at_ms")).ToList();
+        // 官方没写时间窗口里有什么，只看有没有。
+        var hasWindows = quota.Items("windows").Any();
+        if (buckets.Count == 0) throw new ProviderException(Msg.Of(hasWindows ? "provider.stepfun.windowsUnsupported" : "provider.stepfun.noPlan"));
+
+        // 只有国内站，和控制台一样按北京时间写。官方价格页用 M（百万）写 Credit。
+        static string Beijing(double ms) => DateTimeOffset.FromUnixTimeMilliseconds((long)ms).ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        static string Credits(double value) => (value / 1_000_000).ToString("#,0.##", CultureInfo.InvariantCulture) + "M";
+        var snapshot = new ProviderSnapshot(plan.Str("name") is { } name ? ShortPlan(name) : null, now);
+        Dictionary<string, int> seen = [];
+        foreach (var bucket in buckets)
+        {
+            // 加油包可以买几个，同类的从第二个起加序号。
+            var (type, expires) = (bucket.Need("type"), bucket.Number("expires_at_ms"));
+            var number = seen[type] = seen.GetValueOrDefault(type) + 1;
+            var label = type == "subscription" ? Msg.Of("window.plan") : Msg.Of("provider.stepfun.otherBucket", ("type", type));
+            if (number > 1) label = Msg.Of("provider.stepfun.numbered", ("name", label), ("number", number));
+            snapshot.Windows.Add(new(number == 1 ? type : $"{type}-{number}", label, bucket.Number("used_percent"), Parse.Millis(bucket.Num("resets_at_ms")), null) { ExpiresAt = Parse.Millis(expires) });
+            snapshot.Balances.Add(new(label, Credits(bucket.Number("remaining")), Msg.Of("provider.stepfun.totalAndExpiry", ("total", Credits(bucket.Number("total"))), ("date", Beijing(expires)))));
+        }
+        if (quota.Bool("allowed") == false) snapshot.Notes.Add(Msg.Of("provider.stepfun.blocked", ("reason", quota.Str("reason") ?? "—")));
+        if (hasWindows) snapshot.Notes.Add(Msg.Of("provider.stepfun.windowsUnsupported"));
+        // 季付、年付按月发额度：订阅比当月额度晚到期。
+        if (plan.Get("subscription")?.Number("expires_at_ms") is { } end && !buckets.Any(b => b.Str("type") == "subscription" && b.Num("expires_at_ms") == end))
+            snapshot.Notes.Add(Msg.Of("provider.stepfun.subscriptionEnds", ("date", Beijing(end))));
+        return (snapshot, account);
+    }
+
+    /// `Token-Plus-月付-官方原价` 太长，标签里只留付费方式之前的 `Token-Plus`。
+    static string ShortPlan(string name) => string.Join("-", name.Split('-', StringSplitOptions.RemoveEmptyEntries).TakeWhile(p => p.All(char.IsAscii))) is { Length: > 0 } code ? code : name;
 }
 
 /// 火山方舟个人版 Agent Plan、Coding Plan：只调用官方 CLI `arkcli usage plan`，登录由 arkcli 自己管。

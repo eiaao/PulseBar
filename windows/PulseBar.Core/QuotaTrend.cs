@@ -318,6 +318,11 @@ public sealed class QuotaDetails
     public List<string> WaitingFor { get; set; } = [];
     public Msg? Error { get; set; }
 
+    /// 每日变化里可以看的长周期窗口。GLM 的 MCP 是工具调用额度，不是模型用量。
+    /// 到期作废的点数不记历史；从别的电脑同步来的没有到期时间，靠“没有记录，也没有重置时间和周期长度”认出来。
+    public List<QuotaWindow> TrendWindows(IEnumerable<QuotaWindow> windows, string provider) => [.. windows.Where(w => !w.IsShort && !(provider == "glm" && w.Id == "mcp")
+        && (Windows.ContainsKey(w.Id) || w.IsRecorded && (w.ResetsAt is not null || w.DurationSeconds is not null)))];
+
     /// `points`：这个窗口每涨 1 个百分点的用量，从旧到新。
     public void Estimate(string window, UsageTotals[] points)
     {
@@ -352,9 +357,6 @@ public static class UsageLink
 
     static IEnumerable<string> Defaults(QuotaSource s, IReadOnlyList<UsageSource> usage) => s.Provider == "antigravity" ? ["agy"]
         : s.Info.HasRoot ? usage.Where(u => u.Kind == (s.Provider == "claude" ? LogKind.Claude : LogKind.Codex) && string.Equals(u.Root, s.Directory, StringComparison.OrdinalIgnoreCase)).Select(u => u.Id) : [];
-
-    /// 每日变化里可以看的长周期窗口。GLM 的 MCP 是工具调用额度，不是模型用量。
-    public static List<QuotaWindow> TrendWindows(IEnumerable<QuotaWindow> windows, string provider) => [.. windows.Where(w => !w.IsShort && !(provider == "glm" && w.Id == "mcp"))];
 
     /// `window` 为空时看整个订阅。模型名未知的只有 Codex 能确定归属。
     public static bool Includes(string? model, string provider, string? window)

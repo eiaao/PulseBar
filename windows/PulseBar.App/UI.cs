@@ -215,8 +215,9 @@ static class UI
             : I18n.t($"duration.{style}.minutes", ("minutes", Math.Max(1, rest)));
     }
 
-    public static string Reset(DateTimeOffset? date, DateTimeOffset now) => date is null ? I18n.t("quota.reset.unknown")
-        : Until(date, now) is { } left ? I18n.t("quota.reset.in", ("duration", left)) : I18n.t("quota.reset.soon");
+    /// 不重置、只会到期的额度写到期时间。
+    public static string Reset(QuotaWindow w, DateTimeOffset now) => w.ResetsAt is not null ? Until(w.ResetsAt, now) is { } left ? I18n.t("quota.reset.in", ("duration", left)) : I18n.t("quota.reset.soon")
+        : w.ExpiresAt is null ? I18n.t("quota.reset.unknown") : Until(w.ExpiresAt, now) is { } rest ? I18n.t("quota.credit.expiresIn", ("duration", rest)) : I18n.t("quota.credit.expired");
 
     /// 离线卡片右上角用的短写法。
     public static string ShortAgo(DateTimeOffset date, DateTimeOffset now)

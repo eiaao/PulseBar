@@ -113,6 +113,7 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
             Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.ark.command.title"), "provider.ark.command.detail")],
         },
         new("factory", "Factory Droid", "factory", KeyProviders.Factory) { Keywords = ["Factory AI", "Droid Core"], Key = ("Factory API key", "fk-…", "https://app.factory.ai/settings/api-keys"), ApiHost = "api.factory.ai" },
+        new("stepfun", "StepFun", "stepfun", KeyProviders.StepFun) { Keywords = ["阶跃星辰", "Step Plan"], Key = ("Step API key", "", "https://platform.stepfun.com/interface-key"), ApiHost = "api.stepfun.com" },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。

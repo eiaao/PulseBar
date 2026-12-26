@@ -116,10 +116,11 @@ public sealed class QuotaHistory : IDisposable
     public void Record(string source, string provider, ProviderSnapshot snapshot, DateTimeOffset at)
     {
         var now = at.Stored();
+        List<QuotaWindow> windows = [.. snapshot.Windows.Where(w => w.IsRecorded)];
         // 5 小时窗口变化太快，不记变化点。
-        List<QuotaSample> readings = [.. snapshot.Windows.Where(w => !w.IsShort).Select(w => new QuotaSample(w.Id, QuotaSample.Percent, now, now, w.UsedPercent, w.ResetsAt?.Stored(), w.DurationSeconds)),
+        List<QuotaSample> readings = [.. windows.Where(w => !w.IsShort).Select(w => new QuotaSample(w.Id, QuotaSample.Percent, now, now, w.UsedPercent, w.ResetsAt?.Stored(), w.DurationSeconds)),
             .. snapshot.Amounts.Select(a => new QuotaSample($"balance:{a.Currency}:{a.Kind}", a.Currency, now, now, a.Value, null, null))];
-        if (snapshot.Windows.Count == 0 && readings.Count == 0) return;
+        if (windows.Count == 0 && readings.Count == 0) return;
         using var tx = db.BeginTransaction();
         var last = db.Rows("SELECT max(at) FROM (SELECT max(last_seen_at) AS at FROM quota_cycles WHERE source_id=?1 UNION ALL SELECT max(last_at) / 1000.0 FROM quota_samples WHERE source_id=?1)", r => r.Seconds(0), source)[0];
         if (last is { } before)
@@ -127,7 +128,7 @@ public sealed class QuotaHistory : IDisposable
             if (now - before < TimeSpan.FromMinutes(-5)) throw new MsgException(Msg.Of("error.quota.clockBehind"));
             if (now <= before) return; // 校时造成的小幅回拨，下次刷新再记
         }
-        foreach (var w in snapshot.Windows) RecordCycle(source, provider, w with { ResetsAt = w.ResetsAt?.Stored() }, now);
+        foreach (var w in windows) RecordCycle(source, provider, w with { ResetsAt = w.ResetsAt?.Stored() }, now);
         RecordSamples(source, readings, now);
         tx.Commit();
     }

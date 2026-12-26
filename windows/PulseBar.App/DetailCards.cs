@@ -28,7 +28,8 @@ static class TrendCard
     static string Money(double v, string currency) => PulseBar.Metric.Money(v, currency);
     static string AxisMoney(double v, string currency) => (currency switch { "CNY" => "¥", "USD" => "$", _ => "" }) + Metric.AxisTokens(v);
 
-    public static FrameworkElement Build(AppState state, PopoverView view, QuotaEntry entry, QuotaDetails data)
+    /// 没有可画的窗口，也不能关联本机用量时为空：等多久都不会有数据，整张卡片不显示。
+    public static FrameworkElement? Build(AppState state, PopoverView view, QuotaEntry entry, QuotaDetails data)
     {
         var (source, choices) = (entry.Source, view.Choices);
         var balance = entry.IsBalance;
@@ -44,7 +45,8 @@ static class TrendCard
         }
         else
         {
-            var windows = UsageLink.TrendWindows(entry.HistoryWindows, source.Provider);
+            var windows = data.TrendWindows(entry.HistoryWindows, source.Provider);
+            if (windows.Count == 0 && !UsageLink.Supported(source.Provider)) return null;
             series = [.. windows.Select(w => (w.Id, w.Label.Text))];
             // 默认看主周额度；没有就看第一个长周期窗口。
             window = windows.FirstOrDefault(w => w.Id == choices.Series) ?? windows.FirstOrDefault(w => !w.Id.StartsWith("model:") && w.DurationSeconds is >= 6 * 86400 and <= 8 * 86400) ?? windows.FirstOrDefault();

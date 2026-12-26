@@ -164,6 +164,67 @@ public sealed class MoreProviderTests : ChineseTests
             Throws(key, () => KeyProviders.ReadFactory(J($$"""{"hasActiveSubscription":{{subscribed}}}"""), now), I18n.t(key));
     }
 
+    const string stepMonthly = """{"type":"subscription","total":"1600000000","remaining":"983000000","used_percent":38.5625,"resets_at_ms":null,"expires_at_ms":1769875200000}""";
+    static (ProviderSnapshot Snapshot, string Account) StepFun(string buckets, string windows = "[]", string state = "known", string allowed = """true,"reason":null""", long ends = 1769875200000) => KeyProviders.ReadStepFun(J($$$"""
+        {"schema_version":1,"account":{"id":"123456789012345678"},"plan":{"state":"known","family":"token","name":"Token-Plus-月付-官方原价","subscription":{"id":"123456","expires_at_ms":{{{ends}}}}},
+         "quota":{"state":"{{{state}}}","allowed":{{{allowed}}},"windows":{{{windows}}},"credit_buckets":[{{{buckets}}}]}}
+        """), now);
+
+    /// 样例取自官方文档：https://platform.stepfun.com/docs/zh/step-plan/usage.md
+    [Fact] public void StepFunBuckets()
+    {
+        var (s, account) = StepFun(stepMonthly);
+        Eq("账号和套餐", (account, s.Plan, s.Notes.Count), ("123456789012345678", "Token-Plus", 0));
+        // 到期时间不能当成重置时间；存进缓存再读回来，到期时间还在。
+        var w = System.Text.Json.JsonSerializer.Deserialize<ProviderSnapshot>(System.Text.Json.JsonSerializer.Serialize(s))!.Windows[0];
+        Eq("到期", (w.UsedPercent, w.ResetsAt, w.ExpiresAt), (38.5625, (DateTimeOffset?)null, DateTimeOffset.FromUnixTimeSeconds(1_769_875_200)));
+        Eq("余量", s.Balances[0].Value.Text + s.Balances[0].Detail!.Text, "983M共 1,600M Credit · 2026-02-01 00:00（北京时间）到期");
+
+        // 每个桶单独显示，先到期的在前；同类的名称不能重复。年付的订阅另写到期时间。
+        string Pack(string remaining, string percent, long expires) => $$"""{"type":"addon","total":"400000000","remaining":"{{remaining}}","used_percent":{{percent}},"resets_at_ms":null,"expires_at_ms":{{expires}}}""";
+        s = StepFun(string.Join(",", Pack("400000000", "0", 1771000000000), stepMonthly, Pack("500000", "99.875", 1769000000000)), ends: 1798732800000).Snapshot;
+        Eq("分开", s.Windows.Select(x => $"{x.Id} {x.Label} {x.UsedPercent}"), new[] { "addon 其他额度 addon 99.875", "subscription 套餐额度 38.5625", "addon-2 其他额度 addon 2 0" });
+        Eq("各自的余量", Values(s), new[] { "0.5M", "983M", "400M" });
+        Eq("订阅到期", s.Notes.Select(n => n.Text), new[] { "订阅 2027-01-01 00:00（北京时间）到期，套餐额度在这之前按月发放" });
+
+        // 读不到额度的几种情况都是错误；还有额度但不让调用、读不懂的时间窗口要写出来。
+        Throws("没有套餐", () => StepFun(""), I18n.t("provider.stepfun.noPlan"));
+        Throws("状态不明", () => StepFun(stepMonthly, state: "unknown"), I18n.t("provider.stepfun.unknownState", ("state", "unknown")));
+        Throws("旧套餐", () => StepFun("", windows: """[{"any":1}]"""), I18n.t("provider.stepfun.windowsUnsupported"));
+        Eq("备注", StepFun(stepMonthly, """[{"any":1}]""", allowed: "false,\"reason\":\"risk_control\"").Snapshot.Notes.Select(n => n.Key), new[] { "provider.stepfun.blocked", "provider.stepfun.windowsUnsupported" });
+    }
+
+    /// 到期作废的点数不是周期额度：首月、加油包到期后序号前移、跨月，都不能留下历史，详情页也不留空的趋势卡片。
+    [Fact] public void ExpiringCreditsLeaveNoHistory()
+    {
+        using var history = new QuotaHistory(Path.Combine(Temp(), "history.sqlite"));
+        var start = DateTimeOffset.FromUnixTimeSeconds(1_767_196_800);
+        string Bucket(string type, double percent, double days, string resets = "null") => $$"""{"type":"{{type}}","total":"1000","remaining":"500","used_percent":{{percent}},"resets_at_ms":{{resets}},"expires_at_ms":{{start.AddDays(days).ToUnixTimeMilliseconds()}}}""";
+        ProviderSnapshot See(double day, params string[] buckets)
+        {
+            var s = StepFun(string.Join(",", buckets)).Snapshot;
+            history.Record("s", "stepfun", s, start.AddDays(day));
+            return s;
+        }
+        List<QuotaWindow> Drawn(ProviderSnapshot s, double day)
+        {
+            var (cycles, brief) = history.Overview("s", s.Windows, start.AddDays(day));
+            Eq("消耗记录", cycles.Count + brief.Count, s.Windows.Count(w => w.IsRecorded));
+            QuotaDetails details = new() { Days = QuotaTrend.DayStarts(start.AddDays(day), TimeZoneInfo.Utc) };
+            details.Fill(history.Load("s", start.AddDays(day)), start.AddDays(day), TimeZoneInfo.Utc, null);
+            return details.TrendWindows(s.Windows, "stepfun");
+        }
+        See(0, Bucket("subscription", 0, 31), Bucket("addon", 100, 3), Bucket("addon", 0, 10));
+        See(1.5, Bucket("subscription", 2, 31), Bucket("addon", 100, 3), Bucket("addon", 17, 10));
+        See(3.5, Bucket("subscription", 85, 31), Bucket("addon", 17, 10)); // 先到期的没了，另一个的序号前移
+        var s = See(32, Bucket("subscription", 17, 59));
+        Assert.Empty(Drawn(s, 32));
+        // 同步到别的电脑上，窗口没有到期时间。
+        Assert.Empty(new QuotaDetails { Days = [] }.TrendWindows(SyncState.Snapshot.From(s).Local.Windows, "stepfun"));
+        // 给了重置时间的，照常当周期额度。
+        Eq("会重置的", Drawn(See(33, Bucket("subscription", 17, 59, "1772380800000")), 33).Select(w => w.Id), new[] { "subscription" });
+    }
+
     /// 填 key 的来源都要写明 key 发往哪里。
     [Fact] public void EveryKeySourceNamesItsHost() => Eq("没写网址的", ProviderInfo.All.Where(p => p.Key is not null && p.ApiHost is null && p.Regions.Length == 0).Select(p => p.Id), Array.Empty<string>());
 

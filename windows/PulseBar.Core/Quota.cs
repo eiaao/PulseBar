@@ -4,6 +4,10 @@ namespace PulseBar;
 /// `DurationSeconds` 厂商没给就留空，不猜。
 public sealed record QuotaWindow(string Id, Msg Label, double UsedPercent, DateTimeOffset? ResetsAt, double? DurationSeconds)
 {
+    /// 不重置的额度什么时候作废；会重置的不填。
+    public DateTimeOffset? ExpiresAt { get; init; }
+    /// 只会到期、不会重置的额度没有周期，不记历史，也不画趋势和预测。
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsRecorded => ResetsAt is not null || ExpiresAt is null;
     [System.Text.Json.Serialization.JsonIgnore] public double Remaining => Math.Clamp(100 - UsedPercent, 0, 100);
     /// 5 小时一类的短窗口：每天清零几次，不记每日变化。
     [System.Text.Json.Serialization.JsonIgnore] public bool IsShort => ShortWindow(Id, DurationSeconds);
