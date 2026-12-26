@@ -13,7 +13,7 @@ public sealed class DialogueTests : ChineseTests
     readonly string pids = Path.Combine(Temp(), "pids");
 
     /// 先写下自己的进程号；`child` 时再启动一个占着输出管道不放的子进程。
-    Task<(int Code, byte[] Output, string Errors)> Run(string script, int seconds, bool child = false) => CommandLine.Converse("powershell.exe", "sh", Temp(), seconds, dialogue, "-NoProfile", "-Command",
+    Task<(int Code, byte[] Output, string Errors)> Run(string script, int seconds, bool child = false) => CommandLine.Converse("powershell.exe", "sh", Temp(), seconds, dialogue, [], "-NoProfile", "-Command",
         $"$ids = @($PID); {(child ? "$ids += (Start-Process ping.exe '-n 60 127.0.0.1' -NoNewWindow -PassThru).Id; " : "")}[IO.File]::WriteAllLines('{pids}', [string[]]$ids); {script}");
 
     void AllGone(int count)

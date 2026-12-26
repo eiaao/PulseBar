@@ -140,6 +140,11 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
             IsSpending = true, Keywords = ["Anthropic"], Key = (Msg.Of("provider.spending.keyLabel", ("provider", "Claude")), "sk-ant-admin…", "https://platform.claude.com/settings/admin-keys"),
             ApiHost = "api.anthropic.com", KeyNote = Msg.Of("provider.claudeapi.keyNote"), SuggestedMinutes = 15, // 官方几个小时才更新一次
         },
+        new("bailian", "Aliyun Bailian", "bailian", BailianProvider.Fetch)
+        {
+            Keywords = ["百炼", "阿里云", "Alibaba Cloud", "Model Studio", "Coding Plan", "Token Plan"], Tools = BailianProvider.Tools, SuggestedMinutes = 10,
+            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "bl usage coding-plan / token-plan --output json")), "provider.bailian.detail")],
+        },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。
@@ -514,7 +519,7 @@ static partial class AntigravityProvider
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    static Task<(int Code, string Output, string Errors)> Run(string tool, string directory, params string[] arguments) => CommandLine.Run(tool, "agy", directory, 25, ("AGY_CLI_DISABLE_AUTO_UPDATE", "true"), arguments);
+    static Task<(int Code, string Output, string Errors)> Run(string tool, string directory, params string[] arguments) => CommandLine.Run(tool, "agy", directory, 25, [("AGY_CLI_DISABLE_AUTO_UPDATE", "true")], arguments);
 
     static readonly (string Id, string Kind, string Name, double Seconds)[] known =
     [

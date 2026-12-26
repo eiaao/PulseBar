@@ -287,7 +287,7 @@ static partial class ArkProvider
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
     {
         var tool = CommandLine.Find(c.Source, "arkcli.exe", "arkcli.cmd") ?? throw new ProviderException(Msg.Of("provider.ark.notFound"));
-        var (code, output, errors) = await CommandLine.Run(Program(tool), "arkcli", c.ProbeDirectory, 30, ("ARKCLI_NO_UPDATE_NOTIFIER", "1"), "usage", "plan", "--format", "json");
+        var (code, output, errors) = await CommandLine.Run(Program(tool), "arkcli", c.ProbeDirectory, 30, [("ARKCLI_NO_UPDATE_NOTIFIER", "1")], "usage", "plan", "--format", "json");
         if (code != 0) throw Failure(output, errors);
         using var doc = JsonDocument.Parse(output);
         var (snapshot, account) = Read(doc.RootElement, DateTimeOffset.Now);
@@ -359,7 +359,7 @@ static partial class CopilotProvider
         var logs = Directory.CreateTempSubdirectory("pulsebar-copilot-").FullName;
         try
         {
-            var (code, output, errors) = await CommandLine.Converse(Program(tool), "copilot", c.ProbeDirectory, 30, Questions, "--headless", "--no-auto-update", "--log-level", "none", "--log-dir", logs, "--stdio");
+            var (code, output, errors) = await CommandLine.Converse(Program(tool), "copilot", c.ProbeDirectory, 30, Questions, [], "--headless", "--no-auto-update", "--log-level", "none", "--log-dir", logs, "--stdio");
             if (Answer(QuotaId, output) is null) throw Stopped(code, output, errors);
             var (snapshot, account) = Read(output, DateTimeOffset.Now);
             return snapshot with { AccountKey = c.AccountKey(account) };
@@ -479,8 +479,7 @@ static partial class CopilotProvider
         // VS Code 在 PATH 里放了一个同名的转发程序，没装 CLI 时它这样说。
         if (errors.Contains("Copilot CLI was not found")) return new(Msg.Of("provider.copilot.notFound"));
         // 标准输出是协议正文，里面可能有用户名，不能写进错误。
-        var reason = errors.Trim();
-        return new(Msg.Of("error.vendorReply", ("provider", "Copilot CLI"), ("reason", reason.Length == 0 ? $"exit {code}" : reason[..Math.Min(200, reason.Length)])));
+        return new(Msg.Of("error.vendorReply", ("provider", "Copilot CLI"), ("reason", CommandLine.Reason(code, errors))));
     }
 
     [GeneratedRegex("unknown (option|flag|argument|command)|unexpected argument", RegexOptions.IgnoreCase)] private static partial Regex Unknown();
@@ -503,22 +502,26 @@ static class CommandLine
     }
 
     /// 在 `directory` 里运行，超时就结束整个进程树。
-    public static async Task<(int Code, string Output, string Errors)> Run(string tool, string name, string directory, int seconds, (string Name, string Value) variable, params string[] arguments)
+    public static async Task<(int Code, string Output, string Errors)> Run(string tool, string name, string directory, int seconds, (string Name, string Value)[] variables, params string[] arguments)
     {
-        var (code, output, errors) = await Run(tool, name, directory, seconds, null, variable, arguments);
+        var (code, output, errors) = await Run(tool, name, directory, seconds, null, variables, arguments);
         using var text = new StreamReader(new MemoryStream(output), Encoding.UTF8);
         return (code, text.ReadToEnd(), errors);
     }
 
     /// 运行并按 `dialogue` 问答。答完 3 秒还没退出也结束整个进程树，答案照用。
-    public static Task<(int Code, byte[] Output, string Errors)> Converse(string tool, string name, string directory, int seconds, Dialogue dialogue, params string[] arguments) => Run(tool, name, directory, seconds, dialogue, null, arguments);
+    public static Task<(int Code, byte[] Output, string Errors)> Converse(string tool, string name, string directory, int seconds, Dialogue dialogue, (string Name, string Value)[] variables, params string[] arguments) =>
+        Run(tool, name, directory, seconds, dialogue, variables, arguments);
 
-    static async Task<(int Code, byte[] Output, string Errors)> Run(string tool, string name, string directory, int seconds, Dialogue? dialogue, (string Name, string Value)? variable, string[] arguments)
+    /// 没有能认的错误时，拿标准错误里的原话当原因。标准输出里可能有账号，不带。
+    public static string Reason(int code, string errors) => errors.Trim() is { Length: > 0 } text ? text[..Math.Min(200, text.Length)] : $"exit {code}";
+
+    static async Task<(int Code, byte[] Output, string Errors)> Run(string tool, string name, string directory, int seconds, Dialogue? dialogue, (string Name, string Value)[] variables, string[] arguments)
     {
         Directory.CreateDirectory(directory);
         var start = new ProcessStartInfo(tool, arguments)
         { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardErrorEncoding = Encoding.UTF8 };
-        if (variable is { } v) start.Environment[v.Name] = v.Value;
+        foreach (var (key, value) in variables) start.Environment[key] = value;
         Process process;
         try { process = Process.Start(start)!; }
         catch (System.ComponentModel.Win32Exception e) { throw new ProviderException(Msg.Of("error.tool.cannotStart", ("tool", tool), ("reason", e.Message))); }
