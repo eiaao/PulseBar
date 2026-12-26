@@ -73,6 +73,7 @@ PulseBar only reads and queries the sources you add.
 | Xiaomi MiMo\* | Token Plan quota, or account balance with a pay-as-you-go key | API key |
 | Ollama Cloud\* | Monthly included credits, or 5-hour and weekly quotas on legacy plans; purchased credits | API key |
 | Volcengine Ark\* | 5-hour, weekly and monthly quotas for the personal Agent Plan and Coding Plan | Local `arkcli` CLI |
+| Factory Droid\* | 5-hour, weekly and monthly quotas for standard models and Droid Core; extra usage balance | API key |
 
 \* Built from the provider’s official documentation and sample responses. Not yet checked with a real account.
 

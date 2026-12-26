@@ -1158,6 +1158,52 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - Factory Droid
+
+/// 字段按官方接口定义写：https://docs.factory.com/openapi.json 的 `GetBillingTokenLimits200ResponseBody`
+@Suite struct FactoryParsing {
+    let p = FactoryProvider()
+
+    private func reply(standard: String, core: String, extra: String = "") -> Data {
+        json(#"{"usesTokenRateLimitsBilling":true,"hasActiveSubscription":true,"overagePreference":"droidCore","canManageOverage":true,"limits":{"standard":\#(standard),"core":\#(core)}\#(extra)}"#)
+    }
+    private let idle = #"{"usedPercent":0,"windowEnd":null,"secondsRemaining":null}"#
+    private let unlimited = #"{"usedPercent":0,"windowEnd":null,"secondsRemaining":null,"unlimited":true}"#
+
+    @Test func twoPoolsWithTheirOwnWindows() throws {
+        let s = try p.parse(reply(standard: #"{"fiveHour":{"usedPercent":100,"windowEnd":"2027-01-15T10:00:00.000Z","secondsRemaining":7200},"weekly":{"usedPercent":40,"windowEnd":"2027-01-20T00:00:00.000Z","secondsRemaining":403200},"monthly":{"usedPercent":12,"windowEnd":"2027-02-01T00:00:00.000Z","secondsRemaining":1440000}}"#,
+                                  core: #"{"fiveHour":\#(idle),"weekly":\#(idle),"monthly":{"usedPercent":3,"windowEnd":"2027-02-01T00:00:00.000Z","secondsRemaining":1440000}}"#,
+                                  extra: #","extraUsageBalanceCents":1234"#), now: now)
+        #expect(s.windows.map(\.label.zh) == ["标准模型 5 小时", "标准模型 每周", "标准模型 每月", "Droid Core 5 小时", "Droid Core 每周", "Droid Core 每月"])
+        #expect(s.windows.map(\.usedPercent) == [100, 40, 12, 0, 0, 3])
+        #expect(s.windows[0].resetsAt == now.addingTimeInterval(7200))
+        // 还没开始的窗口没有重置时间
+        #expect(s.windows[3].resetsAt == nil)
+        // 5 小时、每周提醒靠这两个判断
+        #expect(s.windows.map(\.isFiveHour) == [true, false, false, true, false, false])
+        #expect(s.windows.map(\.isWeekly) == [false, true, false, false, true, false])
+        guard case let .multiPool(pools, _) = s.windowLayout.mode else { Issue.record("expected two pools"); return }
+        #expect(pools.map(\.displayPoolName.zh) == ["标准模型", "Droid Core"])
+        #expect(s.balances.map(\.value.zh) == ["$12.34"])
+    }
+
+    /// 不限量的窗口接口也写 0%，不能画成满额。
+    @Test func unlimitedWindowsAreNotDrawn() throws {
+        let s = try p.parse(reply(standard: #"{"fiveHour":\#(unlimited),"weekly":\#(unlimited),"monthly":\#(unlimited)}"#,
+                                  core: #"{"fiveHour":\#(idle),"weekly":\#(idle),"monthly":\#(unlimited)}"#), now: now)
+        #expect(s.windows.map(\.id) == ["core-5h", "core-weekly"])
+        #expect(s.balances.map(\.label.zh) == ["标准模型 5 小时", "标准模型 每周", "标准模型 每月", "Droid Core 每月"])
+        #expect(Set(s.balances.map(\.value.zh)) == ["不限"])
+    }
+
+    @Test(arguments: [(false, "provider.factory.noPlan"), (true, "provider.factory.noLimits")])
+    func missingLimitsAreAnErrorNotAnEmptyQuota(subscribed: Bool, key: String) {
+        #expect(throws: ProviderError.vendor(LocalizedMessage(key))) {
+            try p.parse(json(#"{"usesTokenRateLimitsBilling":false,"hasActiveSubscription":\#(subscribed),"overagePreference":null,"canManageOverage":false}"#), now: now)
+        }
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1219,8 +1265,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 14), ("  ", 14), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1),
+        ("", 15), ("  ", 15), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")

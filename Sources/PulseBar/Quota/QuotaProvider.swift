@@ -53,6 +53,7 @@ enum ProviderRegistry {
         MiMoProvider(),
         OllamaCloudProvider(),
         ArkProvider(),
+        FactoryProvider(),
     ]
 
     static func provider(_ id: String) -> (any QuotaProvider)? {

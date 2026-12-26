@@ -283,6 +283,11 @@ enum ProviderBrands {
             red: 0.62, green: 0.50, blue: 0.98,
             logoFile: "copilot.png", monogram: "Co"
         ),
+        // 官方图标没有给使用许可，用字母代替；没有图标，所以不在下面的 `ids` 里。
+        "factory": ProviderBrand(
+            red: 0.93, green: 0.45, blue: 0.20,
+            logoFile: nil, monogram: "F"
+        ),
     ]
 
     /// 可供选择的图标，按显示顺序。
