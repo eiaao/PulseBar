@@ -33,7 +33,7 @@ struct QuotasTabView: View {
     }
 
     /// 详情页左右切换的顺序 = 总览上的顺序。
-    private var navigationOrder: [QuotaStore.Entry] { state.subscriptionEntries + state.balanceEntries }
+    private var navigationOrder: [QuotaStore.Entry] { state.subscriptionEntries + state.moneyEntries }
 
     // MARK: 总览
 
@@ -56,7 +56,7 @@ struct QuotasTabView: View {
                         }
                     }
                 }
-                ForEach(state.balanceEntries) { entry in
+                ForEach(state.moneyEntries) { entry in
                     Button { open(entry.id) } label: { BalanceRow(entry: entry, now: now, showsOrigin: entry.needsOrigin(among: entries)) }
                         .buttonStyle(TilePressStyle())
                 }
@@ -162,11 +162,17 @@ private struct TilePressStyle: ButtonStyle {
     }
 }
 
-/// 余额类来源（DeepSeek、Kimi 开放平台、OpenRouter，MiMo 的按量付费）：一行，不画环。
+/// 余额类来源（DeepSeek、Kimi 开放平台、OpenRouter，MiMo 的按量付费）和花费类来源（OpenAI API、Claude API）：一行，不画环。
 struct BalanceRow: View {
     let entry: QuotaStore.Entry
     let now: Date
     let showsOrigin: Bool
+
+    private var subtitle: String {
+        // 花费不能让人看成余额。
+        if entry.kind == .spending { return "\(t("provider.spending.thisMonth")) · \(t("provider.spending.utcMonth"))" }
+        return entry.state.snapshot?.balances.first?.detail?.text ?? t("quota.payAsYouGoBalance")
+    }
 
     var body: some View {
         HStack(spacing: 9) {
@@ -176,7 +182,7 @@ struct BalanceRow: View {
                     Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
                     if showsOrigin, let merged = entry.merged { OriginLabel(merged: merged).layoutPriority(1) } // 昵称太长时截昵称
                 }
-                Text((entry.state.error ?? entry.state.snapshot?.balances.first?.detail)?.text ?? t("quota.payAsYouGoBalance"))
+                Text(entry.state.error?.text ?? subtitle)
                     .font(.system(size: 9.5)).foregroundStyle(entry.state.error == nil ? Theme.textMuted : Theme.amber).lineLimit(1)
             }
             Spacer()

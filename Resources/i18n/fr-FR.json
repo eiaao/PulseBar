@@ -764,6 +764,8 @@
   "provider.muse.notFound": "muse est introuvable. Installez Muse Code en suivant les instructions de dev.meta.ai, puis exécutez muse login dans le Terminal. S’il est déjà installé, indiquez le chemin de muse dans les réglages.",
   "provider.muse.outdated": "Ce muse n’a pas de commande pour consulter les quotas. Muse Code 1.4.13 ou version ultérieure est requis. Mettez-le à jour et réessayez. S’il s’agit d’un autre programme du même nom, indiquez le chemin dans les réglages.",
   "provider.muse.noAllowance": "Muse Code n’a renvoyé aucun quota d’abonnement ({reason})",
+  "provider.spending.thisMonth": "Dépensé ce mois-ci",
+  "provider.spending.utcMonth": "Mois UTC ; ce n’est pas un solde",
   "provider.opencodego.summary": "Quotas de 5 h, hebdomadaire et mensuel",
   "provider.openrouter.summary": "Solde du compte (une clé ordinaire n’affiche que sa propre limite)",
   "provider.openrouter.balance": "Solde du compte",

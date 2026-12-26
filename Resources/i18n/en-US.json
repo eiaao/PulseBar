@@ -764,6 +764,8 @@
   "provider.muse.notFound": "muse not found. Install Muse Code by following the instructions at dev.meta.ai, then run muse login in Terminal. If it’s already installed, set the path to muse in Settings.",
   "provider.muse.outdated": "This muse has no command for checking quotas. Muse Code 1.4.13 or later is required. Update it and try again. If it’s a different program with the same name, set the path in Settings.",
   "provider.muse.noAllowance": "Muse Code returned no subscription allowance ({reason})",
+  "provider.spending.thisMonth": "Spent this month",
+  "provider.spending.utcMonth": "UTC month; not a balance",
   "provider.opencodego.summary": "5-hour, weekly and monthly quotas",
   "provider.openrouter.summary": "Account balance (a regular key only shows its own limit)",
   "provider.openrouter.balance": "Account balance",

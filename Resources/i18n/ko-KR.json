@@ -764,6 +764,8 @@
   "provider.muse.notFound": "muse를 찾을 수 없습니다. dev.meta.ai의 안내에 따라 Muse Code를 설치한 다음 터미널에서 muse login을 실행하세요. 이미 설치했다면 설정에서 muse의 경로를 지정하세요.",
   "provider.muse.outdated": "이 muse에는 한도를 확인하는 명령이 없습니다. Muse Code 1.4.13 이상이 필요합니다. 업데이트한 뒤 다시 시도하세요. 이름이 같은 다른 프로그램이라면 설정에서 경로를 지정하세요.",
   "provider.muse.noAllowance": "Muse Code에서 요금제 한도를 반환하지 않았습니다({reason})",
+  "provider.spending.thisMonth": "이번 달 지출",
+  "provider.spending.utcMonth": "UTC 월 기준, 잔액 아님",
   "provider.opencodego.summary": "5시간, 주간 및 월간 한도",
   "provider.openrouter.summary": "계정 잔액(일반 키는 키 한도만 표시)",
   "provider.openrouter.balance": "계정 잔액",

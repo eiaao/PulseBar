@@ -764,6 +764,8 @@
   "provider.muse.notFound": "muse wurde nicht gefunden. Installiere Muse Code nach der Anleitung auf dev.meta.ai und führe dann im Terminal muse login aus. Falls es bereits installiert ist, gib den Pfad zu muse in den Einstellungen an.",
   "provider.muse.outdated": "Dieses muse hat keinen Befehl zum Abfragen des Kontingents. Muse Code 1.4.13 oder neuer ist erforderlich. Aktualisiere es und versuche es erneut. Falls es ein anderes Programm mit demselben Namen ist, gib den Pfad in den Einstellungen an.",
   "provider.muse.noAllowance": "Muse Code hat kein Abo-Kontingent geliefert ({reason})",
+  "provider.spending.thisMonth": "Diesen Monat ausgegeben",
+  "provider.spending.utcMonth": "UTC-Monat; kein Guthaben",
   "provider.opencodego.summary": "5-Stunden-, Wochen- und Monatskontingent",
   "provider.openrouter.summary": "Kontoguthaben (ein normaler Schlüssel zeigt nur sein eigenes Limit)",
   "provider.openrouter.balance": "Kontoguthaben",

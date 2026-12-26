@@ -1820,6 +1820,25 @@ extension QuotaHistoryStore {
 
 // MARK: - 搜索厂商
 
+/// 花费类来源：只有“本月已花”，不能当成余额，也不参与剩余、提醒和走势。
+@MainActor @Suite struct SpendingKindTests {
+    private struct Stub: QuotaProvider {
+        let descriptor = ProviderDescriptor(id: "stub", name: "Stub", brandID: "claude", kind: .spending, summary: .verbatim(""),
+                                            access: .apiKey(fieldLabel: .verbatim(""), placeholder: "", helpURL: nil), regions: [], options: [], toolCandidates: [], keywords: [])
+        func fetch(_: ProviderContext) async throws -> ProviderSnapshot { ProviderSnapshot(fetchedAt: now) }
+    }
+
+    @Test func staysOutOfQuotasAndBalances() {
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.balances = [Balance(label: LocalizedMessage("provider.spending.thisMonth"), value: .verbatim("$12.34"), detail: LocalizedMessage("provider.spending.utcMonth"))]
+        let entry = QuotaStore.Entry(source: QuotaSource(id: UUID(), providerID: "stub", options: [:], addedAt: now), provider: Stub(), state: .init(snapshot: snapshot), effectiveRefreshMinutes: 2)
+        #expect(entry.kind == .spending)
+        #expect(QuotaStore.subscriptions([entry]).isEmpty)
+        #expect(entry.tightestRemaining == nil)
+        #expect(snapshot.readings.isEmpty)
+    }
+}
+
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
         ("", 26), ("  ", 26), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),

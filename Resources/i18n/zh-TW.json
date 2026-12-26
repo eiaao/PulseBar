@@ -764,6 +764,8 @@
   "provider.muse.notFound": "找不到 muse：先依照 dev.meta.ai 上的說明安裝 Muse Code，再在終端機執行 muse login 登入。已經安裝的話，請在管理頁指定 muse 的路徑。",
   "provider.muse.outdated": "這個 muse 沒有查額度的指令：需要 Muse Code 1.4.13 或更新的版本。更新後再試；如果安裝的是其他同名程式，請在管理頁指定路徑。",
   "provider.muse.noAllowance": "Muse Code 沒有傳回方案額度（{reason}）",
+  "provider.spending.thisMonth": "本月已花",
+  "provider.spending.utcMonth": "按 UTC 月份，不含餘額",
   "provider.opencodego.summary": "5 小時、每週、每月額度",
   "provider.openrouter.summary": "帳戶餘額（一般 key 只能讀到 key 限額）",
   "provider.openrouter.balance": "帳戶餘額",

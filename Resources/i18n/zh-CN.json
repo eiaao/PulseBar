@@ -764,6 +764,8 @@
   "provider.muse.notFound": "没有找到 muse：先按 dev.meta.ai 上的说明安装 Muse Code，再在终端运行 muse login 登录。已经装了的话，在管理页里指定 muse 的路径。",
   "provider.muse.outdated": "这个 muse 没有查额度的命令：要 Muse Code 1.4.13 或更新的版本。更新后再试；如果装的是别的同名程序，在管理页里指定路径。",
   "provider.muse.noAllowance": "Muse Code 没有返回套餐额度（{reason}）",
+  "provider.spending.thisMonth": "本月已花",
+  "provider.spending.utcMonth": "按 UTC 月份，不含余额",
   "provider.opencodego.summary": "5 小时、每周、每月额度",
   "provider.openrouter.summary": "账户余额（普通 key 只能读到 key 限额）",
   "provider.openrouter.balance": "账户余额",

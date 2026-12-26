@@ -764,6 +764,8 @@
   "provider.muse.notFound": "No se ha encontrado muse. Instala Muse Code siguiendo las instrucciones de dev.meta.ai y luego ejecuta muse login en Terminal. Si ya está instalado, indica la ruta de muse en los ajustes.",
   "provider.muse.outdated": "Este muse no tiene un comando para consultar las cuotas. Se necesita Muse Code 1.4.13 o posterior. Actualízalo e inténtalo de nuevo. Si es otro programa con el mismo nombre, indica la ruta en los ajustes.",
   "provider.muse.noAllowance": "Muse Code no ha devuelto la cuota de la suscripción ({reason})",
+  "provider.spending.thisMonth": "Gastado este mes",
+  "provider.spending.utcMonth": "Mes UTC; no es el saldo",
   "provider.opencodego.summary": "Cuotas de 5 horas, semanal y mensual",
   "provider.openrouter.summary": "Saldo de la cuenta (una clave normal solo muestra su propio límite)",
   "provider.openrouter.balance": "Saldo de la cuenta",

@@ -764,6 +764,8 @@
   "provider.muse.notFound": "muse не найден. Установите Muse Code по инструкции на dev.meta.ai, затем выполните muse login в Терминале. Если он уже установлен, укажите путь к muse в настройках.",
   "provider.muse.outdated": "В этом muse нет команды для просмотра лимитов. Нужен Muse Code 1.4.13 или новее. Обновите его и повторите попытку. Если это другая программа с тем же именем, укажите путь в настройках.",
   "provider.muse.noAllowance": "Muse Code не вернул лимит подписки ({reason})",
+  "provider.spending.thisMonth": "Потрачено за месяц",
+  "provider.spending.utcMonth": "Месяц по UTC; это не баланс",
   "provider.opencodego.summary": "Лимиты на 5 часов, неделю и месяц",
   "provider.openrouter.summary": "Баланс счета (обычный ключ показывает только свой лимит)",
   "provider.openrouter.balance": "Баланс счета",

@@ -764,6 +764,8 @@
   "provider.muse.notFound": "muse não encontrado. Instale o Muse Code seguindo as instruções em dev.meta.ai e depois execute muse login no Terminal. Se já estiver instalado, indique o caminho de muse nos ajustes.",
   "provider.muse.outdated": "Este muse não tem um comando para consultar as cotas. É necessário o Muse Code 1.4.13 ou posterior. Atualize-o e tente novamente. Se for outro programa com o mesmo nome, indique o caminho nos ajustes.",
   "provider.muse.noAllowance": "O Muse Code não retornou a cota da assinatura ({reason})",
+  "provider.spending.thisMonth": "Gasto neste mês",
+  "provider.spending.utcMonth": "Mês UTC; não é saldo",
   "provider.opencodego.summary": "Cotas de 5 horas, semanal e mensal",
   "provider.openrouter.summary": "Saldo da conta (uma chave comum mostra apenas o próprio limite)",
   "provider.openrouter.balance": "Saldo da conta",

@@ -764,6 +764,8 @@
   "provider.muse.notFound": "museが見つかりません。dev.meta.aiの手順に従ってMuse Codeをインストールし、ターミナルでmuse loginを実行してください。インストール済みの場合は、設定でmuseのパスを指定してください。",
   "provider.muse.outdated": "このmuseには利用枠を確認するコマンドがありません。Muse Code 1.4.13以降が必要です。アップデートしてからもう一度お試しください。同名の別のプログラムの場合は、設定でパスを指定してください。",
   "provider.muse.noAllowance": "Muse Codeからプランの利用枠が返されませんでした（{reason}）",
+  "provider.spending.thisMonth": "今月の利用額",
+  "provider.spending.utcMonth": "UTCの月単位。残高ではありません",
   "provider.opencodego.summary": "5時間・週間・月間の利用枠",
   "provider.openrouter.summary": "アカウント残高（通常のキーではキーの上限のみ）",
   "provider.openrouter.balance": "アカウント残高",

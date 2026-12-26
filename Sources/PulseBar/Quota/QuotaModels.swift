@@ -405,7 +405,9 @@ enum AccessMode: Sendable {
 }
 
 struct ProviderDescriptor: Sendable {
-    enum Kind: Sendable { case subscription, balance }
+    /// `spending`：只查得到花了多少，没有余额和上限（OpenAI API、Claude API）。不画环，不算剩余，不提醒；
+    /// 也不能填 `balanceAmounts`，走势是按余额下降推算花费的。
+    enum Kind: Sendable { case subscription, balance, spending }
 
     let id: String
     let name: String
