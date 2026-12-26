@@ -54,4 +54,22 @@ public sealed class ApiProviderTests : ChineseTests
         foreach (var mode in new[] { "postpaid_invoice", "something_new" }) Throws(mode, () => Mode(mode), I18n.t("provider.sakana.otherBilling", ("mode", mode)));
         Throws("什么都没给", () => KeyProviders.ReadSakana(J("""{"window_usage":null,"weekly_usage":null}"""), now), I18n.t("provider.sakana.noQuota"));
     }
+
+    [Fact] public void CommandCode()
+    {
+        const string active = """{"success":true,"data":{"status":"active","planId":"individual-pro-v1","currentPeriodEnd":"2027-02-01T00:00:00.000Z"}}""";
+        ProviderSnapshot Read(string credits, string subscription = active) => KeyProviders.ReadCommandCode(J(credits), J(subscription), now);
+        var s = Read("""
+            {"credits":{"monthlyCredits":20,"monthlyCreditsGranted":80,"purchasedCredits":12.5,"freeCredits":3},
+             "windowLimits":{"limited":true,"fiveHour":{"used":4,"cap":16,"resetAt":1800007200000},"weekly":{"used":40,"cap":40,"resetAt":"1800259200000"}}}
+            """);
+        Eq("窗口", (Kinds(s), string.Join("|", s.Windows.Select(w => w.UsedPercent))), ("5h|week|-", "25|100|75")); // monthlyCredits 是剩下的
+        Eq("重置", s.Windows.Select(w => w.ResetsAt), new[] { now.AddHours(2), now.AddDays(3), Iso("2027-02-01T00:00:00Z")!.Value });
+        Eq("余额", (Values(s), Amounts(s)), ("20 Credits|$12.50|$3.00", "USD:topped_up:12.5|USD:granted:3"));
+        // 没给每月总量就不画每月的环；只按量付费的没有窗口。
+        s = Read("""{"credits":{"monthlyCredits":20,"purchasedCredits":0},"windowLimits":{"limited":true,"fiveHour":{"used":0,"cap":16}}}""");
+        Eq("没有总量", (string.Join("|", s.Windows.Select(w => w.Id)), Values(s)), ("5h", "20 Credits|$0.00"));
+        s = Read("""{"credits":{"monthlyCredits":0,"purchasedCredits":9},"windowLimits":{"limited":false,"fiveHour":{"used":0,"cap":16}}}""", """{"success":true,"data":null}""");
+        Eq("按量付费", (s.Windows.Count, Values(s)), (0, "$9.00"));
+    }
 }

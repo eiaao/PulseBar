@@ -111,4 +111,42 @@ static partial class KeyProviders
         }
         return snapshot.Windows.Count + snapshot.Balances.Count > 0 ? snapshot : throw new ProviderException(Msg.Of("provider.sakana.noQuota"));
     }
+
+    // MARK: Command Code
+
+    /// 5 小时、每周两个窗口，每月套餐 Credits，另购和赠送的 Credits。
+    /// 接口没写进公开文档，格式取自官方 npm 包 command-code 1.100.3；规则见 https://commandcode.ai/docs/resources/usage-limits
+    public static async Task<ProviderSnapshot> CommandCode(ProviderContext c)
+    {
+        async Task<JsonDocument> Get(string path) => (await HttpReply.Get("https://api.commandcode.ai/v1/" + path, Auth(c))).Ok(KeyRejected("Command Code"));
+        // 团队账号要带上组织编号，否则查到的是个人的。官方客户端也是先问这个。
+        using var identity = await Get("whoami");
+        var query = identity.RootElement.Get("org") is { } org ? "?orgId=" + Uri.EscapeDataString(org.Need("id")) : "";
+        var replies = await Task.WhenAll(Get("billing/credits" + query), Get("billing/subscriptions" + query));
+        using var credits = replies[0];
+        using var subscription = replies[1];
+        return Known(c, ReadCommandCode(credits.RootElement, subscription.RootElement, DateTimeOffset.Now));
+    }
+
+    public static ProviderSnapshot ReadCommandCode(JsonElement usage, JsonElement subscription, DateTimeOffset now)
+    {
+        var (credits, plan) = (usage.Part("credits"), subscription.Get("data"));
+        var snapshot = new ProviderSnapshot(null, now);
+        // 没有订阅、只按量付费时 `limited` 是 false。
+        if (usage.Get("windowLimits") is { } limits && limits.Bool("limited") != false)
+            foreach (var (id, field, seconds) in new[] { ("5h", "fiveHour", 5 * 3600), ("weekly", "weekly", 7 * 86400) })
+                if (limits.Get(field) is { } window && window.Number("cap") is > 0 and var cap)
+                    snapshot.Windows.Add(new(id, Msg.Of("window." + field), window.Number("used") / cap * 100, Parse.Millis(window.Num("resetAt")), seconds));
+        // 每月套餐里剩下的，不是用掉的。每月给多少只有第三方样例里有，没有就不画环。
+        var left = credits.Number("monthlyCredits");
+        if (credits.Num("monthlyCreditsGranted") is > 0 and var granted)
+            snapshot.Windows.Add(new("monthly", Msg.Of("window.monthly"), (1 - left / granted) * 100, Parse.Iso(plan?.Str("currentPeriodEnd")), null));
+        // 套餐里的不能写成美元：1 Credit 折成多少用量，随模型变化。另购和赠送的，官方客户端的 `/usage` 写成美元。
+        if (plan is not null) snapshot.Balances.Add(new(Msg.Of("provider.commandcode.monthly"), Parse.Credits(left) + " Credits", null));
+        var (purchased, free) = (credits.Num("purchasedCredits") ?? 0, credits.Num("freeCredits") ?? 0);
+        snapshot.Balances.Add(new(Msg.Of("provider.commandcode.purchased"), Usd((decimal)purchased), null));
+        if (free > 0) snapshot.Balances.Add(new(Msg.Of("provider.commandcode.free"), Usd((decimal)free), null));
+        snapshot.Amounts.AddRange([new("USD", "topped_up", purchased), new("USD", "granted", free)]);
+        return snapshot;
+    }
 }

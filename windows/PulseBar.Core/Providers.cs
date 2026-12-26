@@ -124,6 +124,7 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
         new("mistral", "Mistral", "mistral", KeyProviders.Mistral) { Keywords = ["Vibe", "Le Chat"], Key = ("Mistral API key", "", "https://console.mistral.ai/api-keys"), ApiHost = "api.mistral.ai" },
         new("xai", "xAI API", "xai", KeyProviders.XAI) { IsBalance = true, Keywords = ["Grok API"], Key = (Msg.Of("provider.xai.keyLabel"), "", "https://docs.x.ai/developers/management-api-guide"), ApiHost = "management-api.x.ai" },
         new("sakana", "Sakana AI", "sakana", KeyProviders.Sakana) { Keywords = ["SakanaCode"], Key = ("Sakana AI API key", "", "https://platform.sakana.ai"), ApiHost = "api.sakana.ai" },
+        new("commandcode", "Command Code", "commandcode", KeyProviders.CommandCode) { Key = ("Command Code API key", "user_…", "https://commandcode.ai/studio"), ApiHost = "api.commandcode.ai" },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。
@@ -207,6 +208,9 @@ static partial class Parse
     public static DateTimeOffset? Epoch(double? seconds) => seconds is > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)(seconds.Value * 1000)) : null;
     public static DateTimeOffset? Millis(double? ms) => Epoch(ms / 1000);
     public static IEnumerable<JsonElement> Items(this JsonElement e, string name) => e.Get(name) is { ValueKind: JsonValueKind.Array } a ? a.EnumerateArray() : [];
+
+    /// 不能折成钱的点数，最多两位小数。
+    public static string Credits(double value) => value.ToString("#,0.##", CultureInfo.InvariantCulture);
 
     public static string Money(decimal value, string? currency)
     {

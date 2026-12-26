@@ -250,7 +250,7 @@ static partial class KeyProviders
 
         // 只有国内站，和控制台一样按北京时间写。官方价格页用 M（百万）写 Credit。
         static string Beijing(double ms) => DateTimeOffset.FromUnixTimeMilliseconds((long)ms).ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-        static string Credits(double value) => (value / 1_000_000).ToString("#,0.##", CultureInfo.InvariantCulture) + "M";
+        static string Credits(double value) => Parse.Credits(value / 1_000_000) + "M";
         var snapshot = new ProviderSnapshot(plan.Str("name") is { } name ? ShortPlan(name) : null, now);
         Dictionary<string, int> seen = [];
         foreach (var bucket in buckets)
@@ -421,7 +421,6 @@ static partial class CopilotProvider
         // 官方写明：空的表示不知道，不是用完了。
         if (meters.Count == 0) throw new ProviderException(Msg.Of("provider.copilot.noReading"));
 
-        static string Amount(double value) => value.ToString("#,0.##", CultureInfo.InvariantCulture);
         var snapshot = new ProviderSnapshot(null, now);
         HashSet<string> counted = [];
         foreach (var meter in meters)
@@ -446,8 +445,8 @@ static partial class CopilotProvider
             snapshot.Windows.Add(new(window is null ? id : $"{id}-{window}", label, 100 - remaining, reset, seconds));
             // 同一种额度有几个窗口时，用量只写一次。
             if (detail is { } d && d.Number("entitlementRequests") is > 0 and var total && counted.Add(id))
-                snapshot.Balances.Add(new(Msg.Of("provider.copilot.used", ("name", name)), $"{Amount(d.Number("usedRequests"))} / {Amount(total)}",
-                    d.Number("overage") is > 0 and var over ? Msg.Of("provider.copilot.overage", ("amount", Amount(over))) : null));
+                snapshot.Balances.Add(new(Msg.Of("provider.copilot.used", ("name", name)), $"{Parse.Credits(d.Number("usedRequests"))} / {Parse.Credits(total)}",
+                    d.Number("overage") is > 0 and var over ? Msg.Of("provider.copilot.overage", ("amount", Parse.Credits(over))) : null));
         }
         var user = Answer(AccountId, output)?.Get("result")?.Get("authInfo");
         return (snapshot, user?.Str("login") is { } login ? $"{user.Value.Need("host")}/{login}".ToLowerInvariant() : null);
