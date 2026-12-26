@@ -7,7 +7,7 @@ public sealed record QuotaWindow(string Id, Msg Label, double UsedPercent, DateT
     [System.Text.Json.Serialization.JsonIgnore] public double Remaining => Math.Clamp(100 - UsedPercent, 0, 100);
     /// 5 小时一类的短窗口：每天清零几次，不记每日变化。
     [System.Text.Json.Serialization.JsonIgnore] public bool IsShort => ShortWindow(Id, DurationSeconds);
-    /// 周额度。厂商标的种类和长度都要对得上：Cursor 的月度账期也可能只有 7 天。
+    /// 周额度。厂商标的种类和长度都要对得上：Grok Build 的月度账期也可能只有 7 天。
     [System.Text.Json.Serialization.JsonIgnore] public bool IsWeekly => Label.Key?.EndsWith(".weekly") == true && DurationSeconds is >= 6 * 86400 and <= 8 * 86400;
     [System.Text.Json.Serialization.JsonIgnore] public bool IsFiveHour => Label.Key?.EndsWith(".fiveHour") == true && DurationSeconds is { } seconds && IsFiveHours(seconds);
     public static bool ShortWindow(string id, double? seconds) => seconds is > 0 and <= 24 * 3600 || id == "5h" || id.EndsWith("-5h");

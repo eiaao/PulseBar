@@ -74,19 +74,39 @@ public sealed class ProviderTests : ChineseTests
         Eq("日志已删", Directory.GetFiles(probe).Length, 0);
     }
 
-    [Fact] public void GrokBotAndCursor()
+    [Fact] public void GrokBotAndGrokBuild()
     {
-        var g = GrokBotProvider.ReadWeekly(J("""{"usagePercent":62.5,"nextResetTimestampUtc":"2027-01-19T00:00:00Z","hasNonZeroIncludedLimit":true,"grokPlanLabel":"SuperGrok"}"""), now);
+        var g = GrokBotProvider.ReadWeekly(J("""{"usagePercent":62.5,"nextResetTimestampUtc":"2027-01-19T00:00:00Z","hasNonZeroIncludedLimit":true,"grokPlanLabel":"SuperGrok"}"""), now).Snapshot;
         Eq("grok 周", $"{g.Plan} {g.Windows[0].Label} {g.Windows[0].Remaining} {g.Windows[0].ResetsAt == Iso("2027-01-19T00:00:00Z")}", "SUPERGROK Grok Bot 每周 37.5 True");
-        Eq("grok 毫秒", GrokBotProvider.ReadWeekly(J("""{"usagePercent":10,"nextResetTimestampUtc":"1800086400000"}"""), now).Windows[0].ResetsAt!.Value.ToUnixTimeSeconds(), 1800086400L);
+        Eq("grok 毫秒", GrokBotProvider.ReadWeekly(J("""{"usagePercent":10,"nextResetTimestampUtc":"1800086400000"}"""), now).Snapshot.Windows[0].ResetsAt!.Value.ToUnixTimeSeconds(), 1800086400L);
         foreach (var s in new[] { """{"usesPooledEnterpriseAllowance":true,"usagePercent":5}""", """{"hasNonZeroIncludedLimit":false}""", "{}" }) Throws("grok " + s, () => GrokBotProvider.ReadWeekly(J(s), now));
         byte[] File_(string accounts) => JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object> { ["version"] = 1, ["cursor-accounts"] = accounts });
         Eq("grok 账号", GrokBotProvider.SealedToken(File_("""{"active":"b","accounts":{"a":{"cursor-access-token":"AAA"},"b":{"cursor-access-token":"BBB","cursor-refresh-token":"R"}}}""")), "BBB");
         Throws("grok 退出", () => GrokBotProvider.SealedToken(File_("""{"accounts":{}}""")));
         g = GrokBotProvider.ReadMonthly(J("""{"membershipType":"pro","billingCycleStart":"2027-01-01T00:00:00.000Z","billingCycleEnd":"2027-02-01T00:00:00.000Z","individualUsage":{"plan":{"totalPercentUsed":37.5,"autoPercentUsed":12,"apiPercentUsed":-1},"onDemand":{"enabled":true,"used":1234,"limit":5000}}}"""), now);
-        Eq("cursor 月", $"{g.Plan} {string.Join(",", g.Windows.Select(w => w.Id))} {g.Windows[0].DurationSeconds} {g.Balances[0].Value.Text}", $"PRO monthly,auto {31 * 86400} $12.34");
-        Eq("cursor 企业", GrokBotProvider.ReadMonthly(J("""{"individualUsage":{"overall":{"enabled":true,"used":2500,"limit":10000}}}"""), now).Windows[0].UsedPercent, 25.0);
-        Eq("cursor 不限", GrokBotProvider.ReadMonthly(J("""{"membershipType":"ultra","isUnlimited":true,"individualUsage":{}}"""), now).Windows.Count, 0);
+        Eq("grok build 月", $"{g.Plan} {string.Join(",", g.Windows.Select(w => w.Id))} {g.Windows[0].DurationSeconds} {g.Balances[0].Value.Text}", $"PRO monthly,auto {31 * 86400} $12.34");
+        Eq("grok build 企业", GrokBotProvider.ReadMonthly(J("""{"individualUsage":{"overall":{"enabled":true,"used":2500,"limit":10000}}}"""), now).Windows[0].UsedPercent, 25.0);
+        Eq("grok build 不限", GrokBotProvider.ReadMonthly(J("""{"membershipType":"ultra","isUnlimited":true,"individualUsage":{}}"""), now).Windows.Count, 0);
+    }
+
+    /// 合并进 The X Subscription 的账号只有一个每周额度。返回内容和 macOS 版的测试相同。
+    [Fact] public void UnifiedAccountHasOneWeeklyPool()
+    {
+        var week = GrokBotProvider.ReadWeekly(J("""{"isUnified":true,"usagePercent":70,"hasNonZeroIncludedLimit":true,"nextResetTimestampUtc":"2027-01-19T00:00:00Z"}"""), now);
+        Assert.True(week.IsUnified && GrokBotProvider.IsUnified(J("""{"membershipType":"unified_ultra","individualUsage":{"onDemand":{"enabled":true,"used":0,"limit":1000,"remaining":1000}}}""")));
+        var extra = GrokBotProvider.ReadExtra(J("""{"availability":"available","monthlyUsage":{"usedCents":93,"limitCents":1000,"creditsUsedCents":0,"periodStart":"2026-10-01T00:00:00.000Z","resetsAt":"2026-11-01T00:00:00.000Z"}}"""));
+        Eq("额外用量", extra.Select(b => b.Value.Text + b.Detail!.Text), new[] { "$0.93上限 $10.00" });
+        Assert.Empty(GrokBotProvider.ReadExtra(J("""{"availability":"identity_unlinked"}""")));
+
+        // 月度接口里剩下的旧数字不显示。
+        var stale = new ProviderSnapshot("ULTRA", now) { Windows = [new("monthly", Msg.Of("window.monthlyTotal"), 100, null, null)], Balances = extra };
+        var shown = GrokBotProvider.Combine((week, null), (new(stale, false), null));
+        Eq("只有每周", shown.Windows.Select(w => w.Label.Key), new[] { "window.weekly" });
+        Assert.Same(extra, shown.Balances);
+        // 每周额度没读到，就是没有额度可看，不能显示成空的卡片。
+        var failed = ((GrokBotProvider.Reading?)null, new ProviderException("x"));
+        Assert.Throws<ProviderException>(() => GrokBotProvider.Combine(failed, (new(stale, true), null)));
+        Eq("旧套餐照常", GrokBotProvider.Combine(failed, (new(stale, false), null)).Windows.Select(w => w.Id), new[] { "monthly" });
     }
 
     [Fact] public void Kimi()
@@ -134,7 +154,7 @@ public sealed class ProviderTests : ChineseTests
         Eq("名字跟着语言变", m.Windows[1].Label.Text, I18n.t("window.scoped.weekly", ("name", I18n.t("provider.minimax.modelName"))));
     }
 
-    [Theory, InlineData("", 8), InlineData("  ", 8), InlineData("claude", 1), InlineData("CLAUDE", 1), InlineData("ｃｌａｕｄｅ", 1), InlineData("anthropic", 1), InlineData("chatgpt", 1), InlineData("gemini", 1), InlineData("cursor", 1),
+    [Theory, InlineData("", 8), InlineData("  ", 8), InlineData("claude", 1), InlineData("CLAUDE", 1), InlineData("ｃｌａｕｄｅ", 1), InlineData("anthropic", 1), InlineData("chatgpt", 1), InlineData("gemini", 1), InlineData("cursor", 1), InlineData("grok build", 1),
      InlineData("智谱", 1), InlineData("z.ai", 1), InlineData("grok cursor", 1), InlineData("claude openai", 0), InlineData("nothing", 0)]
     public void SearchByNameAndAlias(string query, int count) => Assert.Equal(count, ProviderInfo.All.Count(p => p.Matches(query)));
 

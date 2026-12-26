@@ -43,7 +43,8 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
     static string Profile => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     static string AppData(string name) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), name);
     internal static string GrokBotHome => AppData("Grok Bot");
-    internal static string CursorHome => AppData("Cursor");
+    /// Grok Build（原 Cursor）改名后数据目录没变，见 docs.grok.com 的 build/agents-window/enterprise/endpoint-security。
+    internal static string GrokBuildHome => AppData("Cursor");
 
     public static string DefaultRoot(string provider) => provider switch
     {
@@ -75,7 +76,7 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
             Keywords = ["Google", "Gemini", "agy"], Tools = [@"%LOCALAPPDATA%\agy\bin\agy.exe", @"%USERPROFILE%\.local\bin\agy.exe"],
             Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.antigravity.command.title"), "provider.antigravity.command.detail")],
         },
-        new("grokbot", "Grok Bot / Cursor", "cursor", GrokBotProvider.Fetch) { Keywords = ["xAI"], Disclosures = _ => [
+        new("grokbot", "Grok Build / Grok Bot", "cursor", GrokBotProvider.Fetch) { Keywords = ["Cursor", "xAI", "The X Subscription"], Disclosures = _ => [
             D(DisclosureKind.File, Msg.Of("win.readFile", ("path", Path.Combine(GrokBotHome, "sand-secrets.json"))), "provider.grokbot.file.detail"),
             D(DisclosureKind.Key, Msg.Of("provider.grokbot.keychain.title"), "provider.grokbot.keychain.detail"),
             D(DisclosureKind.Database, Msg.Of("provider.grokbot.database.title"), "provider.grokbot.database.detail"),
@@ -516,45 +517,58 @@ static partial class AntigravityProvider
     [GeneratedRegex(@"OAuth: authenticated successfully as (\S+@\S+)")] private static partial Regex SignedInAs();
 }
 
-/// Grok Bot 和 Cursor 用同一个 Cursor 账号，额度也从 Cursor 的接口查。令牌只读：先找 Grok Bot，再找 Cursor。
+/// Grok Build（2026-11-30 之前叫 Cursor）和 Grok Bot 用同一个账号。改名后登录文件和接口都没变，仍叫 Cursor。额度有两种结构：
+/// - 旧套餐：Grok Bot 每周，加上 Grok Build 每月。
+/// - 合并进 The X Subscription 的账号：只有一个共用的每周额度，月度接口里剩下的是旧数字；超出的部分按月记在 `usage-status`。
+/// 字段的依据见 macOS 版的 GrokBotProvider.swift。令牌只读：先找 Grok Bot，再找 Grok Build。
 static class GrokBotProvider
 {
-    const string SealedPrefix = "cursor-safe-storage:v1:";
+    const string SealedPrefix = "cursor-safe-storage:v1:", GrokBuild = "Grok Build / Cursor", UnifiedPrefix = "unified_";
+
+    /// 一个接口的读数。`IsUnified`：账号合并进了 The X Subscription。
+    public sealed record Reading(ProviderSnapshot Snapshot, bool IsUnified);
 
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
     {
         var (token, app) = LoadToken();
         var payload = Jwt.Payload(token);
-        var key = c.AccountKey(User(payload));
         if (Parse.Epoch(payload?.Num("exp")) <= DateTimeOffset.Now) throw new ProviderException(Msg.Of("provider.grokbot.loginExpired", ("app", app)));
-        static async Task<(ProviderSnapshot? Value, ProviderException? Error)> Try(Task<ProviderSnapshot> work)
+        Task<(Reading?, ProviderException?)> week = Try(Weekly(token, app)), month = Try(Monthly(token, payload, app));
+        return Combine(await week, await month) with { AccountKey = c.AccountKey(User(payload)) };
+    }
+
+    static async Task<(T? Value, ProviderException? Error)> Try<T>(Task<T> work) where T : class
+    {
+        try { return (await work, null); }
+        catch (ProviderException e) { return (null, e); }
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException) { return (null, ProviderInfo.Changed(ProviderInfo.Problem(e))); }
+    }
+
+    /// 两个读数各自独立：一个失败只记备注，两个都失败才算失败。
+    public static ProviderSnapshot Combine((Reading? Value, ProviderException? Error) weekly, (Reading? Value, ProviderException? Error) monthly)
+    {
+        static ProviderSnapshot Noted(ProviderSnapshot snapshot, string key, ProviderException error) => snapshot with { Notes = [.. snapshot.Notes, Msg.Of(key, ("reason", error.Msg))] };
+        // 合并的账号只有每周额度，没读到就是没有额度可看。
+        if (weekly.Value is not { } week) return monthly.Value is { IsUnified: false } only ? Noted(only.Snapshot, "provider.grokbot.weeklyUnreadable", weekly.Error!) : throw weekly.Error!;
+        if (monthly.Value is not { } month) return Noted(week.Snapshot, week.IsUnified ? "provider.grokbot.extraUnreadable" : "provider.grokbot.monthlyUnreadable", monthly.Error!);
+        return week.Snapshot with
         {
-            try { return (await work, null); }
-            catch (ProviderException e) { return (null, e); }
-            catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException) { return (null, ProviderInfo.Changed(ProviderInfo.Problem(e))); }
-        }
-        Task<(ProviderSnapshot?, ProviderException?)> w = Try(Weekly(token, app)), m = Try(Monthly(token, payload, app));
-        var ((week, weekError), (month, monthError)) = (await w, await m);
-        // 两个读数各自独立：一个失败只记备注，两个都失败才算失败。
-        if (week is null && month is null) throw weekError!;
-        if (week is null) { month!.Notes.Add(Msg.Of("provider.grokbot.weeklyUnreadable", ("reason", weekError!.Msg))); return month with { AccountKey = key }; }
-        if (month is null) { week.Notes.Add(Msg.Of("provider.grokbot.monthlyUnreadable", ("reason", monthError!.Msg))); return week with { AccountKey = key }; }
-        week.Windows.AddRange(month.Windows);
-        week.Balances.AddRange(month.Balances);
-        return week with { Plan = week.Plan ?? month.Plan, AccountKey = key };
+            Plan = week.Snapshot.Plan ?? month.Snapshot.Plan, Windows = week.IsUnified ? week.Snapshot.Windows : [.. week.Snapshot.Windows, .. month.Snapshot.Windows],
+            Balances = month.Snapshot.Balances, Notes = month.Snapshot.Notes,
+        };
     }
 
     /// 令牌里的 `sub` 形如 `auth0|user_01ABC`，取最后一段。
     internal static string? User(JsonElement? payload) => payload?.Str("sub")?.Split('|')[^1];
 
-    static async Task<ProviderSnapshot> Weekly(string token, string app)
+    static async Task<Reading> Weekly(string token, string app)
     {
         var reply = await HttpReply.Send(HttpMethod.Post, "https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus", "{}", ("Authorization", "Bearer " + token), ("connect-protocol-version", "1"));
         using var doc = reply.Ok(Msg.Of("provider.grokbot.loginInvalid", ("app", app)));
         return ReadWeekly(doc.RootElement, DateTimeOffset.Now);
     }
 
-    public static ProviderSnapshot ReadWeekly(JsonElement usage, DateTimeOffset now)
+    public static Reading ReadWeekly(JsonElement usage, DateTimeOffset now)
     {
         if (usage.Bool("usesPooledEnterpriseAllowance") == true) throw new ProviderException(Msg.Of("provider.grokbot.enterprise"));
         if (usage.Bool("hasNonZeroIncludedLimit") == false) throw new ProviderException(Msg.Of("provider.grokbot.notIncluded"));
@@ -562,15 +576,33 @@ static class GrokBotProvider
         // 时间可能是 ISO 文字，也可能是写成文字的毫秒数。
         var reset = usage.Num("nextResetTimestampUtc") is { } n ? (n > 1e11 ? Parse.Millis(n) : Parse.Epoch(n)) : Parse.Iso(usage.Str("nextResetTimestampUtc"));
         var plan = usage.Str("grokPlanLabel")?.Trim();
-        return new(string.IsNullOrEmpty(plan) ? null : plan.ToUpperInvariant(), now) { Windows = [new("grokbot-weekly", Msg.Of("window.grokBot.weekly"), Math.Min(percent, 100), reset, 7 * 86400)] };
+        var unified = usage.Bool("isUnified") == true;
+        return new(new(string.IsNullOrEmpty(plan) ? null : plan.ToUpperInvariant(), now)
+        { Windows = [new("grokbot-weekly", Msg.Of(unified ? "window.weekly" : "window.grokBot.weekly"), Math.Min(percent, 100), reset, 7 * 86400)] }, unified);
     }
 
-    static async Task<ProviderSnapshot> Monthly(string token, JsonElement? payload, string app)
+    static async Task<Reading> Monthly(string token, JsonElement? payload, string app)
     {
         if (User(payload) is not { Length: > 0 } user) throw new ProviderException(Msg.Of("provider.grokbot.noUserID", ("app", app)));
-        using var doc = (await HttpReply.Get("https://cursor.com/api/usage-summary", ("Cookie", $"WorkosCursorSessionToken={user}%3A%3A{token}"))).Ok(Msg.Of("provider.grokbot.loginInvalid", ("app", app)));
-        return ReadMonthly(doc.RootElement, DateTimeOffset.Now);
+        async Task<JsonDocument> Get(string path) => (await HttpReply.Get("https://cursor.com/api/" + path, ("Cookie", $"WorkosCursorSessionToken={user}%3A%3A{token}"))).Ok(Msg.Of("provider.grokbot.loginInvalid", ("app", app)));
+        using var doc = await Get("usage-summary");
+        if (!IsUnified(doc.RootElement)) return new(ReadMonthly(doc.RootElement, DateTimeOffset.Now), false);
+        var snapshot = new ProviderSnapshot(doc.RootElement.Str("membershipType")![UnifiedPrefix.Length..].ToUpperInvariant(), DateTimeOffset.Now);
+        // 合并后 usage-summary 里的按量付费一直是 0，要另外查。
+        async Task<List<Balance>> Extra() { using var status = await Get("dashboard/v2/usage-status?scope=user"); return ReadExtra(status.RootElement); }
+        var (extra, error) = await Try(Extra());
+        return new(extra is not null ? snapshot with { Balances = extra } : snapshot with { Notes = [Msg.Of("provider.grokbot.extraUnreadable", ("reason", error!.Msg))] }, true);
     }
+
+    public static bool IsUnified(JsonElement summary) => summary.Str("membershipType")?.StartsWith(UnifiedPrefix, StringComparison.OrdinalIgnoreCase) == true;
+
+    /// 超出每周额度、从预付余额里扣的部分。没开通时没有这一项。
+    public static List<Balance> ReadExtra(JsonElement status) =>
+        status.Str("availability") == "available" && status.Get("monthlyUsage") is { } month && month.Bool("additionalUsageOff") != true && month.Num("limitCents") != 0
+            ? [OnDemand(month.Num("usedCents") ?? throw new FormatException("usedCents"), month.Num("limitCents"))] : [];
+
+    static Balance OnDemand(double cents, double? limit) => new(Msg.Of("provider.grokbot.onDemandUsed"), Parse.Money((decimal)cents / 100, "USD"),
+        limit is { } cap ? Msg.Of("provider.grokbot.onDemandLimit", ("amount", Parse.Money((decimal)cap / 100, "USD"))) : null);
 
     public static ProviderSnapshot ReadMonthly(JsonElement summary, DateTimeOffset now)
     {
@@ -587,8 +619,7 @@ static class GrokBotProvider
             Add("api", "API", plan.Num("apiPercentUsed"));
         }
         else if (own?.Get("overall") is { } overall && overall.Bool("enabled") == true) Add("monthly", Msg.Of("window.monthlySpend"), Ratio(overall)); // 企业席位只有以美分计的花费和上限
-        if (own?.Get("onDemand") is { } extra && extra.Bool("enabled") == true && extra.Num("used") is { } spent)
-            snapshot.Balances.Add(new(Msg.Of("provider.grokbot.onDemandUsed"), Parse.Money((decimal)spent / 100, "USD"), extra.Num("limit") is { } cap ? Msg.Of("provider.grokbot.onDemandLimit", ("amount", Parse.Money((decimal)cap / 100, "USD"))) : null));
+        if (own?.Get("onDemand") is { } extra && extra.Bool("enabled") == true && extra.Num("used") is { } spent) snapshot.Balances.Add(OnDemand(spent, extra.Num("limit")));
         if (snapshot.Windows.Count == 0 && summary.Bool("isUnlimited") != true) throw ProviderInfo.Changed(Msg.Of("provider.grokbot.noMonthlyQuota"));
         return snapshot;
     }
@@ -597,7 +628,7 @@ static class GrokBotProvider
     {
         var secrets = Path.Combine(ProviderInfo.GrokBotHome, "sand-secrets.json");
         if (File.Exists(secrets)) return (SafeStorage.Decrypt(SealedToken(ProviderInfo.ReadFile(secrets)), ProviderInfo.GrokBotHome, "Grok Bot"), "Grok Bot");
-        var database = Path.Combine(ProviderInfo.CursorHome, "User", "globalStorage", "state.vscdb");
+        var database = Path.Combine(ProviderInfo.GrokBuildHome, "User", "globalStorage", "state.vscdb");
         if (!File.Exists(database)) throw new ProviderException(Msg.Of("provider.grokbot.notFound"));
         string? value;
         try
@@ -607,8 +638,8 @@ static class GrokBotProvider
             value = (command.ExecuteScalar() switch { string s => s, byte[] b => Encoding.UTF8.GetString(b), _ => null })?.Trim('"', ' ', '\n');
         }
         catch (Microsoft.Data.Sqlite.SqliteException e) { throw new ProviderException(Msg.Of("error.database.cannotOpen", ("path", database), ("reason", Msg.Reason(e)))); }
-        if (string.IsNullOrEmpty(value)) throw new ProviderException(Msg.Of("provider.grokbot.signedOut", ("app", "Cursor")));
-        return (value.StartsWith(SealedPrefix) ? SafeStorage.Decrypt(value[SealedPrefix.Length..], ProviderInfo.CursorHome, "Cursor") : value, "Cursor");
+        if (string.IsNullOrEmpty(value)) throw new ProviderException(Msg.Of("provider.grokbot.signedOut", ("app", GrokBuild)));
+        return (value.StartsWith(SealedPrefix) ? SafeStorage.Decrypt(value[SealedPrefix.Length..], ProviderInfo.GrokBuildHome, GrokBuild) : value, GrokBuild);
     }
 
     /// `cursor-accounts` 是一段 JSON 文字：`{"active": id, "accounts": {id: {"cursor-access-token": 密文}}}`。
