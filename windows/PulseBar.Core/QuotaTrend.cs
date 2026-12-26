@@ -91,6 +91,8 @@ public sealed class QuotaTrend
     public GainedPoint[] GainedPoints { get; private set; } = [];
     /// 近 7 天平均每天花费；只有按量付费用。
     public double DailySpend { get; private set; }
+    /// 照这个速度余额还能用几天；没有花费时为空。欠费时余额是负的，算 0 天。
+    public double? DaysLeft => DailySpend > 0 ? Math.Max(0, Latest / DailySpend) : null;
 
     QuotaTrend(DateTimeOffset now, TimeZoneInfo zone) { this.zone = zone; Days = [.. DayStarts(now, zone).Select(d => new Day { Date = d })]; }
 

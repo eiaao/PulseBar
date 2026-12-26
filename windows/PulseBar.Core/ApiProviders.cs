@@ -41,4 +41,39 @@ static partial class KeyProviders
         }
         return snapshot.Windows.Count > 0 ? snapshot : throw new ProviderException(Msg.Of("provider.mistral.noAllowance"));
     }
+
+    // MARK: xAI API
+
+    /// 预付余额，用管理 key（management key）查，普通的推理 key 不行。账单只能按团队查，所以先问 key 属于哪个团队。
+    /// 文档：https://docs.x.ai/developers/rest-api-reference/management/billing 、 /management/auth
+    public static async Task<ProviderSnapshot> XAI(ProviderContext c)
+    {
+        async Task<JsonDocument> Get(string path) => (await HttpReply.Get("https://management-api.x.ai/" + path, Auth(c))).Ok(Msg.Of("provider.xai.keyRejected"));
+        using var key = await Get("auth/management-keys/validation");
+        var team = ReadXAITeam(key.RootElement);
+        var replies = await Task.WhenAll(Get($"v1/billing/teams/{team}/prepaid/balance"), Get($"v1/billing/teams/{team}/postpaid/invoice/preview"));
+        using var balance = replies[0];
+        using var invoice = replies[1];
+        return ReadXAI(balance.RootElement, invoice.RootElement, DateTimeOffset.Now) with { AccountKey = c.AccountKey(team) };
+    }
+
+    public static string ReadXAITeam(JsonElement root) => root.Need("scope") == "SCOPE_TEAM" ? Guid.Parse(root.Need("scopeId")).ToString() : throw new ProviderException(Msg.Of("provider.xai.organizationKey"));
+
+    /// 单位是美分。符号是反的：充值为负，花费为正，`-1000` 是还剩 $10。
+    /// 花费月底才从 `total` 里扣，月中要减掉这个月已经花的。
+    public static ProviderSnapshot ReadXAI(JsonElement balance, JsonElement invoice, DateTimeOffset now)
+    {
+        var core = invoice.Part("coreInvoice");
+        var (booked, used) = (-balance.Part("total").Number("val"), -core.Part("prepaidCreditsUsed").Number("val"));
+        // 预付余额之外、月底另外付的。
+        var owed = core.Number("amountAfterVat");
+        static string Cents(double value) => Usd((decimal)value / 100);
+        var snapshot = new ProviderSnapshot(null, now)
+        {
+            Balances = [new(Msg.Of("provider.xai.prepaid"), Cents(booked - used), Msg.Of("provider.xai.booked", ("booked", Cents(booked)), ("used", Cents(used))))],
+            Amounts = [new("USD", "topped_up", (booked - used) / 100)],
+        };
+        if (owed > 0) snapshot.Balances.Add(new(Msg.Of("provider.xai.invoice"), Cents(owed), Msg.Of("provider.xai.invoiceDetail")));
+        return snapshot;
+    }
 }

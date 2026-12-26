@@ -24,4 +24,18 @@ public sealed class ApiProviderTests : ChineseTests
         Eq("只有一份", s.Windows.Select(w => $"{w.Id} {w.Label}"), new[] { "vibe-month 每月" });
         Throws("不含额度", () => KeyProviders.ReadMistral(J("""{"vibe_budget":{"usage_percentage":0,"included":false,"initial_budget":300},"api_budget":null}"""), now), I18n.t("provider.mistral.noAllowance"));
     }
+
+    static ProviderSnapshot XAI(string total, string used, string owed = "0") => KeyProviders.ReadXAI(J($$$"""{"changes":[],"total":{"val":"{{{total}}}"}}"""),
+        J($$$"""{"coreInvoice":{"lines":[],"prepaidCredits":{"val":"-4500"},"prepaidCreditsUsed":{"val":"{{{used}}}"},"amountAfterVat":"{{{owed}}}"},"effectiveSpendingLimit":"20000"}"""), now);
+
+    /// 金额的符号是反的，单位是美分；这个月花掉的还没从余额里扣。
+    [Fact] public void XAIBalance()
+    {
+        var s = XAI("-1000", "-250");
+        Eq("余额", (Values(s), s.Balances[0].Detail!.Text, Amounts(s)), ("$7.50", "账面 $10.00 · 本月已用、还没入账 $2.50", "USD:topped_up:7.5"));
+        // 预付用完后的花费月底另付，不从余额里扣。
+        Eq("另付", Values(XAI("-1000", "-1000", "321")), "$0.00|$3.21");
+        Eq("团队", KeyProviders.ReadXAITeam(J("""{"scope":"SCOPE_TEAM","scopeId":"65C1E471-205f-4566-9c5a-07198badf4ce"}""")), "65c1e471-205f-4566-9c5a-07198badf4ce");
+        Throws("组织的 key", () => KeyProviders.ReadXAITeam(J("""{"scope":"SCOPE_ORGANIZATION","scopeId":"65c1e471-205f-4566-9c5a-07198badf4ce"}""")), I18n.t("provider.xai.organizationKey"));
+    }
 }

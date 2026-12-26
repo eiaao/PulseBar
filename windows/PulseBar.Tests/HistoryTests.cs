@@ -218,6 +218,13 @@ public sealed class HistoryTests : ChineseTests
             var t = Get(b, s.AddMinutes(50))[0].Trend;
             Eq("分项不并", $"{string.Join(",", t.Points.Select(p => p.Value).Distinct())} {Amounts(t)}", "55 ");
         }
+        using (var b = new Box())
+        {
+            // 欠费后余额是负的，剩余天数是 0，不是负数。
+            Put(b, s, ("topped_up", 1)); Put(b, s.AddMinutes(10), ("topped_up", -1));
+            var t = Get(b, s.AddDays(1))[0].Trend;
+            Eq("欠费", (t.Latest, t.DailySpend, t.DaysLeft), (-1, 2, 0));
+        }
     }
 
     static List<string> Shape(SqliteConnection db) => db.Rows("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name", r => string.Join(' ', r.GetString(0).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));

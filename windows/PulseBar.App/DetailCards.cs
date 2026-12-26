@@ -166,7 +166,7 @@ static class TrendCard
         {
             yield return Controls.Kpi(t("trend.spentToday"), Money(day.Amount, currency), day.TopUp > 0 ? t("trend.toppedUp", ("amount", Money(day.TopUp, currency))) : day.Offline ? t("trend.includesOffline") : " ", day.TopUp > 0 ? Theme.Emerald : Theme.Amber);
             yield return Controls.Kpi(t("trend.dailyAverage"), Money(trend.DailySpend, currency), t("trend.lastSevenDays"), Theme.TextSecondary);
-            var left = trend.DailySpend > 0 ? trend.Latest / trend.DailySpend : (double?)null;
+            var left = trend.DaysLeft;
             yield return Controls.Kpi(t("trend.daysLeft"), left is null ? "—" : left > 999 ? "999+" : $"{Math.Floor(left.Value):0}", t(left is null ? "trend.noSpend" : "trend.daysLeftDetail"), Theme.Cyan);
             yield break;
         }
