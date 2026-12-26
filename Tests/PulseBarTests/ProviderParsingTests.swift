@@ -1618,6 +1618,40 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - Qwen Cloud
+
+/// 样例按官方仓库 https://github.com/QwenCloud/qwencloud-cli 的 tests/commands/subscription/status.test.ts；没登录的输出来自 1.10.0 在空的主目录里运行。
+@Suite struct QwenCloudParsing {
+    let p = QwenCloudProvider()
+    private func reply(_ status: String, tiers: String = "[]", diagnostics: String = "[]") -> Data {
+        json(#"{"product":"Token Plan","individual":{"edition":"individual","status":"\#(status)","name":"Lite","specCode":"lite","endAt":"2026-12-20T00:00:00.000Z","tiers":\#(tiers),"completeness":"complete","diagnostics":\#(diagnostics)},"diagnostics":[]}"#)
+    }
+
+    @Test func tiersAreWindows() throws {
+        let s = try p.parse(reply("active", tiers: #"[{"tier":"lite","windowType":"monthly","usedPct":25,"remainingPct":75,"resetAt":null},{"tier":"lite","windowType":"weekly","usedPct":0,"remainingPct":100,"resetAt":"2026-12-01T00:00:00.000Z"}]"#), now: now)
+        #expect(s.windows.map(\.label.zh) == ["每月", "每周"])
+        #expect(s.windows.map(\.usedPercent) == [25, 0])
+        #expect(s.windows.map(\.resetsAt) == [nil, QuotaDates.iso("2026-12-01T00:00:00Z")]) // 套餐到期时间不当作重置时间
+        #expect(s.windows[1].isWeekly)
+        #expect(s.plan == "Lite")
+    }
+
+    @Test func missingNumbersAreErrors() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.qwencloud.noPlan"))) { try p.parse(reply("not_subscribed"), now: now) }
+        #expect(throws: ProviderError.vendor(LocalizedMessage("error.vendorReply", ["provider": "qwencloud", "reason": "The response could not be verified."]))) {
+            try p.parse(reply("active", tiers: #"[{"tier":"lite","windowType":"weekly","usedPct":null,"remainingPct":null,"resetAt":null}]"#,
+                              diagnostics: #"[{"api":"usage","errorCode":"PROTOCOL_ERROR","errorMessage":"The response could not be verified."}]"#), now: now)
+        }
+    }
+
+    @Test func signedOutSaysWhatToRun() {
+        let signedOut = CLIResult(stdout: Data(), stderr: json(#"{"error":{"code":"AUTH_REQUIRED","message":"Not authenticated. Run: qwencloud login","exit_code":2}}"#), exitCode: 2)
+        #expect(p.failure(signedOut) == .authExpired(LocalizedMessage("provider.cli.signedOut", ["provider": "qwencloud", "command": "qwencloud login"])))
+        let offline = CLIResult(stdout: Data(), stderr: json(#"{"error":{"code":"NETWORK_ERROR","message":"The service could not be reached.","exit_code":3}}"#), exitCode: 3)
+        #expect(p.failure(offline) == .toolFailed(LocalizedMessage("error.vendorReply", ["provider": "qwencloud", "reason": "The service could not be reached."])))
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1679,8 +1713,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 22), ("  ", 22), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 2), ("mistral", 1),
+        ("", 23), ("  ", 23), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("千问", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 2), ("mistral", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")

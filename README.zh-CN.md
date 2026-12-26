@@ -81,6 +81,7 @@
 | Sakana AI\* † | 5 小时与每周额度；按量付费余额 | API key |
 | Command Code\* † | 5 小时、每周、每月额度；另购 Credits | API key |
 | 阿里云百炼\* | Coding Plan 与 Token Plan 个人版的 5 小时、每周、每月额度 | 本机 `bl` CLI |
+| Qwen Cloud\* | Token Plan 个人版的每周或每月额度 | 本机 `qwencloud` CLI |
 
 \* 按厂商的官方文档和样例实现，还没有用真实账号验证过。
 
