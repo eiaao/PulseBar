@@ -1731,6 +1731,36 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - Muse Code
+
+/// 额度样例来自第三方 CodexBar，官方没有写 `--json` 的格式；帮助和没登录的输出来自官方 Muse Code 1.5.5。
+@Suite struct MuseParsing {
+    let p = MuseProvider()
+    private func ok(_ text: String) -> CLIResult { CLIResult(stdout: json(text), stderr: Data(), exitCode: 0) }
+
+    @Test func fiveHourAndWeekly() throws {
+        let s = try p.parse(ok(#"{"schemaVersion":1,"allowance":{"tier":"Muse Code Max Usage","window":{"usedPercent":17.25,"resetsAtMs":1796452519000},"weekly":{"usedPercent":90,"resetsAtMs":1796601600000}},"reason":null,"hint":null}"#), now: now)
+        #expect(s.windows.map(\.usedPercent) == [17.25, 90])
+        #expect(s.windows[0].isFiveHour && s.windows[1].isWeekly)
+        #expect(s.windows[0].resetsAt == Date(timeIntervalSince1970: 1_796_452_519))
+        #expect(s.plan == "Muse Code Max Usage")
+    }
+
+    @Test func missingAllowanceIsNotZero() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.muse.noAllowance", ["reason": "no_allowance"]))) { try p.parse(ok(#"{"schemaVersion":1,"allowance":null,"reason":"no_allowance","hint":null}"#), now: now) }
+        #expect { try p.parse(ok(#"{"schemaVersion":2,"allowance":{"window":{"used":17}}}"#), now: now) } throws: { if case .responseChanged = $0 as? ProviderError { true } else { false } }
+        #expect(throws: ProviderError.authExpired(LocalizedMessage("provider.cli.signedOut", ["provider": "muse", "command": "muse login"]))) {
+            try p.parse(CLIResult(stdout: Data(), stderr: json("muse usage: not logged in: run `muse login` first\n"), exitCode: 1), now: now)
+        }
+    }
+
+    /// 旧版会把不认识的 usage 当成提问，所以只看命令列表里有没有它。
+    @Test func oldVersionsAreNeverAsked() {
+        #expect(MuseProvider.hasUsageCommand("Commands:\n  logout           Remove stored provider credentials\n  usage            Show your subscription allowance\n  init             Scaffold agent config in this workspace\n"))
+        #expect(!MuseProvider.hasUsageCommand("Usage: muse [OPTIONS] [PROMPT]\n\nCommands:\n  login            Log in to a provider\n\nOptions:\n  --stats          Print token usage summary\n"))
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1792,8 +1822,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 25), ("  ", 25), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("qoder", 1), ("supergrok", 1), ("千问", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 3), ("mistral", 1),
+        ("", 26), ("  ", 26), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("muse", 1), ("qoder", 1), ("supergrok", 1), ("千问", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 3), ("mistral", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")
