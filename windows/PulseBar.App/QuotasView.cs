@@ -17,9 +17,9 @@ static class QuotasView
 
     static FrameworkElement Overview(AppState state, List<QuotaEntry> entries, PopoverView view)
     {
-        var rows = entries.Where(e => !e.IsBalance).Chunk(2).Select(row => (UIElement)UI.Columns(8, row
+        var rows = entries.Where(e => !e.IsMoney).Chunk(2).Select(row => (UIElement)UI.Columns(8, row
             .Select(e => (UIElement)UI.Button(Tile(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title, slow: true)).Concat(row.Length == 1 ? [new Border()] : []).ToArray()));
-        var balances = entries.Where(e => e.IsBalance).Select(e => (UIElement)UI.Button(BalanceRow(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title, slow: true));
+        var balances = entries.Where(e => e.IsMoney).Select(e => (UIElement)UI.Button(BalanceRow(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title, slow: true));
         return UI.V(9, Summary(state, entries, view), UI.V(8, [.. rows, .. balances]), Link(t("quota.manageSources"), () => view.OpenSettings(SettingsPane.Quota)));
     }
 
@@ -30,15 +30,18 @@ static class QuotasView
         return button;
     }
 
-    /// 余额类来源（例如 DeepSeek）：一行，不画环。
+    /// 余额类来源（例如 DeepSeek）和花费类来源（OpenAI API、Claude API）：一行，不画环。
     static Border BalanceRow(QuotaEntry entry, bool showsOrigin, PopoverView view)
     {
         var now = DateTimeOffset.Now;
         var (source, s) = entry;
         var balance = s.Snapshot?.Balances.FirstOrDefault();
+        // 花费不能让人看成余额；查询失败时金额是上次的，也要写明是哪个月。
+        var subtitle = entry.IsSpending ? string.Join(" · ", new[] { balance?.Label.Text, s.Error?.Text ?? t("provider.spending.utcMonth") }.OfType<string>())
+            : (s.Error ?? balance?.Detail)?.Text ?? t("quota.payAsYouGoBalance");
         var left = UI.Lead(9, UI.Badge(source.BrandId, 24), UI.V(1, UI.Between(UI.Text(source.Title, 12, Theme.TextPrimary, FontWeights.SemiBold), showsOrigin ? Origin.Label(entry.Merged!, view.Elapsed) : new Border()), // 昵称太长时截昵称
            
-            UI.Text((s.Error ?? balance?.Detail)?.Text ?? t("quota.payAsYouGoBalance"), 9.5, s.Error is null ? Theme.TextMuted : Theme.Amber)));
+            UI.Text(subtitle, 9.5, s.Error is null ? Theme.TextMuted : Theme.Amber)));
         var value = balance is null ? null : UI.V(0, Origin.Dim(UI.Text(balance.Value.Text, 16, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), entry), entry.StaleAt is { } at ? Origin.Age(at, now) : null);
         foreach (var line in value?.Children.Cast<FrameworkElement>() ?? []) line.HorizontalAlignment = HorizontalAlignment.Right;
         var card = UI.Card(UI.Between(left, UI.H(6, s.Fetching ? UI.Icon(Icons.Refresh, 10, Theme.TextMuted) : null, value)), 10);

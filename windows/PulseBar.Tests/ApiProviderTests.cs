@@ -72,4 +72,21 @@ public sealed class ApiProviderTests : ChineseTests
         s = Read("""{"credits":{"monthlyCredits":0,"purchasedCredits":9},"windowLimits":{"limited":false,"fiveHour":{"used":0,"cap":16}}}""", """{"success":true,"data":null}""");
         Eq("按量付费", (s.Windows.Count, Values(s)), (0, "$9.00"));
     }
+
+    [Fact] public void OpenAICosts()
+    {
+        var first = KeyProviders.ReadOpenAICosts(J("""{"object":"page","data":[{"object":"bucket","results":[{"amount":{"value":12.5,"currency":"usd"}}]},{"object":"bucket","results":[]}],"has_more":true,"next_page":"page_2"}"""));
+        var last = KeyProviders.ReadOpenAICosts(J("""{"object":"page","data":[{"object":"bucket","results":[{"amount":{"value":0.06,"currency":"usd"}},{"amount":{"value":1000,"currency":"usd"}}]}],"has_more":false,"next_page":null}"""));
+        Eq("每页每天都加上", (first.Dollars, first.Next, Math.Round(last.Dollars, 2), last.Next), (12.5, "page_2", 1000.06, (string?)null));
+        // 月份按 UTC 算，和本机时区无关。
+        Eq("月初", new[] { "2026-12-31T20:00:00-08:00", "2027-01-01T07:59:00+08:00" }.Select(x => KeyProviders.MonthStart(Iso(x)!.Value).ToString("yyyy-MM-dd HH:mm zzz")), new[] { "2027-01-01 00:00 +00:00", "2026-12-01 00:00 +00:00" });
+    }
+
+    /// 花费不能当成余额：不进余额走势，也不算剩余；窗口为空也不能按余额类显示。
+    [Fact] public void SpendingIsNotABalance()
+    {
+        QuotaEntry entry = new(new() { Id = "a", Provider = "openaiapi" }, new() { Snapshot = new(null, now) { Balances = [new(Msg.Of("provider.spending.month", ("year", 2026), ("month", 12)), "$12.34", null)] } });
+        Eq("种类", (entry.IsBalance, entry.IsSpending, entry.State.Snapshot!.Tightest), (false, true, (QuotaWindow?)null));
+        Eq("词条", entry.State.Snapshot.Balances[0].Label.Text, "2026 年 12 月已花");
+    }
 }

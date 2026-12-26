@@ -23,10 +23,15 @@ public sealed record ProviderContext(QuotaSource Source, string? Secret, Provide
 public sealed record ProviderInfo(string Id, string Name, string Brand, Func<ProviderContext, Task<ProviderSnapshot>> Fetch)
 {
     public bool IsBalance { get; init; }
+    /// 只查得到花了多少，没有余额和上限（OpenAI API、Claude API）。不画环，不算剩余，不提醒；
+    /// 也不能填 `Amounts`，走势是按余额下降推算花费的。
+    public bool IsSpending { get; init; }
     public (Msg Label, string Placeholder, string Help)? Key { get; init; }
     public ProviderRegion[] Regions { get; init; } = [];
     /// key 发往的网址；为空就是所选站点的。
     public string? ApiHost { get; init; }
+    /// 要用哪种 key、权限有多大，写在 key 输入框下面。
+    public Msg? KeyNote { get; init; }
     public Func<string, Disclosure[]> Disclosures { get; init; } = _ => [];
     public string[] Tools { get; init; } = [];
     /// 添加时预填的刷新间隔；为空就跟随通用设置。
@@ -125,6 +130,11 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
         new("xai", "xAI API", "xai", KeyProviders.XAI) { IsBalance = true, Keywords = ["Grok API"], Key = (Msg.Of("provider.xai.keyLabel"), "", "https://docs.x.ai/developers/management-api-guide"), ApiHost = "management-api.x.ai" },
         new("sakana", "Sakana AI", "sakana", KeyProviders.Sakana) { Keywords = ["SakanaCode"], Key = ("Sakana AI API key", "", "https://platform.sakana.ai"), ApiHost = "api.sakana.ai" },
         new("commandcode", "Command Code", "commandcode", KeyProviders.CommandCode) { Key = ("Command Code API key", "user_…", "https://commandcode.ai/studio"), ApiHost = "api.commandcode.ai" },
+        new("openaiapi", "OpenAI API", "codex", KeyProviders.OpenAIApi)
+        {
+            IsSpending = true, Key = (Msg.Of("provider.spending.keyLabel", ("provider", "OpenAI")), "sk-admin-…", "https://platform.openai.com/settings/organization/admin-keys"),
+            ApiHost = "api.openai.com", KeyNote = Msg.Of("provider.openaiapi.keyNote"), SuggestedMinutes = 15, // 花费按天汇总，不用查得太勤
+        },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。
@@ -688,7 +698,8 @@ static partial class KeyProviders
 {
     public const string ZaiHost = "api.z.ai";
 
-    static (string, string) Auth(ProviderContext c) => c.Secret?.Trim() is { Length: > 0 } key ? ("Authorization", "Bearer " + key) : throw new ProviderException(Msg.Of("error.missingKey", ("provider", c.Source.Info.Name)));
+    static (string, string) Auth(ProviderContext c) => ("Authorization", "Bearer " + Key(c));
+    static string Key(ProviderContext c) => c.Secret?.Trim() is { Length: > 0 } key ? key : throw new ProviderException(Msg.Of("error.missingKey", ("provider", c.Source.Info.Name)));
     /// 填 key 的几家，key 就是账号。
     static ProviderSnapshot Known(ProviderContext c, ProviderSnapshot snapshot) => snapshot with { AccountKey = c.AccountKey(c.Secret?.Trim()) };
     static Msg Rejected(string provider) => Msg.Of("provider.keyRejectedCheckRegion", ("provider", provider));

@@ -173,7 +173,7 @@ sealed class QuotaEditor
             parts.Add(Sheets.Field(t("quotaSources.editor.region"), [.. info.Regions.Select(r => Controls.Choice(UI.Text(r.Name.Text, 12, Theme.TextPrimary), r.Id == region, true, () => Change(() => region = r.Id), r.Name.Text)), Sheets.Hint(t("quotaSources.editor.regionHint"))]));
         var host = info.ApiHost ?? info.Regions.First(r => r.Id == region).Host;
         var help = UI.Button(UI.Text(t("quotaSources.editor.getKey"), 10.5, Theme.Cyan), () => Process.Start(new ProcessStartInfo(k.Help) { UseShellExecute = true })?.Dispose(), k.Help);
-        parts.Add(Sheets.Field(k.Label.Text, Detach(key.View), UI.Between(Sheets.Hint(t("quotaSources.editor.keyStorage", ("host", host))), help)));
+        parts.Add(Sheets.Field(k.Label.Text, Detach(key.View), UI.Between(Sheets.Hint(t("quotaSources.editor.keyStorage", ("host", host))), help), info.KeyNote is { } note ? Sheets.Hint(note.Text) : null));
         return UI.V(14, [.. parts]);
     }
 

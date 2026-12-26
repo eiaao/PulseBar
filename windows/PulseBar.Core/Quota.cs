@@ -111,7 +111,7 @@ public sealed class ProviderException(Msg message, DateTimeOffset? retryAt = nul
     {
         "provider.antigravity.signedOut" or "provider.claude.tokenExpired" or "provider.claude.loginInvalid" or "provider.codex.loginInvalid" or "provider.codex.loginInvalidShort"
             or "provider.grokbot.loginExpired" or "provider.grokbot.loginInvalid" or "provider.grokbot.noUserID" or "provider.grokbot.signedOut"
-            or "provider.keyRejected" or "provider.keyRejectedCheckRegion" or "provider.glm.resetsRejected" or "provider.minimax.keyRejected" or "provider.deepseek.keyRejected" or "provider.moonshot.keyRejected" or "provider.ark.signedOut" or "provider.copilot.signedOut" or "provider.xai.keyRejected" => SyncFailure.Auth,
+            or "provider.keyRejected" or "provider.keyRejectedCheckRegion" or "provider.glm.resetsRejected" or "provider.minimax.keyRejected" or "provider.deepseek.keyRejected" or "provider.moonshot.keyRejected" or "provider.ark.signedOut" or "provider.copilot.signedOut" or "provider.xai.keyRejected" or "provider.spending.keyRejected" => SyncFailure.Auth,
         "error.database.cannotOpen" or "error.file.unreadable" or "error.keychain.readFailed" or "error.missingKey" or "provider.antigravity.notFound" or "provider.ark.notFound" or "provider.claude.notFound" or "provider.claude.notFoundIn" or "provider.copilot.notFound" or "provider.copilot.outdated"
             or "provider.claude.noSubscription" or "provider.codex.noSubscription" or "provider.codex.notFound" or "provider.grokbot.noKeychainItem" or "provider.grokbot.notFound" => SyncFailure.Setup,
         "error.rateLimited" => SyncFailure.Limited,
@@ -145,7 +145,11 @@ public sealed record QuotaEntry(QuotaSource Source, QuotaState State)
     public bool IsRemote => Merged?.IsRemote == true;
     /// 按余额显示，不画环。有的厂商同一个来源可能是套餐，也可能是按量付费（MiMo）：只读到余额时按余额类。
     /// 能关联本机用量的不算，它们没有窗口时还要看用量。
-    public bool IsBalance => State.Snapshot is { Windows.Count: 0, Balances.Count: > 0 } && !UsageLink.Supported(Source.Provider) || Source.Info.IsBalance;
+    public bool IsBalance => !IsSpending && (State.Snapshot is { Windows.Count: 0, Balances.Count: > 0 } && !UsageLink.Supported(Source.Provider) || Source.Info.IsBalance);
+    /// 只有某个月已花多少，不能当成余额。
+    public bool IsSpending => Source.Info.IsSpending;
+    /// 余额和花费：各占一行，排在有窗口的后面。
+    public bool IsMoney => IsBalance || IsSpending;
     /// 历史按哪些窗口显示：过了重置时间的窗口不再显示当前额度，但历史还在。
     public List<QuotaWindow> HistoryWindows => [.. State.Snapshot?.Windows ?? [], .. Merged?.Expired ?? []];
     /// 结果来自早已离线的机器时，它是什么时候读到的。

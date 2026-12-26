@@ -149,4 +149,34 @@ static partial class KeyProviders
         snapshot.Amounts.AddRange([new("USD", "topped_up", purchased), new("USD", "granted", free)]);
         return snapshot;
     }
+
+    // MARK: 花费：OpenAI API、Claude API
+
+    /// 按 UTC 算的本月 1 日零点。
+    public static DateTimeOffset MonthStart(DateTimeOffset now) => new(now.UtcDateTime.Year, now.UtcDateTime.Month, 1, 0, 0, 0, TimeSpan.Zero);
+
+    /// 写明年月，不写“本月”：结果会留到下次查成功，也会传给别的电脑，过了月底还是对的。`month` 取发请求的时刻。
+    static Balance Spent(double dollars, DateTimeOffset month) =>
+        new(Msg.Of("provider.spending.month", ("year", month.UtcDateTime.Year), ("month", month.UtcDateTime.Month)), Usd((decimal)dollars), Msg.Of("provider.spending.utcMonth"));
+
+    /// 整个组织本月的花费，按天返回，可能分几页。官方接口没有余额，也没有上限。
+    /// 文档：https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs/index.md
+    public static async Task<ProviderSnapshot> OpenAIApi(ProviderContext c)
+    {
+        var now = DateTimeOffset.Now;
+        var total = 0.0;
+        string? page = null;
+        do
+        {
+            using var doc = (await HttpReply.Get($"https://api.openai.com/v1/organization/costs?start_time={MonthStart(now).ToUnixTimeSeconds()}&bucket_width=1d&limit=31" + (page is null ? "" : "&page=" + Uri.EscapeDataString(page)), Auth(c)))
+                .Ok(Msg.Of("provider.spending.keyRejected", ("provider", "OpenAI")));
+            (var dollars, page) = ReadOpenAICosts(doc.RootElement);
+            total += dollars;
+        } while (page is not null);
+        return Known(c, new(null, DateTimeOffset.Now) { Balances = [Spent(total, now)] });
+    }
+
+    /// 单位是美元，不是美分。最后一页的 `next_page` 是 null。
+    public static (double Dollars, string? Next) ReadOpenAICosts(JsonElement root) =>
+        (root.Part("data").EnumerateArray().SelectMany(day => day.Part("results").EnumerateArray()).Sum(row => row.Part("amount").Number("value")), root.Str("next_page"));
 }
