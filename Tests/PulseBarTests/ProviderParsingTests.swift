@@ -1652,6 +1652,49 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - Grok CLI
+
+/// 字段按官方开源代码 https://github.com/xai-org/grok-build 的 billing.rs 写；通知和没登录的回答来自 grok 1.0.116 在空的主目录里运行。
+@Suite struct GrokCLIParsing {
+    let p = GrokCLIProvider()
+    private func reply(_ config: String, tier: String = #","subscription_tier":"SuperGrok""#) -> Data { json(#"{"jsonrpc":"2.0","id":2,"result":{"config":\#(config)\#(tier)}}"#) }
+
+    @Test func weeklyQuotaAndMoney() throws {
+        let s = try p.parse(reply(#"{"creditUsagePercent":37.5,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2027-01-11T00:00:00Z","end":"2027-01-18T00:00:00Z"},"prepaidBalance":{"val":1250},"onDemandCap":{"val":5000},"onDemandUsed":{}}"#), now: now)
+        #expect(s.windows.map(\.usedPercent) == [37.5])
+        #expect(s.windows[0].isWeekly)
+        #expect(s.windows[0].resetsAt == QuotaDates.iso("2027-01-18T00:00:00Z"))
+        #expect(s.balances.map(\.value.zh) == ["$12.50", "$0.00 / $50.00"])
+        #expect(s.balanceAmounts?.map(\.value) == [12.5])
+        #expect(s.plan == "SuperGrok")
+    }
+
+    /// 没给百分比是不知道，不能画成 0%；没开按量付费的不列那一行。
+    @Test func unknownIsNotZero() throws {
+        let s = try p.parse(reply(#"{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_MONTHLY"},"prepaidBalance":{},"onDemandCap":{},"onDemandUsed":{}}"#), now: now)
+        #expect(s.windows.isEmpty)
+        #expect(s.balances.map(\.value.zh) == ["$0.00"])
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.cli.noQuota", ["provider": "Grok CLI"]))) { try p.parse(reply("null", tier: ""), now: now) }
+    }
+
+    @Test func signedOutSaysWhatToRun() {
+        #expect(throws: ProviderError.authExpired(LocalizedMessage("provider.cli.signedOut", ["provider": "grok", "command": "grok login"]))) {
+            try p.parse(json(#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required","data":"Authentication required to fetch billing data"}}"#), now: now)
+        }
+    }
+
+    /// 通知、它反过来发的请求、还没收全的行，都不算回答。
+    @Test func waitsForTheWholeAnswer() {
+        let progress = GrokCLIProvider.dialogue.progress
+        let hello = json(#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"# + "\n"), noise = json(#"{"jsonrpc":"2.0","method":"_x.ai/mcp/servers_updated","params":{"mcpServers":[]}}"# + "\n" + #"{"jsonrpc":"2.0","id":2,"method":"fs/read_text_file","params":{}}"# + "\n")
+        #expect(progress(0, Data()) == .waiting)
+        #expect(progress(0, hello) == .next)
+        #expect(progress(1, hello + noise) == .waiting)
+        #expect(progress(1, hello + noise + reply("{}").dropLast(3)) == .waiting)
+        #expect(progress(1, hello + noise + reply("{}")) == .next)
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1713,8 +1756,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 23), ("  ", 23), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("千问", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 2), ("mistral", 1),
+        ("", 24), ("  ", 24), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("supergrok", 1), ("千问", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 3), ("mistral", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")

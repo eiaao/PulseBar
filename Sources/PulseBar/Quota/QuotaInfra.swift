@@ -212,6 +212,13 @@ struct CLIDialogue: Sendable {
     let progress: @Sendable (Int, Data) -> Progress
 }
 
+extension Data {
+    /// 每行一个 JSON 的输出里，第一行符合条件的。别的消息和还没收全的行解不出来，跳过。
+    func firstLine<Message: Decodable>(where matches: (Message) -> Bool) -> Data? {
+        split(separator: UInt8(ascii: "\n")).first { (try? JSONDecoder().decode(Message.self, from: $0)).map(matches) == true }.map { Data($0) }
+    }
+}
+
 enum CLIRunner {
     /// 带超时地运行一个程序：到时间先 SIGTERM，2 秒后还在就 SIGKILL。有 `dialogue` 时，答完 3 秒还没退出也这样结束它，结果照用。
     static func run(

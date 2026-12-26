@@ -82,6 +82,7 @@ PulseBar only reads and queries the sources you add.
 | Command Code\* † | 5-hour, weekly and monthly quotas; extra credits | API key |
 | Alibaba Cloud Bailian\* | 5-hour, weekly and monthly quotas for Coding Plan and the personal Token Plan | Local `bl` CLI |
 | Qwen Cloud\* | Weekly or monthly quota for the individual Token Plan | Local `qwencloud` CLI |
+| Grok CLI\* † | Weekly or monthly quota for SuperGrok and other plans; prepaid balance | Local `grok` CLI |
 
 \* Built from the provider’s official documentation and sample responses. Not yet checked with a real account.
 

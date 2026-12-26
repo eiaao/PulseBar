@@ -62,6 +62,7 @@ enum ProviderRegistry {
         CommandCodeProvider(),
         BailianProvider(),
         QwenCloudProvider(),
+        GrokCLIProvider(),
     ]
 
     static func provider(_ id: String) -> (any QuotaProvider)? {
