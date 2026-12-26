@@ -385,6 +385,32 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
         return new(days, cells.Where(c => c.Value.Tokens != 0).ToDictionary(), projectCells.Where(c => c.Value.Tokens != 0).ToDictionary(), rates, DayContext.Of(now, zone));
     }
 
+    /// `days` 里最后 `last` 天，每天、每台电脑、每个来源、每种模型、每个项目一行，分天和去重与 `Summary` 相同。
+    /// `days` 给界面上起项目短名用的那 30 天；`names`：设备 ID → 名字。
+    public List<UsageExportRow> Export(UsageFleet fleet, UsageMerge.Scope scope, UsageProject? project, DateTime[] days, int last, TimeZoneInfo zone, IReadOnlyDictionary<string, string> names)
+    {
+        var starts = days.Select(d => UsageSummary.StartUtc(d, zone)).ToArray();
+        Dictionary<(int Day, SyncMember Member, string? Model, UsageProject Project), UsageTotals> cells = [];
+        HashSet<UsageProject> projects = [];
+        Reading<object?>(() =>
+        {
+            ForEachPart(fleet, scope, starts[0], long.MaxValue, starts, part =>
+            {
+                projects.Add(part.Project);
+                var day = UsageSummary.PartitioningIndex(starts, part.Ts) - 1;
+                if (day < days.Length - last || project is not null && !project.Equals(part.Project)) return;
+                var key = (day, part.Member, part.Model, part.Project);
+                cells[key] = cells.GetValueOrDefault(key) + part.Totals;
+            });
+            return null;
+        });
+        var titles = UsageProject.ExportNames(projects);
+        return [.. cells.Where(c => c.Value.Tokens != 0)
+            .Select(c => new UsageExportRow(days[c.Key.Day], names[c.Key.Member.Device], fleet.Sources[c.Key.Member].Display.Name, c.Key.Model, titles.GetValueOrDefault(c.Key.Project), c.Value))
+            .OrderBy(r => r.Day).ThenBy(r => r.Device, StringComparer.Ordinal).ThenBy(r => r.Source, StringComparer.Ordinal)
+            .ThenBy(r => r.Model ?? "", StringComparer.Ordinal).ThenBy(r => r.Project ?? "", StringComparer.Ordinal)];
+    }
+
     /// 各时间段的合计，顺序和 `spans` 一致；各段可以重叠。
     public UsageTotals[] Totals(IReadOnlyList<Span> spans, UsageFleet fleet, UsageMerge.Scope scope)
     {

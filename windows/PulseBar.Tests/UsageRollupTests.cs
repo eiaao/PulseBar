@@ -126,6 +126,20 @@ public sealed class UsageRollupTests : ChineseTests
         Eq($"{note} 项目集合", shown.Select(r => r.Project.ToString()).Order().ToArray(), recent.Keys.Select(p => p.ToString()).Order().ToArray());
         foreach (var row in shown) Same($"{note} 项目 {row.Project.Path}", row.Totals, recent.GetValueOrDefault(row.Project));
 
+        // 导出的每一行加起来，按模型都和界面上的一样；不带路径。
+        var names = fleet.Devices.Append(me).Distinct().ToDictionary(d => d, d => d);
+        foreach (var (count, only) in new (int, UsageProject?)[] { (1, null), (7, null), (30, null), (30, shown.LastOrDefault()?.Project) })
+        {
+            var page = only is null ? summary : box.Reader.Summary(fleet, scope, null, now, zone, only);
+            var rows = box.Reader.Export(fleet, scope, only, summary.AllDays[^UsageSummary.ProjectDays..], count, zone, names);
+            static Dictionary<string, UsageTotals> ByModel(IEnumerable<(string Key, UsageTotals Totals)> list) => list.GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.Aggregate(new UsageTotals(), (sum, x) => sum + x.Totals));
+            var (got2, want2) = (ByModel(rows.Select(r => ($"{r.Source} {r.Model}", r.Totals))), ByModel(page.Models(count).Select(m => ($"{m.Source.Name} {m.Model}", m.Totals))));
+            Eq($"{note} 导出 {count}", got2.Keys.Order().ToArray(), want2.Keys.Order().ToArray());
+            foreach (var (key, want) in want2) Same($"{note} 导出 {count} {key}", got2[key], want);
+            Assert.All(rows, r => Assert.True(r.Totals.Unpriced == 0 || r.Totals.Unpriced == r.Totals.Tokens && r.Totals.Cost == 0, $"{note} 一行里有的有价格、有的没有"));
+            Assert.DoesNotContain(rows, r => r.Project is { } p && p.Contains('/') || scope.Device is { } d && d != me && r.Device == me);
+        }
+
         var edges = new[] { now.Ms() - 3_000_001, now.Ms() - 900_000 * 3, now.Ms() - 1_700_000, now.Ms() - 5 };
         var spans = Enumerable.Zip(edges, edges[1..]).Select(p => (From: p.First, To: p.Second))
             .Concat([(From: edges[0], To: edges[3]), (From: 0L, To: edges[1]), (From: edges[2], To: long.MaxValue)]).ToList();

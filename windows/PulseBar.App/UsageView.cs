@@ -27,12 +27,16 @@ sealed class UsageView(AppState state, PopoverView view)
         var selected = SelectedProject(projects);
         var bar = UI.Segmented([.. ranges.Select(r => (t("usage.range." + r.Key), (string?)null))], range, i => { range = i; view.Render(); }, 10);
         bar.Width = 146;
+        var icon = UI.Icon(Icons.Export, 11, Theme.TextSecondary);
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        var export = UI.Button(new Border { Width = 26, Height = 26, CornerRadius = new(7), Background = Theme.Ink(0.05).Brush(), Child = icon }, () => view.ExportRequested(count), t("usage.export.title"));
+        export.IsEnabled = totals.Tokens != 0;
         var title = UI.H(6, UI.Text(t("usage.title"), 9.5, Theme.TextMuted, FontWeights.Bold, mono: true),
             state.Scan is { Total: > 20 } scan ? UI.Text(t("usage.scanning", ("done", scan.Done), ("total", scan.Total)), 9.5, Theme.Amber, FontWeights.SemiBold) : null);
         var manage = QuotasView.Link(t("usage.manageSources"), () => view.OpenSettings(SettingsPane.Usage));
         // 还没合计过，不是没有用量。出错时上面的横幅已经写明了原因。
         if (usage.IsEmpty) return UI.V(10, title, state.Error is null ? UI.Card(Placeholder(t("win.usage.loading"), 96)) : null, manage);
-        var page = UI.V(10, UI.Between(title, bar), state.Devices.Count > 0 ? DevicePicker() : null, selected is not null ? FilterBar(selected) : null,
+        var page = UI.V(10, UI.Between(title, UI.H(8, bar, export)), state.Devices.Count > 0 ? DevicePicker() : null, selected is not null ? FilterBar(selected) : null,
             KeyNumbers(totals, days, key), Trend(days, models, key), usage.Rates is { } rates ? RateCard(rates) : null,
             UI.Columns(6, Tile(t("usage.input"), totals.Input), Tile(t("usage.output"), totals.Output), Tile(t("usage.cacheRead"), totals.CacheRead), Tile(t("usage.cacheWrite"), totals.CacheWrite)),
             HeatmapCard(usage), models.Count == 0 ? null : Breakdown(usage, count, models),

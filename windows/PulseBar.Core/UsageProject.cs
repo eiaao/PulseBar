@@ -66,10 +66,24 @@ public sealed class UsageProject : IEquatable<UsageProject>
             foreach (var group in groups)
                 foreach (var item in group)
                 {
-                    if (item.Parts.Length < depth || item.Parts.Length < 2) names[item.Project] = item.Project.Path!; // 整条路径都用上了
+                    if (item.Parts.Length < depth || item.Project.Path!.EndsWith('\\')) names[item.Project] = item.Project.Path!; // 整条路径都用上了，或者是盘根
                     else if (group.Count() == 1) names[item.Project] = group.Key;
                     else pending.Add(item);
                 }
+        }
+        return names;
+    }
+
+    /// 导出用的短名：界面上要写出整条路径才分得清的，改成最后一段加编号，例如 `repo (1)`、`repo (2)`，不把路径写进文件。
+    public static Dictionary<UsageProject, string> ExportNames(IEnumerable<UsageProject> projects, string? home = null)
+    {
+        static string[] Parts(string path) => path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        var names = Names(projects, home);
+        foreach (var project in names.Keys.OrderBy(p => p.Path, StringComparer.Ordinal).ToList())
+        {
+            var parts = Parts(project.Path!);
+            if (names[project] == "~" || parts.Length < 2 || Parts(names[project]).Length < parts.Length) continue;
+            names[project] = Enumerable.Range(1, int.MaxValue).Select(n => $"{parts[^1]} ({n})").First(name => !names.ContainsValue(name));
         }
         return names;
     }

@@ -33,6 +33,8 @@ sealed class PopoverView : Border
     /// 打开配置窗口；不指定时停在上次那页，指定来源时直接编辑它。
     public Action<SettingsPane?, string?> SettingsRequested { get; set; } = (_, _) => { };
     public void OpenSettings(SettingsPane? pane, string? edit = null) => SettingsRequested(pane, edit);
+    /// 把用量页最近几天的内容存成文件。
+    public Action<int> ExportRequested { get; set; } = _ => { };
     /// 详情页卡片里的选择，换来源时重置。
     public DetailChoices Choices { get; private set; } = new();
     DateTime shownAt;

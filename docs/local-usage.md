@@ -256,7 +256,7 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 
 ## 十五、导出 CSV
 
-2026-12-25 加入，Mac 已实现，Windows 还没有。用量页时间范围旁边的按钮，导出**页面上正在看的内容**：同样的时间范围、电脑和项目。代码在 `UsageExport.swift` 和 `UsageReader.export`；两端共用的样例在 `Tests/Fixtures/export/usage.json`。
+2026-12-25 加入，Mac 和 Windows 都已实现，写出的内容相同。用量页时间范围旁边的按钮，导出**页面上正在看的内容**：同样的时间范围、电脑和项目。代码在 `UsageExport.swift` 和 `UsageReader.export`；两端共用的样例在 `Tests/Fixtures/export/usage.json`。
 
 每天、每台电脑、每个来源、每种模型、每个项目一行，分天和去重与界面相同，所以加起来等于界面上的合计。按日期、电脑、来源、模型、项目排。
 

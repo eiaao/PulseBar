@@ -320,6 +320,19 @@ sealed class AppState : ISyncHost, IDisposable
         finally { totaling = false; }
     }
 
+    /// 用量页正在看的内容导出成 CSV：同样的时间范围（最近 `count` 天）、电脑和项目。
+    public async Task<(string Name, byte[] Data)> UsageCsv(int count)
+    {
+        await TotalUsage(); // 先重新合计一遍，免得从上次刷新到现在的用量只出现在文件里、不在界面上
+        var (fleet, scope, project, zone) = (Fleet(), UsageScope, UsageProject, Clock.Zone);
+        DateTime[] days = [.. Usage.Daily(UsageSummary.ProjectDays).Select(d => d.Date)];
+        List<(string Id, string Name)> devices = [(Sync.Me, Sync.DeviceName), .. Sync.Devices.Select(d => (d.Id, d.Title))];
+        var names = devices.ToDictionary(d => d.Id, d => devices.Count(x => x.Name == d.Name) == 1 ? d.Name : $"{d.Name} ({d.Id[..4]})");
+        var rows = await Task.Run(() => usageReader.Export(fleet, scope, project, days, count, zone, names));
+        var period = string.Join('_', new[] { days[^count], days[^1] }.Distinct().Select(UsageExport.Day));
+        return ($"PulseBar-{period}.csv", UsageExport.Csv(rows, UsageExport.Header));
+    }
+
     // MARK: 合并后的卡片
 
     /// 让这张卡和另一张合成一张；`other` 为空表示拆开，每个来源各一张。

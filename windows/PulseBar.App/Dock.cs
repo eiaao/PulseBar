@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -219,6 +220,7 @@ sealed class DockController
         View.HeaderPressed += DragPanel;
         View.PinChanged += Rearm;
         View.SettingsRequested = ShowSettings;
+        View.ExportRequested = Export;
         panel.Deactivated += (_, _) => { if (IsOpen && !entered && !View.Pinned && !Floating) Close(); };
         panel.PreviewKeyDown += (_, e) => { if (View.HandleKey(e.Key)) e.Handled = true; else if (e.Key == Key.Escape && !Floating) Close(); };
         state.Changed += () => { if (quitting) return; ApplyTheme(); state.Carousel.Update(); if (IsOpen) View.Render(); PlaceTab(); };
@@ -281,6 +283,24 @@ sealed class DockController
         if (!View.Pinned && !Floating) Close();
         ApplyTheme();
         SettingsWindow.Open(state, pane, edit);
+    }
+
+    /// 先算好再问存到哪里。面板和打开配置窗口时一样先收起；固定或悬浮的留着，保存窗口排在它前面。
+    async void Export(int days)
+    {
+        try
+        {
+            var (name, data) = await state.UsageCsv(days);
+            if (!View.Pinned && !Floating) Close();
+            var dialog = new Microsoft.Win32.SaveFileDialog { FileName = name, DefaultExt = ".csv", Filter = "CSV|*.csv" };
+            if ((IsOpen ? dialog.ShowDialog(panel) : dialog.ShowDialog()) == true) File.WriteAllBytes(dialog.FileName, data);
+        }
+        catch (Exception e)
+        {
+            var (title, reason) = (I18n.t("usage.export.failed"), Msg.From(e).Text);
+            if (IsOpen) MessageBox.Show(panel, reason, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            else MessageBox.Show(reason, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     /// 固定或悬浮时一直开着，不用查鼠标。
