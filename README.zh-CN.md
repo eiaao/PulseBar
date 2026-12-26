@@ -105,7 +105,7 @@
 
 ## 本机用量
 
-读取 **Claude Code**、**Codex**、**Antigravity CLI（`agy`）**、**Copilot CLI**、**Kimi Code** 的本机日志，读取和统计都不联网。后两家按官方公开的资料实现，还没有用真实会话核对过；Copilot CLI 只有累计值的旧会话不统计。
+读取 **Claude Code**、**Codex**、**Antigravity CLI（`agy`）**、**Copilot CLI**、**Kimi Code**、**OpenCode** 的本机记录，读取和统计都不联网。Copilot CLI 和 Kimi Code 按官方公开的资料实现，还没有用真实会话核对过；Copilot CLI 只有累计值的旧会话不统计。OpenCode 里用 Claude Agent 的对话由 Claude Code 完成，算在 Claude Code 里。
 
 - **增量读取**：首次启动在后台读完现存的全部日志，后续尽量跳过未变的日志，对可续读的 JSONL 增量读取。结果存在 `~/Library/Application Support/PulseBar/usage.sqlite`，原日志被清理后统计仍然保留。
 - **不重复计算**：同一来源内按厂商的请求 ID 去重，继续、分叉、压缩或归档的会话只算一次。
@@ -115,7 +115,7 @@
 - **导出**：把正在看的范围存成 CSV，每天、每个来源、模型、项目一行，Excel 可以直接打开；不含完整路径和账号。
 - **状态栏脚本**：在“配置 → 通用”里打开“写出 status.json”后，每次刷新把剩余额度、重置时间和今日 token 写进一个文件，不含账号、路径和项目名。默认关。字段说明和 Claude Code 状态栏示例见 [docs/status-file.md](docs/status-file.md)。
 - **折算费用**：按标准 API 价计算，不是账单；没有价格的模型显示“未定价”。
-- **另设的目录**：设置了 `CODEX_HOME` 时，Codex 的额度和日志都从那里读；Copilot CLI、Kimi Code 对应的是 `COPILOT_HOME`、`KIMI_CODE_HOME`。从访达打开的应用读不到终端里设置的环境变量。
+- **另设的目录**：设置了 `CODEX_HOME` 时，Codex 的额度和日志都从那里读；Copilot CLI、Kimi Code 对应的是 `COPILOT_HOME`、`KIMI_CODE_HOME`；OpenCode 看 `XDG_DATA_HOME`。从访达打开的应用读不到终端里设置的环境变量。
 - **自定义目录**：用 `CLAUDE_CONFIG_DIR` 另设的目录，可在“配置 → 用量来源 → 添加来源”里加上，作为独立来源统计。每个来源都能单独关闭。
 
 设计取舍和已知局限见 [docs/local-usage.md](docs/local-usage.md)。
@@ -126,7 +126,7 @@ Windows 版还是试用版。同样支持上面的十三家厂商、额度历史
 
 - 屏幕左、右或上边缘贴着一条信息条，鼠标停上去展开面板，移开收回，也可以拖出来悬浮。有全屏程序时自动让开。
 - WSL 里的 Claude Code、Codex、Antigravity CLI 日志作为独立来源，在 WSL 运行时读取。
-- 还不能读 Copilot CLI、Kimi Code 的本机日志，也没有 `status.json`。
+- 还不能读 Copilot CLI、Kimi Code、OpenCode 的本机记录，也没有 `status.json`。
 - API key 存在 Windows 凭据管理器里。全局快捷键是 Ctrl+Alt+P。
 - Windows 防火墙没放行时，别的电脑看不到这台的数据。“配置 → 设备”里会提示，点“允许局域网连接”放行，需要管理员权限。
 - 额度提醒、登录时打开、检查更新和 macOS 版一样，在“配置 → 通用”里。Antigravity 和 Grok Build 还没有在 Windows 上用真实账号核对过；火山方舟的 `arkcli` 用 npm 或官方脚本安装都能找到。

@@ -5,30 +5,13 @@ import SQLite3
 /// 只读 `gen_metadata.data` 和 `steps.metadata`，不读对话正文；不能在它的目录里留下任何文件。
 enum AgyLogReader {
     static func read(_ log: UsageLog) throws -> LogReadResult {
-        let hasWal = FileManager.default.fileExists(atPath: log.path + "-wal")
-        let hasShm = FileManager.default.fileExists(atPath: log.path + "-shm")
-        // 只有 -wal 时，普通只读会在 agy 目录里新建 -shm。
-        if hasWal, !hasShm { throw UsageError.walWithoutShm }
-
-        let before = try FileSignature(path: log.path)
-        var uri = URLComponents()
-        uri.scheme = "file"
-        uri.path = log.path
-        uri.queryItems = [hasWal ? .init(name: "mode", value: "ro") : .init(name: "immutable", value: "1")]
-        let db = try SQLiteConnection(uri: uri.string!, readOnly: true)
-        let (events, badRows) = try db.transaction { try events(in: db, sessionID: log.id) }
-
-        if !hasWal {
-            // immutable 不加锁，读完要确认期间没有人写过。
-            let walAppeared = FileManager.default.fileExists(atPath: log.path + "-wal")
-            guard !walAppeared, try FileSignature(path: log.path) == before else { throw UsageError.changedWhileReading }
-        }
+        let ((events, badRows), closed) = try SQLiteConnection.readForeign(log.path) { try events(in: $0, sessionID: log.id) }
         return LogReadResult(
             replacesAll: true, events: events,
             progress: LogProgress(
                 path: log.path,
                 // 正在使用的库，主文件的状态不能代表已提交的内容，所以每轮都重读。
-                signature: hasWal ? nil : before,
+                signature: closed,
                 badLines: badRows, parserVersion: log.source.parserVersion
             )
         )

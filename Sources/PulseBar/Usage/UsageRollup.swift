@@ -8,7 +8,7 @@ import Foundation
 struct UsageRollup {
     static let quarter: Int64 = 900_000
     /// 表结构、触发器、计价公式或项目的归法变了就加一，已有的合计会全部重算。
-    private static let version = 4
+    private static let version = 5
 
     enum Kind {
         /// `usage.sqlite`：同一请求可能在几份日志里，只算 token 最多的一份。

@@ -544,7 +544,7 @@
   "error.usage.incompleteZstd": "壓縮檔不完整，下次會再試一次",
   "error.usage.zstd": "解壓縮失敗：{reason}",
   "error.usage.zstdUnavailable": "無法建立解壓縮器",
-  "error.usage.walWithoutShm": "目前無法安全讀取 agy 資料庫，下次會再試一次",
+  "error.usage.walWithoutShm": "目前無法安全讀取資料庫，下次會再試一次",
   "error.usage.malformed": "無法辨識的格式：{what}",
   "error.usage.agyRequestWithoutTime": "agy 請求沒有時間戳記",
   "error.quota.clockBehind": "系統時間早於上次記錄",

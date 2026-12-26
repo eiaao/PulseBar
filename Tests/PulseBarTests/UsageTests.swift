@@ -406,6 +406,130 @@ struct UsageTests {
         #expect(try box.status(.kimi)?.badLines == 0)
     }
 
+    // MARK: - OpenCode
+
+    /// 表和字段照官方源码（`session/sql.ts`、1.x 的 `session.sql.ts`），只留用得到的列。
+    final class OpenCode {
+        let url: URL
+        var db: SQLiteConnection?
+
+        init(_ box: Sandbox) throws {
+            url = try box.url(".local/share/opencode/opencode.db")
+            db = try SQLiteConnection(uri: url.absoluteString, readOnly: false)
+            try db!.execute("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT NOT NULL);
+            CREATE TABLE session_v2 (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, fork_session_id TEXT, directory TEXT NOT NULL);
+            CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session_v2(id) ON DELETE CASCADE, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+            INSERT INTO project VALUES ('p', '/p');
+            """)
+        }
+
+        func session(_ id: String, directory: String = "/p") throws { try db!.execute("INSERT INTO session_v2 VALUES ('\(id)', 'p', NULL, '\(directory)')") }
+
+        /// `time` 是秒数，也用作输出 token 数。没写完的消息没有 `completed`。
+        func message(_ id: String, in session: String, _ time: Int, type: String = "assistant", provider: String = "zen", updated: Int? = nil, completed: Bool = true, tokens: Bool = true) throws {
+            let created = 1_797_760_800_000 + time * 1000
+            let end = completed ? #","completed":\#(created + 500)"# : ""
+            let usage = tokens ? #","cost":9,"tokens":{"input":10,"output":\#(time),"reasoning":3,"cache":{"read":300,"write":20}}"# : ""
+            let data = #"{"time":{"created":\#(created)\#(end)},"model":{"id":"glm-5.4","providerID":"\#(provider)"},"content":[]\#(usage)}"#
+            try db!.execute("INSERT OR REPLACE INTO session_message VALUES ('\(id)', '\(session)', '\(type)', \(time), \(created), \(updated.map { 1_797_760_800_000 + $0 * 1000 } ?? created), '\(data)')")
+        }
+
+        /// 像官方那样退出：没有附属文件。
+        func close() throws {
+            db = nil
+            for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+        }
+    }
+
+    @Test func openCodeReadsOnlyChangesAndKeepsWhatWasDeleted() async throws {
+        let box = try Sandbox(), code = try OpenCode(box)
+        func outputs() throws -> [Int] { try box.events().values.map(\.output).sorted() }
+        try code.session("one")
+        try code.message("m1", in: "one", 1)
+        try code.message("m2", in: "one", 2, completed: false)
+        try code.message("failed", in: "one", 3, tokens: false)
+        try code.message("user", in: "one", 4, type: "user")
+        try code.message("compact", in: "one", 5, type: "compaction", completed: false)
+        try await box.scan()
+        #expect(try outputs() == [4, 8]) // 推理另记，加进输出
+        let first = try #require(box.events()["1797760801000:10:4:300:20"])
+        #expect((first.input, first.output, first.reasoning, first.cacheRead, first.cacheWrite5m, first.cacheWrite1h) == (10, 4, 3, 300, 20, 0))
+        #expect((first.model, first.project, first.sessionID, first.ts) == ("glm-5.4", "/p", "one", 1_797_760_801_000))
+        // 写完了；期间没有写进主文件
+        try code.message("m2", in: "one", 2, updated: 10)
+        try await box.scan()
+        #expect(try outputs() == [4, 5, 8])
+        // 只看改过的：没动修改时间的行不会再读
+        try code.db!.execute("UPDATE session_message SET data = json_set(data, '$.tokens.output', 90) WHERE id = 'm1'")
+        try await box.scan()
+        #expect(try outputs() == [4, 5, 8])
+        // 坏行只数一次，不影响别的
+        try code.db!.execute("INSERT INTO session_message VALUES ('bad', 'one', 'assistant', 9, 0, 1797760811000, 'broken')")
+        try await box.scan()
+        try code.db!.execute("UPDATE session_v2 SET directory = '/q'")
+        try await box.scan()
+        #expect(try box.status(.opencode)?.badLines == 1)
+        // 用户删掉会话、退出、再打开接着用
+        try code.db!.execute("PRAGMA foreign_keys=ON; DELETE FROM session_v2 WHERE id = 'one'")
+        try code.close()
+        try await box.scan()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: code.url.deletingLastPathComponent().path) == ["opencode.db"])
+        code.db = try SQLiteConnection(uri: code.url.absoluteString, readOnly: false)
+        try code.session("two")
+        try code.message("m6", in: "two", 20)
+        try await box.scan()
+        #expect(try outputs() == [4, 5, 8, 23])
+        try await box.scan(rereadAll: true)
+        #expect(try outputs() == [4, 5, 8, 23])
+        #expect(try await box.summary().totals(last: 7).tokens == 4 * 330 + 40)
+    }
+
+    /// 分叉换新的消息编号，时间和用量不变。Claude Agent 的对话已经在 Claude Code 的日志里，它的压缩没有。
+    @Test func openCodeCountsForksAndClaudeAgentTurnsOnce() async throws {
+        let box = try Sandbox(), code = try OpenCode(box)
+        try code.session("one")
+        try code.session("fork", directory: code.url.deletingLastPathComponent().path + "/worktree/p/fix")
+        try code.message("m1", in: "one", 1)
+        try code.message("evt_1", in: "fork", 1)
+        try code.message("m2", in: "fork", 2)
+        try code.message("m3", in: "one", 3, provider: "claude-agent")
+        try code.message("m4", in: "one", 4, type: "compaction", provider: "claude-agent")
+        try await box.scan()
+        let events = try box.events().values.sorted { $0.ts < $1.ts }
+        #expect(events.map(\.output) == [4, 5, 7])
+        #expect(events[1].project == "/p") // OpenCode 自己建的工作树算进原项目
+    }
+
+    /// 1.x 的表。1.4.0 以前 `output` 已含推理；升级后两张表都有同一条消息，编号不变。
+    @Test func openCodeOldTableAddsReasoningOnlyWhenItIsSeparate() async throws {
+        let box = try Sandbox(), code = try OpenCode(box)
+        try code.db!.execute("""
+        CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, directory TEXT NOT NULL);
+        CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+        INSERT INTO session VALUES ('one', 'p', '/p');
+        """)
+        func old(_ id: String, at time: Int, output: Int, total: Int?, role: String = "assistant", input: Int = 10) throws {
+            let sum = total.map { #""total":\#($0),"# } ?? ""
+            try code.db!.execute(#"INSERT INTO message VALUES ('\#(id)', 'one', \#(time), \#(time), '{"role":"\#(role)","modelID":"glm-5.4","providerID":"zen","tokens":{\#(sum)"input":\#(input),"output":\#(output),"reasoning":3,"cache":{"read":300,"write":20}}}')"#)
+        }
+        try code.session("one")
+        try old("m1", at: 1_797_760_801_000, output: 11, total: 341) // 含
+        try old("m2", at: 1_797_760_802_000, output: 12, total: 345) // 不含
+        try old("m3", at: 1_770_000_000_000, output: 13, total: nil) // 早期没有总数：含
+        try old("m4", at: 1_797_760_804_000, output: 14, total: nil) // 不含
+        try old("m5", at: 1_797_760_805_000, output: 15, total: nil, input: -5) // 早期写过负数
+        try old("u", at: 1_797_760_806_000, output: 99, total: nil, role: "user")
+        try code.message("m1", in: "one", 1)
+        try code.message("new", in: "one", 50)
+        try await box.scan()
+        let events = try box.events().values.sorted { $0.ts < $1.ts }
+        #expect(events.map(\.output) == [13, 11, 15, 17, 18, 53])
+        #expect(events[4].input == 0)
+        #expect(events.allSatisfy { $0.project == "/p" })
+    }
+
     // MARK: - agy
 
     static func field(_ number: Int, _ value: Int) -> Data { varint(number << 3) + varint(value) }
@@ -625,6 +749,9 @@ struct UsageTests {
         #expect(UsagePricing.price(for: "gemini-4-hydrogen-tiered-high") != nil)
         #expect(UsagePricing.price(for: "claude-haiku-4-5-20251001") != nil)
         #expect(UsagePricing.price(for: "codex-auto-review") == nil)
+        // OpenCode、转发平台里的写法
+        #expect(try cost("anthropic/claude-opus-5.6", input: 1_000_000, output: 0) == 4)
+        #expect(try abs(cost("x-ai/grok-4.3", input: 200_001, output: 1_000_000) - 2 * (0.25000125 + 2.5)) < 1e-9)
     }
 
     /// 期望值照官方价格页（2026-12-25）手算，每次各 100 万：输入、输出、缓存读、5 分钟写、1 小时写。

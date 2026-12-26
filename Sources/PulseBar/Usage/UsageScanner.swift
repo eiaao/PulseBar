@@ -80,6 +80,7 @@ actor UsageScanner {
         case .agy: return try AgyLogReader.read(job.log)
         case .copilot: return try CopilotLogReader.read(job.log, previous: job.previous)
         case .kimi: return try KimiLogReader.read(job.log, previous: job.previous)
+        case .opencode: return try OpenCodeLogReader.read(job.log, previous: job.previous)
         }
     }
 
@@ -120,6 +121,12 @@ actor UsageScanner {
             return try files(under: root, suffixes: ["/wire.jsonl"], depth: 5).map { path, signature in
                 UsageLog(source: source, id: String(path.dropFirst(root.count + 1).dropLast(11)), path: path, signature: signature)
             }
+        case .opencode:
+            // 所有会话都在一个库里。开着的时候，新内容先写进 -wal，看它有没有变。
+            let path = source.root + "/opencode.db"
+            guard FileManager.default.fileExists(atPath: path) else { return [] }
+            let wal = path + "-wal"
+            return [UsageLog(source: source, id: "opencode.db", path: path, signature: try FileSignature(path: FileManager.default.fileExists(atPath: wal) ? wal : path))]
         }
     }
 

@@ -105,7 +105,7 @@ You can add the same provider more than once and give each source its own refres
 
 ## Local usage
 
-PulseBar reads the local logs of **Claude Code**, **Codex**, **Antigravity CLI (`agy`)**, **Copilot CLI** and **Kimi Code**. Reading and counting work entirely offline. The last two follow officially published material and have not been checked with real sessions yet. Older Copilot CLI sessions that only hold running totals are not counted.
+PulseBar reads the local records of **Claude Code**, **Codex**, **Antigravity CLI (`agy`)**, **Copilot CLI**, **Kimi Code** and **OpenCode**. Reading and counting work entirely offline. Copilot CLI and Kimi Code follow officially published material and have not been checked with real sessions yet. Older Copilot CLI sessions that only hold running totals are not counted. OpenCode turns that use Claude Agent are run by Claude Code and count there.
 
 - **Incremental**: the first launch reads all existing logs in the background. Later scans skip unchanged logs where possible and read resumable JSONL logs incrementally. Results are kept in `~/Library/Application Support/PulseBar/usage.sqlite`, even after the original logs are cleaned up.
 - **No double counting**: requests are deduplicated by provider request ID within each source, so resumed, forked, compressed and archived sessions count once.
@@ -115,7 +115,7 @@ PulseBar reads the local logs of **Claude Code**, **Codex**, **Antigravity CLI (
 - **Export**: saves the range you are viewing as CSV, one row per day, source, model and project, ready for Excel. Full paths and accounts are left out.
 - **Status line scripts**: turn on “Write status.json” in Settings → General, and each refresh writes remaining quota, reset times and today’s tokens to a file, without accounts, paths or project names. Off by default. For the fields and a Claude Code status line example, see [docs/status-file.md](docs/status-file.md) (in Chinese).
 - **Estimated value**: calculated from standard API prices. It is not a bill. Models without a known price are marked as unpriced.
-- **Relocated directories**: if `CODEX_HOME` is set, Codex quotas and logs are both read from there. Copilot CLI and Kimi Code use `COPILOT_HOME` and `KIMI_CODE_HOME`. Apps opened from Finder do not see variables set in your shell.
+- **Relocated directories**: if `CODEX_HOME` is set, Codex quotas and logs are both read from there. Copilot CLI and Kimi Code use `COPILOT_HOME` and `KIMI_CODE_HOME`, and OpenCode follows `XDG_DATA_HOME`. Apps opened from Finder do not see variables set in your shell.
 - **Custom directories**: if you use `CLAUDE_CONFIG_DIR`, add that directory under **Settings → Usage sources → Add source**. It is counted as a separate source, and every source can be turned off.
 
 See [docs/local-usage.md](docs/local-usage.md) (in Chinese) for the design and known limitations.
@@ -126,7 +126,7 @@ The Windows version is a preview. It covers the same thirteen providers, quota h
 
 - A small strip sits at the left, right or top edge of the screen. Point at it to open the panel, move away to close it, or drag the panel out to keep it floating. It gets out of the way of full-screen apps.
 - Claude Code, Codex and Antigravity CLI logs inside WSL are read as separate sources while WSL is running.
-- Copilot CLI and Kimi Code logs are not read yet, and there is no `status.json`.
+- Copilot CLI, Kimi Code and OpenCode records are not read yet, and there is no `status.json`.
 - API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
 - If Windows Firewall isn’t letting PulseBar through, other computers can’t see this one’s data. Settings → Devices tells you, and **Allow local network connections** fixes it with administrator permission.
 - Quota alerts, opening at login and update checks work as on macOS and are in Settings → General. Antigravity and Grok Build have not been checked with a real account on Windows. For Volcengine Ark, `arkcli` is found whether you install it with npm or the official script.

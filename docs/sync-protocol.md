@@ -19,7 +19,7 @@ Mac 版和 Windows 版都按本文实现。`Tests/Fixtures/sync/` 里的样本�
 
 - **硬件标识**：Mac 用 `IOPlatformUUID`，Windows 用注册表的 `MachineGuid`，都转小写。**系统用户标识**：Mac 用 uid，Windows 用 SID。迁移助理或重装系统后设备 ID 会变，等于一台新机器。
 - **站点**：有站点选项的厂商用站点 ID（`china`、`international`；`mimo` 是 `china`、`singapore`、`europe`，按量付费的 key 不分站点），没有的用空字符串。
-- **来源编号**：内置用量来源直接用 `claude`、`codex`、`agy`、`copilot`、`kimi`，不哈希。其余都哈希，因为 Windows 的 WSL 来源 ID 里有用户名。
+- **来源编号**：内置用量来源直接用 `claude`、`codex`、`agy`、`copilot`、`kimi`、`opencode`，不哈希。其余都哈希，因为 Windows 的 WSL 来源 ID 里有用户名。
 
 ### 请求 ID
 
@@ -29,6 +29,7 @@ Mac 版和 Windows 版都按本文实现。`Tests/Fixtures/sync/` 里的样本�
 |---|---|
 | `copilot` | `pulsebar-copilot-v1`、`sourceSessionId`、十进制的 `sequence` 按上面的方法取哈希，前 32 个字符。原文里有会话 ID，不许外传 |
 | `kimi` | `time:inputOther:output:inputCacheRead:inputCacheCreation`，都是十进制整数，没有 `inputCacheRead` 的写 0。例如 `1797760800302:10:5:13312:0` |
+| `opencode` | `消息的 time_created:输入:输出:缓存读:缓存写`，都是换算后存进库里的十进制整数，输出已加上推理。例如 `1797760801000:10:14:300:20` |
 
 ### 对方不认识的来源
 

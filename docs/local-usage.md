@@ -16,7 +16,7 @@
 
 ```sql
 CREATE TABLE usage_events (
-  source         TEXT NOT NULL,     -- claude | codex | agy | copilot | kimi，或自定义来源的 UUID
+  source         TEXT NOT NULL,     -- claude | codex | agy | copilot | kimi | opencode，或自定义来源的 UUID
   log_id         TEXT NOT NULL,     -- 哪份日志，见下
   event_id       TEXT NOT NULL,     -- 厂商的请求 ID
   ts             INTEGER NOT NULL,  -- UTC 毫秒
@@ -48,7 +48,7 @@ CREATE TABLE scan_logs (
 );
 ```
 
-- `log_id`：Codex 用去掉 `.jsonl`、`.jsonl.zst` 的文件名，压缩和归档后不变；Claude 用相对 `projects` 的路径；agy 用数据库文件名。
+- `log_id`：Codex 用去掉 `.jsonl`、`.jsonl.zst` 的文件名，压缩和归档后不变；Claude 用相对 `projects` 的路径；agy 用数据库文件名；OpenCode 只有一个库，固定是 `opencode.db`。
 - **跨日志去重**：同一 `(source, event_id)` 选 token 总数最大的一行，相同则按 `log_id` 排序取第一行。
 - **同一日志内**同一 ID 有多行：用量取最后一行，时间取第一行。
 - 分天和费用不写进这两张表。为了快，另有一份可以随时重建的中间合计，见第十一节。
@@ -73,6 +73,8 @@ CREATE TABLE scan_logs (
 
 ### agy 打开方式
 
+OpenCode 也这样打开；它开着的时候另外看 `-wal` 有没有变，见第十七节。
+
 | 附属文件 | 处理 |
 |---|---|
 | `-wal`、`-shm` 都没有 | `immutable=1`；读完复核签名，变了就丢弃，下轮重读 |
@@ -95,10 +97,10 @@ CREATE TABLE scan_logs (
 都在 `Sources/PulseBar/Usage/`：
 
 - `UsageSources`：内置和自定义来源、添加时的检查、配置存取。
-- `UsageScanner`：找出变化的日志并调度读取；`ClaudeLogReader`、`CodexLogReader`、`AgyLogReader`、`CopilotLogReader`、`KimiLogReader` 各读一家。
+- `UsageScanner`：找出变化的日志并调度读取；`ClaudeLogReader`、`CodexLogReader`、`AgyLogReader`、`CopilotLogReader`、`KimiLogReader`、`OpenCodeLogReader` 各读一家；`SQLiteConnection.readForeign` 是 agy 和 OpenCode 共用的只读打开方式。
 - `UsageStore`：建表、写入；`UsageRollup`：按刻钟的中间合计；`UsageReader`（在 `Sync/UsageFleet.swift`）：更新合计、去重、按范围和时间查询；`UsageSummary`：按日期汇总，供用量页、TODAY 和热力图使用。
 - `UsageRates`：近 24 小时的 RPM、TPM，读这段时间的明细。
-- `UsagePricing`：内置的标准 API 价格表。按系列维护（Claude、GPT、Gemini、GLM、Kimi、MiniMax、DeepSeek），官方在售的通用型号都列上，不只列用过的。没有价格的模型显示“未定价”，总额注明只含已定价部分。各家都用官方国际站的美元价，不按汇率折算人民币价；历史用量按现在的价格表算，促销到期这类写明了日期的除外。DeepSeek 高峰时段翻倍，按每次请求的时间算。
+- `UsagePricing`：内置的标准 API 价格表。按系列维护（Claude、GPT、Gemini、GLM、Kimi、MiniMax、DeepSeek、Grok），官方在售的通用型号都列上，不只列用过的。没有价格的模型显示“未定价”，总额注明只含已定价部分。各家都用官方国际站的美元价，不按汇率折算人民币价；历史用量按现在的价格表算，促销到期这类写明了日期的除外。DeepSeek 高峰时段翻倍，按每次请求的时间算。
 - 外部依赖只有 `facebook/zstd`，用来解压 Codex 的 `.jsonl.zst`。
 
 ## 六、验收
@@ -313,13 +315,40 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 - **价格**：型号 ID 按[官方型号表](https://www.kimi.com/help/kimi-code/models)对应到公开 API 的价格：`k3.1-pro`、`k3.1-pro-highspeed`、`k3`、`k3-256k`（公开价不分上下文长短）、`kimi-for-coding-highspeed`（K2.7 Code Highspeed）。`kimi-for-coding` 是 K2.8 Preview，没有公开价，显示“未定价”。
 - **关联额度**：Kimi 的额度来源填的是 key，没有目录，和别的填 key 的厂商一样默认不关联，要在来源的编辑框里勾选 Kimi Code。
 
-### Windows 端要改的
+## 十七、OpenCode
 
-- `LogKind` 加 `Copilot`、`Kimi`；`AppState.cs` 的内置来源加 `copilot`（`%USERPROFILE%\.copilot`，或 `COPILOT_HOME`）、`kimi`（`%USERPROFILE%\.kimi-code`，或 `KIMI_CODE_HOME`），以及 WSL 里的 `copilot@发行版/用户`、`kimi@发行版/用户`。
-- `SyncIdentity.cs` 的 `Source`：`copilot`、`kimi` 直接用，不哈希。漏了的话对方仍按 `kind` 去重，但编号和本文不一致。
+2026-12-26 加入，Mac 已实现，Windows 待做。依据是官方仓库 `sst/opencode` 2026-12-26 的 `7494995`（v2.6 之后），1.x 对照了 v1.0.100 到 v1.17.0；用本机 2.2.5 写出的真实数据库副本对过数。
+
+| | OpenCode |
+|---|---|
+| 位置 | `~/.local/share/opencode/opencode.db`（设置了 `XDG_DATA_HOME` 就在它下面），所有会话在一个库里 |
+| 日志标识 | 整个库算一份日志，`opencode.db` |
+| 一条请求 | 2.x：`session_message` 里写完的 `assistant`，和压缩上下文的 `compaction`；1.x：`message` 里 `role` 是 `assistant` 的 |
+| 请求 ID | 创建时间加四项用量，见协议第一节 |
+| 时间 | 行的 `time_created`，毫秒 |
+| 模型 | `model.id`；1.x 是 `modelID` |
+| 项目 | 会话的 `directory`；在 OpenCode 数据目录的 `worktree/` 下的是它自己建的工作树，算进所属项目 |
+| 输入 | `tokens.input`，不含缓存 |
+| 输出 | `tokens.output` 加 `tokens.reasoning`；1.x 有例外，见下 |
+| 缓存读、写 | `tokens.cache.read`、`tokens.cache.write`，写都归 5 分钟档 |
+
+- **只读用量**：用 SQLite 的 JSON 函数在库里取出用量、模型和时间，对话内容不读进来。不碰存登录信息的表。
+- **只读改过的行**：每行有 `time_updated`，续读状态里记着读到过的最大值，下次从它开始（含等于它的）。关着的库看主文件有没有变；开着时新内容先写进 `-wal`，看 `-wal` 有没有变，都没变就不打开。电脑时间往回调过的话，那段时间改的行可能漏掉，手动重新扫描会从头读。
+- **只增不减**：用户删掉会话、回退几轮，OpenCode 会真的删掉那些行，但用量已经花掉了，所以读取结果只追加，重新扫描也不删旧的。
+- **分叉**：2.x 和 1.x 分叉都把历史抄到新会话，消息换新编号，创建时间和用量不变，所以用这两样当请求 ID，不靠分叉标记：1.x 没有标记，原会话删掉后标记也对不上。两次请求在同一毫秒开始、四项用量又完全相同才会少算一次。
+- **和 Claude Code 不重复**：供应商是 `claude-agent` 的对话，由 OpenCode 启动 Claude Code 完成，官方代码固定让它保存会话记录，所以已经在 Claude Code 的日志里，这里跳过；那边的数字也更准，OpenCode 只记最后一次调用的输入。它的压缩上下文不保存那边的记录，在这里算。OpenCode 里给 Claude 另设了目录的，要把那个目录加成用量来源才看得到。其他供应商都是 OpenCode 自己发请求，不写别家的日志。
+- **推理 token**：2.x 和 1.4.0 起的 1.x，`output` 不含推理；更早的含（官方提交 `280eb16e77`，2026-04-04）。1.x 的 `tokens.total` 是厂商给的总数：比各项加上推理少，就是含的。没有总数的按时间分界。升级到 2.x 时编号不变、旧表还在，但 `total` 丢了，所以两张表都有的以旧表为准。
+- **读不到的**：生成标题、代码里调用模型的用量，只加进会话总数，不留下型号和时间，不统计；本机库里是 1,344 个 token，占 0.03%。流中断后在同一条消息上重试的，只留最后一次。1.2 以前存成 JSON 文件的，升级时 OpenCode 自己会搬进库里，这里不读。只读 `opencode.db`，`OPENCODE_DB` 指定的位置和开发版的 `opencode-*.db` 不读。
+- **价格**：不用 OpenCode 记的 `cost`。它按 models.dev 目录算，或者照抄供应商报的数，套餐里常是 0。这里仍按型号查标准 API 价，去掉 `anthropic/` 这类厂商前缀。2026-12-26 补了 xAI 官方价的 Grok。查不到的显示“未定价”：用户自己起名的型号（例如经转发工具改过名的）、带 `-free` 后缀的、Bedrock 的长型号名，以及 Qwen（官方价按地域和时段不同，日志里分不出来）、Mistral 等没有录入的厂商。
+
+## 十八、Copilot CLI、Kimi Code、OpenCode 在 Windows 端要改的
+
+- `LogKind` 加 `Copilot`、`Kimi`、`OpenCode`；`AppState.cs` 的内置来源加 `copilot`（`%USERPROFILE%\.copilot`，或 `COPILOT_HOME`）、`kimi`（`%USERPROFILE%\.kimi-code`，或 `KIMI_CODE_HOME`）、`opencode`（官方代码在 Windows 上也用 `%USERPROFILE%\.local\share\opencode`，或 `XDG_DATA_HOME`），以及 WSL 里的 `copilot@发行版/用户`、`kimi@发行版/用户`、`opencode@发行版/用户`。
+- `SyncIdentity.cs` 的 `Source`：`copilot`、`kimi`、`opencode` 直接用，不哈希。漏了的话对方仍按 `kind` 去重，但编号和本文不一致。
 - `UsageScanner.cs`：读取和列日志的两处分支都加上。现在不认识的类型会分别落到 agy 的读取器和 Codex 的目录。
 - Kimi 读取器的续读状态里，除了别名和型号的对应，还要记最近一条对话用量；型号 ID 有了价格，`UsageTests.cs` 里“没有公开价”的清单去掉 `k3.1-pro`。
-- `BaseName` 加上 `-1m`、`-1m-internal` 和 Claude 小数版本号的归一，重跑 `export_pricing.py`，合计的版本号加一。
+- OpenCode 的读取器和 agy 共用打开方式，但要看 `-wal` 有没有变，结果只追加。`Microsoft.Data.Sqlite` 自带的 SQLite 有 JSON 函数，查询可以照抄。WSL 里的库照 agy 现在的办法处理。
+- `BaseName` 去掉最后一个 `/` 以前的部分，再加上 `-1m`、`-1m-internal` 和 Claude 小数版本号的归一，重跑 `export_pricing.py`，合计的版本号加一。
 - `Theme.cs` 加品牌 `copilot` 和图标。
 - 日志标识里的 `\` 换成 `/`，和 Claude 的一样。
 - 测试读 `identity.json` 的 `request`，核对编号和请求 ID。

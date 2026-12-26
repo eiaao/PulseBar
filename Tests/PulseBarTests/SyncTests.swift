@@ -49,9 +49,11 @@ struct SyncTests {
         for s in samples.source { #expect(SyncID.source(device: s.device, local: s.local) == s.ref) }
         for s in samples.request {
             #expect(SyncID.source(device: samples.device[0].id, local: s.source) == s.source)
-            let id = s.source == "kimi"
-                ? KimiLogReader.requestID(time: s.log.time!, input: s.log.input!, output: s.log.output!, cacheRead: s.log.cacheRead!, cacheWrite: s.log.cacheWrite!)
-                : CopilotLogReader.requestID(session: s.log.session!, sequence: s.log.sequence!)
+            let id = switch s.source {
+            case "copilot": CopilotLogReader.requestID(session: s.log.session!, sequence: s.log.sequence!)
+            case "kimi": KimiLogReader.requestID(time: s.log.time!, input: s.log.input!, output: s.log.output!, cacheRead: s.log.cacheRead!, cacheWrite: s.log.cacheWrite!)
+            default: OpenCodeLogReader.requestID(time: s.log.time!, input: s.log.input!, output: s.log.output!, cacheRead: s.log.cacheRead!, cacheWrite: s.log.cacheWrite!)
+            }
             #expect(id == s.id)
         }
     }

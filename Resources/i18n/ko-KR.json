@@ -544,7 +544,7 @@
   "error.usage.incompleteZstd": "압축 파일이 불완전합니다. 다음에 다시 시도합니다",
   "error.usage.zstd": "압축 해제 실패: {reason}",
   "error.usage.zstdUnavailable": "압축 해제를 시작할 수 없음",
-  "error.usage.walWithoutShm": "지금은 agy 데이터베이스를 안전하게 읽을 수 없습니다. 다음에 다시 시도합니다",
+  "error.usage.walWithoutShm": "지금은 데이터베이스를 안전하게 읽을 수 없습니다. 다음에 다시 시도합니다",
   "error.usage.malformed": "인식할 수 없는 형식: {what}",
   "error.usage.agyRequestWithoutTime": "agy 요청에 시간 정보가 없음",
   "error.quota.clockBehind": "시스템 시간이 마지막 기록보다 이릅니다",

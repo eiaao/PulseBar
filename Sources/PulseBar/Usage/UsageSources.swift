@@ -4,7 +4,7 @@ import Foundation
 struct UsageSource: Codable, Hashable, Identifiable, Sendable {
     /// 日志格式，决定用哪个读取器。
     enum Kind: String, Codable, Sendable {
-        case claude, codex, agy, copilot, kimi
+        case claude, codex, agy, copilot, kimi, opencode
     }
 
     /// 数据库 `source` 列的值，添加后不变。
@@ -28,6 +28,8 @@ struct UsageSource: Codable, Hashable, Identifiable, Sendable {
             UsageSource(id: "agy", kind: .agy, name: "Antigravity CLI", brandID: "antigravity", root: home.appending(path: ".gemini/antigravity-cli").path),
             UsageSource(id: "copilot", kind: .copilot, name: "Copilot CLI", brandID: "copilot", root: root(environment["COPILOT_HOME"], default: home.appending(path: ".copilot"))),
             UsageSource(id: "kimi", kind: .kimi, name: "Kimi Code", brandID: "kimi", root: root(environment["KIMI_CODE_HOME"], default: home.appending(path: ".kimi-code"))),
+            UsageSource(id: "opencode", kind: .opencode, name: "OpenCode", brandID: "opencode",
+                        root: root(environment["XDG_DATA_HOME"], default: home.appending(path: ".local/share")) + "/opencode"),
         ]
     }
 
