@@ -49,6 +49,49 @@ public sealed class AppStateTests : ChineseTests
         Assert.Equal(17, state.Usage.Totals(1).Tokens);
     }
 
+    /// 刷新失败时沿用的旧额度要带着原来的读取时间；WSL 用户名、用户起的名字、账号、目录、错误原文、项目名都不能出现。
+    [Fact] public void StatusFileLeavesPrivateTextOut()
+    {
+        var source = new QuotaSource { Id = "claude@Ubuntu/someone", Provider = "claude", Nickname = "nick@example.com", Root = @"\\wsl.localhost\Ubuntu\home\someone\.claude" };
+        var snapshot = new ProviderSnapshot("MAX", DateTimeOffset.FromUnixTimeSeconds(1_797_000_000))
+        {
+            Account = "me@example.com", AccountKey = "secret-key", Notes = [Msg.Of("error.file.unreadable", ("path", @"C:\Users\someone"), ("reason", "x"))],
+            Windows = [new("5h", Msg.Of("window.fiveHour"), 37.5, DateTimeOffset.FromUnixTimeSeconds(1_797_007_200), 18_000)],
+        };
+        var entry = new QuotaEntry(source, new() { Snapshot = snapshot, Error = Msg.Of("provider.claude.notFoundIn", ("path", source.Root)), Failure = SyncFailure.Setup });
+        var (day, claude) = (new DateTime(2026, 12, 21), new UsageSource("claude", LogKind.Claude, "C", "claude", ""));
+        var usage = new UsageSummary([day.AddDays(-1), day], new() { [new(0, claude, "old")] = new(1000, 0, 0, 0, 0, 0), [new(1, claude, "m")] = new(7, 0, 5, 0, 0, 0) },
+            new() { [new(1, UsageProject.Folder(@"C:\Users\someone\project"))] = new(7, 0, 0, 0, 0, 0) });
+        string Text(DateTimeOffset? readAt) => JsonSerializer.Serialize(StatusFile.Build("me", [entry], usage, readAt, DateTimeOffset.FromUnixTimeSeconds(1_797_830_000)), StatusFile.Format);
+
+        var text = Text(DateTimeOffset.FromUnixTimeSeconds(1_797_829_990));
+        foreach (var secret in new[] { "someone", "example.com", "secret-key", "MAX" }) Assert.DoesNotContain(secret, text);
+        Assert.True(JsonElement.DeepEquals(J($$"""
+            {"version":1,"writtenAt":1797830000,"today":{"date":"2026-12-21","tokens":12,"readAt":1797829990},
+             "sources":[{"id":"{{SyncId.Source("me", source.Id)}}","provider":"claude","name":"Claude","readAt":1797000000,"error":"setup","windows":[{"id":"5h","name":"5h","remaining":63,"resetsAt":1797007200}]}]}
+            """), J(text)), text);
+        // 这次启动还没统计完，不能把不完整的数当成今日用量。
+        Assert.DoesNotContain("today", Text(null));
+    }
+
+    /// 默认不写；打开后每轮统计完更新；关掉就删。
+    [Fact] public async Task StatusFileFollowsTheSwitch()
+    {
+        var path = Path.Combine(data, "status.json");
+        using var state = Open();
+        Log("a", @"C:\one", 10);
+        await state.RefreshUsage();
+        Assert.False(File.Exists(path));
+        state.WritesStatusFile = true;
+        Assert.Equal(10, J(File.ReadAllText(path)).Get("today")?.Int("tokens"));
+        Log("b", @"C:\one", 7);
+        await state.RefreshUsage();
+        Assert.Equal(17, J(File.ReadAllText(path)).Get("today")?.Int("tokens"));
+        state.WritesStatusFile = false;
+        Assert.False(File.Exists(path));
+        Assert.Null(state.StatusFileError);
+    }
+
     /// 导出读的是用量库：演示模式的数据目录里可能是这台电脑真实的用量，不能写进文件。
     [Fact] public async Task DemoCannotExportRealUsage()
     {

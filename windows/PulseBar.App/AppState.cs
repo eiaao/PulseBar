@@ -40,6 +40,8 @@ sealed class Settings
     public Dictionary<string, string> QuotaGroups { get; set; } = [];
     public AlertSettings Alerts { get; set; } = new();
     public UpdateSettings Updates { get; set; } = new();
+    /// 每次刷新后写一份 `status.json` 给状态栏脚本读。
+    public bool StatusFile { get; set; }
 }
 
 /// 所有状态都在界面线程上读写；扫描、请求和读历史在后台跑。
@@ -158,16 +160,45 @@ sealed class AppState : ISyncHost, IDisposable
         catch (JsonException) { return []; }
     }
 
-    void Write<T>(string path, T value)
+    /// 先写临时文件再改名，读的一方不会看到写了一半的。
+    void Write<T>(string path, T value, JsonSerializerOptions? format = null)
     {
         if (Demo) return;
         Directory.CreateDirectory(directory);
-        File.WriteAllBytes(path + ".tmp", JsonSerializer.SerializeToUtf8Bytes(value, indented));
+        File.WriteAllBytes(path + ".tmp", JsonSerializer.SerializeToUtf8Bytes(value, format ?? indented));
         File.Move(path + ".tmp", path, overwrite: true);
     }
 
     void Save() => Write(SettingsPath, settings);
-    void SaveCache() => Write(CachePath, states.Where(s => settings.Quotas.Any(q => q.Id == s.Key)).ToDictionary());
+    /// 额度变了就调。
+    void SaveCache() { Write(CachePath, states.Where(s => settings.Quotas.Any(q => q.Id == s.Key)).ToDictionary()); UpdateStatusFile(); }
+
+    // MARK: 状态文件
+
+    string StatusPath => Path.Combine(directory, "status.json");
+    /// 上次没写成、没删掉的原因。
+    public Msg? StatusFileError { get; private set; }
+
+    public bool WritesStatusFile
+    {
+        get => settings.StatusFile;
+        set { settings.StatusFile = value; Save(); UpdateStatusFile(); Changed?.Invoke(); }
+    }
+
+    /// 和面板上的卡片、信息条上的今日用量同一份数据。额度或用量变了就写；关着时不留文件。
+    void UpdateStatusFile()
+    {
+        if (Demo) return;
+        try
+        {
+            if (WritesStatusFile) Write(StatusPath, StatusFile.Build(Sync.Me, Entries, StripUsage, usageAt, DateTimeOffset.Now), StatusFile.Format);
+            else File.Delete(StatusPath);
+            StatusFileError = null;
+        }
+        catch (Exception e) when (Expected(e)) { StatusFileError = Msg.From(e); }
+    }
+
+    public void RevealStatusFile() => Process.Start("explorer.exe", $"/select,\"{StatusPath}\"").Dispose();
 
     // MARK: 设置
 
@@ -313,6 +344,7 @@ sealed class AppState : ISyncHost, IDisposable
                 StripUsage = total;
                 if (wanted == (scope, project)) (Usage, UsageScope, UsageProject) = (shown, scope, project);
                 usageRevision++;
+                UpdateStatusFile();
                 Changed?.Invoke();
             } while (totalAgain);
         }

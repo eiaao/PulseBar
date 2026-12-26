@@ -109,7 +109,7 @@ Windows 版还是试用版。同样支持上面的十三家厂商、额度历史
 
 - 屏幕左、右或上边缘贴着一条信息条，鼠标停上去展开面板，移开收回，也可以拖出来悬浮。有全屏程序时自动让开。
 - WSL 里的 Claude Code、Codex、Antigravity CLI、Copilot CLI、Kimi Code 日志作为独立来源，在 WSL 运行时读取；只看默认目录，WSL 里用环境变量另设的不认。
-- 还没有 `status.json`。
+- `status.json` 写在 `%LOCALAPPDATA%\PulseBar\status.json`，Windows 和 WSL 里的 Claude Code 各有状态栏示例。
 - API key 存在 Windows 凭据管理器里。全局快捷键是 Ctrl+Alt+P。
 - Windows 防火墙没放行时，别的电脑看不到这台的数据。“配置 → 设备”里会提示，点“允许局域网连接”放行，需要管理员权限。
 - 额度提醒、登录时打开、检查更新和 macOS 版一样，在“配置 → 通用”里。Antigravity 和 Grok Build 还没有在 Windows 上用真实账号核对过；火山方舟的 `arkcli` 用 npm 或官方脚本安装都能找到。

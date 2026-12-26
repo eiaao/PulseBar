@@ -1,6 +1,6 @@
 # 状态文件 status.json
 
-2026-12-26 加入，Mac 已实现，Windows 待做。给状态栏之类的脚本读的一份快照：剩余额度、重置时间、今日 token。字段两端相同。
+2026-12-26 加入，两端都已实现。给状态栏之类的脚本读的一份快照：剩余额度、重置时间、今日 token。字段两端相同。
 
 ## 打开和位置
 
@@ -13,6 +13,8 @@
 
 - **什么时候写**：每个额度来源刷新完、用量统计更新后、收到别的电脑的数据后。内容取自内存里已有的结果，写文件不联网，也不读钥匙串。
 - **怎么写**：先写临时文件再改名，读的一方不会看到写了一半的。
+- Windows 上用 `--data` 换了数据目录时，写在那个目录里。
+- Windows 上有程序正开着它时换不掉，留着上一份，下次写的时候再换。所以脚本要读完就关，不要一直占着。
 - PulseBar 退出后文件留着，里面的时间不再变。
 
 ## 格式
@@ -45,7 +47,7 @@ UTF-8 的 JSON。时间都是 UTC 秒。**没有值的字段不写**，不写 `n
 | `version` | 是 | 格式版本，现在是 1。改名、改含义、删字段才加一；只加字段不变，所以读的时候要忽略不认识的 |
 | `writtenAt` | 是 | 这份文件写出的时刻 |
 | `sources` | 是 | 面板上的每张额度卡一项，打开同步时含别的电脑的。没有额度窗口的（例如余额类）`windows` 是空的 |
-| `sources[].id` | 是 | 这个来源的编号，不变；同一家有几个来源时用它区分 |
+| `sources[].id` | 是 | 这个来源的编号，不变；同一家有几个来源时用它区分。只当作文字比较：Mac 是 UUID，Windows 是同步协议里的来源编号，因为原来的编号里可能有 WSL 用户名 |
 | `sources[].provider`、`name` | 是 | 厂商代号和产品名。用户自己起的名字不写，里面可能有邮箱 |
 | `sources[].readAt` | 否 | 这些额度是什么时候读到的。从没读到过就没有 |
 | `sources[].error` | 否 | 最近一次刷新失败的种类，见下。刷新成功就没有 |
@@ -87,3 +89,25 @@ Claude 5h 62% ↻2h0m, Week 40% ↻3d3h · Codex 5h 90% ↻4h1m (1h23m old) ⚠ 
 ```
 
 PulseBar 不会改这个文件。已经有别的状态栏的，可以在原来的脚本里调用它。
+
+### Windows
+
+[docs/examples/claude-statusline.ps1](examples/claude-statusline.ps1)，输出和上面一样，只用系统自带的 Windows PowerShell 5.1。把它放到例如 `C:\Users\<用户名>\.claude\pulsebar-statusline.ps1`，再在同一目录的 `settings.json` 里加上：
+
+```json
+{ "statusLine": { "type": "command", "command": "powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/<用户名>/.claude/pulsebar-statusline.ps1" } }
+```
+
+- 路径用正斜杠：装了 Git Bash 时 Claude Code 用它执行命令，反斜杠会被吃掉。
+- `-ExecutionPolicy Bypass` 只对这一次有效，不改系统设置。没有它，Windows 默认不让运行脚本。
+- 数据目录不在默认位置时，在命令最后加上 `status.json` 的路径。
+
+### WSL 里的 Claude Code
+
+WSL 里读得到 Windows 上的文件，用前面那份 `claude-statusline.sh`，把路径传给它：
+
+```json
+{ "statusLine": { "type": "command", "command": "~/.claude/pulsebar-statusline.sh /mnt/c/Users/<Windows 用户名>/AppData/Local/PulseBar/status.json" } }
+```
+
+要先装 jq，Ubuntu、Debian 是 `sudo apt install jq`。脚本要从 GitHub 下载，或者在 WSL 里取出：Windows 上的 git 可能把换行改成 CRLF，那样的脚本在 WSL 里运行不了。

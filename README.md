@@ -109,7 +109,7 @@ The Windows version is a preview. It covers the same thirteen providers, quota h
 
 - A small strip sits at the left, right or top edge of the screen. Point at it to open the panel, move away to close it, or drag the panel out to keep it floating. It gets out of the way of full-screen apps.
 - Claude Code, Codex, Antigravity CLI, Copilot CLI and Kimi Code logs inside WSL are read as separate sources while WSL is running. They are looked for in the default folders; folders set with environment variables inside WSL are not.
-- There is no `status.json` yet.
+- `status.json` is written to `%LOCALAPPDATA%\PulseBar\status.json`. There are status line examples for Claude Code on Windows and inside WSL.
 - API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
 - If Windows Firewall isn’t letting PulseBar through, other computers can’t see this one’s data. Settings → Devices tells you, and **Allow local network connections** fixes it with administrator permission.
 - Quota alerts, opening at login and update checks work as on macOS and are in Settings → General. Antigravity and Grok Build have not been checked with a real account on Windows. For Volcengine Ark, `arkcli` is found whether you install it with npm or the official script.

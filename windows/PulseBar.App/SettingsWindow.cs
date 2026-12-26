@@ -224,6 +224,10 @@ sealed partial class SettingsWindow : Window
         groups.Add(Group(t("settings.alerts.group"),
             Alert("settings.alerts", QuotaAlerts.Period.Weekly), Alert("settings.alerts.fiveHour", QuotaAlerts.Period.FiveHour),
             !alerts.IsAnyOn ? null : alerts.IsDenied ? Trouble(t("settings.alerts.denied"), "ms-settings:notifications") : alerts.Problem is { } problem ? Warning(problem.Text) : null));
+        groups.Add(Group(t("settings.statusFile.group"),
+            Row(t("settings.statusFile.title"), t("settings.statusFile.detail"), UI.H(8, state.WritesStatusFile ? Controls.Push(t("settings.statusFile.reveal"), state.RevealStatusFile) : null,
+                UI.Switch(t("settings.statusFile.title"), state.WritesStatusFile, () => state.WritesStatusFile = !state.WritesStatusFile))),
+            state.StatusFileError is { } unwritten ? Warning(t("settings.statusFile.failed", ("reason", unwritten.Text))) : null));
         groups.Add(Group(t("settings.app.group"),
             Row(t("settings.login.title"), t("settings.login.detail"), UI.Switch(t("settings.login.title"), login.Status == LoginStatus.On, () => { login.Set(login.Status != LoginStatus.On); Render(); })),
             login.Status == LoginStatus.Blocked ? Trouble(t("settings.login.needsApproval"), "ms-settings:startupapps") : login.Problem is { } refused ? Warning(t("settings.login.failed", ("reason", refused.Text))) : null,
