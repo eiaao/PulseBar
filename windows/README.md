@@ -4,9 +4,9 @@ WPF + .NET 10。界面、配色和统计口径照 macOS 版；macOS 版的代码
 
 | 目录 | 内容 |
 |---|---|
-| `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、8 家额度接口（`Providers.cs`）、额度历史和每日变化，局域网同步（`Sync/`）、Windows 防火墙（`Firewall.cs`）、额度提醒、更新的状态和规则（`AppUpdater.cs`）、登录项。不依赖界面 |
+| `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、13 家额度接口（`Providers.cs`、`MoreProviders.cs`）、额度历史和每日变化，局域网同步（`Sync/`）、Windows 防火墙（`Firewall.cs`）、额度提醒、更新的状态和规则（`AppUpdater.cs`）、登录项。不依赖界面 |
 | `PulseBar.App` | 贴边信息条和面板（`Dock.cs`）、配置窗口（`SettingsWindow.cs`、`DevicesPane.cs`）、来源编辑框（`SourceEditors.cs`）、全局快捷键、托盘、图表、悬停提示（`HoverTips.cs`）、系统通知（`Toasts.cs`）、下载和安装更新（`VelopackEngine.cs`） |
-| `PulseBar.Tests` | 自动测试：8 家返回内容、周期和每日变化、日志、凭据、报错文字；数据库表结构直接和 macOS 版源码里的建表语句对照；同步、额度提醒和用量导出用 `Tests/Fixtures/` 里两边共用的样本 |
+| `PulseBar.Tests` | 自动测试：13 家返回内容、周期和每日变化、日志、凭据、报错文字；数据库表结构直接和 macOS 版源码里的建表语句对照；同步、额度提醒和用量导出用 `Tests/Fixtures/` 里两边共用的样本 |
 | `tools/export_pricing.py` | 从 macOS 版的 `UsagePricing.swift` 导出 `pricing.json`，改了价格就重跑一次 |
 
 词条和 logo 直接用仓库里的 `Resources/`。Windows 专有的词条，以及要换说法的共用词条（例如“钥匙串”“这台 Mac”），写在 `PulseBar.Core/strings.json`，每条按 `I18n.Languages` 的顺序给 11 种译文。

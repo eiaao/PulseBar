@@ -22,6 +22,8 @@ static class DemoData
             E("glm", "PRO", [W("5h", null, 91, 4.19, 5), W("weekly", null, 74, 115, 168)]),
             E("minimax", null, [W("MiniMax-M3-5h", "MiniMax-M3", 94, 4.39, 5), W("MiniMax-M3-weekly", "MiniMax-M3", 82, 134, 168)]),
             E("grokbot", null, [W("monthly", null, 88, 300, 720)]),
+            E("ollama", null, [W("monthly", null, 72.5, 300, 720)], balances: [new(Msg.Of("provider.ollama.included"), "$72.50", Msg.Of("provider.ollama.allowance", ("amount", "$100.00"))), new(Msg.Of("provider.ollama.purchased"), "$25.00", null)]),
+            E("mimo", null, [], balances: [new(Msg.Of("provider.mimo.available"), "¥95.50", Msg.Of("provider.mimo.cashAndGift", ("cash", "¥90.00"), ("gift", "¥5.50")))]),
             E("deepseek", null, [], balances: [new(Msg.Of("provider.deepseek.balance"), "¥86.40", Msg.Of("provider.deepseek.toppedUp", ("amount", "¥86.40")))]),
         ];
     }

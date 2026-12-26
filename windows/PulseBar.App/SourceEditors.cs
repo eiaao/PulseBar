@@ -103,7 +103,7 @@ sealed class QuotaEditor
 
     FrameworkElement Build()
     {
-        var head = UI.H(10, UI.Badge(info.Brand, 34), UI.V(2, UI.Text(t(existing is null ? "quotaSources.editor.addTitle" : "quotaSources.editor.editTitle", ("provider", info.Name)), 15, Theme.TextPrimary, FontWeights.Bold), UI.Text(info.Summary, 11, Theme.TextSecondary)));
+        var head = UI.Lead(10, UI.Badge(info.Brand, 34), UI.V(2, UI.Text(t(existing is null ? "quotaSources.editor.addTitle" : "quotaSources.editor.editTitle", ("provider", info.Name)), 15, Theme.TextPrimary, FontWeights.Bold), Sheets.Wrap(info.Summary, 11, Theme.TextSecondary)));
         List<UIElement?> parts = [];
         if (info.HasRoot) parts.Add(Location());
         parts.Add(info.Key is { } k ? KeyFields(k) : Consent());

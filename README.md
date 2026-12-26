@@ -104,13 +104,13 @@ See [docs/local-usage.md](docs/local-usage.md) (in Chinese) for the design and k
 
 ## Windows
 
-The Windows version is a preview. It covers the same eight providers, quota history, local usage and syncing, with the same colors and the same counting rules, in 11 languages. What is different:
+The Windows version is a preview. It covers the same thirteen providers, quota history, local usage, export and syncing, with the same colors and the same counting rules, in 11 languages. What is different:
 
 - A small strip sits at the left, right or top edge of the screen. Point at it to open the panel, move away to close it, or drag the panel out to keep it floating. It gets out of the way of full-screen apps.
 - Claude Code, Codex and Antigravity CLI logs inside WSL are read as separate sources while WSL is running.
 - API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
 - If Windows Firewall isn’t letting PulseBar through, other computers can’t see this one’s data. Settings → Devices tells you, and **Allow local network connections** fixes it with administrator permission.
-- Quota alerts, opening at login and update checks work as on macOS and are in Settings → General. Antigravity quotas have not been checked against a real account.
+- Quota alerts, opening at login and update checks work as on macOS and are in Settings → General. Antigravity and Grok Build have not been checked with a real account on Windows. For Volcengine Ark, `arkcli` is found whether you install it with npm or the official script.
 
 Building needs the .NET 10 SDK; the computer that runs it does not need .NET:
 

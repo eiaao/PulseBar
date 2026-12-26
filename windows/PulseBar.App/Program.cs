@@ -156,9 +156,11 @@ static class Program
             Store(view, view.DesiredSize, name); // 按屏幕的实际像素存，不要另外放大，否则看不出小字糊
         }
         Save("quotas", PopoverView.Page.Quotas, null, false);
+        Save("quotas-all", PopoverView.Page.Quotas, null, true);
         Save("quota-detail", PopoverView.Page.Quotas, "claude", true);
         Save("quota-detail-pools", PopoverView.Page.Quotas, "antigravity", true);
         Save("quota-detail-balance", PopoverView.Page.Quotas, "deepseek", true);
+        Save("quota-detail-ollama", PopoverView.Page.Quotas, "ollama", true);
         Save("usage", PopoverView.Page.Usage, null, true);
         if (shared) foreach (var (e, i) in state.Entries.Where(e => e.Merged!.Devices.Any(d => !d.IsLocal)).Select((e, i) => (e, i))) Save($"quota-detail-shared-{i}", PopoverView.Page.Quotas, e.Id, true);
         // 窗口放在屏幕外面，不抢焦点。
@@ -181,8 +183,9 @@ static class Program
         foreach (var pane in Enum.GetValues<SettingsPane>()) Shot("settings-" + pane.ToString().ToLowerInvariant(), () => window.Go(pane));
         if (shared) foreach (var firewall in new[] { FirewallState.NoRule, FirewallState.Managed }) { state.Firewall = firewall; Shot("settings-devices-" + firewall.ToString().ToLowerInvariant(), () => window.Go(SettingsPane.Devices)); }
         Shot("settings-general-end", () => { window.Go(SettingsPane.General); window.ScrollToEnd(); });
+        Shot("settings-quota-end", () => { window.Go(SettingsPane.Quota); window.ScrollToEnd(); });
         Shot("settings-quota-search", () => window.Go(SettingsPane.Quota, "openai"));
-        foreach (var id in new[] { "claude", "glm", "antigravity", "grokbot" }) Shot("add-" + id, () => QuotaEditor.Open(window, state, ProviderInfo.All.First(p => p.Id == id), null));
+        foreach (var id in new[] { "claude", "glm", "antigravity", "grokbot", "openrouter", "mimo", "ark" }) Shot("add-" + id, () => QuotaEditor.Open(window, state, ProviderInfo.All.First(p => p.Id == id), null));
         Shot("add-usage", () => UsageEditor.Open(window, state, null));
         window.Close();
         File.WriteAllBytes(Path.Combine(output, "tray.png"), Tray.Render(64, "12", Theme.Orange, true));
