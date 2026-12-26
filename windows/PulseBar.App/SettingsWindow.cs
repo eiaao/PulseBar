@@ -220,9 +220,10 @@ sealed partial class SettingsWindow : Window
         if (state.IsSyncing)
             groups.Add(Group(t("settings.pane.devices"), Row(t("devices.statusBar"), t("devices.statusBarDetail"), UI.Switch(t("devices.statusBar"), state.StripLocalOnly, () => state.StripLocalOnly = !state.StripLocalOnly))));
         var (alerts, login, updates) = (state.Alerts, state.Login, state.Updates);
+        FrameworkElement Alert(string key, QuotaAlerts.Period period) => Row(t(key + ".title"), t(key + ".detail"), UI.Switch(t(key + ".title"), alerts.IsOn(period), () => _ = alerts.Set(period, !alerts.IsOn(period))));
         groups.Add(Group(t("settings.alerts.group"),
-            Row(t("settings.alerts.title"), t("settings.alerts.detail"), UI.Switch(t("settings.alerts.title"), alerts.IsOn, () => _ = alerts.Set(!alerts.IsOn))),
-            !alerts.IsOn ? null : alerts.IsDenied ? Trouble(t("settings.alerts.denied"), "ms-settings:notifications") : alerts.Problem is { } problem ? Warning(problem.Text) : null));
+            Alert("settings.alerts", QuotaAlerts.Period.Weekly), Alert("settings.alerts.fiveHour", QuotaAlerts.Period.FiveHour),
+            !alerts.IsAnyOn ? null : alerts.IsDenied ? Trouble(t("settings.alerts.denied"), "ms-settings:notifications") : alerts.Problem is { } problem ? Warning(problem.Text) : null));
         groups.Add(Group(t("settings.app.group"),
             Row(t("settings.login.title"), t("settings.login.detail"), UI.Switch(t("settings.login.title"), login.Status == LoginStatus.On, () => { login.Set(login.Status != LoginStatus.On); Render(); })),
             login.Status == LoginStatus.Blocked ? Trouble(t("settings.login.needsApproval"), "ms-settings:startupapps") : login.Problem is { } refused ? Warning(t("settings.login.failed", ("reason", refused.Text))) : null,

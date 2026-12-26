@@ -1,6 +1,6 @@
 # 额度提醒
 
-日期：2026-12-25。周额度提醒：Mac 和 Windows 都已实现，规则相同。5 小时额度提醒：Mac 已实现，Windows 还没有。代码在 `Quota/QuotaAlerts.swift` 和 `windows/PulseBar.Core/QuotaAlerts.cs`，两边的规则和用例要一起改。
+日期：2026-12-25。周额度提醒和 5 小时额度提醒，Mac 和 Windows 都已实现，规则相同。代码在 `Quota/QuotaAlerts.swift` 和 `windows/PulseBar.Core/QuotaAlerts.cs`，两边的规则和用例要一起改。
 
 第一到第六节写周额度，第七节写 5 小时额度和它不同的地方。两端共用的样例在 `Tests/Fixtures/alerts/alerts.json`，两种都有。
 

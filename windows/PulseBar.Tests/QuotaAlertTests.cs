@@ -142,6 +142,51 @@ public sealed class QuotaAlertTests : ChineseTests
         Assert.Equal((1, 2), (sent.Count, Lines(sent)));
     }
 
+    // MARK: 两端共用的样例
+
+    sealed record Samples(DateTimeOffset Start, List<Case> Cases);
+    public sealed record Case(string Name, List<Step> Steps) { public override string ToString() => Name; }
+    public sealed record Step(double At, List<Reading> Sources, List<string> Sent);
+    public sealed record Reading(string Id, string Provider, string? Account, double? FetchedAt, bool IsFailed, List<Window> Windows);
+    public sealed record Window(string Id, string Kind, string? Pool, double Minutes, double Remaining, double ResetsAt);
+    static readonly Samples samples = JsonSerializer.Deserialize<Samples>(File.ReadAllBytes(Path.Combine(Repository(), "Tests", "Fixtures", "alerts", "alerts.json")), JsonSerializerOptions.Web)!;
+    public static TheoryData<string> CaseNames => [.. samples.Cases.Select(c => c.Name)];
+
+    /// 两种提醒都打开；每一步前重启一次应用。
+    [Theory, MemberData(nameof(CaseNames))] public async Task SharedSamples(string name)
+    {
+        var desk = new Desk { Settings = new() { On = true, FiveHourOn = true } };
+        static DateTimeOffset At(double minutes) => samples.Start.AddMinutes(minutes);
+        foreach (var step in samples.Cases.Single(c => c.Name == name).Steps)
+        {
+            desk.Entries = [.. step.Sources.Select(s => new QuotaEntry(new() { Id = s.Id, Provider = s.Provider }, new()
+            {
+                Error = s.IsFailed ? (Msg)"x" : null,
+                Snapshot = new(null, At(s.FetchedAt ?? step.At))
+                {
+                    AccountKey = s.Account,
+                    Windows = [.. s.Windows.Select(w => new QuotaWindow(w.Id, w.Pool is null ? Msg.Of("window." + w.Kind) : Msg.Of("window.scoped." + w.Kind, ("name", w.Pool), ("hours", 3)), 100 - w.Remaining, At(w.ResetsAt), w.Minutes * 60))],
+                },
+            }))];
+            desk.Restart();
+            var sent = await desk.Alerts.Check(() => At(step.At));
+            Eq($"第 {step.At} 分钟", sent.Select(a => $"{a.Source} {(a.Kind == Kind.FiveHour ? "fiveHour" : "weekly")}"), step.Sent);
+        }
+    }
+
+    /// 两个开关各管各的，都默认关。
+    [Theory, InlineData(false, false, ""), InlineData(true, false, "NearlyOut"), InlineData(false, true, "FiveHour"), InlineData(true, true, "NearlyOut FiveHour")]
+    public async Task SwitchesAreSeparate(bool weekly, bool fiveHour, string kinds)
+    {
+        var now = Left(50);
+        var desk = new Desk { Settings = new() };
+        if (weekly) desk.Settings.On = true;
+        if (fiveHour) desk.Settings.FiveHourOn = true;
+        desk.Restart();
+        desk.Entries = [Entry(now, Read(5), Read(5, id: "5h", label: Msg.Of("window.fiveHour"), duration: 5 * 3600, at: now.AddHours(2)))];
+        Assert.Equal(kinds, string.Join(' ', (await desk.Alerts.Check(() => now)).Select(a => a.Kind)));
+    }
+
     // MARK: 时点
 
     /// 剩余时间按要发的这一刻算：读到时还剩 20%，10 分钟后就不够了。恰好 20% 照发。
@@ -160,7 +205,7 @@ public sealed class QuotaAlertTests : ChineseTests
     {
         var now = Left(50);
         var desk = new Desk();
-        desk.Notifier.WhileAsking = () => desk.Alerts.Set(false).Wait();
+        desk.Notifier.WhileAsking = () => desk.Alerts.Set(Period.Weekly, false).Wait();
         Assert.Empty(desk.See(now, Entry(now, Read(8))));
 
         desk = new();
@@ -207,7 +252,7 @@ public sealed class QuotaAlertTests : ChineseTests
         var now = Iso("2027-01-03T00:00:00Z")!.Value;
         var snapshot = GrokBotProvider.ReadMonthly(J("""{"membershipType":"pro","billingCycleStart":"2027-01-01T00:00:00.000Z","billingCycleEnd":"2027-01-08T00:00:00.000Z","individualUsage":{"plan":{"totalPercentUsed":95}}}"""), now);
         Assert.Equal([Week], snapshot.Windows.Select(w => w.DurationSeconds!.Value));
-        Assert.Empty(Pending([new(new() { Id = "g", Provider = "grokbot" }, new() { Snapshot = snapshot })], [], now));
+        Assert.Empty(Pending([new(new() { Id = "g", Provider = "grokbot" }, new() { Snapshot = snapshot })], Period.Weekly, [], now));
     }
 
     /// 同一个账号加了两遍：同一次重置只说一次，两个来源先后刷新也一样。
@@ -399,7 +444,7 @@ public sealed class QuotaAlertTests : ChineseTests
         var (desk, now) = (new Desk(), Left(50));
         desk.Settings = new() { On = true, Sent = J(broken) };
         desk.Restart();
-        Assert.Equal(("settings.alerts.recordLost", broken, true), (desk.Alerts.Problem?.Key, desk.Settings.Broken?.GetRawText(), desk.Alerts.IsOn));
+        Assert.Equal(("settings.alerts.recordLost", broken, true), (desk.Alerts.Problem?.Key, desk.Settings.Broken?.GetRawText(), desk.Alerts.IsAnyOn));
         Assert.Single(desk.See(now, Entry(now, Read(5))));
         desk.Restart();
         Assert.Null(desk.Alerts.Problem);
@@ -429,11 +474,11 @@ public sealed class QuotaAlertTests : ChineseTests
         desk.Restart();
         desk.Notifier.WhileAsking = () => Assert.Fail("没打开就问了系统");
         Assert.Empty(desk.See(Left(50), Entry(Left(50), Read(5))));
-        Assert.Equal((false, 0), (desk.Alerts.IsOn, desk.Notifier.Registered));
+        Assert.Equal((false, 0), (desk.Alerts.IsAnyOn, desk.Notifier.Registered));
         desk.Notifier.WhileAsking = () => { };
         var now = DateTimeOffset.Now;
         desk.Entries = [Entry(now, Read(5, at: now.AddDays(3)))];
-        await desk.Alerts.Set(true);
+        await desk.Alerts.Set(Period.Weekly, true);
         Assert.Equal((true, 1, 1), (desk.Settings.On, desk.Notifier.Registered, desk.Notifier.Bodies.Count));
     }
 
@@ -449,16 +494,19 @@ public sealed class QuotaAlertTests : ChineseTests
 
     [Fact] public void Wording()
     {
-        string Written(QuotaEntry entry, string zone = "UTC") { Clock.Use(zone); return Text(Pending([entry], [], Left(50))[0]); }
+        string Written(QuotaEntry entry, string zone = "UTC") { Clock.Use(zone); return Text(Enum.GetValues<Period>().SelectMany(p => Pending([entry], p, [], Left(50))).First()); }
         var now = Left(50);
         // 过了 84 小时、还剩 33%：再过 41 小时用完，是周五。
         Eq("太快", Written(Entry(now, Read(33))), "Claude 周额度用得偏快，还剩 33%，按目前速度周五用完，周日才重置");
         Eq("快用完", Written(Entry(now, Read(10))), "Claude 周额度只剩 10%，周日 14:00 重置");
         Eq("时区", Written(Entry(now, Read(10)), "Asia/Tokyo"), "Claude 周额度只剩 10%，周日 23:00 重置");
         Eq("额度池", Written(Of("agy", "antigravity", now, Read(30, id: "gemini-weekly", label: Pool("Gemini")), Read(6, id: "3p-weekly", label: Pool("Claude", "pool")))), "Antigravity · Claude 周额度只剩 6%，周日 14:00 重置");
+        var five = Read(8, id: "5h", label: Msg.Of("window.fiveHour"), duration: 5 * 3600, at: now.AddHours(2));
+        Eq("5 小时", Written(Entry(now, five)), "Claude 5 小时额度只剩 8%，04:00 重置");
         foreach (var language in I18n.Languages)
         {
             I18n.Use(language);
+            Assert.DoesNotContain("{", Written(Entry(now, five)));
             foreach (var remaining in new[] { 33.0, 5 }) Assert.DoesNotContain("{", Written(Entry(now, Read(remaining))));
         }
         I18n.Use("en-US");

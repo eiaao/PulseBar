@@ -24,7 +24,7 @@ public readonly record struct CycleProgress(DateTimeOffset FirstSeenAt, DateTime
     /// 重置时间相差多少以内算同一个，厂商给的会漂移。
     public static TimeSpan Tolerance(double? duration) => duration is not > 0 ? TimeSpan.FromHours(6) : duration <= 12 * 3600 ? TimeSpan.FromMinutes(20) : duration <= 36 * 3600 ? TimeSpan.FromHours(2) : TimeSpan.FromHours(6);
 
-    /// 两次给的重置时间说的是不是同一个周期。周额度提醒也用它。
+    /// 两次给的重置时间说的是不是同一个周期。额度提醒也用它。
     public static bool SameCycle(DateTimeOffset old, DateTimeOffset reset, double? duration, DateTimeOffset now)
     {
         var (delta, tolerance) = (reset - old, Tolerance(duration));

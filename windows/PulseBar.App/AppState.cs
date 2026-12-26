@@ -81,7 +81,7 @@ sealed class AppState : ISyncHost, IDisposable
     public bool Refreshing => states.Values.Any(s => s.Fetching);
 
     static string Version { get; } = typeof(AppState).Assembly.GetName().Version!.ToString(3);
-    /// 登录时打开、检查更新、周额度提醒，都在配置窗口的“通用”页里。
+    /// 登录时打开、检查更新、额度提醒，都在配置窗口的“通用”页里。
     public LoginItem Login { get; }
     public AppUpdater Updates { get; }
     public QuotaAlerts Alerts { get; }

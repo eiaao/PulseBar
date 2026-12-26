@@ -110,7 +110,7 @@ The Windows version is a preview. It covers the same eight providers, quota hist
 - Claude Code, Codex and Antigravity CLI logs inside WSL are read as separate sources while WSL is running.
 - API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
 - If Windows Firewall isn’t letting PulseBar through, other computers can’t see this one’s data. Settings → Devices tells you, and **Allow local network connections** fixes it with administrator permission.
-- Weekly alerts, opening at login and update checks work as on macOS and are in Settings → General. 5-hour alerts aren’t available yet. Antigravity quotas have not been checked against a real account.
+- Quota alerts, opening at login and update checks work as on macOS and are in Settings → General. Antigravity quotas have not been checked against a real account.
 
 Building needs the .NET 10 SDK; the computer that runs it does not need .NET:
 
