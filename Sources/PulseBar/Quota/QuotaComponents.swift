@@ -86,9 +86,13 @@ enum QuotaFormat {
         return t("duration.\(style).minutes", ["minutes": max(1, m)])
     }
 
-    static func resetText(_ date: Date?, now: Date = Date()) -> String {
-        guard date != nil else { return t("quota.reset.unknown") }
-        return until(date, now: now).map { t("quota.reset.in", ["duration": $0]) } ?? t("quota.reset.soon")
+    /// 不重置、只会到期的额度写到期时间。
+    static func resetText(_ window: QuotaWindow, now: Date = Date()) -> String {
+        if window.resetsAt != nil {
+            return until(window.resetsAt, now: now).map { t("quota.reset.in", ["duration": $0]) } ?? t("quota.reset.soon")
+        }
+        guard window.expiresAt != nil else { return t("quota.reset.unknown") }
+        return until(window.expiresAt, now: now).map { t("quota.credit.expiresIn", ["duration": $0]) } ?? t("quota.credit.expired")
     }
 
     /// 磁贴双行并排用的短倒计时：`"2h14m"` / `"3d6h"` / `"12m"` / `"即将"`。
@@ -229,7 +233,7 @@ struct WindowBar: View {
                     }
                 }
                 Spacer()
-                Text(QuotaFormat.resetText(window.resetsAt, now: now)).foregroundStyle(Theme.textMuted)
+                Text(QuotaFormat.resetText(window, now: now)).foregroundStyle(Theme.textMuted)
             }
             .font(.system(size: 10))
         }
@@ -455,7 +459,7 @@ struct QuotaTile: View {
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
-                    Text(QuotaFormat.resetText(only.resetsAt, now: now))
+                    Text(QuotaFormat.resetText(only, now: now))
                         .font(.system(size: 9))
                         .foregroundStyle(Theme.textMuted)
                         .lineLimit(1)
@@ -562,10 +566,10 @@ struct QuotaTile: View {
         case .paired:
             return nil
         case .multiPool:
-            return t("quota.windowReset", ["window": tight.label.short, "reset": QuotaFormat.resetText(tight.resetsAt, now: now)])
+            return t("quota.windowReset", ["window": tight.label.short, "reset": QuotaFormat.resetText(tight, now: now)])
         case .list(let primary, let extras):
             if primary.count == 1 && extras.isEmpty { return nil }
-            return t("quota.windowReset", ["window": tight.label.short, "reset": QuotaFormat.resetText(tight.resetsAt, now: now)])
+            return t("quota.windowReset", ["window": tight.label.short, "reset": QuotaFormat.resetText(tight, now: now)])
         }
     }
 

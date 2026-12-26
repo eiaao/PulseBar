@@ -14,6 +14,7 @@ struct OpenRouterProvider: QuotaProvider {
         regions: [],
         options: [],
         toolCandidates: [],
+        apiHost: "openrouter.ai",
         keywords: []
     )
 

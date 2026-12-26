@@ -162,7 +162,7 @@ private struct TilePressStyle: ButtonStyle {
     }
 }
 
-/// 余额类来源（DeepSeek、OpenRouter，MiMo 的按量付费）：一行，不画环。
+/// 余额类来源（DeepSeek、Kimi 开放平台、OpenRouter，MiMo 的按量付费）：一行，不画环。
 struct BalanceRow: View {
     let entry: QuotaStore.Entry
     let now: Date
@@ -286,7 +286,7 @@ private struct QuotaDetailView: View {
 
     @ViewBuilder
     private var trendCard: some View {
-        if let trend {
+        if let trend, !QuotaTrendCard.isEmpty(entry, trend) {
             // 换来源时重置选择：窗口、币种各家不同。
             QuotaTrendCard(state: state, entry: entry, data: trend, now: now).id(entry.id)
         }
@@ -420,7 +420,7 @@ private struct QuotaDetailView: View {
                 }
 
                 if let tight {
-                    Text(t("quota.tightestReset", ["window": tight.label.short, "reset": QuotaFormat.resetText(tight.resetsAt, now: now)]))
+                    Text(t("quota.tightestReset", ["window": tight.label.short, "reset": QuotaFormat.resetText(tight, now: now)]))
                         .font(.system(size: 9.5))
                         .foregroundStyle(Theme.textMuted)
                         .lineLimit(1)
@@ -445,7 +445,7 @@ private struct QuotaDetailView: View {
                     }
                     .foregroundStyle(Theme.textPrimary)
                     Text(t("quota.windowRemaining", ["window": tight.label])).font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
-                    Text(QuotaFormat.resetText(tight.resetsAt, now: now)).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
+                    Text(QuotaFormat.resetText(tight, now: now)).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                 }
             }
         }
@@ -483,7 +483,7 @@ private struct QuotaDetailView: View {
                     .foregroundStyle(Theme.textSecondary)
             }
             .foregroundStyle(Theme.textPrimary)
-            Text(QuotaFormat.resetText(window.resetsAt, now: now))
+            Text(QuotaFormat.resetText(window, now: now))
                 .font(.system(size: 9.5))
                 .foregroundStyle(Theme.textMuted)
                 .lineLimit(1)

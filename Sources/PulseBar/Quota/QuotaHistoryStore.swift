@@ -295,15 +295,15 @@ final class QuotaHistoryStore: @unchecked Sendable {
     // MARK: - 核心周期演进逻辑
 
     private func recordSync(sourceID: UUID, providerID: String, snapshot: ProviderSnapshot, now: Date) throws {
-        let db = try connection(), readings = snapshot.readings
-        guard !snapshot.windows.isEmpty || !readings.isEmpty else { return }
+        let db = try connection(), windows = snapshot.recordedWindows, readings = snapshot.readings
+        guard !windows.isEmpty || !readings.isEmpty else { return }
         try db.transaction("BEGIN IMMEDIATE") {
             // 整次刷新一起判断收不收：只有一张表拒绝乱序的话，两边会永远对不上。
             if let last = try lastRecordedAt(sourceID, db: db) {
                 if now.timeIntervalSince(last) < -300 { throw QuotaSampleError.clockBehind }
                 if now.milliseconds <= last.milliseconds { return } // 校时造成的小幅回拨，下次刷新再记
             }
-            for window in snapshot.windows {
+            for window in windows {
                 try recordWindowSync(sourceID: sourceID, providerID: providerID, window: window, now: now, db: db)
             }
             try QuotaSampleTable(db: db).record(readings, sourceID: sourceID, at: now)

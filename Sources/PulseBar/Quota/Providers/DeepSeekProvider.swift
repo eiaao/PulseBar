@@ -14,6 +14,7 @@ struct DeepSeekProvider: QuotaProvider {
         regions: [],
         options: [],
         toolCandidates: [],
+        apiHost: "api.deepseek.com",
         keywords: ["深度求索"] // i18n:allow
     )
 

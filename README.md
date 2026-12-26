@@ -63,7 +63,8 @@ PulseBar only reads and queries the sources you add.
 | Codex | Short-window, weekly and extra quotas, credits, reset credits | Local sign-in |
 | Antigravity | 5-hour and weekly quotas for the Gemini and Claude pools | Local `agy` CLI |
 | Grok Build (formerly Cursor) / Grok Bot | Weekly and monthly quotas, or the shared weekly pool on The X Subscription | Local desktop app sign-in |
-| Kimi | 5-hour and plan quotas | API key |
+| Kimi | 5-hour and plan quotas for Kimi Code | API key |
+| Kimi Open Platform\* | Pay-as-you-go balance, separate from Kimi Code | API key |
 | GLM | 5-hour, weekly, monthly and MCP quotas; reset credits on the international site | API key |
 | MiniMax | Short-window and weekly quotas for each model | API key |
 | DeepSeek | Account balance | API key |
@@ -72,6 +73,9 @@ PulseBar only reads and queries the sources you add.
 | Xiaomi MiMo\* | Token Plan quota, or account balance with a pay-as-you-go key | API key |
 | Ollama Cloud\* | Monthly included credits, or 5-hour and weekly quotas on legacy plans; purchased credits | API key |
 | Volcengine Ark\* | 5-hour, weekly and monthly quotas for the personal Agent Plan and Coding Plan | Local `arkcli` CLI |
+| Factory Droid\* | 5-hour, weekly and monthly quotas for standard models and Droid Core; extra usage balance | API key |
+| StepFun Step Plan\* | Plan credits and add-on packs, with expiry dates (China site) | API key |
+| GitHub Copilot\* | AI Credits or premium requests, chat and completions quotas; needs Copilot CLI 1.0.130 or later, through an experimental interface | Local `copilot` CLI |
 
 \* Built from the provider’s official documentation and sample responses. Not yet checked with a real account.
 

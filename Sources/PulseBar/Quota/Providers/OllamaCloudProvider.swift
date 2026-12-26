@@ -14,6 +14,7 @@ struct OllamaCloudProvider: QuotaProvider {
         regions: [],
         options: [],
         toolCandidates: [],
+        apiHost: "ollama.com",
         keywords: []
     )
 

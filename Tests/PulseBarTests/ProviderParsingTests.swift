@@ -1120,6 +1120,323 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - Kimi 开放平台
+
+/// 样例取自官方文档：https://platform.kimi.com/docs/api/balance
+@Suite struct MoonshotParsing {
+    let p = MoonshotProvider()
+
+    private func reply(available: String, voucher: String, cash: String) -> Data {
+        json(#"{"code":0,"data":{"available_balance":\#(available),"voucher_balance":\#(voucher),"cash_balance":\#(cash)},"scode":"0x0","status":true}"#)
+    }
+
+    @Test(arguments: [("china", "¥49.59", "现金 ¥3.00 · 代金券 ¥46.59", "CNY"), ("international", "$49.59", "现金 $3.00 · 代金券 $46.59", "USD")])
+    func balanceFollowsTheSiteCurrency(region: String, total: String, detail: String, currency: String) throws {
+        let s = try p.parse(reply(available: "49.58894", voucher: "46.58893", cash: "3.00001"), regionID: region, now: now)
+        #expect(s.balances.map(\.value.zh) == [total])
+        #expect(s.balances[0].detail?.zh == detail)
+        #expect(s.balanceAmounts == [BalanceAmount(currency: currency, kind: .total, value: 49.58894)])
+        #expect(s.notes.isEmpty)
+    }
+
+    /// 现金是负数表示欠费；这时可用余额等于代金券，代金券也没有就不能用了。
+    @Test func arrearsStayNegative() throws {
+        let covered = try p.parse(reply(available: "10", voucher: "10", cash: "-1234.5"), regionID: "china", now: now)
+        #expect(covered.balances[0].value.zh == "¥10.00")
+        #expect(covered.balances[0].detail?.zh == "现金 -¥1,234.50 · 代金券 ¥10.00")
+        // 走势用这里的合计算还能用几天，欠费不能算进去。
+        #expect(covered.balanceAmounts?.reduce(0) { $0 + $1.value } == 10)
+        #expect(covered.notes.isEmpty)
+        let empty = try p.parse(reply(available: "0", voucher: "0", cash: "-3"), regionID: "china", now: now)
+        #expect(empty.notes.map(\.key) == ["provider.moonshot.unavailable"])
+    }
+
+    /// 状态码 200 也可能是业务错误，不能当成没有余额。
+    @Test func businessErrorIsNotAnEmptyBalance() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("error.vendorReply", [
+            "provider": "Kimi Open Platform", "reason": LocalizedMessage("provider.minimax.statusCode", ["code": 5]),
+        ]))) { try p.parse(json(#"{"code":5,"data":null,"scode":"0x5","status":false}"#), regionID: "china", now: now) }
+    }
+}
+
+// MARK: - Factory Droid
+
+/// 字段按官方接口定义写：https://docs.factory.com/openapi.json 的 `GetBillingTokenLimits200ResponseBody`
+@Suite struct FactoryParsing {
+    let p = FactoryProvider()
+
+    private func reply(standard: String, core: String, extra: String = "") -> Data {
+        json(#"{"usesTokenRateLimitsBilling":true,"hasActiveSubscription":true,"overagePreference":"droidCore","canManageOverage":true,"limits":{"standard":\#(standard),"core":\#(core)}\#(extra)}"#)
+    }
+    private let idle = #"{"usedPercent":0,"windowEnd":null,"secondsRemaining":null}"#
+    private let unlimited = #"{"usedPercent":0,"windowEnd":null,"secondsRemaining":null,"unlimited":true}"#
+
+    @Test func twoPoolsWithTheirOwnWindows() throws {
+        let s = try p.parse(reply(standard: #"{"fiveHour":{"usedPercent":100,"windowEnd":"2027-01-15T10:00:00.000Z","secondsRemaining":7200},"weekly":{"usedPercent":40,"windowEnd":"2027-01-20T00:00:00.000Z","secondsRemaining":403200},"monthly":{"usedPercent":12,"windowEnd":"2027-02-01T00:00:00.000Z","secondsRemaining":1440000}}"#,
+                                  core: #"{"fiveHour":\#(idle),"weekly":\#(idle),"monthly":{"usedPercent":3,"windowEnd":"2027-02-01T00:00:00.000Z","secondsRemaining":1440000}}"#,
+                                  extra: #","extraUsageBalanceCents":1234"#), now: now)
+        #expect(s.windows.map(\.label.zh) == ["标准模型 5 小时", "标准模型 每周", "标准模型 每月", "Droid Core 5 小时", "Droid Core 每周", "Droid Core 每月"])
+        #expect(s.windows.map(\.usedPercent) == [100, 40, 12, 0, 0, 3])
+        #expect(s.windows[0].resetsAt == now.addingTimeInterval(7200))
+        // 还没开始的窗口没有重置时间
+        #expect(s.windows[3].resetsAt == nil)
+        // 5 小时、每周提醒靠这两个判断
+        #expect(s.windows.map(\.isFiveHour) == [true, false, false, true, false, false])
+        #expect(s.windows.map(\.isWeekly) == [false, true, false, false, true, false])
+        guard case let .multiPool(pools, _) = s.windowLayout.mode else { Issue.record("expected two pools"); return }
+        #expect(pools.map(\.displayPoolName.zh) == ["标准模型", "Droid Core"])
+        #expect(s.balances.map(\.value.zh) == ["$12.34"])
+    }
+
+    /// 不限量的窗口接口也写 0%，不能画成满额。
+    @Test func unlimitedWindowsAreNotDrawn() throws {
+        let s = try p.parse(reply(standard: #"{"fiveHour":\#(unlimited),"weekly":\#(unlimited),"monthly":\#(unlimited)}"#,
+                                  core: #"{"fiveHour":\#(idle),"weekly":\#(idle),"monthly":\#(unlimited)}"#), now: now)
+        #expect(s.windows.map(\.id) == ["core-5h", "core-weekly"])
+        #expect(s.balances.map(\.label.zh) == ["标准模型 5 小时", "标准模型 每周", "标准模型 每月", "Droid Core 每月"])
+        #expect(Set(s.balances.map(\.value.zh)) == ["不限"])
+    }
+
+    @Test(arguments: [(false, "provider.factory.noPlan"), (true, "provider.factory.noLimits")])
+    func missingLimitsAreAnErrorNotAnEmptyQuota(subscribed: Bool, key: String) {
+        #expect(throws: ProviderError.vendor(LocalizedMessage(key))) {
+            try p.parse(json(#"{"usesTokenRateLimitsBilling":false,"hasActiveSubscription":\#(subscribed),"overagePreference":null,"canManageOverage":false}"#), now: now)
+        }
+    }
+}
+
+// MARK: - 阶跃 Step Plan
+
+/// 样例取自官方文档：https://platform.stepfun.com/docs/zh/step-plan/usage.md
+@Suite struct StepFunParsing {
+    let p = StepFunProvider()
+
+    private let monthly = #"{"type":"subscription","total":"1600000000","remaining":"983000000","used_percent":38.5625,"resets_at_ms":null,"expires_at_ms":1769875200000}"#
+
+    private func reply(buckets: [String], windows: String = "[]", state: String = "known", allowed: String = #"true,"reason":null"#, subscriptionEnds: String = "1769875200000") -> Data {
+        json(#"{"schema_version":1,"observed_at_ms":1767196800000,"scope":"personal_account","account":{"id":"123456789012345678"},"plan":{"state":"known","family":"token","name":"Token-Plus-月付-官方原价","subscription":{"id":"123456","expires_at_ms":\#(subscriptionEnds)}},"quota":{"state":"\#(state)","allowed":\#(allowed),"windows":\#(windows),"credit_buckets":[\#(buckets.joined(separator: ","))]}}"#)
+    }
+
+    /// 官方样例：到期时间不能当成重置时间。
+    @MainActor @Test func expiryIsNotAReset() throws {
+        let (s, account) = try p.parse(reply(buckets: [monthly]), now: now)
+        #expect(account == "123456789012345678")
+        #expect(s.plan == "Token-Plus")
+        #expect(s.windows.map(\.usedPercent) == [38.5625])
+        #expect(s.windows[0].resetsAt == nil)
+        let expiry = Date(timeIntervalSince1970: 1_769_875_200)
+        #expect(s.windows[0].expiresAt == expiry)
+        let day = expiry.addingTimeInterval(-86400 * 2)
+        #expect(QuotaFormat.resetText(s.windows[0], now: day) == t("quota.credit.expiresIn", ["duration": try #require(QuotaFormat.until(expiry, now: day))]))
+        #expect(s.balances.map(\.value.zh) == ["983M"])
+        #expect(s.balances[0].detail?.zh == "共 1,600M Credit · 2026-02-01 00:00（北京时间）到期")
+        #expect(s.notes.isEmpty)
+        // 缓存读回来到期时间还在
+        #expect(try JSONDecoder().decode(ProviderSnapshot.self, from: JSONEncoder().encode(s)) == s)
+    }
+
+    /// 每个桶单独显示，先到期的在前；同类的名称不能重复。年付的订阅另写到期时间。
+    @Test func bucketsStaySeparate() throws {
+        func pack(_ remaining: String, _ percent: String, _ expires: String) -> String {
+            #"{"type":"addon","total":"400000000","remaining":"\#(remaining)","used_percent":\#(percent),"resets_at_ms":null,"expires_at_ms":\#(expires)}"#
+        }
+        let (s, _) = try p.parse(reply(buckets: [pack("400000000", "0", "1771000000000"), monthly, pack("500000", "99.875", "1769000000000")], subscriptionEnds: "1798732800000"), now: now)
+        #expect(s.windows.map(\.id) == ["addon", "subscription", "addon-2"])
+        #expect(s.windows.map(\.label.zh) == ["其他额度 addon", "套餐额度", "其他额度 addon 2"])
+        #expect(s.windows.map(\.usedPercent) == [99.875, 38.5625, 0])
+        #expect(s.balances.map(\.value.zh) == ["0.5M", "983M", "400M"])
+        #expect(s.notes.map(\.zh) == ["订阅 2027-01-01 00:00（北京时间）到期，套餐额度在这之前按月发放"])
+    }
+
+    /// 到期作废的点数不是周期额度：首月、加油包到期后序号前移、跨月，都不能留下历史，详情页也不留空的趋势卡片。
+    @MainActor @Test func expiringCreditsLeaveNoHistory() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "pb-step-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = QuotaHistoryStore(databaseURL: folder.appending(path: "history.sqlite")), id = UUID()
+        let start = Date(timeIntervalSince1970: 1_767_196_800) // 离样例里的到期时间正好 31 天
+        func bucket(_ type: String, _ percent: Double, days: Double, resets: String = "null") -> String {
+            #"{"type":"\#(type)","total":"1000","remaining":"500","used_percent":\#(percent),"resets_at_ms":\#(resets),"expires_at_ms":\#(Int((start.timeIntervalSince1970 + days * 86400) * 1000))}"#
+        }
+        func see(_ buckets: [String], day: Double) async throws -> QuotaStore.Entry {
+            let at = start.addingTimeInterval(day * 86400), s = try p.parse(reply(buckets: buckets), now: at).0
+            try await store.record(sourceID: id, providerID: "stepfun", snapshot: s, at: at)
+            return QuotaStore.Entry(source: QuotaSource(id: id, providerID: "stepfun", options: [:], addedAt: start), provider: p, state: .init(snapshot: s), effectiveRefreshMinutes: 2)
+        }
+        _ = try await see([bucket("subscription", 0, days: 31), bucket("addon", 100, days: 3), bucket("addon", 0, days: 10)], day: 0)
+        _ = try await see([bucket("subscription", 2, days: 31), bucket("addon", 100, days: 3), bucket("addon", 17, days: 10)], day: 1.5)
+        _ = try await see([bucket("subscription", 85, days: 31), bucket("addon", 17, days: 10)], day: 3.5) // 先到期的没了，另一个的序号前移
+        let entry = try await see([bucket("subscription", 17, days: 59)], day: 32)
+        for window in ["subscription", "addon", "addon-2"] { #expect(store.records(sourceID: id, windowID: window).isEmpty) }
+        #expect(try await store.samples(id, now: start.addingTimeInterval(32 * 86400)).isEmpty)
+        #expect(QuotaTrendCard.isEmpty(entry, QuotaTrendData(now: now, calendar: .current)))
+        // 同步到别的电脑上，窗口没有到期时间。
+        let remote = QuotaStore.Entry(source: entry.source, provider: p, state: .init(snapshot: SyncState.Snapshot(entry.state.snapshot!).local), effectiveRefreshMinutes: 0)
+        #expect(QuotaTrendCard.isEmpty(remote, QuotaTrendData(now: now, calendar: .current)))
+
+        // 给了重置时间的，照常当周期额度。
+        let resetting = try await see([bucket("subscription", 17, days: 59, resets: "1772380800000")], day: 33)
+        #expect(store.records(sourceID: id, windowID: "subscription").count == 1)
+        #expect(!QuotaTrendCard.isEmpty(resetting, QuotaTrendData(now: now, calendar: .current)))
+    }
+
+    @Test func missingQuotaIsAnError() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.stepfun.noPlan"))) { try p.parse(reply(buckets: []), now: now) }
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.stepfun.unknownState", ["state": "unknown"]))) { try p.parse(reply(buckets: [monthly], state: "unknown"), now: now) }
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.stepfun.windowsUnsupported"))) { try p.parse(reply(buckets: [], windows: #"[{"any":1}]"#), now: now) }
+    }
+
+    /// 还有额度也可能不让调用；读不懂的时间窗口也要说出来。
+    @Test func blockedAndUnreadableWindowsAreNoted() throws {
+        let (s, _) = try p.parse(reply(buckets: [monthly], windows: #"[{"any":1}]"#, allowed: #"false,"reason":"risk_control""#), now: now)
+        #expect(s.notes == [LocalizedMessage("provider.stepfun.blocked", ["reason": "risk_control"]), LocalizedMessage("provider.stepfun.windowsUnsupported")])
+    }
+}
+
+// MARK: - GitHub Copilot
+
+/// 字段按官方 SDK 的类型定义写：https://github.com/microsoft/copilot-sdk 的 nodejs/src/generated/rpc.ts、session-events.ts。
+/// 没登录的回答是 Copilot CLI 1.0.130-12 实际返回的。
+@Suite struct CopilotParsing {
+    let p = CopilotProvider()
+
+    private static func frame(_ body: String) -> Data { Data("Content-Length: \(body.utf8.count)\r\n\r\n\(body)".utf8) }
+    private let hello = frame(#"{"jsonrpc":"2.0","method":"account.authChanged","params":{}}"#)
+        + frame(#"{"jsonrpc":"2.0","id":1,"result":{"ok":true,"protocolVersion":4,"version":"1.0.130-12"}}"#)
+
+    private func quota(meters: String, details: String = "") -> Data {
+        hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"result":{"meters":[\#(meters)]\#(details),"quotaSnapshots":{"premium_interactions":{"remainingPercentage":0}}}}"#)
+    }
+    private let identity = frame(#"{"jsonrpc":"2.0","id":3,"result":{"authInfo":{"type":"user","host":"https://github.com","login":"OctoCat"}}}"#)
+
+    @Test func windowsUnlimitedAndUnknown() throws {
+        let output = quota(meters: #"""
+        {"id":"premium_interactions","percentRemaining":25.5,"resetsAt":"2027-01-15T10:00:00Z","unlimited":false,"windowDuration":"PT5H","windowDisplayName":"5-hour"},
+        {"id":"premium_interactions","percentRemaining":80,"resetsAt":"2027-01-20T00:00:00Z","unlimited":false,"windowDuration":"P1W"},
+        {"id":"premium_interactions","percentRemaining":0,"resetsAt":"2027-02-01T00:00:00Z","unlimited":false,"windowDuration":"P1M","windowDisplayName":"Monthly"},
+        {"id":"chat","percentRemaining":null,"unlimited":true,"windowDuration":"P1M"},
+        {"id":"completions","percentRemaining":null,"unlimited":false}
+        """#, details: #","details":{"provider":"copilot","snapshots":{"premium_interactions":{"entitlementRequests":1500,"usedRequests":1512.5,"overage":12.5,"isUnlimitedEntitlement":false,"overageAllowedWithExhaustedQuota":true,"remainingPercentage":0,"usageAllowedWithExhaustedQuota":true,"tokenBasedBilling":true}}}"#)
+        let (s, account) = try p.parse(output + identity, now: now)
+        #expect(account == "https://github.com/octocat")
+        #expect(s.windows.map(\.label.zh) == ["AI Credits 5 小时", "AI Credits 每周", "AI Credits 每月"])
+        #expect(s.windows.map(\.usedPercent) == [74.5, 20, 100])
+        #expect(s.windows.map(\.isFiveHour) == [true, false, false])
+        #expect(s.windows.map(\.isWeekly) == [false, true, false])
+        #expect(s.windows[2].duration == 31 * 86400.0) // 从 2 月 1 日往前推一个月
+        #expect(Set(s.windows.map(\.id)).count == 3)
+        // 不限量和不知道的都不画环
+        #expect(s.balances.map(\.label.zh) == ["AI Credits 已用", "聊天 每月", "代码补全 额度"])
+        #expect(s.balances.map(\.value.zh) == ["1,512.5 / 1,500", "不限", "剩余未知"])
+        #expect(s.balances[0].detail?.zh == "另有超出套餐的用量 12.5")
+    }
+
+    @Test(arguments: [("P1M", 720), ("P1W", 168), ("PT5H", 5), ("P1DT12H", 36), ("PT30M", 0.5), ("weekly", nil)] as [(String, Double?)])
+    func readsDurations(text: String, hours: Double?) { #expect(CopilotProvider.seconds(text, endingAt: nil) == hours.map { $0 * 3600 }) }
+
+    /// 空的 `meters` 是不知道；没有 `meters` 是 CLI 太旧，不能退回已弃用的 `quotaSnapshots`。
+    @Test func missingReadingsAreNotExhaustion() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.copilot.noReading"))) { try p.parse(quota(meters: ""), now: now) }
+        let outdated = ProviderError.notConfigured(LocalizedMessage("provider.copilot.outdated", ["version": "1.0.130"]))
+        #expect(throws: outdated) {
+            try p.parse(hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"result":{"quotaSnapshots":{"premium_interactions":{"remainingPercentage":40}}}}"#), now: now)
+        }
+        #expect(throws: outdated) { try p.parse(Self.frame(#"{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"Unhandled method account.getQuota"}}"#), now: now) }
+        for stderr in ["error: unknown option '--headless'", "Error: unknown flag: --headless", "env: node: No such file or directory"] {
+            #expect(p.failure(stopped: CLIResult(stdout: Data(), stderr: Data(stderr.utf8), exitCode: 1)) == outdated)
+        }
+        #expect(throws: ProviderError.authExpired(LocalizedMessage("provider.copilot.signedOut"))) {
+            try p.parse(hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Request account.getQuota failed with message: Not authenticated. Please authenticate first."}}"#), now: now)
+        }
+    }
+
+    /// 启动后它会先推一条带用户名的登录通知；这时退出，错误里不能有它。
+    @Test func earlyExitDoesNotLeakTheAccount() {
+        let notice = Self.frame(#"{"jsonrpc":"2.0","method":"account.authChanged","params":{"authInfo":{"host":"https://github.com","login":"octocat"}}}"#)
+        func reason(_ stderr: String) -> ProviderError { p.failure(stopped: CLIResult(stdout: notice, stderr: Data(stderr.utf8), exitCode: 1)) }
+        #expect(reason("socket closed\n") == .toolFailed(LocalizedMessage("error.vendorReply", ["provider": "Copilot CLI", "reason": "socket closed"])))
+        #expect(reason("") == .toolFailed(LocalizedMessage("error.vendorReply", ["provider": "Copilot CLI", "reason": "exit 1"])))
+    }
+
+    /// 旧版的“登录的是谁”可能带着令牌：看到 `meters` 才能问。CLI 反过来发的请求编号可能重复，不算回答。
+    @Test func asksWhoIsSignedInOnlyAfterSeeingMeters() {
+        let progress = CopilotProvider.dialogue.progress
+        let full = quota(meters: #"{"id":"chat","percentRemaining":1,"unlimited":false}"#)
+        #expect(progress(0, full.dropLast()) == .waiting)
+        #expect(progress(0, hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"method":"ui.prompt","params":{}}"#)) == .waiting)
+        #expect(progress(0, full) == .next)
+        #expect(progress(0, hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"result":{"quotaSnapshots":{}}}"#)) == .finished)
+        #expect(progress(0, hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"x"}}"#)) == .finished)
+        #expect(progress(1, full) == .waiting)
+        #expect(progress(1, full + identity) == .finished)
+    }
+
+    /// npm 装的入口是 node 脚本；平台包可能在它里面，也可能在它旁边。
+    @Test(arguments: ["copilot/node_modules/@github", "."]) func runsTheProgramInsideTheNpmPackage(parent: String) throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appending(path: UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: home) }
+        let scope = home.appending(path: "lib/node_modules/@github")
+        func add(_ path: String) throws -> String {
+            let url = scope.appending(path: path).standardizedFileURL
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            fm.createFile(atPath: url.path, contents: Data(), attributes: [.posixPermissions: 0o755])
+            return url.path
+        }
+        let script = try add("copilot/npm-loader.js")
+        let programs = try ["arm64", "x64"].map { try add("\(parent)/copilot-darwin-\($0)/copilot") }
+        let entry = home.appending(path: "copilot").path
+        try fm.createSymbolicLink(atPath: entry, withDestinationPath: script)
+        #expect(programs.contains(CopilotProvider.executable(entry)))
+        #expect(CopilotProvider.executable("/usr/bin/true") == "/usr/bin/true")
+    }
+}
+
+/// 问答式的程序：无论怎么结束，都不能留下进程。
+@Suite struct CLIDialogueTests {
+    private let dialogue = CLIDialogue(requests: [Data("one\n".utf8), Data("two\n".utf8)], progress: { index, output in
+        String(decoding: output, as: UTF8.self).contains(index == 0 ? "got one" : "got two") ? .next : .waiting
+    })
+
+    private func run(_ script: String, timeout: TimeInterval) async throws -> CLIResult {
+        try await CLIRunner.run("/bin/sh", ["-c", "echo pid $$; " + script], timeout: timeout, dialogue: dialogue)
+    }
+
+    private func isGone(_ output: Data) -> Bool {
+        let pid = String(decoding: output, as: UTF8.self).split(separator: "\n").first.flatMap { Int32($0.dropFirst(4)) }!
+        return kill(pid, 0) == -1 && errno == ESRCH
+    }
+
+    @Test func sendsTheNextRequestAfterTheAnswerThenClosesInput() async throws {
+        let result = try await run("while read line; do echo got $line; done; echo closed", timeout: 20)
+        #expect(result.stdoutText.contains("got one\ngot two\nclosed"))
+        #expect(result.exitCode == 0)
+        #expect(isGone(result.stdout))
+    }
+
+    /// 答完不肯退出，连 SIGTERM 都不理：结束它，答案照用。
+    @Test func answeredButStuckProgramIsKilled() async throws {
+        let result = try await run("trap '' TERM; read a; echo got $a; read b; echo got $b; while :; do sleep 0.2; done", timeout: 60)
+        #expect(result.stdoutText.contains("got two"))
+        #expect(isGone(result.stdout))
+    }
+
+    @Test func silentProgramTimesOutAndIsKilled() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "pb-pid-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        await #expect(throws: ProviderError.toolFailed(LocalizedMessage("error.tool.timeout", ["tool": "sh", "seconds": 1]))) {
+            try await run("echo pid $$ > '\(file.path)'; trap '' TERM; while :; do sleep 0.2; done", timeout: 1)
+        }
+        #expect(isGone(try Data(contentsOf: file)))
+    }
+
+    /// 已经退出的程序再写会收到 SIGPIPE，不能把应用带走。
+    @Test func programThatExitsAtOnceReportsItsError() async throws {
+        let result = try await run("exec 0<&-; echo got one; sleep 0.3; echo 'unknown option' >&2; exit 3", timeout: 20)
+        #expect(result.exitCode == 3)
+        #expect(result.stderrText.contains("unknown option"))
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1181,11 +1498,18 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 13), ("  ", 13), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0),
+        ("", 17), ("  ", 17), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")
+    }
+
+    /// 填 key 的来源都要在输入框下面写明 key 发往哪里。
+    @Test func everyKeySourceNamesItsHost() {
+        for descriptor in ProviderRegistry.all.map(\.descriptor) {
+            if case .apiKey = descriptor.access { #expect(descriptor.apiHost != nil || !descriptor.regions.isEmpty, "\(descriptor.id)") }
+        }
     }
 
     @Test func addedSourcesAlsoMatchTheirNickname() throws {

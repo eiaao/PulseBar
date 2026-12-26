@@ -199,14 +199,23 @@ struct CLIResult: Sendable {
     var stderrText: String { String(decoding: stderr, as: UTF8.self) }
 }
 
+/// 启动后还要在标准输入上问答的程序：逐条发 `requests`，答完就关掉标准输入，让程序自己退出。
+struct CLIDialogue: Sendable {
+    enum Progress { case waiting, next, finished }
+    let requests: [Data]
+    /// 参数是正在等第几条的回答，和到目前为止的全部标准输出。
+    let progress: @Sendable (Int, Data) -> Progress
+}
+
 enum CLIRunner {
-    /// 带超时地运行一个程序：到时间先 SIGTERM，2 秒后还在就 SIGKILL。
+    /// 带超时地运行一个程序：到时间先 SIGTERM，2 秒后还在就 SIGKILL。有 `dialogue` 时，答完 3 秒还没退出也这样结束它，结果照用。
     static func run(
         _ executable: String,
         _ arguments: [String],
         workingDirectory: URL? = nil,
         environment extra: [String: String] = [:],
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        dialogue: CLIDialogue? = nil
     ) async throws -> CLIResult {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
@@ -225,7 +234,10 @@ enum CLIRunner {
                 let out = Pipe(), err = Pipe()
                 process.standardOutput = out
                 process.standardError = err
-                process.standardInput = FileHandle.nullDevice
+                let input = dialogue == nil ? nil : Pipe()
+                process.standardInput = input ?? FileHandle.nullDevice
+                // 程序提前退出后再写，默认会收到 SIGPIPE，整个应用跟着退出。
+                if let input { _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) }
 
                 do {
                     try process.run()
@@ -236,19 +248,31 @@ enum CLIRunner {
 
                 let lock = NSLock()
                 var timedOut = false
-                let killer = DispatchWorkItem {
-                    lock.lock(); timedOut = true; lock.unlock()
+                @Sendable func stop() {
                     process.terminate()
                     DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
                         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
                     }
+                }
+                let killer = DispatchWorkItem {
+                    lock.lock(); timedOut = true; lock.unlock()
+                    stop()
                 }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
 
                 var stdout = Data(), stderr = Data()
                 let readers = DispatchGroup()
                 readers.enter()
-                DispatchQueue.global().async { stdout = out.fileHandleForReading.readDataToEndOfFile(); readers.leave() }
+                DispatchQueue.global().async {
+                    if let dialogue, let input {
+                        converse(dialogue, input: input.fileHandleForWriting, output: out.fileHandleForReading, into: &stdout) {
+                            killer.cancel()
+                            DispatchQueue.global().asyncAfter(deadline: .now() + 3) { if process.isRunning { stop() } }
+                        }
+                    }
+                    stdout += out.fileHandleForReading.readDataToEndOfFile()
+                    readers.leave()
+                }
                 readers.enter()
                 DispatchQueue.global().async { stderr = err.fileHandleForReading.readDataToEndOfFile(); readers.leave() }
 
@@ -268,12 +292,36 @@ enum CLIRunner {
         }
     }
 
+    /// 写不进去说明程序已经退出，原因在它的退出码和 stderr 里，由调用方看有没有回答来判断。
+    private static func converse(_ dialogue: CLIDialogue, input: FileHandle, output: FileHandle, into stdout: inout Data, finished: () -> Void) {
+        defer { try? input.close() }
+        var index = 0
+        try? input.write(contentsOf: dialogue.requests[index])
+        while case let chunk = output.availableData, !chunk.isEmpty {
+            stdout += chunk
+            switch dialogue.progress(index, stdout) {
+            case .waiting: continue
+            case .next where index + 1 < dialogue.requests.count:
+                index += 1
+                try? input.write(contentsOf: dialogue.requests[index])
+            case .next, .finished: return finished()
+            }
+        }
+    }
+
     /// 从 Finder 启动的 App 拿不到 shell 里的 PATH，补上常见的安装目录。
     static func augmentedPATH(_ current: String?) -> String {
         let extra = ["~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"].map(QuotaPaths.expand)
         var parts = (current ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
         for p in extra where !parts.contains(p) { parts.append(p) }
         return parts.joined(separator: ":")
+    }
+
+    /// nvm 装的 node 每个版本一个目录，应用的 PATH 里没有。
+    static func nvmCandidates(_ tool: String) -> [String] {
+        let versions = QuotaPaths.expand("~/.nvm/versions/node")
+        return ((try? FileManager.default.contentsOfDirectory(atPath: versions)) ?? []).sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+            .map { "\(versions)/\($0)/bin/\(tool)" }
     }
 
     /// 自定义路径优先，然后按候选顺序，最后查 `PATH`，返回第一个可执行文件。

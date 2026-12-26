@@ -11,6 +11,11 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
     let resetsAt: Date?
     /// 窗口长度（秒），用来算“是否超速”。厂商没给就留空，不猜。
     let duration: TimeInterval?
+    /// 额度到期作废的时间，和重置是两回事：到期后不会自动补满（阶跃 Step Plan）。只在本机显示，不同步。
+    var expiresAt: Date? = nil
+
+    /// 按周期重置的才记历史。一次发放、到期作废的点数没有下一期，只显示剩余和到期时间。
+    var isRecorded: Bool { resetsAt != nil || expiresAt == nil }
 
     var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
 
@@ -41,7 +46,8 @@ extension QuotaWindow {
             label: c.decode(LocalizedMessage.self, forKey: .label).restoringWindowName(duration: duration),
             usedPercent: c.decode(Double.self, forKey: .usedPercent),
             resetsAt: c.decodeIfPresent(Date.self, forKey: .resetsAt),
-            duration: duration
+            duration: duration,
+            expiresAt: c.decodeIfPresent(Date.self, forKey: .expiresAt)
         )
     }
 }
@@ -348,7 +354,7 @@ struct QuotaSource: Codable, Equatable, Identifiable, Sendable {
     var regionID: String?
     /// 厂商自定义开关，比如 Claude 的“读取重置卡”。
     var options: [String: Bool]
-    /// 自定义 CLI 路径（Antigravity、火山方舟）。
+    /// 自定义 CLI 路径（Antigravity、火山方舟、GitHub Copilot）。
     var toolPath: String?
     /// Claude、Codex 的数据目录，绝对路径；nil 表示默认目录。
     var root: String? = nil
@@ -412,10 +418,14 @@ struct ProviderDescriptor: Sendable {
     let options: [ProviderOption]
     /// 需要用户指定 CLI 路径时的默认候选。
     let toolCandidates: [String]
+    /// key 发往哪个网址，写在 key 输入框下面；没写的用所选站点的。填 key 的来源两者必须有一个。
+    var apiHost: String? = nil
     /// 默认的登录所在目录；nil 表示这家不能选目录。
     var defaultRoot: String? = nil
     /// 搜索用的别名：公司名、产品名，和名称不同但用户会输入的。
     var keywords: [String] = []
+    /// 添加时预先填好的刷新间隔（分钟），用户可以改；nil 表示跟随全局。
+    var suggestedRefreshMinutes: Int? = nil
 
     func region(_ id: String?) -> RegionOption? {
         regions.first { $0.id == id } ?? regions.first
