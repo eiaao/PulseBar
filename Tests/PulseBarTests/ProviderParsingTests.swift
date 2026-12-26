@@ -1784,6 +1784,27 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - Claude API
+
+/// 样例按官方文档写：https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list.md
+@Suite struct ClaudeAPIParsing {
+    let p = ClaudeAPIProvider()
+
+    @Test func amountIsInCents() throws {
+        let s = try p.parse(json(#"{"data":[{"cost":{"amount":"41280.000000","currency":"USD","list_amount":"45000.000000","requests":1520},"starting_at":"2026-12-01T00:00:00Z","ending_at":"2026-12-26T09:00:00Z"}],"data_refreshed_at":"2026-12-26T08:02:11Z","has_more":false,"next_page":null}"#), now: now)
+        #expect(s.balances.map(\.label.zh) == ["本月已花"])
+        #expect(s.balances.map(\.value.zh) == ["$412.80"])
+        #expect(s.notes.map(\.zh) == ["官方数据最多延迟 24 小时，之后还可能调整"])
+        #expect(s.windows.isEmpty && s.balanceAmounts == nil)
+    }
+
+    /// 没有数据的两种情况：官方还没更新到本月，不能写 $0；更新过了，就是真的没花。
+    @Test func notReadyIsNotZero() throws {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.claudeapi.notReady"))) { try p.parse(json(#"{"data":[],"data_refreshed_at":null,"has_more":false,"next_page":null}"#), now: now) }
+        #expect(try p.parse(json(#"{"data":[],"data_refreshed_at":"2026-12-26T08:02:11Z","has_more":false,"next_page":null}"#), now: now).balances.map(\.value.zh) == ["$0.00"])
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1864,8 +1885,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 27), ("  ", 27), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("openai api", 1), ("muse", 1), ("qoder", 1), ("supergrok", 1), ("千问", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 3), ("mistral", 1),
+        ("", 28), ("  ", 28), ("claude", 2), ("CLAUDE", 2), ("ｃｌａｕｄｅ", 2), ("anthropic", 2), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("claude api", 1), ("openai api", 1), ("muse", 1), ("qoder", 1), ("supergrok", 1), ("千问", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 3), ("mistral", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")

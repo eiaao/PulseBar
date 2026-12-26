@@ -86,6 +86,7 @@ PulseBar only reads and queries the sources you add.
 | Qoder\* | Credits for your plan, add-ons and team | Local `qodercli` CLI |
 | Muse Code\* | 5-hour and weekly quotas; needs Muse Code 1.4.13 or later, and the JSON output isn’t officially documented | Local `muse` CLI |
 | OpenAI API\* | This month’s spending for the whole organization (UTC month; no balance or limit) | Organization admin key |
+| Claude API\* | This month’s spending for the whole organization (UTC month; no balance or limit); up to 24 hours behind; the endpoint is in beta | Organization admin key |
 
 \* Built from the provider’s official documentation and sample responses. Not yet checked with a real account.
 
