@@ -13,6 +13,7 @@ public static class Wsl
         {
             var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "wsl.exe"), "--list --running --quiet")
             { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.Unicode };
+            start.Environment.Remove("WSL_UTF8"); // 从设了它的程序里启动时会继承，输出就变成 UTF-8；不设时各版本都输出 UTF-16
             using var process = Process.Start(start)!;
             var text = process.StandardOutput.ReadToEndAsync();
             if (!text.Wait(5000)) { process.Kill(); return new HashSet<string>(); }

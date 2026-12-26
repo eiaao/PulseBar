@@ -27,6 +27,21 @@ public sealed class UsageTests : ChineseTests
         public void Dispose() => Store.Dispose();
     }
 
+    /// 从 Orca 这类设了 WSL_UTF8 的程序里启动时，wsl.exe 会改用 UTF-8 输出。
+    [Fact]
+    public void RunningDistrosIgnoreWslUtf8()
+    {
+        var before = Environment.GetEnvironmentVariable("WSL_UTF8");
+        try
+        {
+            Environment.SetEnvironmentVariable("WSL_UTF8", null);
+            var expected = Wsl.Running().Order().ToList();
+            Environment.SetEnvironmentVariable("WSL_UTF8", "1");
+            Assert.Equal(expected, Wsl.Running().Order());
+        }
+        finally { Environment.SetEnvironmentVariable("WSL_UTF8", before); }
+    }
+
     [Fact] public void ClaudeCountsEachRequestOnce()
     {
         using var f = new Folder();
