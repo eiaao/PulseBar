@@ -72,4 +72,39 @@ public sealed class CliProviderTests : ChineseTests
         Eq("进度", new[] { progress(0, []), progress(0, Lines(hello)), progress(1, Lines(hello, notice, ask)), progress(1, Lines(hello, notice, ask, answer)[..^4]), progress(1, Lines(hello, notice, ask, answer)) },
             new[] { Progress.Waiting, Progress.Next, Progress.Waiting, Progress.Waiting, Progress.Next });
     }
+
+    static (ProviderSnapshot Snapshot, string? User) Qoder(string content) => QoderProvider.Read(J($$$"""{"type":"control_response","response":{"subtype":"success","request_id":"2","response":{{{content}}} } }"""), now);
+
+    [Fact] public void QoderUsage()
+    {
+        var (s, user) = Qoder("""
+            {"usage":{"userId":"u-1","userType":"pro","expiresAt":1800259200000,"userQuota":{"total":2000,"used":500,"remaining":1500,"unit":"credits"},"addOnQuota":{"total":1000,"used":1.5,"remaining":998.5,"unit":"credits"},
+             "orgResourcePackage":{"cap":0,"used":0,"remaining":0,"available":false},"dedicatedResourcePackages":[{"id":"a","name":"Event","total":10,"used":5,"remaining":5,"available":true}]}}
+            """);
+        // 总量是 0 的不算，加量包这类一次买断的不画环；套餐到期不当成重置。
+        Eq("窗口", (user, string.Join("|", s.Windows.Select(w => $"{w.Label} {w.UsedPercent} {w.ResetsAt}"))), ("u-1", "套餐额度 25 "));
+        Eq("数字", Values(s), "500 / 2,000 Credits|1.5 / 1,000 Credits|5 / 10 Credits");
+        // 服务器没给已用量时 CLI 补成 0，剩余量还是对的：不能把用完的显示成没用过。
+        s = Qoder("""{"usage":{"userId":"u","userQuota":{"total":2000,"used":0,"remaining":200,"percentage":90}}}""").Snapshot;
+        Eq("没给已用量", (s.Windows[0].UsedPercent, Values(s)), (90, "1,800 / 2,000 Credits"));
+        // 团队的点数是共用的，个人上限没到也可能已经用完。
+        foreach (var (left, available, text) in new[] { ("50", "true", "300 / 350 Credits"), ("0", "false", "300 / 300 Credits"), ("50", "false", "300 / 300 Credits") })
+            Eq("团队", Values(Qoder($$$"""{"usage":{"userId":"u","orgResourcePackage":{"cap":1000,"used":300,"remaining":{{{left}}},"available":{{{available}}} } } }""").Snapshot), text);
+        static string Pack(string name, int left) => $$"""{"name":"{{name}}","total":200,"used":{{200 - left}},"remaining":{{left}},"available":true}""";
+        s = Qoder($$$"""{"usage":{"userId":"u","dedicatedResourcePackages":[{{{string.Join(",", Pack("Pack", 180), Pack("Pack", 80), Pack("", 10), Pack("", 20), Pack("Event", 30))}}}]}}""").Snapshot;
+        Eq("每个包都列", s.Balances.Select(b => b.Label.Text), new[] { "Pack 1 已用", "Pack 2 已用", "专用资源包 3 已用", "专用资源包 4 已用", "Event 已用" });
+    }
+
+    /// 查不到时不能显示 0。
+    [Fact] public void QoderFailures()
+    {
+        Throws("没有额度", () => Qoder("""{"usage":null,"session":{"total_credits":0}}"""), I18n.t("provider.cli.noQuota", ("provider", "Qoder")));
+        Throws("服务不可用", () => Qoder("""{"usage":null,"usage_error":"service unavailable"}"""), "service unavailable");
+        Throws("请求出错", () => QoderProvider.Read(J("""{"type":"control_response","response":{"subtype":"error","request_id":"2","error":"service unavailable"}}"""), now), "service unavailable");
+        Eq("没登录", QoderProvider.Stopped(1, "Not logged in · Please run /login\n").Msg.Text, SignedOut("qodercli", "qodercli login"));
+
+        const string hello = """{"type":"control_response","response":{"subtype":"success","request_id":"1","response":{"commands":[]}}}""", ask = """{"type":"control_request","request_id":"2","request":{"subtype":"can_use_tool"}}""", answer = """{"type":"control_response","response":{"request_id":"2","response":{}}}""";
+        var progress = QoderProvider.Questions.Progress;
+        Eq("进度", new[] { progress(0, Lines(hello)[..^5]), progress(0, Lines(hello)), progress(1, Lines(hello, ask)), progress(1, Lines(hello, ask, answer)) }, new[] { Progress.Waiting, Progress.Next, Progress.Waiting, Progress.Next });
+    }
 }

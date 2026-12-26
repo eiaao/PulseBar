@@ -177,3 +177,71 @@ static class GrokCliProvider
         return snapshot.Windows.Count + snapshot.Balances.Count > 0 ? snapshot : throw Cli.NoQuota("Grok CLI");
     }
 }
+
+/// Qoder：启动用户装的 `qodercli`，照官方 SDK 的 `getUsageInfo()` 用本机协议问一次额度就退出。不保存会话，不发提问。
+/// 文档：https://docs.qoder.com/cli/sdk/cost-usage.md ；消息格式见 npm 包 @qoder-ai/qoder-agent-sdk 的 dist/protocol
+static class QoderProvider
+{
+    public static readonly string[] Tools = [@"%APPDATA%\npm\qodercli.cmd"];
+    const string Login = "qodercli login", UsageId = "2";
+
+    public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
+    {
+        var tool = CommandLine.Find(c.Source, "qodercli.cmd", "qodercli.exe") ?? throw Cli.NotFound("qodercli", "npm install -g @qoder-ai/qodercli", Login);
+        // 它每次启动都往全局的 Git 忽略文件（`$XDG_CONFIG_HOME/git/ignore`，默认在用户目录的 .config）里加规则：让它写到临时目录，用完删掉。登录在 .qoder，不受影响。
+        var config = Directory.CreateTempSubdirectory("pulsebar-qoder-").FullName;
+        try
+        {
+            var (code, output, errors) = await CommandLine.Converse(tool, "qodercli", c.ProbeDirectory, 30, Questions, [("XDG_CONFIG_HOME", config)], "--print", "--output-format", "stream-json", "--input-format", "stream-json", "--no-session-persistence");
+            var (snapshot, user) = Read(Answer(UsageId, output) ?? throw Stopped(code, errors), DateTimeOffset.Now);
+            return snapshot with { AccountKey = c.AccountKey(user) };
+        }
+        finally
+        {
+            try { Directory.Delete(config, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // 删不掉不影响额度
+        }
+    }
+
+    public static readonly Dialogue Questions = new([
+        [.. """{"type":"control_request","request_id":"1","request":{"type":"initialize","subtype":"initialize"}}"""u8, (byte)'\n'],
+        [.. """{"type":"control_request","request_id":"2","request":{"type":"get_usage_info","subtype":"get_usage_info"}}"""u8, (byte)'\n']], (index, output) => Answer($"{index + 1}", output) is null ? Progress.Waiting : Progress.Next);
+
+    /// 只有回答才有 `response` 这一层，它反过来发的请求没有。
+    static JsonElement? Answer(string id, byte[] output) => Cli.Line(output, m => m.Get("response")?.Str("request_id") == id);
+
+    /// 没登录时它一启动就退出，原因在 stderr。
+    public static ProviderException Stopped(int code, string errors) =>
+        errors.Contains("not logged in", StringComparison.OrdinalIgnoreCase) ? Cli.SignedOut("qodercli", Login) : new(Cli.Reply("qodercli", CommandLine.Reason(code, errors)));
+
+    /// 第二项是用户编号。单位是 Credits。没有重置时间，`expiresAt` 是套餐到期，不能当成重置。
+    public static (ProviderSnapshot Snapshot, string? User) Read(JsonElement message, DateTimeOffset now)
+    {
+        var reply = message.Get("response") ?? throw new FormatException("response");
+        if ((reply.Str("error") ?? reply.Get("response")?.Str("usage_error")) is { } reason) throw new ProviderException(Cli.Reply("Qoder", reason));
+        // 没登录、版本太旧或服务不可用时是 null。
+        var usage = reply.Get("response")?.Get("usage");
+        var snapshot = new ProviderSnapshot(null, now);
+        // `ring` 为空的不画环，也就不记历史：加量包和专用资源包是一次买断的点数，不按周期重置，只列数字。
+        void Add(string? ring, Msg name, double total, double left)
+        {
+            if (total <= 0) return;
+            var used = total - left;
+            if (ring is not null) snapshot.Windows.Add(new(ring, name, used / total * 100, null, null));
+            snapshot.Balances.Add(new(Msg.Of("provider.copilot.used", ("name", name)), $"{Parse.Credits(used)} / {Parse.Credits(total)} Credits", null));
+        }
+        // 服务器没给 `used` 时 CLI 会补成 0，所以看 `remaining`。
+        if (usage?.Get("userQuota") is { } plan) Add("plan", Msg.Of("window.plan"), plan.Number("total"), plan.Number("remaining"));
+        // 团队共用的。`cap` 是个人上限，剩余看共用的还剩多少；总量和官方面板一样算。
+        if (usage?.Get("orgResourcePackage") is { } shared)
+        {
+            var left = Available(shared) ? shared.Number("remaining") : 0;
+            Add("organization", Msg.Of("provider.qoder.organization"), shared.Number("used") + left, left);
+        }
+        if (usage?.Get("addOnQuota") is { } addOn) Add(null, Msg.Of("provider.qoder.addOn"), addOn.Number("total"), addOn.Number("remaining"));
+        var packages = usage?.Items("dedicatedResourcePackages").Where(Available).Select(p => (Name: p.Need("name"), Item: p)).ToList() ?? [];
+        foreach (var (i, (name, item)) in packages.Index())
+            Add(null, name.Length == 0 ? Msg.Of("provider.qoder.package", ("number", i + 1)) : Msg.Quoted(packages.Count(p => p.Name == name) > 1 ? $"{name} {i + 1}" : name), item.Number("total"), item.Number("remaining"));
+        return snapshot.Balances.Count > 0 ? (snapshot, usage?.Str("userId")) : throw Cli.NoQuota("Qoder");
+        static bool Available(JsonElement e) => e.Bool("available") ?? throw new FormatException("available");
+    }
+}

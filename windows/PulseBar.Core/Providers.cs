@@ -155,6 +155,11 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
             Keywords = ["xAI", "SuperGrok"], Tools = GrokCliProvider.Tools, SuggestedMinutes = 10,
             Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "grok agent stdio")), "provider.grokcli.detail")],
         },
+        new("qoder", "Qoder", "qoder", QoderProvider.Fetch)
+        {
+            Keywords = ["qodercli"], Tools = QoderProvider.Tools, SuggestedMinutes = 10,
+            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "qodercli --print --input-format stream-json")), "provider.qoder.detail")],
+        },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。
