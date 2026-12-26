@@ -87,7 +87,7 @@ sealed class QuotaEditor
         Id = id, Provider = info.Id, Nickname = name.Box?.Text.Trim() is { Length: > 0 } n ? n : null, Region = info.Regions.Length == 0 ? null : region,
         Root = CustomRoot,
         ReadResets = resets, ToolPath = tool.Box?.Text.Trim() is { Length: > 0 } p ? p : null, RefreshMinutes = minutes,
-        UsageSources = linksTouched ? links : null,
+        UsageSources = linksTouched ? [.. links] : null, // 等验证结果时还能改，交出去的要是副本
         // 换了目录就是同意读另一个地方，重新记时间。
         ConsentedAt = info.Key is not null ? null : (existing?.Root == CustomRoot ? existing?.ConsentedAt : null) ?? DateTimeOffset.Now,
     };
