@@ -338,7 +338,7 @@ public sealed class UsageTests : ChineseTests
         Eq("归属", R(S("1", "claude"), S("2", "claude"), S("3", "glm", "claude"), S("4", "deepseek")), "1=claude 2= 3=claude");
         Eq("用户选的优先", R(S("1", "claude"), S("2", "claude", "claude", "custom")), "1= 2=claude+custom");
         foreach (var (p, w, yes, no) in new (string, string, string, string)[] {
-            ("claude", "weekly", "claude-opus-5-5", "glm-5.3,gpt-6-sol"), ("claude", "model:opus", "claude-opus-5-5", "claude-sonnet-5-5"), ("codex", "secondary", "gpt-6-sol,anything", ""), ("codex", "Spark-s", "gpt-5.3-codex-spark", "gpt-5.3-codex"),
+            ("claude", "weekly", "claude-opus-5-5", "glm-5.3,gpt-6-sol"), ("claude", "model:opus", "claude-opus-5-5", "claude-sonnet-5-5"), ("codex", "secondary", "gpt-6-sol,codex-auto-review,o3", "glm-5.4,claude-opus-5-5"), ("codex", "Spark-s", "gpt-5.3-codex-spark", "gpt-5.3-codex"),
             ("antigravity", "gemini-weekly", "gemini-4-neon-h,Gemini 4 Neon", "claude-opus-5-5,gpt-oss-120b"), ("antigravity", "3p-weekly", "claude-opus-5-5,gpt-oss-120b", "gemini-4-neon"), ("antigravity", "gemini-argon-wtu-weekly", "gemini-4-argon", "gemini-4-neon"),
             ("glm", "weekly", "glm-5.4,GLM-4.6", "claude-opus-5-5"), ("kimi", "plan", "kimi-for-coding,k3.1-pro", "claude-opus-5-5,kling-1"), ("minimax", "MiniMax-M3-weekly", "MiniMax-M3,MiniMax-M3[1m]", "MiniMax-M3.1-Flash,MiniMax-M4"),
             ("minimax", "MiniMax-M*-weekly", "MiniMax-M3,MiniMax-M4", "glm-5.4"), ("minimax", "general-weekly", "MiniMax-M4", "glm-5.4"), ("minimax", "speech-hd-weekly", "", "MiniMax-M4"), ("deepseek", "", "", "deepseek-chat"), ("glm", "mcp", "", "glm-5.3") })

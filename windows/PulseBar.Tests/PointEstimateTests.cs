@@ -117,8 +117,8 @@ public sealed class PointEstimateTests : ChineseTests
         string data = Temp(), logs = Temp();
         var start = new DateTimeOffset(DateTimeOffset.UtcNow.UtcDateTime.Date.AddDays(-2), TimeSpan.Zero);
         var reset = start.AddMinutes(200);
-        List<string> log = [], off = [.. new[] { "claude", "codex", "agy", "copilot", "kimi" }];
-        foreach (var distro in Wsl.Running()) foreach (var home in Wsl.Homes(distro)) off.AddRange(off[..5].Select(kind => $"{kind}@{distro}/{Path.GetFileName(home)}"));
+        List<string> log = [], off = [.. new[] { "claude", "codex", "agy", "copilot", "kimi", "opencode" }];
+        foreach (var distro in Wsl.Running()) foreach (var home in Wsl.Homes(distro)) off.AddRange(off[..6].Select(kind => $"{kind}@{distro}/{Path.GetFileName(home)}"));
         ProviderSnapshot last = null!;
         using (var history = new QuotaHistory(Path.Combine(data, "quota-history.sqlite")))
             // 第一个周期 60…79，第二个 0…23；每个周期第一次涨只是起点，得 18 + 22 = 40 个点。
@@ -130,7 +130,7 @@ public sealed class PointEstimateTests : ChineseTests
                 log.Add(JsonSerializer.Serialize(new
                 {
                     type = "assistant", sessionId = "s", cwd = "/p", timestamp = at.AddMinutes(-1), requestId = $"r{i}",
-                    message = new { id = $"m{i}", model = "claude-opus-5-5", usage = new { input_tokens = 2, output_tokens = i > 33 ? 50 : 100, cache_read_input_tokens = 100, cache_creation_input_tokens = 30, cache_creation = new { ephemeral_5m_input_tokens = 10, ephemeral_1h_input_tokens = 20 } } },
+                    message = new { id = $"m{i}", model = provider == "claude" ? "claude-opus-5-5" : "gpt-6-sol", usage = new { input_tokens = 2, output_tokens = i > 33 ? 50 : 100, cache_read_input_tokens = 100, cache_creation_input_tokens = 30, cache_creation = new { ephemeral_5m_input_tokens = 10, ephemeral_1h_input_tokens = 20 } } },
                 }));
             }
         Directory.CreateDirectory(Path.Combine(logs, "projects", "p"));

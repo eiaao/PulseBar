@@ -371,7 +371,10 @@ public static class UsageLink
         switch (provider)
         {
             case "claude": return model.StartsWith("claude-") && (!window.StartsWith("model:") || model.Contains(window[6..]));
-            case "codex": return pool is null || model.Contains(pool);
+            case "codex":
+                if (pool is not null) return model.Contains(pool);
+                // OpenCode 一个库里有多家的模型，只算 OpenAI 的。
+                return model.StartsWith("gpt-") || model.StartsWith("codex") || model.Length > 1 && model[0] == 'o' && char.IsAsciiDigit(model[1]);
             case "antigravity":
                 // 日志里没有模型名时用的是展示名，例如“Gemini 4 Neon”，所以不带连字符。
                 if (window.StartsWith("3p")) return !model.StartsWith("gemini");

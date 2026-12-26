@@ -10,10 +10,10 @@ public sealed class AppStateTests : ChineseTests
 
     AppState Open()
     {
-        List<string> off = ["claude", "codex", "agy", "copilot", "kimi"];
+        List<string> off = ["claude", "codex", "agy", "copilot", "kimi", "opencode"];
         foreach (var distro in Wsl.Running())
             foreach (var home in Wsl.Homes(distro))
-                off.AddRange(off[..5].Select(kind => $"{kind}@{distro}/{Path.GetFileName(home)}"));
+                off.AddRange(off[..6].Select(kind => $"{kind}@{distro}/{Path.GetFileName(home)}"));
         var settings = new Settings { CustomUsage = [new("mine", LogKind.Claude, "Mine", "claude", logs, Custom: true)], DisabledUsage = off };
         File.WriteAllText(Path.Combine(data, "settings.json"), JsonSerializer.Serialize(settings));
         return new(data);
