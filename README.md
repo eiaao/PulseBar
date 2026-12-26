@@ -88,7 +88,7 @@ You can add the same provider more than once and give each source its own refres
 
 ## Local usage
 
-PulseBar reads the local logs of **Claude Code**, **Codex**, **Antigravity CLI (`agy`)** and **Copilot CLI**. Reading and counting work entirely offline. Copilot CLI support follows the published format and has not been checked with real sessions yet; older sessions that only hold running totals are not counted.
+PulseBar reads the local logs of **Claude Code**, **Codex**, **Antigravity CLI (`agy`)**, **Copilot CLI** and **Kimi Code**. Reading and counting work entirely offline. The last two follow officially published material and have not been checked with real sessions yet. Older Copilot CLI sessions that only hold running totals are not counted.
 
 - **Incremental**: the first launch reads all existing logs in the background. Later scans skip unchanged logs where possible and read resumable JSONL logs incrementally. Results are kept in `~/Library/Application Support/PulseBar/usage.sqlite`, even after the original logs are cleaned up.
 - **No double counting**: requests are deduplicated by provider request ID within each source, so resumed, forked, compressed and archived sessions count once.
@@ -97,7 +97,7 @@ PulseBar reads the local logs of **Claude Code**, **Codex**, **Antigravity CLI (
 - **Rates**: RPM and TPM over 10-minute windows, with the current value, a 24-hour chart and the peak. Only requests with recognizable usage in the local logs are counted, so this does not show how much rate limit headroom you have left.
 - **Export**: saves the range you are viewing as CSV, one row per day, source, model and project, ready for Excel. Full paths and accounts are left out.
 - **Estimated value**: calculated from standard API prices. It is not a bill. Models without a known price are marked as unpriced.
-- **Relocated directories**: if `CODEX_HOME` is set, Codex quotas and logs are both read from there. For Copilot CLI the variable is `COPILOT_HOME`. Apps opened from Finder do not see variables set in your shell.
+- **Relocated directories**: if `CODEX_HOME` is set, Codex quotas and logs are both read from there. Copilot CLI and Kimi Code use `COPILOT_HOME` and `KIMI_CODE_HOME`. Apps opened from Finder do not see variables set in your shell.
 - **Custom directories**: if you use `CLAUDE_CONFIG_DIR`, add that directory under **Settings → Usage sources → Add source**. It is counted as a separate source, and every source can be turned off.
 
 See [docs/local-usage.md](docs/local-usage.md) (in Chinese) for the design and known limitations.

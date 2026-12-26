@@ -16,7 +16,7 @@
 
 ```sql
 CREATE TABLE usage_events (
-  source         TEXT NOT NULL,     -- claude | codex | agy | copilot，或自定义来源的 UUID
+  source         TEXT NOT NULL,     -- claude | codex | agy | copilot | kimi，或自定义来源的 UUID
   log_id         TEXT NOT NULL,     -- 哪份日志，见下
   event_id       TEXT NOT NULL,     -- 厂商的请求 ID
   ts             INTEGER NOT NULL,  -- UTC 毫秒
@@ -95,7 +95,7 @@ CREATE TABLE scan_logs (
 都在 `Sources/PulseBar/Usage/`：
 
 - `UsageSources`：内置和自定义来源、添加时的检查、配置存取。
-- `UsageScanner`：找出变化的日志并调度读取；`ClaudeLogReader`、`CodexLogReader`、`AgyLogReader`、`CopilotLogReader` 各读一家。
+- `UsageScanner`：找出变化的日志并调度读取；`ClaudeLogReader`、`CodexLogReader`、`AgyLogReader`、`CopilotLogReader`、`KimiLogReader` 各读一家。
 - `UsageStore`：建表、写入；`UsageRollup`：按刻钟的中间合计；`UsageReader`（在 `Sync/UsageFleet.swift`）：更新合计、去重、按范围和时间查询；`UsageSummary`：按日期汇总，供用量页、TODAY 和热力图使用。
 - `UsageRates`：近 24 小时的 RPM、TPM，读这段时间的明细。
 - `UsagePricing`：内置的标准 API 价格表。按系列维护（Claude、GPT、Gemini、GLM、Kimi、MiniMax、DeepSeek），官方在售的通用型号都列上，不只列用过的。没有价格的模型显示“未定价”，总额注明只含已定价部分。各家都用官方国际站的美元价，不按汇率折算人民币价；历史用量按现在的价格表算，促销到期这类写明了日期的除外。DeepSeek 高峰时段翻倍，按每次请求的时间算。
@@ -275,34 +275,49 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 - **不写进文件的**：完整路径、账号、邮箱。界面上要写出整条路径才分得清的两个项目（例如 `/tmp/x` 和 `/private/tmp/x`），导出时写成 `x (1)`、`x (2)`，按路径排序编号。
 - 在用逗号当小数点的系统语言里（德语、法语等），Excel 直接双击打开会把一行当成一格，要用“数据 → 从文本/CSV”导入。
 
-## 十六、Copilot CLI
+## 十六、Copilot CLI、Kimi Code
 
-2026-12-26 加入，Mac 已实现，Windows 待做。规则和前三家相同：增量续读、按请求 ID 去重、原日志删掉后统计保留。**格式按官方资料实现，还没有用真实会话核对过。**
+2026-12-26 加入，Mac 已实现，Windows 待做。两家的规则和前三家相同：增量续读、按请求 ID 去重、原日志删掉后统计保留。**格式按官方资料实现，还没有用真实会话核对过。**
 
-| | Copilot CLI |
-|---|---|
-| 位置 | `~/.copilot`（设置了 `COPILOT_HOME` 就用它）下的 `session-state/<会话>/events.jsonl`，只看这一层 |
-| 日志标识 | 会话目录名 |
-| 一条请求 | `session.usage_record`，每次模型调用一条 |
-| 请求 ID | `accounting` 的 `sourceSessionId` 和 `sequence` 合起来取哈希，算法见协议第一节；没有 `accounting` 的用这一行的 `id` |
-| 时间 | 行的 `timestamp` |
-| 模型 | `usage.model` |
-| 项目 | 最近一条 `session.start`、`session.resume` 的 `context.cwd`，或 `session.context_changed` 的 `cwd`；续读时记在 `resume_state` 里 |
-| 输入 | `inputTokens` 减去缓存读和缓存写 |
-| 输出 | `outputTokens`，已含 `reasoningTokens` |
-| 缓存写 | `cacheWriteTokens` 全部归 5 分钟档：日志不分档，GitHub 的单价也是输入的 1.25 倍 |
+| | Copilot CLI | Kimi Code |
+|---|---|---|
+| 位置 | `~/.copilot`（设置了 `COPILOT_HOME` 就用它）下的 `session-state/<会话>/events.jsonl`，只看这一层 | `~/.kimi-code`（或 `KIMI_CODE_HOME`）下的 `sessions/<工作区>/<会话>/agents/<代理>/wire.jsonl`，含子代理 |
+| 日志标识 | 会话目录名 | 相对 `sessions` 的路径，去掉文件名 |
+| 一条请求 | `session.usage_record`，每次模型调用一条 | `usage.record`，每次模型调用一条，三种 `usageScope` 都算 |
+| 请求 ID | `accounting` 的 `sourceSessionId` 和 `sequence` 合起来取哈希，算法见协议第一节；没有 `accounting` 的用这一行的 `id` | 日志里没有编号，用毫秒时间加四项用量，见协议第一节 |
+| 时间 | 行的 `timestamp` | 行的 `time` |
+| 模型 | `usage.model` | 用量记录里是用户配置的名字，按最近一条 `llm.request` 的 `modelAlias` 换成 `model`；找不到就去掉 `kimi-code/` 前缀 |
+| 项目 | 最近一条 `session.start`、`session.resume` 的 `context.cwd`，或 `session.context_changed` 的 `cwd`；续读时记在 `resume_state` 里 | 会话 `state.json` 的 `cwd`，旧版是 `workDir` |
+| 输入 | `inputTokens` 减去缓存读和缓存写 | `inputOther`，本来就不含缓存 |
+| 输出 | `outputTokens`，已含 `reasoningTokens` | `output` |
+| 缓存读、写 | `cacheReadTokens`、`cacheWriteTokens` | `inputCacheRead`、`inputCacheCreation` |
+
+缓存写都归 5 分钟档，日志不分档。
+
+### Copilot CLI
 
 - **依据**：Copilot CLI 不开源。用量字段和 `accounting` 取自官方 `@github/copilot-sdk` 1.0.34 的 `AssistantUsageData`、`UsageAccountingIdentity`；`session.usage_record` 这个事件名没有写在 SDK 的公开类型里，取自 ccusage（它读的是 CLI 内嵌的 schema）和 Tokscale，两者一致。
-- **输入包含缓存**：ccusage 样例里 GitHub 自己的计费明细是输入 3、缓存写 16473，而 `inputTokens` 是 16476。
+- **输入包含缓存**：官方 SDK 文档（`docs/features/usage-and-billing.md`）写明 `inputTokens` 已含 `cacheReadTokens` 和 `cacheWriteTokens`，没走缓存的部分要减出来。
 - **旧会话不统计**：`session.shutdown`、`session.usage_checkpoint` 是累计值，分不出每次请求，也包含已经逐条记过的，一律不读。
 - **不会和 Claude Code 重复**：Copilot CLI 自己调用模型，不启动 Claude Code，也不写 `~/.claude/projects`。
 - **价格**用同一份标准 API 价格表。Copilot 把 Claude 的版本写成小数、长上下文版加 `-1m`（`claude-opus-4.6-1m`），查价时归一。GitHub 公布的单价和它基本相同，个别型号有出入（例如 GPT-5.6 Sol 更便宜），所以仍然只是折算，不是 AI Credits 账单。MAI Code 没查到日志里的型号名，显示“未定价”。
 
+### Kimi Code
+
+- **依据**：官方仓库 `MoonshotAI/kimi-code` 的源码，2026-12-26 的 `ad2b0fa`，并对照了 2026-07-08 的 `b89fc1a`。旧的 Python 版 `kimi-cli`（`~/.kimi`）已归档，不读。
+- **`usageScope` 不是“每轮”和“会话累计”之分**：`turn` 是一轮对话里的请求，`session` 是压缩上下文、自动审查这类单独的请求，`prediction` 是预测下一句。每条都只记这一次的用量，官方自己也是把三种直接相加（`usageAgentModel.ts`）。ccusage、Tokscale 只算 `turn`，它们的数字会比这里少压缩上下文的那部分。
+- **去重**：`messageId` 只在旧的 `kimi-cli` 格式里有，新格式的 `usage.record` 没有任何编号。分叉会话时，记录连同毫秒时间原样抄到新会话，所以时间加四项用量相同就是同一次。两次请求在同一毫秒结束、四项用量又完全相同才会少算一次。
+- **不重复读**：`step.end` 里有同一次请求的用量，不读。
+- **不会和 Claude Code 重复**：Kimi Code 自己调用模型，不启动 Claude Code，也不写它的日志；从 Claude Code 导入时明确不导会话。反过来，在 Claude Code 里接 Kimi 的模型只记在 Claude Code 的日志里。
+- **价格**：`k3` 按 Kimi K3 算。套餐专用的 `kimi-for-coding` 没有公开价，显示“未定价”。
+- **关联额度**：Kimi 的额度来源填的是 key，没有目录，和别的填 key 的厂商一样默认不关联，要在来源的编辑框里勾选 Kimi Code。
+
 ### Windows 端要改的
 
-- `LogKind` 加 `Copilot`；`AppState.cs` 的内置来源加 `copilot`（`%USERPROFILE%\.copilot`，或 `COPILOT_HOME`）和 WSL 里的 `copilot@发行版/用户`。
-- `SyncIdentity.cs` 的 `Source`：`copilot` 直接用，不哈希。漏了的话对方仍按 `kind` 去重，但编号和本文不一致。
+- `LogKind` 加 `Copilot`、`Kimi`；`AppState.cs` 的内置来源加 `copilot`（`%USERPROFILE%\.copilot`，或 `COPILOT_HOME`）、`kimi`（`%USERPROFILE%\.kimi-code`，或 `KIMI_CODE_HOME`），以及 WSL 里的 `copilot@发行版/用户`、`kimi@发行版/用户`。
+- `SyncIdentity.cs` 的 `Source`：`copilot`、`kimi` 直接用，不哈希。漏了的话对方仍按 `kind` 去重，但编号和本文不一致。
 - `UsageScanner.cs`：读取和列日志的两处分支都加上。现在不认识的类型会分别落到 agy 的读取器和 Codex 的目录。
 - `BaseName` 加上 `-1m`、`-1m-internal` 和 Claude 小数版本号的归一，重跑 `export_pricing.py`，合计的版本号加一。
 - `Theme.cs` 加品牌 `copilot` 和图标。
+- 日志标识里的 `\` 换成 `/`，和 Claude 的一样。
 - 测试读 `identity.json` 的 `request`，核对编号和请求 ID。

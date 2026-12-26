@@ -79,6 +79,7 @@ actor UsageScanner {
         case .codex: return try CodexLogReader.read(job.log, previous: job.previous)
         case .agy: return try AgyLogReader.read(job.log)
         case .copilot: return try CopilotLogReader.read(job.log, previous: job.previous)
+        case .kimi: return try KimiLogReader.read(job.log, previous: job.previous)
         }
     }
 
@@ -112,6 +113,12 @@ actor UsageScanner {
             let root = source.root + "/session-state"
             return try files(under: root, suffixes: ["/events.jsonl"], depth: 2).map { path, signature in
                 UsageLog(source: source, id: String(path.dropFirst(root.count + 1).dropLast(13)), path: path, signature: signature)
+            }
+        case .kimi:
+            // <工作区>/<会话>/agents/<代理>/wire.jsonl
+            let root = source.root + "/sessions"
+            return try files(under: root, suffixes: ["/wire.jsonl"], depth: 5).map { path, signature in
+                UsageLog(source: source, id: String(path.dropFirst(root.count + 1).dropLast(11)), path: path, signature: signature)
             }
         }
     }

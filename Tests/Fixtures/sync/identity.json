@@ -98,6 +98,17 @@
     "sequence": 12
    },
    "id": "ae520cef3e8e54c0db0d5a04c18105eb"
+  },
+  {
+   "source": "kimi",
+   "log": {
+    "time": 1797760800302,
+    "input": 10,
+    "output": 5,
+    "cacheRead": 13312,
+    "cacheWrite": 0
+   },
+   "id": "1797760800302:10:5:13312:0"
   }
  ]
 }

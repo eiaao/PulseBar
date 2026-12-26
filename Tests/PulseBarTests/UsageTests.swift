@@ -348,6 +348,37 @@ struct UsageTests {
         #expect(try await box.summary().totals(last: 7).priceCoverage == .full)
     }
 
+    // MARK: - Kimi Code
+
+    static func kimiLog(_ session: String, _ agent: String = "main") -> String { ".kimi-code/sessions/wd_app_0123456789ab/\(session)/agents/\(agent)/wire.jsonl" }
+
+    /// 字段和官方源码写出的一致。`time` 是秒数，写进日志时是毫秒。
+    static func kimi(_ time: Int, scope: String = "turn", model: String = "kimi-code/k3", output: Int = 5) -> String {
+        #"{"type":"usage.record","agentId":"main","model":"\#(model)","usage":{"inputOther":10,"output":\#(output),"inputCacheRead":300,"inputCacheCreation":20},"usageScope":"\#(scope)","time":\#(1_797_760_800_000 + time * 1000)}"# + "\n"
+    }
+
+    /// 三种范围都是单次请求（压缩上下文是 session，预测下一句是 prediction），不是累计；`step.end` 里的同一份用量不能再算。
+    /// 分叉把记录连同时间原样抄到新会话，只算一次。
+    @Test func kimiCountsEachRequestOnce() async throws {
+        let box = try Sandbox()
+        let request = #"{"type":"llm.request","agentId":"main","kind":"loop","provider":"kimi","model":"kimi-for-coding","modelAlias":"my-model","toolSelect":false,"messageCount":3,"time":1797760800000}"# + "\n"
+        let step = #"{"type":"context.append_loop_event","event":{"type":"step.end","uuid":"s1","turnId":"t1","step":0,"usage":{"inputOther":10,"output":5,"inputCacheRead":300,"inputCacheCreation":20}},"time":1797760801000}"# + "\n"
+        try box.write(Self.kimiLog("one").replacing("agents/main/wire.jsonl", with: "state.json"), #"{"id":"one","version":2,"cwd":"/p","createdAt":1}"#)
+        try box.write(Self.kimiLog("one"), request + step + Self.kimi(1))
+        try await box.scan()
+        try box.append(Self.kimiLog("one"), Self.kimi(2, scope: "session", output: 6) + Self.kimi(3, scope: "prediction", model: "my-model", output: 7))
+        try box.write(Self.kimiLog("one", "agent-0"), Self.kimi(4, output: 8))
+        try box.write(Self.kimiLog("fork"), request + Self.kimi(1) + Self.kimi(2, scope: "session", output: 6))
+        try await box.scan()
+        let events = try box.events().values.sorted { $0.ts < $1.ts }
+        #expect(events.map(\.output) == [5, 6, 7, 8])
+        #expect(events.map(\.model) == ["k3", "k3", "kimi-for-coding", "k3"])
+        for e in events { #expect((e.input, e.cacheRead, e.cacheWrite5m, e.cacheWrite1h) == (10, 300, 20, 0)) }
+        #expect(events[3].project == "/p")
+        #expect(try box.status(.kimi)?.badLines == 0)
+        #expect(try await box.summary().totals(last: 7).tokens == 4 * 330 + 26)
+    }
+
     // MARK: - agy
 
     static func field(_ number: Int, _ value: Int) -> Data { varint(number << 3) + varint(value) }

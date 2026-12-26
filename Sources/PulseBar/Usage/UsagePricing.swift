@@ -157,6 +157,7 @@ enum UsagePricing {
         "kimi-k3.1-pro": kimi(2, 10, read: 0.2),
         "kimi-k3.1-pro-highspeed": kimi(4, 20, read: 0.2),
         "kimi-k3": kimi(3, 15, read: 0.3),
+        "k3": kimi(3, 15, read: 0.3), // Kimi Code 里的型号名
         "kimi-k2.7-code": flat(0.95, 4, read: 0.19),
         "kimi-k2.7-code-highspeed": flat(1.9, 8, read: 0.38),
         "kimi-k2.6": flat(0.95, 4, read: 0.16),

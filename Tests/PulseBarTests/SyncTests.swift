@@ -38,7 +38,7 @@ struct SyncTests {
             struct Account: Decodable { let provider, site, account, key: String }
             struct Source: Decodable { let device, local, ref: String }
             struct Request: Decodable {
-                struct Log: Decodable { let session: String?, sequence: Int? }
+                struct Log: Decodable { let session: String?, sequence: Int?, time: Int64?, input, output, cacheRead, cacheWrite: Int? }
                 let source, id: String, log: Log
             }
             let device: [Device], account: [Account], source: [Source], request: [Request]
@@ -49,7 +49,10 @@ struct SyncTests {
         for s in samples.source { #expect(SyncID.source(device: s.device, local: s.local) == s.ref) }
         for s in samples.request {
             #expect(SyncID.source(device: samples.device[0].id, local: s.source) == s.source)
-            #expect(CopilotLogReader.requestID(session: s.log.session!, sequence: s.log.sequence!) == s.id)
+            let id = s.source == "kimi"
+                ? KimiLogReader.requestID(time: s.log.time!, input: s.log.input!, output: s.log.output!, cacheRead: s.log.cacheRead!, cacheWrite: s.log.cacheWrite!)
+                : CopilotLogReader.requestID(session: s.log.session!, sequence: s.log.sequence!)
+            #expect(id == s.id)
         }
     }
 

@@ -88,7 +88,7 @@
 
 ## 本机用量
 
-读取 **Claude Code**、**Codex**、**Antigravity CLI（`agy`）**、**Copilot CLI** 的本机日志，读取和统计都不联网。Copilot CLI 按官方公开的格式实现，还没有用真实会话核对过；只有累计值的旧会话不统计。
+读取 **Claude Code**、**Codex**、**Antigravity CLI（`agy`）**、**Copilot CLI**、**Kimi Code** 的本机日志，读取和统计都不联网。后两家按官方公开的资料实现，还没有用真实会话核对过；Copilot CLI 只有累计值的旧会话不统计。
 
 - **增量读取**：首次启动在后台读完现存的全部日志，后续尽量跳过未变的日志，对可续读的 JSONL 增量读取。结果存在 `~/Library/Application Support/PulseBar/usage.sqlite`，原日志被清理后统计仍然保留。
 - **不重复计算**：同一来源内按厂商的请求 ID 去重，继续、分叉、压缩或归档的会话只算一次。
@@ -97,7 +97,7 @@
 - **速率**：按 10 分钟窗口统计 RPM 和 TPM，显示当前值、近 24 小时走势和峰值。只统计本机日志中有可识别用量的请求，不代表限流余量。
 - **导出**：把正在看的范围存成 CSV，每天、每个来源、模型、项目一行，Excel 可以直接打开；不含完整路径和账号。
 - **折算费用**：按标准 API 价计算，不是账单；没有价格的模型显示“未定价”。
-- **另设的目录**：设置了 `CODEX_HOME` 时，Codex 的额度和日志都从那里读；Copilot CLI 对应的是 `COPILOT_HOME`。从访达打开的应用读不到终端里设置的环境变量。
+- **另设的目录**：设置了 `CODEX_HOME` 时，Codex 的额度和日志都从那里读；Copilot CLI、Kimi Code 对应的是 `COPILOT_HOME`、`KIMI_CODE_HOME`。从访达打开的应用读不到终端里设置的环境变量。
 - **自定义目录**：用 `CLAUDE_CONFIG_DIR` 另设的目录，可在“配置 → 用量来源 → 添加来源”里加上，作为独立来源统计。每个来源都能单独关闭。
 
 设计取舍和已知局限见 [docs/local-usage.md](docs/local-usage.md)。
