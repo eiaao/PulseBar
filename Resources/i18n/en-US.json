@@ -240,7 +240,6 @@
   "trend.forecast.full": "Limit reached",
   "trend.forecast.runsOut": "until it runs out",
   "trend.forecast.atReset": "Expected at reset",
-  "trend.forecast.atExpiry": "Expected at expiry",
   "trend.spentToday": "Spent today",
   "trend.daysLeft": "Days left",
   "trend.daysLeftDetail": "At 7-day average",

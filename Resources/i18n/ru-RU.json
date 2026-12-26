@@ -240,7 +240,6 @@
   "trend.forecast.full": "Лимит исчерпан",
   "trend.forecast.runsOut": "до исчерпания",
   "trend.forecast.atReset": "Ожидается к сбросу",
-  "trend.forecast.atExpiry": "Ожидается к истечению",
   "trend.spentToday": "Расход сегодня",
   "trend.daysLeft": "Осталось дней",
   "trend.daysLeftDetail": "По среднему за 7 дней",

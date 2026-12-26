@@ -240,7 +240,6 @@
   "trend.forecast.full": "Limit erreicht",
   "trend.forecast.runsOut": "bis zum Limit",
   "trend.forecast.atReset": "Erwartet beim Reset",
-  "trend.forecast.atExpiry": "Erwartet bei Ablauf",
   "trend.spentToday": "Heute ausgegeben",
   "trend.daysLeft": "Verbleibende Tage",
   "trend.daysLeftDetail": "Laut 7-Tage-Schnitt",

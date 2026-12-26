@@ -240,7 +240,6 @@
   "trend.forecast.full": "한도 도달",
   "trend.forecast.runsOut": "후 소진 예상",
   "trend.forecast.atReset": "초기화 시점 예상",
-  "trend.forecast.atExpiry": "만료 시점 예상",
   "trend.spentToday": "오늘 지출",
   "trend.daysLeft": "예상 사용 가능 일수",
   "trend.daysLeftDetail": "최근 7일 평균 기준",

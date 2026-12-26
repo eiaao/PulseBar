@@ -14,10 +14,13 @@ struct QuotaReading: Equatable, Sendable {
 }
 
 extension ProviderSnapshot {
+    /// 要记进历史的窗口，周期和变化点两张表都从这里取。
+    var recordedWindows: [QuotaWindow] { windows.filter(\.isRecorded) }
+
     /// 要记录的数值。5 小时窗口变化太快，不记。
     var readings: [QuotaReading] {
-        windows.filter { !QuotaHistoryStore.isShortWindow($0) }.map {
-            QuotaReading(seriesID: $0.id, unit: QuotaReading.percentUnit, value: $0.usedPercent, resetsAt: $0.cycleEnd, duration: $0.duration)
+        recordedWindows.filter { !QuotaHistoryStore.isShortWindow($0) }.map {
+            QuotaReading(seriesID: $0.id, unit: QuotaReading.percentUnit, value: $0.usedPercent, resetsAt: $0.resetsAt, duration: $0.duration)
         } + (balanceAmounts ?? []).map {
             QuotaReading(seriesID: "balance:\($0.currency):\($0.kind.rawValue)", unit: $0.currency, value: $0.value)
         }

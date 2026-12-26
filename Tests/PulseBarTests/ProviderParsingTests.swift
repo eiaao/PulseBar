@@ -1248,15 +1248,35 @@ extension QuotaHistoryStore {
         #expect(s.notes.map(\.zh) == ["订阅 2027-01-01 00:00（北京时间）到期，套餐额度在这之前按月发放"])
     }
 
-    /// 额度按月发放、加油包有效 30 天，历史要写“本月”，不能写“本周”。
-    @Test func historyIsMonthly() async throws {
+    /// 到期作废的点数不是周期额度：首月、加油包到期后序号前移、跨月，都不能留下历史，详情页也不留空的趋势卡片。
+    @MainActor @Test func expiringCreditsLeaveNoHistory() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "pb-step-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
-        let store = QuotaHistoryStore(databaseURL: folder.appending(path: "history.sqlite")), id = UUID(), at = Date(timeIntervalSince1970: 1_769_000_000)
-        let s = try p.parse(reply(buckets: [monthly]), now: at).0
-        try await store.record(sourceID: id, providerID: "stepfun", snapshot: s, at: at)
-        let history = QuotaHistoryStore.overview(windowIDs: [], currentWindows: s.windows, now: at) { store.records(sourceID: id, windowID: $0) }
-        #expect(history.summaries.map(\.isMonthly) == [true])
+        let store = QuotaHistoryStore(databaseURL: folder.appending(path: "history.sqlite")), id = UUID()
+        let start = Date(timeIntervalSince1970: 1_767_196_800) // 离样例里的到期时间正好 31 天
+        func bucket(_ type: String, _ percent: Double, days: Double, resets: String = "null") -> String {
+            #"{"type":"\#(type)","total":"1000","remaining":"500","used_percent":\#(percent),"resets_at_ms":\#(resets),"expires_at_ms":\#(Int((start.timeIntervalSince1970 + days * 86400) * 1000))}"#
+        }
+        func see(_ buckets: [String], day: Double) async throws -> QuotaStore.Entry {
+            let at = start.addingTimeInterval(day * 86400), s = try p.parse(reply(buckets: buckets), now: at).0
+            try await store.record(sourceID: id, providerID: "stepfun", snapshot: s, at: at)
+            return QuotaStore.Entry(source: QuotaSource(id: id, providerID: "stepfun", options: [:], addedAt: start), provider: p, state: .init(snapshot: s), effectiveRefreshMinutes: 2)
+        }
+        _ = try await see([bucket("subscription", 0, days: 31), bucket("addon", 100, days: 3), bucket("addon", 0, days: 10)], day: 0)
+        _ = try await see([bucket("subscription", 2, days: 31), bucket("addon", 100, days: 3), bucket("addon", 17, days: 10)], day: 1.5)
+        _ = try await see([bucket("subscription", 85, days: 31), bucket("addon", 17, days: 10)], day: 3.5) // 先到期的没了，另一个的序号前移
+        let entry = try await see([bucket("subscription", 17, days: 59)], day: 32)
+        for window in ["subscription", "addon", "addon-2"] { #expect(store.records(sourceID: id, windowID: window).isEmpty) }
+        #expect(try await store.samples(id, now: start.addingTimeInterval(32 * 86400)).isEmpty)
+        #expect(QuotaTrendCard.isEmpty(entry, QuotaTrendData(now: now, calendar: .current)))
+        // 同步到别的电脑上，窗口没有到期时间。
+        let remote = QuotaStore.Entry(source: entry.source, provider: p, state: .init(snapshot: SyncState.Snapshot(entry.state.snapshot!).local), effectiveRefreshMinutes: 0)
+        #expect(QuotaTrendCard.isEmpty(remote, QuotaTrendData(now: now, calendar: .current)))
+
+        // 给了重置时间的，照常当周期额度。
+        let resetting = try await see([bucket("subscription", 17, days: 59, resets: "1772380800000")], day: 33)
+        #expect(store.records(sourceID: id, windowID: "subscription").count == 1)
+        #expect(!QuotaTrendCard.isEmpty(resetting, QuotaTrendData(now: now, calendar: .current)))
     }
 
     @Test func missingQuotaIsAnError() {

@@ -240,7 +240,6 @@
   "trend.forecast.full": "已用满",
   "trend.forecast.runsOut": "后用满",
   "trend.forecast.atReset": "重置时预计用到",
-  "trend.forecast.atExpiry": "到期时预计用到",
   "trend.spentToday": "今天花费",
   "trend.daysLeft": "预计可用天数",
   "trend.daysLeftDetail": "按近 7 天日均",

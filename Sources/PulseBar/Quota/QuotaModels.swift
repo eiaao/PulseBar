@@ -14,8 +14,8 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
     /// 额度到期作废的时间，和重置是两回事：到期后不会自动补满（阶跃 Step Plan）。只在本机显示，不同步。
     var expiresAt: Date? = nil
 
-    /// 这一期什么时候结束。没有重置时间、到期作废的额度，到期就是结束。历史靠它分清是不是同一期，界面不能把它写成重置时间。
-    var cycleEnd: Date? { resetsAt ?? expiresAt }
+    /// 按周期重置的才记历史。一次发放、到期作废的点数没有下一期，只显示剩余和到期时间。
+    var isRecorded: Bool { resetsAt != nil || expiresAt == nil }
 
     var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
 

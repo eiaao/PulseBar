@@ -240,7 +240,6 @@
   "trend.forecast.full": "上限に到達",
   "trend.forecast.runsOut": "後に使い切る見込み",
   "trend.forecast.atReset": "リセット時の見込み",
-  "trend.forecast.atExpiry": "期限切れ時の見込み",
   "trend.spentToday": "今日の支出",
   "trend.daysLeft": "残り日数の見込み",
   "trend.daysLeftDetail": "直近7日の平均で計算",

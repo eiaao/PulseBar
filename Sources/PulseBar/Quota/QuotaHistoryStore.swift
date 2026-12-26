@@ -295,15 +295,15 @@ final class QuotaHistoryStore: @unchecked Sendable {
     // MARK: - 核心周期演进逻辑
 
     private func recordSync(sourceID: UUID, providerID: String, snapshot: ProviderSnapshot, now: Date) throws {
-        let db = try connection(), readings = snapshot.readings
-        guard !snapshot.windows.isEmpty || !readings.isEmpty else { return }
+        let db = try connection(), windows = snapshot.recordedWindows, readings = snapshot.readings
+        guard !windows.isEmpty || !readings.isEmpty else { return }
         try db.transaction("BEGIN IMMEDIATE") {
             // 整次刷新一起判断收不收：只有一张表拒绝乱序的话，两边会永远对不上。
             if let last = try lastRecordedAt(sourceID, db: db) {
                 if now.timeIntervalSince(last) < -300 { throw QuotaSampleError.clockBehind }
                 if now.milliseconds <= last.milliseconds { return } // 校时造成的小幅回拨，下次刷新再记
             }
-            for window in snapshot.windows {
+            for window in windows {
                 try recordWindowSync(sourceID: sourceID, providerID: providerID, window: window, now: now, db: db)
             }
             try QuotaSampleTable(db: db).record(readings, sourceID: sourceID, at: now)
@@ -332,7 +332,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
             return
         }
 
-        if QuotaCycleProgress(active).contains(used: window.usedPercent, resetsAt: window.cycleEnd, duration: window.duration, now: now) {
+        if QuotaCycleProgress(active).contains(used: window.usedPercent, resetsAt: window.resetsAt, duration: window.duration, now: now) {
             try updateActiveRecord(active, incoming: window, used: used, now: now, db: db)
         } else {
             // 跨入新周期：先把上一周期封账（短期窗口若全程几乎为 0 则清理），再开启新周期
@@ -360,7 +360,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
 
     private func updateActiveRecord(_ active: QuotaCycleRecord, incoming: QuotaWindow, used: Double, now: Date, db: SQLiteConnection) throws {
         var progress = QuotaCycleProgress(active)
-        progress.add(used: used, resetsAt: incoming.cycleEnd, duration: incoming.duration)
+        progress.add(used: used, resetsAt: incoming.resetsAt, duration: incoming.duration)
         let peak = max(active.peakUsedPercent, used)
         let startAt: Date? = {
             if let resetAt = progress.resetsAt, let duration = progress.duration, duration > 0 {
@@ -383,7 +383,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
 
     private func insertActiveRecord(sourceID: String, providerID: String, window: QuotaWindow, used: Double, now: Date, db: SQLiteConnection) throws {
         let startAt: Date? = {
-            if let reset = window.cycleEnd, let d = window.duration, d > 0 {
+            if let reset = window.resetsAt, let d = window.duration, d > 0 {
                 return reset.addingTimeInterval(-d)
             }
             return nil
@@ -397,7 +397,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 1, 0, 0)
         """, [
             .text(sourceID), .text(providerID), .text(window.id), .text(window.label.encoded), .double(window.duration),
-            .double(startAt?.timeIntervalSince1970), .double(window.cycleEnd?.timeIntervalSince1970),
+            .double(startAt?.timeIntervalSince1970), .double(window.resetsAt?.timeIntervalSince1970),
             .double(now.timeIntervalSince1970), .double(now.timeIntervalSince1970), .double(used), .double(used), .double(used), .double(used),
         ])
     }

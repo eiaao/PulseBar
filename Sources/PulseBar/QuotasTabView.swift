@@ -286,7 +286,7 @@ private struct QuotaDetailView: View {
 
     @ViewBuilder
     private var trendCard: some View {
-        if let trend {
+        if let trend, !QuotaTrendCard.isEmpty(entry, trend) {
             // 换来源时重置选择：窗口、币种各家不同。
             QuotaTrendCard(state: state, entry: entry, data: trend, now: now).id(entry.id)
         }

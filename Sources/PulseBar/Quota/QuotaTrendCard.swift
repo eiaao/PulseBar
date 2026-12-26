@@ -63,6 +63,17 @@ struct QuotaTrendCard: View {
         }
     }
 
+    /// 能画趋势的窗口。到期作废的点数不记历史；从别的电脑同步来的没有到期时间，靠“没有记录，也没有重置时间和周期长度”认出来。
+    static func windows(_ entry: QuotaStore.Entry, _ data: QuotaTrendData) -> [QuotaWindow] {
+        UsageLink.trendWindows(entry.historyWindows, providerID: entry.source.providerID)
+            .filter { data.windows[$0.id] != nil || $0.isRecorded && ($0.resetsAt != nil || $0.duration != nil) }
+    }
+
+    /// 没有可画的窗口，也不能关联本机用量：等多久都是空的，整张卡片不显示。
+    static func isEmpty(_ entry: QuotaStore.Entry, _ data: QuotaTrendData) -> Bool {
+        entry.kind == .subscription && windows(entry, data).isEmpty && !UsageLink.isSupported(entry.source.providerID)
+    }
+
     private var content: Content {
         var content = Content()
         if entry.kind == .balance {
@@ -72,7 +83,7 @@ struct QuotaTrendCard: View {
             content.currency = money?.currency ?? ""
             content.trend = money?.trend
         } else {
-            let windows = UsageLink.trendWindows(entry.historyWindows, providerID: entry.source.providerID)
+            let windows = Self.windows(entry, data)
             content.series = windows.map { ($0.id, $0.label.text) }
             // 默认看主周额度；没有就看第一个长周期窗口。
             content.window = windows.first { $0.id == pickedSeries }
@@ -218,7 +229,7 @@ struct QuotaTrendCard: View {
                             subtitle: day.includesOffline ? t("trend.includesOffline") : content.hasUsage ? MetricFormat.tokens(today.tokens) : " ",
                             tint: day.includesOffline ? Theme.amber : Theme.textSecondary)
                     if content.hasUsage { perPointTile(content) }
-                    forecastTile(trend.forecast, expires: content.window?.resetsAt == nil)
+                    forecastTile(trend.forecast)
                 }
             } else {
                 usageTile(t("trend.today"), today)
@@ -246,8 +257,7 @@ struct QuotaTrendCard: View {
         KPITile(title: title, value: MetricFormat.tokens(totals.tokens), number: Double(totals.tokens), subtitle: MetricFormat.cost(totals), tint: Theme.emerald)
     }
 
-    /// `expires`：这个额度不重置，到期作废。
-    private func forecastTile(_ forecast: QuotaTrend.Forecast, expires: Bool) -> KPITile {
+    private func forecastTile(_ forecast: QuotaTrend.Forecast) -> KPITile {
         let (value, number, subtitle, tint): (String, Double, String, Color) = switch forecast {
         case .collecting: ("—", 0, t("trend.forecast.collecting"), Theme.textMuted)
         case .stale: ("—", 0, t("history.waiting"), Theme.textMuted)
@@ -255,7 +265,7 @@ struct QuotaTrendCard: View {
         case .full: (QuotaFormat.percent(100), 100, t("trend.forecast.full"), Theme.coral)
         case let .runsOut(date):
             (QuotaFormat.shortReset(date, now: now) ?? "—", date.timeIntervalSince(now), t("trend.forecast.runsOut"), Theme.amber)
-        case let .atReset(percent): (QuotaFormat.percent(percent), percent, t(expires ? "trend.forecast.atExpiry" : "trend.forecast.atReset"), Theme.emerald)
+        case let .atReset(percent): (QuotaFormat.percent(percent), percent, t("trend.forecast.atReset"), Theme.emerald)
         }
         return KPITile(title: t("trend.forecast.title"), value: value, number: number, subtitle: subtitle, tint: tint)
     }
