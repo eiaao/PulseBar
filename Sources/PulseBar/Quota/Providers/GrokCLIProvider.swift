@@ -51,8 +51,11 @@ struct GrokCLIProvider: QuotaProvider {
 
     struct Reply: Decodable {
         struct Failure: Decodable { let code: Int; let message: String }
-        /// 美分；是 0 时整个对象写成 `{}`。
-        struct Cents: Decodable { let val: Double? }
+        /// 美分；是 0 时整个对象可能写成 `{}`。预付余额按记账习惯可能是负数，官方客户端显示时都取绝对值。
+        struct Cents: Decodable {
+            let val: Double?
+            var amount: Double { abs(val ?? 0) / 100 }
+        }
         struct Period: Decodable { let type, start, end: String? }
         struct Config: Decodable {
             /// 0–100；没有就是不知道，不是 0。
@@ -83,12 +86,13 @@ struct GrokCLIProvider: QuotaProvider {
             }
             snapshot.windows = [QuotaWindow(id: "credits", label: label, usedPercent: used, resetsAt: end, duration: duration)]
         }
-        func usd(_ cents: Cents) -> String { MoneyFormat.amount(Decimal(cents.val ?? 0) / 100, currency: "USD") }
+        func usd(_ cents: Cents) -> String { MoneyFormat.amount(Decimal(cents.amount), currency: "USD") }
         if let prepaid = config?.prepaidBalance {
             snapshot.balances.append(Balance(label: LocalizedMessage("provider.xai.prepaid"), value: .verbatim(usd(prepaid)), detail: nil))
-            snapshot.balanceAmounts = [BalanceAmount(currency: "USD", kind: .toppedUp, value: (prepaid.val ?? 0) / 100)]
+            snapshot.balanceAmounts = [BalanceAmount(currency: "USD", kind: .toppedUp, value: prepaid.amount)]
         }
-        if let cap = config?.onDemandCap, let used = config?.onDemandUsed, cap.val != nil {
+        // 上限是 0 就是没开按量付费。
+        if let cap = config?.onDemandCap, let used = config?.onDemandUsed, cap.amount > 0 {
             snapshot.balances.append(Balance(label: LocalizedMessage("provider.grokcli.onDemand"), value: .verbatim("\(usd(used)) / \(usd(cap))"), detail: nil))
         }
         if snapshot.windows.isEmpty, snapshot.balances.isEmpty { throw ProviderError.vendor(LocalizedMessage("provider.cli.noQuota", ["provider": "Grok CLI"])) }

@@ -26,8 +26,11 @@ struct QoderProvider: QuotaProvider {
         guard let tool = CLIRunner.findTool(custom: context.source.toolPath, candidates: Self.candidates + CLIRunner.nvmCandidates("qodercli")) else {
             throw ProviderError.notConfigured(LocalizedMessage("provider.cli.notFound", ["tool": "qodercli", "install": "npm install -g @qoder-ai/qodercli", "login": Self.login]))
         }
+        // 它每次启动都往全局的 Git 忽略文件（`$XDG_CONFIG_HOME/git/ignore`，默认在 `~/.config`）里加规则：让它写到临时目录，用完删掉。登录不在那里。
+        let config = FileManager.default.temporaryDirectory.appending(path: "pulsebar-qoder-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: config) }
         let result = try await CLIRunner.run(tool, ["--print", "--output-format", "stream-json", "--input-format", "stream-json", "--no-session-persistence"],
-                                             workingDirectory: QuotaPaths.probeDirectory, timeout: 30, dialogue: Self.dialogue)
+                                             workingDirectory: QuotaPaths.probeDirectory, environment: ["XDG_CONFIG_HOME": config.path], timeout: 30, dialogue: Self.dialogue)
         guard let reply = Self.reply(to: Self.usageID, in: result.stdout) else { throw failure(stopped: result) }
         var (snapshot, user) = try parse(reply, now: Date())
         snapshot.accountKey = context.accountKey(user)
@@ -62,12 +65,16 @@ struct QoderProvider: QuotaProvider {
     }
 
     struct Reply: Decodable {
-        /// 单位是 Credits。团队资源包的总量叫 `cap`。
-        struct Quota: Decodable { let total, cap, used: Double? }
-        struct Package: Decodable { let name: String?; let total, used: Double?; let available: Bool? }
+        /// 单位是 Credits。服务器没给 `used` 时 CLI 会补成 0，所以套餐看 `remaining`。
+        struct Quota: Decodable { let total, remaining: Double }
+        /// 团队共用的。`cap` 是个人上限，剩余看共用的还剩多少；用不了时 `available` 是 false。
+        struct Shared: Decodable { let used, remaining: Double; let available: Bool }
+        /// `name` 没有时是空的。
+        struct Package: Decodable { let name: String; let total, remaining: Double; let available: Bool }
         struct Usage: Decodable {
             let userId: String?
-            let userQuota, addOnQuota, orgResourcePackage: Quota?
+            let userQuota, addOnQuota: Quota?
+            let orgResourcePackage: Shared?
             let dedicatedResourcePackages: [Package]?
         }
         struct Content: Decodable {
@@ -79,7 +86,7 @@ struct QoderProvider: QuotaProvider {
         let response: Response
     }
 
-    /// 第二项是用户编号。百分比用已用和总量自己算；没有重置时间，`expiresAt` 是套餐到期，不能当成重置。
+    /// 第二项是用户编号。没有重置时间，`expiresAt` 是套餐到期，不能当成重置。
     func parse(_ data: Data, now: Date) throws -> (ProviderSnapshot, user: String?) {
         let reply = try QuotaJSON.decode(Reply.self, from: data, what: LocalizedMessage("provider.payload.quota", ["provider": "Qoder"])).response
         if let reason = reply.error ?? reply.response?.usage_error {
@@ -87,28 +94,28 @@ struct QoderProvider: QuotaProvider {
         }
         let usage = reply.response?.usage
         // 加量包和专用资源包是一次买断的点数，不按周期重置：只列数字，不画环，也就不记历史。
-        var quotas: [(ring: String?, name: LocalizedMessage, total: Double?, used: Double?)] = [
-            ("plan", LocalizedMessage("window.plan"), usage?.userQuota?.total, usage?.userQuota?.used),
-            ("organization", LocalizedMessage("provider.qoder.organization"), usage?.orgResourcePackage?.cap, usage?.orgResourcePackage?.used),
-            (nil, LocalizedMessage("provider.qoder.addOn"), usage?.addOnQuota?.total, usage?.addOnQuota?.used),
-        ]
-        for (index, package) in (usage?.dedicatedResourcePackages ?? []).enumerated() where package.available != false {
-            quotas.append((nil, package.name.map(LocalizedMessage.verbatim) ?? LocalizedMessage("provider.qoder.package", ["number": index + 1]), package.total, package.used))
+        var quotas: [(ring: String?, name: LocalizedMessage, total: Double, left: Double)] = []
+        if let plan = usage?.userQuota { quotas.append(("plan", LocalizedMessage("window.plan"), plan.total, plan.remaining)) }
+        if let shared = usage?.orgResourcePackage {
+            let left = shared.available ? shared.remaining : 0
+            quotas.append(("organization", LocalizedMessage("provider.qoder.organization"), shared.used + left, left)) // 总量和官方面板一样算
+        }
+        if let addOn = usage?.addOnQuota { quotas.append((nil, LocalizedMessage("provider.qoder.addOn"), addOn.total, addOn.remaining)) }
+        let packages = (usage?.dedicatedResourcePackages ?? []).filter(\.available)
+        for (index, package) in packages.enumerated() {
+            let name: LocalizedMessage = if package.name.isEmpty { LocalizedMessage("provider.qoder.package", ["number": index + 1]) }
+                else if packages.count(where: { $0.name == package.name }) > 1 { .verbatim("\(package.name) \(index + 1)") }
+                else { .verbatim(package.name) }
+            quotas.append((nil, name, package.total, package.remaining))
         }
         var snapshot = ProviderSnapshot(fetchedAt: now)
-        for quota in quotas {
-            guard let total = quota.total, let used = quota.used, total > 0 else { continue }
-            if let id = quota.ring { snapshot.windows.append(QuotaWindow(id: id, label: quota.name, usedPercent: used / total * 100, resetsAt: nil, duration: nil)) }
-            let label = LocalizedMessage("provider.copilot.used", ["name": quota.name])
-            if !snapshot.balances.contains(where: { $0.label == label }) {
-                snapshot.balances.append(Balance(label: label, value: .verbatim("\(Self.credits(used)) / \(Self.credits(total)) Credits"), detail: nil))
-            }
+        for quota in quotas where quota.total > 0 {
+            let used = quota.total - quota.left
+            if let id = quota.ring { snapshot.windows.append(QuotaWindow(id: id, label: quota.name, usedPercent: used / quota.total * 100, resetsAt: nil, duration: nil)) }
+            snapshot.balances.append(Balance(label: LocalizedMessage("provider.copilot.used", ["name": quota.name]),
+                                             value: .verbatim("\(MoneyFormat.credits(used)) / \(MoneyFormat.credits(quota.total)) Credits"), detail: nil))
         }
         if snapshot.balances.isEmpty { throw ProviderError.vendor(LocalizedMessage("provider.cli.noQuota", ["provider": "Qoder"])) }
         return (snapshot, usage?.userId)
-    }
-
-    private static func credits(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US")))
     }
 }

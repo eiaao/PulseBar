@@ -76,14 +76,14 @@ struct CommandCodeProvider: QuotaProvider {
             snapshot.windows.append(QuotaWindow(id: "monthly", label: LocalizedMessage("window.monthly"), usedPercent: (1 - left / granted) * 100,
                                                 resetsAt: QuotaDates.iso(plan?.currentPeriodEnd), duration: nil))
         }
-        if plan != nil { snapshot.balances.append(Balance(label: LocalizedMessage("provider.commandcode.monthly"), value: .verbatim(Self.credits(left)), detail: nil)) }
+        if plan != nil { snapshot.balances.append(Balance(label: LocalizedMessage("provider.commandcode.monthly"), value: .verbatim("\(MoneyFormat.credits(left)) Credits"), detail: nil)) }
         let (purchased, free) = (usage.credits.purchasedCredits ?? 0, usage.credits.freeCredits ?? 0)
-        snapshot.balances.append(Balance(label: LocalizedMessage("provider.commandcode.purchased"), value: .verbatim(Self.credits(purchased)), detail: nil))
-        if free > 0 { snapshot.balances.append(Balance(label: LocalizedMessage("provider.commandcode.free"), value: .verbatim(Self.credits(free)), detail: nil)) }
+        snapshot.balances.append(Balance(label: LocalizedMessage("provider.commandcode.purchased"), value: .verbatim(Self.usd(purchased)), detail: nil))
+        if free > 0 { snapshot.balances.append(Balance(label: LocalizedMessage("provider.commandcode.free"), value: .verbatim(Self.usd(free)), detail: nil)) }
         snapshot.balanceAmounts = [BalanceAmount(currency: "USD", kind: .toppedUp, value: purchased), BalanceAmount(currency: "USD", kind: .granted, value: free)]
         return snapshot
     }
 
-    /// 官方客户端把 Credits 写成美元。
-    private static func credits(_ value: Double) -> String { MoneyFormat.amount(Decimal(value), currency: "USD") }
+    /// 另购和赠送的，官方客户端的 `/usage` 写成美元。套餐里的不能这样写：1 Credit 折成多少用量，随模型变化。
+    private static func usd(_ value: Double) -> String { MoneyFormat.amount(Decimal(value), currency: "USD") }
 }

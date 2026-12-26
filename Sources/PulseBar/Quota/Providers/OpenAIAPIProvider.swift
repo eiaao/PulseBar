@@ -34,7 +34,7 @@ struct OpenAIAPIProvider: QuotaProvider {
             pages.append(try parsePage(HTTP.requireOK(result, authHint: LocalizedMessage("provider.spending.keyRejected", ["provider": "OpenAI"]))))
             cursor = pages.last!.next_page
         } while cursor != nil
-        var snapshot = snapshot(pages, now: Date())
+        var snapshot = snapshot(pages, month: now)
         snapshot.accountKey = context.accountKey(key)
         return snapshot
     }
@@ -57,14 +57,17 @@ struct OpenAIAPIProvider: QuotaProvider {
         try QuotaJSON.decode(Page.self, from: data, what: LocalizedMessage("provider.payload.usage", ["provider": "OpenAI API"]))
     }
 
-    func snapshot(_ pages: [Page], now: Date) -> ProviderSnapshot {
+    /// `month`：查的是哪个月，取发请求的时刻。
+    func snapshot(_ pages: [Page], month: Date) -> ProviderSnapshot {
         let dollars = pages.flatMap(\.data).flatMap(\.results).reduce(0) { $0 + $1.amount.value.value }
-        return ProviderSnapshot(balances: [.spentThisMonth(dollars: dollars)], fetchedAt: now)
+        return ProviderSnapshot(balances: [.spent(dollars: dollars, inUTCMonthOf: month)], fetchedAt: Date())
     }
 }
 
 extension Balance {
-    static func spentThisMonth(dollars: Double) -> Balance {
-        Balance(label: LocalizedMessage("provider.spending.thisMonth"), value: .verbatim(MoneyFormat.amount(Decimal(dollars), currency: "USD")), detail: LocalizedMessage("provider.spending.utcMonth"))
+    /// 写明年月，不写“本月”：结果会留到下次查成功，也会传给别的电脑，过了月底还是对的。
+    static func spent(dollars: Double, inUTCMonthOf date: Date) -> Balance {
+        let month = QuotaDates.utc.dateComponents([.year, .month], from: date)
+        return Balance(label: LocalizedMessage("provider.spending.month", ["year": month.year!, "month": month.month!]), value: .verbatim(MoneyFormat.amount(Decimal(dollars), currency: "USD")), detail: LocalizedMessage("provider.spending.utcMonth"))
     }
 }

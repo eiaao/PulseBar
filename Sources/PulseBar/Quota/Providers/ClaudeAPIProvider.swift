@@ -22,17 +22,17 @@ struct ClaudeAPIProvider: QuotaProvider {
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {
-        let key = try context.requireKey("Claude API")
+        let key = try context.requireKey("Claude API"), now = Date()
         var url = URL(string: "https://api.anthropic.com/v1/organizations/analytics/cost")!
         // 不写结束时间就是到现在；不分组、不分天，返回一行合计。
-        url.append(queryItems: [URLQueryItem(name: "starting_at", value: QuotaDates.utcMonthStart(Date()).ISO8601Format())])
+        url.append(queryItems: [URLQueryItem(name: "starting_at", value: QuotaDates.utcMonthStart(now).ISO8601Format())])
         let result = try await HTTP.get(url, headers: [
             "x-api-key": key,
             "anthropic-version": "2023-06-01",
             "anthropic-beta": "analytics-usage-cost-2026-08-24", // 文档写明测试期间必须带
             "Accept": "application/json",
         ])
-        var snapshot = try parse(HTTP.requireOK(result, authHint: LocalizedMessage("provider.spending.keyRejected", ["provider": "Claude"])), now: Date())
+        var snapshot = try parse(HTTP.requireOK(result, authHint: LocalizedMessage("provider.spending.keyRejected", ["provider": "Claude"])), month: now)
         snapshot.accountKey = context.accountKey(key)
         return snapshot
     }
@@ -48,10 +48,11 @@ struct ClaudeAPIProvider: QuotaProvider {
         let data_refreshed_at: String?
     }
 
-    func parse(_ data: Data, now: Date) throws -> ProviderSnapshot {
+    /// `month`：查的是哪个月，取发请求的时刻。
+    func parse(_ data: Data, month: Date) throws -> ProviderSnapshot {
         let response = try QuotaJSON.decode(Response.self, from: data, what: LocalizedMessage("provider.payload.usage", ["provider": "Claude API"]))
         guard response.data_refreshed_at != nil else { throw ProviderError.vendor(LocalizedMessage("provider.claudeapi.notReady")) }
         let cents = response.data.reduce(0) { $0 + $1.cost.amount.value }
-        return ProviderSnapshot(balances: [.spentThisMonth(dollars: cents / 100)], notes: [LocalizedMessage("provider.claudeapi.delay")], fetchedAt: now)
+        return ProviderSnapshot(balances: [.spent(dollars: cents / 100, inUTCMonthOf: month)], notes: [LocalizedMessage("provider.claudeapi.delay")], fetchedAt: Date())
     }
 }

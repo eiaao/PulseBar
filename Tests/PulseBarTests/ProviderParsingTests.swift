@@ -1466,7 +1466,7 @@ extension QuotaHistoryStore {
            {"name":"day","counts_for":"user","amount":50.0,"used":5.0,"usage_percentage":10.0,"resets_at":null}]},
          "api_budget":{"initial_budget":"300","reset_at":"2027-02-01T00:00:00Z","usage_percentage":"3.5"}}
         """), now: now)
-        #expect(s.windows.map(\.label.zh) == ["Vibe Code 每月", "Vibe Code 每周", "Vibe Code 5 小时", "Vibe Code day 额度", "API 每月"])
+        #expect(s.windows.map(\.label.zh) == ["Vibe 每月", "Vibe 每周", "Vibe 5 小时", "Vibe day 额度", "API 每月"])
         #expect(s.windows.map(\.usedPercent) == [42.5, 70, 0, 10, 3.5])
         #expect(s.windows.map(\.isWeekly) == [false, true, false, false, false])
         #expect(s.windows.map(\.isFiveHour) == [false, false, true, false, false])
@@ -1478,6 +1478,7 @@ extension QuotaHistoryStore {
     @Test func budgetsOutsideThePlanAreLeftOut() throws {
         let s = try p.parse(json(#"{"vibe_budget":{"usage_percentage":42.5,"included":true,"reset_at":"2027-02-01T00:00:00Z"},"api_budget":{"usage_percentage":0,"initial_budget":0,"reset_at":null}}"#), now: now)
         #expect(s.windows.map(\.id) == ["vibe-month"])
+        #expect(s.windows.map(\.label.zh) == ["每月"]) // 只有一份额度，不用写是哪份
         #expect(throws: ProviderError.vendor(LocalizedMessage("provider.mistral.noAllowance"))) {
             try p.parse(json(#"{"vibe_budget":{"usage_percentage":0,"included":false,"initial_budget":300},"api_budget":null}"#), now: now)
         }
@@ -1538,6 +1539,18 @@ extension QuotaHistoryStore {
         #expect(s.balanceAmounts?.map(\.value) == [-2.51])
     }
 
+    /// 样例取自官方客户端 cli/src/tui/app/usage.rs 的测试：没有订阅的也会带着窗口数据，按量付费只看余额，后付费和不认识的什么都不显示。
+    @Test func onlySubscriptionsHaveWindows() throws {
+        func reply(_ mode: String) -> Data { json(#"{"billing_mode":"\#(mode)","window_seconds":18000,"window_usage":{"usage_percent":40,"reset_at":null},"weekly_usage":{"usage_percent":50,"reset_at":null},"pay_as_you_go":{"available_amount_micro_usd":12345678}}"#) }
+        #expect(try p.parse(reply("subscription_then_payasyougo"), now: now).windows.count == 2)
+        let payg = try p.parse(reply("payasyougo"), now: now)
+        #expect(payg.windows.isEmpty)
+        #expect(payg.balances.map(\.value.zh) == ["$12.35"])
+        for mode in ["postpaid_invoice", "something_new"] {
+            #expect(throws: ProviderError.vendor(LocalizedMessage("provider.sakana.otherBilling", ["mode": mode]))) { try p.parse(reply(mode), now: now) }
+        }
+    }
+
     /// 官方客户端把缺的部分都当作未知。
     @Test func missingSectionsAreUnknown() throws {
         let s = try p.parse(json(#"{"billing_mode":"payasyougo","pay_as_you_go":{"available_amount_micro_usd":5000000}}"#), now: now)
@@ -1563,7 +1576,7 @@ extension QuotaHistoryStore {
         #expect(s.windows.map(\.isFiveHour) == [true, false, false])
         #expect(s.windows.map(\.isWeekly) == [false, true, false])
         #expect(s.windows.map(\.resetsAt) == [now.addingTimeInterval(7200), now.addingTimeInterval(3 * 86400), QuotaDates.iso("2027-02-01T00:00:00Z")])
-        #expect(s.balances.map(\.value.zh) == ["$20.00", "$12.50", "$3.00"])
+        #expect(s.balances.map(\.value.zh) == ["20 Credits", "$12.50", "$3.00"])
         #expect(s.balanceAmounts?.map(\.value) == [12.5, 3])
     }
 
@@ -1571,7 +1584,7 @@ extension QuotaHistoryStore {
     @Test func unknownTotalsAndPayAsYouGoHaveNoRings() throws {
         let noTotal = try p.parse(credits: json(#"{"credits":{"monthlyCredits":20,"purchasedCredits":0},"windowLimits":{"limited":true,"fiveHour":{"used":0,"cap":16}}}"#), subscription: active, now: now)
         #expect(noTotal.windows.map(\.id) == ["5h"])
-        #expect(noTotal.balances.map(\.value.zh) == ["$20.00", "$0.00"])
+        #expect(noTotal.balances.map(\.value.zh) == ["20 Credits", "$0.00"])
         let payg = try p.parse(credits: json(#"{"credits":{"monthlyCredits":0,"purchasedCredits":9},"windowLimits":{"limited":false,"fiveHour":{"used":0,"cap":16}}}"#), subscription: json(#"{"success":true,"data":null}"#), now: now)
         #expect(payg.windows.isEmpty)
         #expect(payg.balances.map(\.value.zh) == ["$9.00"])
@@ -1669,7 +1682,20 @@ extension QuotaHistoryStore {
         #expect(s.plan == "SuperGrok")
     }
 
-    /// 没给百分比是不知道，不能画成 0%；没开按量付费的不列那一行。
+    /// 记账时余额是负数，官方客户端的测试写明 `-453` 是还剩 $4.53。存成负的，花费和充值会反过来。
+    @Test func negativePrepaidIsWhatIsLeft() throws {
+        let s = try p.parse(reply(#"{"creditUsagePercent":100,"prepaidBalance":{"val":-453}}"#), now: now)
+        #expect(s.balances.map(\.value.zh) == ["$4.53"])
+        #expect(s.balanceAmounts?.map(\.value) == [4.53])
+    }
+
+    /// 上限是 0 就是没开按量付费，用没用过都不列，也不能单靠它就算查到了。
+    @Test(arguments: ["{}", #"{"val":0}"#]) func zeroCapIsNotPayAsYouGo(cap: String) throws {
+        #expect(try p.parse(reply(#"{"prepaidBalance":{"val":750},"onDemandCap":\#(cap),"onDemandUsed":{"val":50}}"#), now: now).balances.map(\.value.zh) == ["$7.50"])
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.cli.noQuota", ["provider": "Grok CLI"]))) { try p.parse(reply(#"{"onDemandCap":\#(cap),"onDemandUsed":\#(cap)}"#), now: now) }
+    }
+
+    /// 没给百分比是不知道，不能画成 0%。
     @Test func unknownIsNotZero() throws {
         let s = try p.parse(reply(#"{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_MONTHLY"},"prepaidBalance":{},"onDemandCap":{},"onDemandUsed":{}}"#), now: now)
         #expect(s.windows.isEmpty)
@@ -1702,13 +1728,34 @@ extension QuotaHistoryStore {
     let p = QoderProvider()
     private func reply(_ content: String) -> Data { json(#"{"type":"control_response","response":{"subtype":"success","request_id":"2","response":\#(content)}}"#) }
 
-    @Test func percentComesFromUsedAndTotal() throws {
-        let (s, user) = try p.parse(reply(#"{"usage":{"userId":"u-1","userType":"pro","totalUsagePercentage":12,"expiresAt":1800259200000,"userQuota":{"total":2000,"used":500,"remaining":1500,"percentage":0.25,"unit":"credits"},"addOnQuota":{"total":1000,"used":1.5,"remaining":998.5,"percentage":0.15,"unit":"credits"},"orgResourcePackage":{"cap":0,"used":0,"available":false},"dedicatedResourcePackages":[{"id":"a","name":"Event","total":10,"used":5,"available":true}]}}"#), now: now)
+    @Test func percentComesFromWhatIsLeft() throws {
+        let (s, user) = try p.parse(reply(#"{"usage":{"userId":"u-1","userType":"pro","totalUsagePercentage":12,"expiresAt":1800259200000,"userQuota":{"total":2000,"used":500,"remaining":1500,"percentage":0.25,"unit":"credits"},"addOnQuota":{"total":1000,"used":1.5,"remaining":998.5,"percentage":0.15,"unit":"credits"},"orgResourcePackage":{"cap":0,"used":0,"remaining":0,"available":false},"dedicatedResourcePackages":[{"id":"a","name":"Event","total":10,"used":5,"remaining":5,"available":true}]}}"#), now: now)
         #expect(user == "u-1")
         #expect(s.windows.map(\.label.zh) == ["套餐额度"]) // 总量是 0 的不算，加量包这类一次买断的不画环
         #expect(s.windows.map(\.usedPercent) == [25])
         #expect(s.windows.allSatisfy { $0.resetsAt == nil })
         #expect(s.balances.map(\.value.zh) == ["500 / 2,000 Credits", "1.5 / 1,000 Credits", "5 / 10 Credits"])
+    }
+
+    /// 服务器没给已用量时 CLI 补成 0，剩余量还是对的：不能把用完的显示成没用过。
+    @Test func missingUsedIsNotUnused() throws {
+        let s = try p.parse(reply(#"{"usage":{"userId":"u","userQuota":{"total":2000,"used":0,"remaining":200,"percentage":90}}}"#), now: now).0
+        #expect(s.windows.map(\.usedPercent) == [90])
+        #expect(s.balances.map(\.value.zh) == ["1,800 / 2,000 Credits"])
+    }
+
+    /// 团队的点数是共用的，个人上限没到也可能已经用完。
+    @Test(arguments: [("50", "true", 300 / 350.0 * 100, "300 / 350 Credits"), ("0", "false", 100, "300 / 300 Credits"), ("50", "false", 100, "300 / 300 Credits")])
+    func teamPackageFollowsWhatTheTeamHasLeft(remaining: String, available: String, used: Double, text: String) throws {
+        let s = try p.parse(reply(#"{"usage":{"userId":"u","orgResourcePackage":{"cap":1000,"used":300,"remaining":\#(remaining),"available":\#(available)}}}"#), now: now).0
+        #expect(s.windows.map(\.usedPercent) == [used])
+        #expect(s.balances.map(\.value.zh) == [text])
+    }
+
+    @Test func everyDedicatedPackageIsListed() throws {
+        func package(_ name: String, _ remaining: Int) -> String { #"{"id":"\#(name)\#(remaining)","name":"\#(name)","total":200,"used":\#(200 - remaining),"remaining":\#(remaining),"available":true}"# }
+        let s = try p.parse(reply(#"{"usage":{"userId":"u","dedicatedResourcePackages":[\#([package("Pack", 180), package("Pack", 80), package("", 10), package("", 20), package("Event", 30)].joined(separator: ","))]}}"#), now: now).0
+        #expect(s.balances.map(\.label.zh) == ["Pack 1 已用", "Pack 2 已用", "专用资源包 3 已用", "专用资源包 4 已用", "Event 已用"])
     }
 
     /// 查不到时不能显示 0；只有本次会话的 Credits 也不算额度。
@@ -1771,8 +1818,8 @@ extension QuotaHistoryStore {
         let first = try p.parsePage(json(#"{"object":"page","data":[{"object":"bucket","start_time":1,"end_time":2,"results":[{"object":"organization.costs.result","amount":{"value":12.5,"currency":"usd"},"line_item":null}]},{"object":"bucket","start_time":2,"end_time":3,"results":[]}],"has_more":true,"next_page":"page_2"}"#))
         let last = try p.parsePage(json(#"{"object":"page","data":[{"object":"bucket","start_time":3,"end_time":4,"results":[{"amount":{"value":0.06,"currency":"usd"}},{"amount":{"value":1000,"currency":"usd"}}]}],"has_more":false,"next_page":null}"#))
         #expect(first.next_page == "page_2" && last.next_page == nil)
-        let s = p.snapshot([first, last], now: now)
-        #expect(s.balances.map(\.label.zh) == ["本月已花"])
+        let s = p.snapshot([first, last], month: QuotaDates.iso("2026-12-31T23:58:00Z")!)
+        #expect(s.balances.map(\.label.zh) == ["2026 年 12 月已花"])
         #expect(s.balances.map(\.value.zh) == ["$1,012.56"])
         #expect(s.balances[0].detail?.zh == "按 UTC 月份，不含余额")
         #expect(s.windows.isEmpty && s.balanceAmounts == nil) // 花费会一直涨，记进余额走势会算错
@@ -1791,8 +1838,8 @@ extension QuotaHistoryStore {
     let p = ClaudeAPIProvider()
 
     @Test func amountIsInCents() throws {
-        let s = try p.parse(json(#"{"data":[{"cost":{"amount":"41280.000000","currency":"USD","list_amount":"45000.000000","requests":1520},"starting_at":"2026-12-01T00:00:00Z","ending_at":"2026-12-26T09:00:00Z"}],"data_refreshed_at":"2026-12-26T08:02:11Z","has_more":false,"next_page":null}"#), now: now)
-        #expect(s.balances.map(\.label.zh) == ["本月已花"])
+        let s = try p.parse(json(#"{"data":[{"cost":{"amount":"41280.000000","currency":"USD","list_amount":"45000.000000","requests":1520},"starting_at":"2026-12-01T00:00:00Z","ending_at":"2026-12-26T09:00:00Z"}],"data_refreshed_at":"2026-12-26T08:02:11Z","has_more":false,"next_page":null}"#), month: QuotaDates.iso("2026-12-31T23:58:00Z")!)
+        #expect(s.balances.map(\.label.zh) == ["2026 年 12 月已花"])
         #expect(s.balances.map(\.value.zh) == ["$412.80"])
         #expect(s.notes.map(\.zh) == ["官方数据最多延迟 24 小时，之后还可能调整"])
         #expect(s.windows.isEmpty && s.balanceAmounts == nil)
@@ -1800,8 +1847,8 @@ extension QuotaHistoryStore {
 
     /// 没有数据的两种情况：官方还没更新到本月，不能写 $0；更新过了，就是真的没花。
     @Test func notReadyIsNotZero() throws {
-        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.claudeapi.notReady"))) { try p.parse(json(#"{"data":[],"data_refreshed_at":null,"has_more":false,"next_page":null}"#), now: now) }
-        #expect(try p.parse(json(#"{"data":[],"data_refreshed_at":"2026-12-26T08:02:11Z","has_more":false,"next_page":null}"#), now: now).balances.map(\.value.zh) == ["$0.00"])
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.claudeapi.notReady"))) { try p.parse(json(#"{"data":[],"data_refreshed_at":null,"has_more":false,"next_page":null}"#), month: now) }
+        #expect(try p.parse(json(#"{"data":[],"data_refreshed_at":"2026-12-26T08:02:11Z","has_more":false,"next_page":null}"#), month: now).balances.map(\.value.zh) == ["$0.00"])
     }
 }
 
@@ -1864,7 +1911,7 @@ extension QuotaHistoryStore {
 
 // MARK: - 搜索厂商
 
-/// 花费类来源：只有“本月已花”，不能当成余额，也不参与剩余、提醒和走势。
+/// 花费类来源：只有某个月已花多少，不能当成余额，也不参与剩余、提醒和走势。
 @MainActor @Suite struct SpendingKindTests {
     private struct Stub: QuotaProvider {
         let descriptor = ProviderDescriptor(id: "stub", name: "Stub", brandID: "claude", kind: .spending, summary: .verbatim(""),
@@ -1874,7 +1921,7 @@ extension QuotaHistoryStore {
 
     @Test func staysOutOfQuotasAndBalances() {
         var snapshot = ProviderSnapshot(fetchedAt: now)
-        snapshot.balances = [Balance(label: LocalizedMessage("provider.spending.thisMonth"), value: .verbatim("$12.34"), detail: LocalizedMessage("provider.spending.utcMonth"))]
+        snapshot.balances = [Balance(label: LocalizedMessage("provider.spending.month", ["year": 2026, "month": 12]), value: .verbatim("$12.34"), detail: LocalizedMessage("provider.spending.utcMonth"))]
         let entry = QuotaStore.Entry(source: QuotaSource(id: UUID(), providerID: "stub", options: [:], addedAt: now), provider: Stub(), state: .init(snapshot: snapshot), effectiveRefreshMinutes: 2)
         #expect(entry.kind == .spending)
         #expect(QuotaStore.subscriptions([entry]).isEmpty)

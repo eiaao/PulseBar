@@ -277,7 +277,7 @@ struct QuotaTrendCard: View {
                 subtitle: day.topUp > 0 ? t("trend.toppedUp", ["amount": Self.money(day.topUp, currency)]) : day.includesOffline ? t("trend.includesOffline") : " ",
                 tint: day.topUp > 0 ? Theme.emerald : Theme.amber)
         KPITile(title: t("trend.dailyAverage"), value: Self.money(average, currency), number: average, subtitle: t("trend.lastSevenDays"), tint: Theme.textSecondary)
-        let left = average > 0 ? trend.latest / average : nil
+        let left = trend.daysLeft
         KPITile(title: t("trend.daysLeft"), value: left.map { $0 > 999 ? "999+" : "\(Int($0))" } ?? "—", number: left ?? 0,
                 subtitle: left == nil ? t("trend.noSpend") : t("trend.daysLeftDetail"), tint: Theme.cyan)
     }

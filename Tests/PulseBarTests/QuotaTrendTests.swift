@@ -429,6 +429,16 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         #expect(trend.dailySpend == 3) // 记录了两天
     }
 
+    /// 欠费后余额是负的，剩余天数是 0，不是负数。
+    @Test func debtLeavesNoDays() async throws {
+        let box = Box(), start = date("2026-12-16T10:00:00Z")
+        try await box.see(balance: [.toppedUp: 1], at: start)
+        try await box.see(balance: [.toppedUp: -1], at: start.addingTimeInterval(600))
+        let trend = try #require(try await box.money(now: start.addingTimeInterval(86400)).first?.trend)
+        #expect(trend.latest == -1 && trend.dailySpend == 2)
+        #expect(trend.daysLeft == 0)
+    }
+
     @Test func currencyWithMoneyComesFirst() async throws {
         let box = Box(), now = date("2026-12-16T10:00:00Z")
         var snapshot = ProviderSnapshot(fetchedAt: now)

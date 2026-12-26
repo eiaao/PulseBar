@@ -169,9 +169,12 @@ struct BalanceRow: View {
     let showsOrigin: Bool
 
     private var subtitle: String {
-        // 花费不能让人看成余额。
-        if entry.kind == .spending { return "\(t("provider.spending.thisMonth")) · \(t("provider.spending.utcMonth"))" }
-        return entry.state.snapshot?.balances.first?.detail?.text ?? t("quota.payAsYouGoBalance")
+        let error = entry.state.error?.text
+        // 花费不能让人看成余额；查询失败时金额是上次的，也要写明是哪个月。
+        if entry.kind == .spending {
+            return [entry.state.snapshot?.balances.first?.label.text, error ?? t("provider.spending.utcMonth")].compactMap(\.self).joined(separator: " · ")
+        }
+        return error ?? entry.state.snapshot?.balances.first?.detail?.text ?? t("quota.payAsYouGoBalance")
     }
 
     var body: some View {
@@ -182,7 +185,7 @@ struct BalanceRow: View {
                     Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
                     if showsOrigin, let merged = entry.merged { OriginLabel(merged: merged).layoutPriority(1) } // 昵称太长时截昵称
                 }
-                Text(entry.state.error?.text ?? subtitle)
+                Text(subtitle)
                     .font(.system(size: 9.5)).foregroundStyle(entry.state.error == nil ? Theme.textMuted : Theme.amber).lineLimit(1)
             }
             Spacer()

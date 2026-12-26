@@ -53,8 +53,10 @@ struct MistralProvider: QuotaProvider {
     func parse(_ data: Data, now: Date) throws -> ProviderSnapshot {
         let response = try QuotaJSON.decode(Response.self, from: data, what: LocalizedMessage("provider.payload.quota", ["provider": "Mistral"]))
         var snapshot = ProviderSnapshot(fetchedAt: now)
-        for (id, name, budget) in [("vibe", "Vibe Code", response.vibe_budget), ("api", "API", response.api_budget)] {
-            guard let budget, budget.included ?? ((budget.initial_budget?.value ?? 0) > 0) else { continue }
+        let budgets = [("vibe", "Vibe", response.vibe_budget), ("api", "API", response.api_budget)].compactMap { id, name, budget in
+            budget.flatMap { $0.included ?? (($0.initial_budget?.value ?? 0) > 0) ? (id, name, $0) : nil }
+        }
+        for (id, name, budget) in budgets {
             let month = Response.Window(name: "month", usage_percentage: budget.usage_percentage, resets_at: budget.reset_at)
             for window in budget.windows.flatMap({ $0.isEmpty ? nil : $0 }) ?? [month] {
                 let (period, duration): (String, TimeInterval?) = switch window.name {
@@ -63,9 +65,11 @@ struct MistralProvider: QuotaProvider {
                 case "month": ("monthly", nil)
                 default: ("generic", nil) // 官方写明以后会有新的名字
                 }
+                // 只有一份额度时不写产品名，卡片上放不下。
+                let names = (budgets.count > 1 ? [name] : []) + (period == "generic" ? [window.name] : [])
                 snapshot.windows.append(QuotaWindow(
                     id: "\(id)-\(window.name)",
-                    label: LocalizedMessage("window.scoped.\(period)", ["name": period == "generic" ? "\(name) \(window.name)" : name]),
+                    label: LocalizedMessage(names.isEmpty ? "window.\(period)" : "window.scoped.\(period)", ["name": names.joined(separator: " ")]),
                     usedPercent: window.usage_percentage.value, resetsAt: QuotaDates.iso(window.resets_at), duration: duration
                 ))
             }

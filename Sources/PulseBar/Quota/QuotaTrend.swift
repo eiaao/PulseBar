@@ -73,6 +73,8 @@ struct QuotaTrend: Equatable, Sendable {
     private(set) var gainedPoints: [GainedPoint] = []
     /// 近 7 天平均每天花费；只有按量付费用。
     private(set) var dailySpend = 0.0
+    /// 照这个速度余额还能用几天；没有花费时为 nil。欠费时余额是负的，算 0 天。
+    var daysLeft: Double? { dailySpend > 0 ? max(0, latest / dailySpend) : nil }
 
     /// 最近 `count` 天的零点，从旧到新，最后一天是今天。
     static func days(endingAt now: Date, count: Int = dayCount, calendar: Calendar) -> [Date] {

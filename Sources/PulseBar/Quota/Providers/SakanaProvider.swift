@@ -36,6 +36,8 @@ struct SakanaProvider: QuotaProvider {
             let reset_at: String?
         }
         struct Wallet: Decodable { let available_amount_micro_usd: Double }
+        /// 官方客户端只认下面 `parse` 里的几种。
+        let billing_mode: String?
         let window_seconds: Double?
         let window_usage, weekly_usage: Limit?
         let pay_as_you_go: Wallet?
@@ -44,8 +46,15 @@ struct SakanaProvider: QuotaProvider {
     func parse(_ data: Data, now: Date) throws -> ProviderSnapshot {
         let response = try QuotaJSON.decode(Response.self, from: data, what: LocalizedMessage("provider.payload.usage", ["provider": "Sakana AI"]))
         var snapshot = ProviderSnapshot(fetchedAt: now)
+        // 没有订阅的账号也会带着窗口的数据，不能当成额度。
+        let hasSubscription: Bool
+        switch response.billing_mode {
+        case "subscription", "subscription_then_payasyougo": hasSubscription = true
+        case "payasyougo": hasSubscription = false
+        case let mode: throw ProviderError.vendor(mode.map { LocalizedMessage("provider.sakana.otherBilling", ["mode": $0]) } ?? LocalizedMessage("provider.sakana.noQuota"))
+        }
         for (id, limit, duration) in [("window", response.window_usage, response.window_seconds), ("weekly", response.weekly_usage, 7 * 86400)] {
-            guard let limit else { continue }
+            guard hasSubscription, let limit else { continue }
             snapshot.windows.append(QuotaWindow(id: id, label: WindowNaming.label(forDuration: duration), usedPercent: limit.usage_percent,
                                                 resetsAt: QuotaDates.iso(limit.reset_at), duration: duration))
         }
