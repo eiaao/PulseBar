@@ -43,7 +43,8 @@ enum UsageLink {
             // `model:opus` 这类窗口只管一个模型。
             return model.hasPrefix("claude-") && (!window.hasPrefix("model:") || model.contains(window.dropFirst("model:".count)))
         case "codex":
-            return codexPool(window).map(model.contains) ?? true
+            // OpenCode 这类工具的日志里有别家的模型，不能都算进来。Codex 自己的还有 codex-auto-review、o3 这样的名字。
+            return codexPool(window).map(model.contains) ?? (model.hasPrefix("gpt-") || model.hasPrefix("codex") || model.prefixMatch(of: #/o\d/#) != nil)
         case "antigravity":
             // 日志里没有模型名时用的是展示名，例如“Gemini 4 Neon”，所以不带连字符。
             if window.hasPrefix("3p") { return !model.hasPrefix("gemini") }
