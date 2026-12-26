@@ -438,7 +438,7 @@ public sealed class SyncTests : ChineseTests
     [Fact] public void FailuresMatchMac()
     {
         var checkedKeys = 0;
-        var mine = string.Concat(new[] { "Providers.cs", "MoreProviders.cs" }.Select(f => File.ReadAllText(Path.Combine(Repository(), "windows", "PulseBar.Core", f))));
+        var mine = string.Concat(Directory.GetFiles(Path.Combine(Repository(), "windows", "PulseBar.Core"), "*Providers.cs").Select(File.ReadAllText));
         foreach (var file in Directory.GetFiles(Path.Combine(Repository(), "Sources", "PulseBar", "Quota"), "*.swift", SearchOption.AllDirectories))
             foreach (Match m in Regex.Matches(File.ReadAllText(file), """(?:ProviderError)?\.(notConfigured|authExpired|toolFailed|vendor|responseChanged)\(LocalizedMessage\("([^"]+)"|(authHint): LocalizedMessage\("([^"]+)"|\b(authHint)[^\n]*"(provider\.[^"]+)"""))
             {

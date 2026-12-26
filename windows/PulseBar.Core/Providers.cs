@@ -121,6 +121,7 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
             Tools = CopilotProvider.Tools, SuggestedMinutes = 10, // 每次都要启动一个程序，额度又多是按月算的，不用跟着通用的间隔
             Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.copilot.command.title"), "provider.copilot.command.detail")],
         },
+        new("mistral", "Mistral", "mistral", KeyProviders.Mistral) { Keywords = ["Vibe", "Le Chat"], Key = ("Mistral API key", "", "https://console.mistral.ai/api-keys"), ApiHost = "api.mistral.ai" },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。

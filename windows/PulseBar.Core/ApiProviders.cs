@@ -1,0 +1,44 @@
+using System.Globalization;
+using System.Text.Json;
+
+namespace PulseBar;
+
+/// 第三批填 key 的来源。额度、说明和账号都和 macOS 版相同。
+static partial class KeyProviders
+{
+    // MARK: Mistral
+
+    /// 官方账单接口（beta）：Vibe Code 和 API 各一份套餐额度，可能有 5 小时、每周、每月几个窗口。
+    /// 文档：https://docs.mistral.ai/api/endpoint/beta/billing 。`included` 文档还没写，取自官方开源的 mistral-vibe（vibe/app_server/_billing.py）。
+    public static async Task<ProviderSnapshot> Mistral(ProviderContext c)
+    {
+        var reply = await HttpReply.Get("https://api.mistral.ai/v1/billing/budget", Auth(c));
+        // key 有效，但没有席位，也没有查看用量的权限。
+        if (reply.Status == 403) throw new ProviderException(Msg.Of("provider.mistral.forbidden"));
+        using var doc = reply.Ok(KeyRejected("Mistral"));
+        return Known(c, ReadMistral(doc.RootElement, DateTimeOffset.Now));
+    }
+
+    public static ProviderSnapshot ReadMistral(JsonElement root, DateTimeOffset now)
+    {
+        var snapshot = new ProviderSnapshot(null, now);
+        // 套餐里没有的额度也写 0%，不能画成满额。旧版没有 `included`，看 `initial_budget`；后者 2027-01-15 移除。
+        var budgets = new[] { ("vibe", "Vibe"), ("api", "API") }.Select(b => (Id: b.Item1, Name: b.Item2, Budget: root.Get(b.Item1 + "_budget") ?? default))
+            .Where(b => b.Budget.ValueKind == JsonValueKind.Object && (b.Budget.Bool("included") ?? b.Budget.Num("initial_budget") > 0)).ToList();
+        foreach (var (id, name, budget) in budgets)
+        {
+            void Add(string window, double used, string? reset)
+            {
+                var (period, seconds) = window switch { "5h" => ("fiveHour", 5 * 3600), "week" => ("weekly", 7 * 86400), "month" => ("monthly", (double?)null), _ => ("generic", null) }; // 官方写明以后会有新的名字
+                // 只有一份额度时不写产品名，卡片上放不下。
+                var names = string.Join(" ", new[] { budgets.Count > 1 ? name : null, period == "generic" ? window : null }.OfType<string>());
+                snapshot.Windows.Add(new($"{id}-{window}", names.Length == 0 ? Msg.Of("window." + period) : Msg.Of("window.scoped." + period, ("name", names)), used, Parse.Iso(reset), seconds));
+            }
+            var windows = budget.Items("windows").ToList();
+            // 旧版没有 `windows`，只有外层按月的一份。
+            if (windows.Count == 0) Add("month", budget.Number("usage_percentage"), budget.Str("reset_at"));
+            foreach (var w in windows) Add(w.Need("name"), w.Number("usage_percentage"), w.Str("resets_at"));
+        }
+        return snapshot.Windows.Count > 0 ? snapshot : throw new ProviderException(Msg.Of("provider.mistral.noAllowance"));
+    }
+}
