@@ -8,9 +8,8 @@ static class AgyLogReader
 {
     public static LogReadResult Read(UsageLog log)
     {
-        var wal = File.Exists(log.Path + "-wal");
         var (events, bad) = Sql.ReadForeign(log.Path, db => Events(db, log.Id));
-        return new(true, events, new(log.Path, wal ? null : log.Signature, 0, null, null, bad, log.Source.ParserVersion));
+        return new(true, events, new(log.Path, log.Signature, 0, null, null, bad, log.Source.ParserVersion));
     }
 
     static (List<UsageEvent>, int) Events(Microsoft.Data.Sqlite.SqliteConnection db, string session)

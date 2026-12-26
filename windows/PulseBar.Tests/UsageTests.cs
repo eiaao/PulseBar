@@ -417,10 +417,17 @@ public sealed class UsageTests : ChineseTests
         var st = Scan();
         Eq("agy 关着的库", $"{string.Join(";", Ev().Select(e => $"{e.Model} {e.Ts} {e.Output}"))} {st["agy"].LastError?.Text}", "gemini-4-neon-h 1797760800000 7;gemini-4-neon-h 1797760800000 7 ");
         Eq("不留文件", Directory.GetFiles(dir).Select(Path.GetFileName), new[] { "c.db" });
+        // 关着的时候读过，再打开后新内容先写进 -wal，主文件没变。
+        using (var w = Sql.Open(file))
+        {
+            w.Run($"INSERT INTO steps VALUES (4, x'{Convert.ToHexString([.. F(1, F(1, 1_797_760_900)), .. F(9, U("reopened"))])}')"); Scan();
+            Eq("再打开的库", Ev().Count, 3);
+        }
+        File.Delete(file); foreach (var x in new[] { "-wal", "-shm" }) File.Delete(file + x);
         using (var w = MakeAgy(Path.Combine(dir, "live.db")))
         {
             Scan(); var n = Ev().Count; w.Run($"INSERT INTO steps VALUES (4, x'{Convert.ToHexString([.. F(1, F(1, 1_797_760_900)), .. F(9, U("new"))])}')"); Scan();
-            Eq("开着的库每轮重读", $"{n} {Ev().Count}", "2 3");
+            Eq("开着的库写一次读一次", $"{n} {Ev().Count}", "3 4");
             foreach (var x in new[] { "", "-wal" }) { using var i = new FileStream(Path.Combine(dir, "live.db" + x), FileMode.Open, FileAccess.Read, FileShare.ReadWrite); using var u = File.Create(Path.Combine(dir, "half.db" + x)); i.CopyTo(u); }
             Eq("缺 shm 跳过", $"{Scan()["agy"].Failures} {File.Exists(Path.Combine(dir, "half.db-shm"))}", "1 False");
         }

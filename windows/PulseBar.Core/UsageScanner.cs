@@ -98,7 +98,7 @@ public sealed class UsageScanner(UsageStore store)
                 .Select(f => new UsageLog(source, Path.GetRelativePath(root, f.FullName).Replace('\\', '/'), f.FullName, Signature(f))).ToList();
         }
         if (source.Kind == LogKind.Agy)
-            return Files(source, Path.Combine(source.Root, "conversations")).Where(f => f.Name.EndsWith(".db")).Select(f => new UsageLog(source, f.Name, f.FullName, Signature(f))).ToList();
+            return Files(source, Path.Combine(source.Root, "conversations")).Where(f => f.Name.EndsWith(".db")).Select(f => new UsageLog(source, f.Name, f.FullName, FileSignature.Database(f.FullName))).ToList();
         // <会话>/events.jsonl。会话目录里还有快照、附件等，不往下看。
         if (source.Kind == LogKind.Copilot) return Nested("session-state", 1, "events.jsonl");
         // <工作区>/<会话>/agents/<代理>/wire.jsonl
