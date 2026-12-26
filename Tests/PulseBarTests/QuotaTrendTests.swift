@@ -572,9 +572,9 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         provider: String = "claude", window: QuotaWindow? = nil, log: String = twoRequests, earlier: [(at: Date, window: QuotaWindow)] = [], at now: Date
     ) async throws -> Fixture {
         let box = Box(), sandbox = try UsageTests.Sandbox()
-        try sandbox.write(".demo/projects/p/a.jsonl", log)
+        try sandbox.write(".demo/projects/p/a.jsonl", provider == "codex" ? log.replacing("claude-opus-5-5", with: "gpt-6-sol") : log) // Codex 订阅只算自家的型号
         try sandbox.add(".demo")
-        sandbox.config.disabled = ["claude", "codex", "agy"]
+        sandbox.config.disabled = ["claude", "codex", "agy", "copilot", "kimi", "opencode"]
         let usageSource = try #require(sandbox.config.custom.first)
         func defaults() throws -> UserDefaults { try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")) }
         let quotaStore = QuotaStore(defaults: try defaults(), directory: box.dir, historyStore: box.store)
@@ -814,7 +814,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
     @Test(arguments: [
         ("claude", "weekly", ["claude-opus-5-5"], ["glm-5.3", "gpt-6-sol"]),
         ("claude", "model:opus", ["claude-opus-5-5"], ["claude-sonnet-5-5"]),
-        ("codex", "secondary", ["gpt-6-sol", "anything"], []),
+        ("codex", "secondary", ["gpt-6-sol", "codex-auto-review", "o3"], ["glm-5.4", "claude-opus-5-5"]),
         ("codex", "Spark-s", ["gpt-5.3-codex-spark"], ["gpt-5.3-codex"]),
         ("antigravity", "gemini-weekly", ["gemini-4-neon-h", "Gemini 4 Neon"], ["claude-opus-5-5", "gpt-oss-120b"]),
         ("antigravity", "3p-weekly", ["claude-opus-5-5", "gpt-oss-120b"], ["gemini-4-neon"]),
