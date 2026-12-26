@@ -450,7 +450,6 @@
   "quotaSources.editor.regionHint": "Ключ работает только в своем регионе; в другом он будет считаться недействительным.",
   "quotaSources.editor.keyUnchanged": "Оставьте пустым, чтобы сохранить текущий ключ",
   "quotaSources.editor.keyStorage": "Хранится в связке ключей macOS и отправляется только на {host}.",
-  "quotaSources.editor.providerHost": "API провайдера",
   "quotaSources.editor.getKey": "Получить ключ",
   "quotaSources.editor.customInterval": "Свой: каждые {count} мин",
   "quotaSources.editor.defaultInterval": "Как в разделе «Основные» (сейчас каждые {count} мин)",

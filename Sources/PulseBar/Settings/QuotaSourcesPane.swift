@@ -407,11 +407,7 @@ struct QuotaSourceEditor: View {
         }
     }
 
-    private var currentHost: String {
-        // MiMo 的套餐 key 发到所选站点，按量付费的 key 发到 api.xiaomimimo.com：写两者共同的域名。
-        if descriptor.id == "mimo" { return "xiaomimimo.com" }
-        return descriptor.region(regionID)?.host ?? descriptor.apiHost ?? t("quotaSources.editor.providerHost")
-    }
+    private var currentHost: String { descriptor.apiHost ?? descriptor.region(regionID)!.host }
 
     private var refreshIntervalField: some View {
         field(t("settings.refresh.interval")) {

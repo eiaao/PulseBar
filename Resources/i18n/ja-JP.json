@@ -450,7 +450,6 @@
   "quotaSources.editor.regionHint": "キーは発行元のリージョンでのみ有効です。違うリージョンを選ぶと無効と表示されます。",
   "quotaSources.editor.keyUnchanged": "現在のキーを使う場合は空欄のまま",
   "quotaSources.editor.keyStorage": "macOSのキーチェーンに保存され、{host}にのみ送信されます。",
-  "quotaSources.editor.providerHost": "プロバイダのAPI",
   "quotaSources.editor.getKey": "キーを取得",
   "quotaSources.editor.customInterval": "カスタム：{count}分ごと",
   "quotaSources.editor.defaultInterval": "「一般」の設定を使用（現在{count}分ごと）",

@@ -450,7 +450,6 @@
   "quotaSources.editor.regionHint": "Ein Schlüssel funktioniert nur in seiner Region; in einer anderen wird er als ungültig gemeldet.",
   "quotaSources.editor.keyUnchanged": "Leer lassen, um den aktuellen Schlüssel zu behalten",
   "quotaSources.editor.keyStorage": "Wird im macOS-Schlüsselbund gesichert und nur an {host} gesendet.",
-  "quotaSources.editor.providerHost": "die API des Anbieters",
   "quotaSources.editor.getKey": "Schlüssel erhalten",
   "quotaSources.editor.customInterval": "Eigenes Intervall: alle {count} Min.",
   "quotaSources.editor.defaultInterval": "Einstellung aus „Allgemein“ verwenden (derzeit alle {count} Min.)",

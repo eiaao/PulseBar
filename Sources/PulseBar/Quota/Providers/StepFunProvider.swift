@@ -78,7 +78,8 @@ struct StepFunProvider: QuotaProvider {
             let label = number == 1 ? name : LocalizedMessage("provider.stepfun.numbered", ["name": name, "number": number])
             let expiresAt = Date(timeIntervalSince1970: bucket.expires_at_ms / 1000)
             snapshot.windows.append(QuotaWindow(id: number == 1 ? bucket.type : "\(bucket.type)-\(number)", label: label, usedPercent: bucket.used_percent,
-                                                resetsAt: bucket.resets_at_ms.map { Date(timeIntervalSince1970: $0 / 1000) }, duration: nil, expiresAt: expiresAt))
+                                                // 套餐额度按月发放，加油包有效 30 天：https://platform.stepfun.com/docs/zh/step-plan/pricing.md
+                                                resetsAt: bucket.resets_at_ms.map { Date(timeIntervalSince1970: $0 / 1000) }, duration: 30 * 86400, expiresAt: expiresAt))
             snapshot.balances.append(Balance(label: label, value: .verbatim(Self.credits(bucket.remaining.value)),
                                              detail: LocalizedMessage("provider.stepfun.totalAndExpiry", ["total": Self.credits(bucket.total.value), "date": Self.beijing.string(from: expiresAt)])))
         }

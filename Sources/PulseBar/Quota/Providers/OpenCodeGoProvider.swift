@@ -14,6 +14,7 @@ struct OpenCodeGoProvider: QuotaProvider {
         regions: [],
         options: [],
         toolCandidates: [],
+        apiHost: "opencode.ai",
         keywords: ["Zen"]
     )
 

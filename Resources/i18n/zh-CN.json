@@ -450,7 +450,6 @@
   "quotaSources.editor.regionHint": "key 只对它所属的站点有效，选错会提示 key 无效。",
   "quotaSources.editor.keyUnchanged": "留空表示不修改",
   "quotaSources.editor.keyStorage": "保存在 macOS 钥匙串里，只发给 {host}。",
-  "quotaSources.editor.providerHost": "厂商接口",
   "quotaSources.editor.getKey": "去哪里获取",
   "quotaSources.editor.customInterval": "自定义：每 {count} 分钟",
   "quotaSources.editor.defaultInterval": "跟随通用设置（当前每 {count} 分钟）",

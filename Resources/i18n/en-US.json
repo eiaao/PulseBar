@@ -450,7 +450,6 @@
   "quotaSources.editor.regionHint": "A key only works in its own region; in the wrong one it is reported as invalid.",
   "quotaSources.editor.keyUnchanged": "Leave empty to keep the current key",
   "quotaSources.editor.keyStorage": "Stored in the macOS keychain and sent only to {host}.",
-  "quotaSources.editor.providerHost": "the provider’s API",
   "quotaSources.editor.getKey": "Get a key",
   "quotaSources.editor.customInterval": "Custom: every {count} min",
   "quotaSources.editor.defaultInterval": "Use the General setting (now every {count} min)",

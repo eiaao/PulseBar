@@ -450,7 +450,6 @@
   "quotaSources.editor.regionHint": "키는 해당 지역에서만 작동합니다. 지역을 잘못 선택하면 유효하지 않은 키로 표시됩니다.",
   "quotaSources.editor.keyUnchanged": "현재 키를 유지하려면 비워 두십시오",
   "quotaSources.editor.keyStorage": "macOS 키체인에 저장되며 {host}(으)로만 전송됩니다.",
-  "quotaSources.editor.providerHost": "제공업체 API",
   "quotaSources.editor.getKey": "키 받기",
   "quotaSources.editor.customInterval": "사용자 설정: {count}분마다",
   "quotaSources.editor.defaultInterval": "‘일반’ 설정 사용(현재 {count}분마다)",

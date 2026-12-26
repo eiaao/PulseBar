@@ -1248,6 +1248,17 @@ extension QuotaHistoryStore {
         #expect(s.notes.map(\.zh) == ["订阅 2027-01-01 00:00（北京时间）到期，套餐额度在这之前按月发放"])
     }
 
+    /// 额度按月发放、加油包有效 30 天，历史要写“本月”，不能写“本周”。
+    @Test func historyIsMonthly() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "pb-step-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = QuotaHistoryStore(databaseURL: folder.appending(path: "history.sqlite")), id = UUID(), at = Date(timeIntervalSince1970: 1_769_000_000)
+        let s = try p.parse(reply(buckets: [monthly]), now: at).0
+        try await store.record(sourceID: id, providerID: "stepfun", snapshot: s, at: at)
+        let history = QuotaHistoryStore.overview(windowIDs: [], currentWindows: s.windows, now: at) { store.records(sourceID: id, windowID: $0) }
+        #expect(history.summaries.map(\.isMonthly) == [true])
+    }
+
     @Test func missingQuotaIsAnError() {
         #expect(throws: ProviderError.vendor(LocalizedMessage("provider.stepfun.noPlan"))) { try p.parse(reply(buckets: []), now: now) }
         #expect(throws: ProviderError.vendor(LocalizedMessage("provider.stepfun.unknownState", ["state": "unknown"]))) { try p.parse(reply(buckets: [monthly], state: "unknown"), now: now) }
@@ -1472,6 +1483,13 @@ extension QuotaHistoryStore {
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")
+    }
+
+    /// 填 key 的来源都要在输入框下面写明 key 发往哪里。
+    @Test func everyKeySourceNamesItsHost() {
+        for descriptor in ProviderRegistry.all.map(\.descriptor) {
+            if case .apiKey = descriptor.access { #expect(descriptor.apiHost != nil || !descriptor.regions.isEmpty, "\(descriptor.id)") }
+        }
     }
 
     @Test func addedSourcesAlsoMatchTheirNickname() throws {

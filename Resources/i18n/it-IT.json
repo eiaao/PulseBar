@@ -450,7 +450,6 @@
   "quotaSources.editor.regionHint": "Una chiave funziona solo nella propria area geografica; in un’altra risulta non valida.",
   "quotaSources.editor.keyUnchanged": "Lascia vuoto per mantenere la chiave attuale",
   "quotaSources.editor.keyStorage": "Salvata nel portachiavi di macOS e inviata solo a {host}.",
-  "quotaSources.editor.providerHost": "l’API del fornitore",
   "quotaSources.editor.getKey": "Ottieni una chiave",
   "quotaSources.editor.customInterval": "Personalizzato: ogni {count} min",
   "quotaSources.editor.defaultInterval": "Usa l’impostazione in Generali (ora ogni {count} min)",

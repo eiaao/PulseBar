@@ -450,7 +450,6 @@
   "quotaSources.editor.regionHint": "Una clave solo funciona en su región; en otra aparecerá como no válida.",
   "quotaSources.editor.keyUnchanged": "Déjalo en blanco para conservar la clave actual",
   "quotaSources.editor.keyStorage": "Se guarda en el llavero de macOS y solo se envía a {host}.",
-  "quotaSources.editor.providerHost": "la API del proveedor",
   "quotaSources.editor.getKey": "Obtener una clave",
   "quotaSources.editor.customInterval": "Personalizado: cada {count} min",
   "quotaSources.editor.defaultInterval": "Usar el ajuste de General (ahora, cada {count} min)",

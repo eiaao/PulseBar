@@ -418,7 +418,7 @@ struct ProviderDescriptor: Sendable {
     let options: [ProviderOption]
     /// 需要用户指定 CLI 路径时的默认候选。
     let toolCandidates: [String]
-    /// key 发往哪个网址，写在 key 输入框下面；有站点选项的看所选站点。
+    /// key 发往哪个网址，写在 key 输入框下面；没写的用所选站点的。填 key 的来源两者必须有一个。
     var apiHost: String? = nil
     /// 默认的登录所在目录；nil 表示这家不能选目录。
     var defaultRoot: String? = nil

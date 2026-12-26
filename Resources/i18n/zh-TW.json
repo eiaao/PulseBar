@@ -450,7 +450,6 @@
   "quotaSources.editor.regionHint": "key 只能用於所屬站點，選錯時會顯示 key 無效。",
   "quotaSources.editor.keyUnchanged": "留空則保留目前的 key",
   "quotaSources.editor.keyStorage": "儲存在 macOS 鑰匙圈中，只會傳送給 {host}。",
-  "quotaSources.editor.providerHost": "服務商的 API",
   "quotaSources.editor.getKey": "取得 key",
   "quotaSources.editor.customInterval": "自訂：每 {count} 分鐘",
   "quotaSources.editor.defaultInterval": "使用「一般」設定（目前每 {count} 分鐘）",
