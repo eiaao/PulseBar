@@ -1761,6 +1761,29 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - OpenAI API
+
+/// 字段按官方接口文档写：https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs/index.md
+@Suite struct OpenAIAPIParsing {
+    let p = OpenAIAPIProvider()
+
+    @Test func everyDayOnEveryPageIsAdded() throws {
+        let first = try p.parsePage(json(#"{"object":"page","data":[{"object":"bucket","start_time":1,"end_time":2,"results":[{"object":"organization.costs.result","amount":{"value":12.5,"currency":"usd"},"line_item":null}]},{"object":"bucket","start_time":2,"end_time":3,"results":[]}],"has_more":true,"next_page":"page_2"}"#))
+        let last = try p.parsePage(json(#"{"object":"page","data":[{"object":"bucket","start_time":3,"end_time":4,"results":[{"amount":{"value":0.06,"currency":"usd"}},{"amount":{"value":1000,"currency":"usd"}}]}],"has_more":false,"next_page":null}"#))
+        #expect(first.next_page == "page_2" && last.next_page == nil)
+        let s = p.snapshot([first, last], now: now)
+        #expect(s.balances.map(\.label.zh) == ["本月已花"])
+        #expect(s.balances.map(\.value.zh) == ["$1,012.56"])
+        #expect(s.balances[0].detail?.zh == "按 UTC 月份，不含余额")
+        #expect(s.windows.isEmpty && s.balanceAmounts == nil) // 花费会一直涨，记进余额走势会算错
+    }
+
+    @Test func monthStartsInUTC() {
+        #expect(QuotaDates.utcMonthStart(QuotaDates.iso("2026-12-31T20:00:00-08:00")!) == QuotaDates.iso("2027-01-01T00:00:00Z"))
+        #expect(QuotaDates.utcMonthStart(QuotaDates.iso("2027-01-01T07:59:00+08:00")!) == QuotaDates.iso("2026-12-01T00:00:00Z"))
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1841,8 +1864,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 26), ("  ", 26), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("muse", 1), ("qoder", 1), ("supergrok", 1), ("千问", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 3), ("mistral", 1),
+        ("", 27), ("  ", 27), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("openai api", 1), ("muse", 1), ("qoder", 1), ("supergrok", 1), ("千问", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 3), ("mistral", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")

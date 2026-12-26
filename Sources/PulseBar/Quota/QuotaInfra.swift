@@ -178,6 +178,13 @@ enum QuotaDates {
     }
 
     /// 毫秒时间戳；1970 年的“零值”当作没有。
+    /// 按 UTC 算的本月 1 日零点。
+    static func utcMonthStart(_ now: Date) -> Date {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = .gmt
+        return utc.dateInterval(of: .month, for: now)!.start
+    }
+
     static func epochMillis(_ ms: Double?) -> Date? {
         guard let ms, ms > 0 else { return nil }
         return Date(timeIntervalSince1970: ms / 1000)

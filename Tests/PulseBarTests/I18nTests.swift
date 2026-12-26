@@ -389,7 +389,7 @@ import Testing
 
     @Test(arguments: ProviderRegistry.all.map(\.descriptor.id)) func descriptorsAreTranslated(id: String) throws {
         let descriptor = try #require(ProviderRegistry.provider(id)).descriptor
-        var messages = [descriptor.summary] + descriptor.regions.map(\.name) + descriptor.options.flatMap { [$0.title, $0.detail] }
+        var messages = [descriptor.summary] + [descriptor.keyNote].compactMap { $0 } + descriptor.regions.map(\.name) + descriptor.options.flatMap { [$0.title, $0.detail] }
         switch descriptor.access {
         case let .apiKey(label, _, _): messages.append(label)
         case let .localCredential(disclosures): messages += disclosures(descriptor.defaultRoot ?? "").flatMap { [$0.title, $0.detail] }

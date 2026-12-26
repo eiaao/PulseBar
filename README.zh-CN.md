@@ -85,6 +85,7 @@
 | Grok CLI\* † | SuperGrok 等订阅的每周或每月额度；预付余额 | 本机 `grok` CLI |
 | Qoder\* | 套餐、加量包和团队的 Credits 额度 | 本机 `qodercli` CLI |
 | Muse Code\* | 5 小时与每周额度；要 Muse Code 1.4.13 或更新，JSON 输出格式没写进官方文档 | 本机 `muse` CLI |
+| OpenAI API\* | 整个组织本月的花费（按 UTC 月份，没有余额和上限） | 组织的管理员 key |
 
 \* 按厂商的官方文档和样例实现，还没有用真实账号验证过。
 

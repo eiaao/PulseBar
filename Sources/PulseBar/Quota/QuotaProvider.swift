@@ -65,6 +65,7 @@ enum ProviderRegistry {
         GrokCLIProvider(),
         QoderProvider(),
         MuseProvider(),
+        OpenAIAPIProvider(),
     ]
 
     static func provider(_ id: String) -> (any QuotaProvider)? {

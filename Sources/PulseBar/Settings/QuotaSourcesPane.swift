@@ -404,6 +404,7 @@ struct QuotaSourceEditor: View {
                 Text(t("quotaSources.editor.keyStorage", ["host": currentHost])).font(.system(size: 10)).foregroundStyle(.secondary)
                 if let helpURL { Link(t("quotaSources.editor.getKey"), destination: helpURL).font(.system(size: 10)) }
             }
+            if let note = descriptor.keyNote { Text(note.text).font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }
     }
 

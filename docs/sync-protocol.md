@@ -41,7 +41,7 @@ Mac 版和 Windows 版都按本文实现。`Tests/Fixtures/sync/` 里的样本�
 | `claude` | `accountUuid` + `/` + `organizationUuid`，转小写 | `.claude.json` 的 `oauthAccount`。默认目录时它在主目录下，即 `.claude` 的旁边；用 `CLAUDE_CONFIG_DIR` 另设的目录，它在目录里面 |
 | `codex` | `chatgpt_user_id` + `/` + `account_id` | `auth.json`；前者在 `id_token` 的 `https://api.openai.com/auth` 里 |
 | `grokbot` | `sub` 按 `\|` 分开的最后一段 | 访问令牌的内容部分 |
-| `glm`、`kimi`、`moonshot`、`minimax`、`deepseek`、`opencodego`、`openrouter`、`mimo`、`ollama`、`factory`、`commandcode`、`sakana`、`mistral` | 去掉首尾空白的 API key | 本机保存的 key |
+| `glm`、`kimi`、`moonshot`、`minimax`、`deepseek`、`opencodego`、`openrouter`、`mimo`、`ollama`、`factory`、`openaiapi`、`commandcode`、`sakana`、`mistral` | 去掉首尾空白的 API key | 本机保存的 key |
 | `stepfun` | `account.id` | `GET /step_plan/v1/usage` 的返回 |
 | `ark` | `account_id` + `/` + `user_id` | `arkcli usage plan --format json` 的 `viewer` |
 | `copilot` | GitHub 网址 + `/` + 用户名，转小写，例如 `https://github.com/octocat` | Copilot CLI 的 `account.getCurrentAuth` 返回的 `host` 和 `login`。旧版 CLI 的这个回答可能带着令牌，所以只在额度回答里有 `meters` 时才问 |
