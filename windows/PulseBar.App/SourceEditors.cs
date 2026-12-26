@@ -171,7 +171,8 @@ sealed class QuotaEditor
         List<UIElement?> parts = [];
         if (info.Regions.Length > 0)
             parts.Add(Sheets.Field(t("quotaSources.editor.region"), [.. info.Regions.Select(r => Controls.Choice(UI.Text(r.Name.Text, 12, Theme.TextPrimary), r.Id == region, true, () => Change(() => region = r.Id), r.Name.Text)), Sheets.Hint(t("quotaSources.editor.regionHint"))]));
-        var host = info.Regions.FirstOrDefault(r => r.Id == region)?.Host ?? t("quotaSources.editor.providerHost");
+        // MiMo 按量付费的 key 不发给所选站点，写两种 key 共同的域名。
+        var host = info.Id == "mimo" ? "xiaomimimo.com" : info.Regions.FirstOrDefault(r => r.Id == region)?.Host ?? t("quotaSources.editor.providerHost");
         var help = UI.Button(UI.Text(t("quotaSources.editor.getKey"), 10.5, Theme.Cyan), () => Process.Start(new ProcessStartInfo(k.Help) { UseShellExecute = true })?.Dispose(), k.Help);
         parts.Add(Sheets.Field(k.Label.Text, Detach(key.View), UI.Between(Sheets.Hint(t("quotaSources.editor.keyStorage", ("host", host))), help)));
         return UI.V(14, [.. parts]);

@@ -30,7 +30,8 @@ sealed class UsageView(AppState state, PopoverView view)
         var icon = UI.Icon(Icons.Export, 11, Theme.TextSecondary);
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         var export = UI.Button(new Border { Width = 26, Height = 26, CornerRadius = new(7), Background = Theme.Ink(0.05).Brush(), Child = icon }, () => view.ExportRequested(count), t("usage.export.title"));
-        export.IsEnabled = totals.Tokens != 0;
+        export.IsEnabled = state.CanExport(count);
+        if (!export.IsEnabled) export.Opacity = 0.4;
         var title = UI.H(6, UI.Text(t("usage.title"), 9.5, Theme.TextMuted, FontWeights.Bold, mono: true),
             state.Scan is { Total: > 20 } scan ? UI.Text(t("usage.scanning", ("done", scan.Done), ("total", scan.Total)), 9.5, Theme.Amber, FontWeights.SemiBold) : null);
         var manage = QuotasView.Link(t("usage.manageSources"), () => view.OpenSettings(SettingsPane.Usage));

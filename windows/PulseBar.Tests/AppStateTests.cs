@@ -49,6 +49,16 @@ public sealed class AppStateTests : ChineseTests
         Assert.Equal(17, state.Usage.Totals(1).Tokens);
     }
 
+    /// 导出读的是用量库：演示模式的数据目录里可能是这台电脑真实的用量，不能写进文件。
+    [Fact] public async Task DemoCannotExportRealUsage()
+    {
+        Log("a", @"C:\real", 10);
+        using (var state = Open()) { await state.RefreshUsage(); Assert.True(state.CanExport(7)); }
+        using var demo = AppState.CreateDemo(data, shared: false);
+        Assert.NotEqual(0, demo.Usage.Totals(7).Tokens);
+        Assert.False(demo.CanExport(7));
+    }
+
     /// 别的电脑版本较新时，同步来的图标这一版可能没有：不能让界面打不开。
     [Fact] public void UnknownIconIsEmpty() => Assert.Null(Theme.Logo("from-a-newer-version"));
 

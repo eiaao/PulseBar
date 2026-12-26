@@ -39,7 +39,7 @@ pwsh -File Scripts/build_windows.ps1
 
 ## 参数
 
-- `--demo`：演示数据，不读凭据和日志、不联网
+- `--demo`：演示数据，不读凭据和日志、不联网，也不能导出用量
 - `--snapshot 目录 [--shared] [--light] [--dpi 1.5] [--size Small|Large] [--lang en-US]`：用演示数据把各界面存成 PNG，`--shared` 加上另外两台电脑
 - `--data 目录`：换一个数据目录，默认 `%LOCALAPPDATA%\PulseBar`。这样启动的和 `--demo` 一样，不发系统通知，也不改登录项
 - `--scan 文件`：只扫描日志，写出各来源合计

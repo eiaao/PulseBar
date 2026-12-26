@@ -320,6 +320,9 @@ sealed class AppState : ISyncHost, IDisposable
         finally { totaling = false; }
     }
 
+    /// 演示数据不在用量库里，导出会写成这台电脑真实的用量。
+    public bool CanExport(int count) => !Demo && Usage.Totals(count).Tokens != 0;
+
     /// 用量页正在看的内容导出成 CSV：同样的时间范围（最近 `count` 天）、电脑和项目。
     public async Task<(string Name, byte[] Data)> UsageCsv(int count)
     {
