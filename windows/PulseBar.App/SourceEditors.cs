@@ -223,8 +223,6 @@ sealed class QuotaEditor
 /// 添加或编辑一个 Claude Code 数据目录。
 static class UsageEditor
 {
-    static readonly string[] brands = ["claude", "codex", "antigravity", "cursor", "kimi", "zai", "minimax", "deepseek", "opencode", "openrouter", "mimo", "ollama", "volcengine"];
-
     public static void Open(SettingsWindow window, AppState state, UsageSource? existing)
     {
         (FrameworkElement View, TextBox Box) path = default!, name = default!;
@@ -251,7 +249,7 @@ static class UsageEditor
             }
             else directory = Sheets.Field(t("usageSources.editor.directory"), Sheets.Wrap(existing.Root, 11.5, Theme.TextPrimary), Sheets.Hint(t("usageSources.editor.directoryFixed")));
             var icons = new WrapPanel { Margin = new(0, 0, -6, -6) };
-            foreach (var b in brands)
+            foreach (var b in Theme.Brands)
             {
                 var box = new Border { Child = UI.Badge(b, 30), Padding = new(3), CornerRadius = new(11), BorderThickness = new(1.5), BorderBrush = (b == brand ? Theme.Cyan : Colors.Transparent).Brush() };
                 var button = UI.Button(box, () => { brand = b; window.UpdateSheet(Build); }, b);

@@ -163,7 +163,10 @@ static class UI
     public static FrameworkElement Badge(string brandId, double size)
     {
         var accent = Theme.Brand(brandId);
-        var box = Box(new Image { Source = Theme.Logo(brandId), Width = size * 0.6, Height = size * 0.6 }, Theme.Fade(accent, 0.13), new(0), size * 0.28, Theme.Fade(accent, 0.32));
+        // 没有图标的写前两个字母，和 macOS 版一样。
+        FrameworkElement mark = Theme.Logo(brandId) is { } logo ? new Image { Source = logo, Width = size * 0.6, Height = size * 0.6 } : new TextBlock { Text = brandId[..Math.Min(2, brandId.Length)].ToUpperInvariant(), FontSize = size * 0.4, Foreground = accent.Brush(), FontWeight = FontWeights.Bold, FontFamily = Theme.Sans, VerticalAlignment = VerticalAlignment.Center };
+        mark.HorizontalAlignment = HorizontalAlignment.Center;
+        var box = Box(mark, Theme.Fade(accent, 0.13), new(0), size * 0.28, Theme.Fade(accent, 0.32));
         (box.Width, box.Height, box.VerticalAlignment) = (size, size, VerticalAlignment.Center);
         RenderOptions.SetBitmapScalingMode(box.Child, BitmapScalingMode.HighQuality);
         return box;

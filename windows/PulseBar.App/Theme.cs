@@ -66,15 +66,18 @@ static class Theme
         return Color.FromRgb((byte)(r * k), (byte)(g * k), (byte)(b * k));
     }
 
-    static readonly Dictionary<(string, bool), ImageSource?> logos = [];
+    /// 有图标的品牌，按选图标时的次序。
+    public static readonly string[] Brands = ["claude", "codex", "antigravity", "cursor", "kimi", "zai", "minimax", "deepseek", "opencode", "openrouter", "mimo", "ollama", "volcengine"];
+    static readonly Dictionary<(string, bool), ImageSource> logos = [];
 
+    /// 别的电脑版本较新时，同步来的图标这一版可能没有，这时为空。
     public static ImageSource? Logo(string id, bool? dark = null)
     {
+        if (!Brands.Contains(id)) return null;
         var key = (id, dark ?? Dark);
         if (logos.TryGetValue(key, out var known)) return known;
         var file = id switch { "codex" => "codex-knot", "kimi" => "kimi-dark", _ => id };
-        if (Application.GetResourceStream(new Uri($"/PulseBar;component/logos/{file}.png", UriKind.Relative)) is not { } resource) return null;
-        using var stream = resource.Stream;
+        using var stream = Application.GetResourceStream(new Uri($"/PulseBar;component/logos/{file}.png", UriKind.Relative)).Stream;
         var image = new BitmapImage();
         image.BeginInit();
         image.CacheOption = BitmapCacheOption.OnLoad;

@@ -49,6 +49,9 @@ public sealed class AppStateTests : ChineseTests
         Assert.Equal(17, state.Usage.Totals(1).Tokens);
     }
 
+    /// 别的电脑版本较新时，同步来的图标这一版可能没有：不能让界面打不开。
+    [Fact] public void UnknownIconIsEmpty() => Assert.Null(Theme.Logo("from-a-newer-version"));
+
     /// 换项目时，界面每次重画，写着的项目和数字都是同一个范围的。
     [Fact] public async Task ProjectAndNumbersChangeTogether()
     {
