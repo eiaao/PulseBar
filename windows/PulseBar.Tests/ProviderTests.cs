@@ -154,8 +154,8 @@ public sealed class ProviderTests : ChineseTests
         Eq("名字跟着语言变", m.Windows[1].Label.Text, I18n.t("window.scoped.weekly", ("name", I18n.t("provider.minimax.modelName"))));
     }
 
-    [Theory, InlineData("", 25), InlineData("  ", 25), InlineData("claude", 2), InlineData("CLAUDE", 2), InlineData("ｃｌａｕｄｅ", 2), InlineData("anthropic", 2), InlineData("chatgpt", 1), InlineData("gemini", 1), InlineData("cursor", 1), InlineData("grok build", 1), InlineData("opencode go", 1), InlineData("豆包", 1),
-     InlineData("智谱", 1), InlineData("z.ai", 1), InlineData("grok cursor", 1), InlineData("moonshot", 2), InlineData("月之暗面", 2), InlineData("开放平台", 1), InlineData("droid", 1), InlineData("阶跃", 1), InlineData("github", 1), InlineData("copilot", 1), InlineData("mistral", 1), InlineData("xai", 2), InlineData("sakana", 1), InlineData("command code", 1), InlineData("openai api", 1), InlineData("claude api", 1), InlineData("百炼", 1), InlineData("千问", 1), InlineData("claude openai", 0), InlineData("nothing", 0)]
+    [Theory, InlineData("", 26), InlineData("  ", 26), InlineData("claude", 2), InlineData("CLAUDE", 2), InlineData("ｃｌａｕｄｅ", 2), InlineData("anthropic", 2), InlineData("chatgpt", 1), InlineData("gemini", 1), InlineData("cursor", 1), InlineData("grok build", 1), InlineData("opencode go", 1), InlineData("豆包", 1),
+     InlineData("智谱", 1), InlineData("z.ai", 1), InlineData("grok cursor", 1), InlineData("moonshot", 2), InlineData("月之暗面", 2), InlineData("开放平台", 1), InlineData("droid", 1), InlineData("阶跃", 1), InlineData("github", 1), InlineData("copilot", 1), InlineData("mistral", 1), InlineData("xai", 3), InlineData("sakana", 1), InlineData("command code", 1), InlineData("openai api", 1), InlineData("claude api", 1), InlineData("百炼", 1), InlineData("千问", 1), InlineData("supergrok", 1), InlineData("claude openai", 0), InlineData("nothing", 0)]
     public void SearchByNameAndAlias(string query, int count) => Assert.Equal(count, ProviderInfo.All.Count(p => p.Matches(query)));
 
     [Fact] public void AddedSourcesAlsoMatchTheirNickname()

@@ -60,14 +60,14 @@ static class Theme
         {
             "claude" => (0.88, 0.50, 0.36), "codex" => (0.16, 0.82, 0.62), "antigravity" => (0.33, 0.62, 1.00), "deepseek" => (0.34, 0.52, 1.00),
             "kimi" => (0.18, 0.84, 0.78), "minimax" => (0.98, 0.34, 0.46), "cursor" => (0.30, 0.78, 0.98), "zai" => (0.25, 0.72, 0.98),
-            "opencode" => (0.98, 0.70, 0.40), "openrouter" => (0.58, 0.54, 1.00), "mimo" => (1.00, 0.48, 0.16), "ollama" => (0.72, 0.76, 0.82), "volcengine" => (0.16, 0.62, 1.00), "copilot" => (0.62, 0.50, 0.98), "moonshot" => (0.45, 0.58, 0.98), "factory" => (0.93, 0.45, 0.20), "stepfun" => (0.22, 0.56, 1.00), "mistral" => (1.00, 0.48, 0.18), "xai" => (0.62, 0.68, 0.78), "sakana" => (0.93, 0.30, 0.22), "commandcode" => (0.55, 0.80, 0.45), "bailian" => (0.38, 0.36, 0.93), "qwen" => (0.38, 0.36, 0.93), _ => (0.22, 0.78, 0.96),
+            "opencode" => (0.98, 0.70, 0.40), "openrouter" => (0.58, 0.54, 1.00), "mimo" => (1.00, 0.48, 0.16), "ollama" => (0.72, 0.76, 0.82), "volcengine" => (0.16, 0.62, 1.00), "copilot" => (0.62, 0.50, 0.98), "moonshot" => (0.45, 0.58, 0.98), "factory" => (0.93, 0.45, 0.20), "stepfun" => (0.22, 0.56, 1.00), "mistral" => (1.00, 0.48, 0.18), "xai" => (0.62, 0.68, 0.78), "sakana" => (0.93, 0.30, 0.22), "commandcode" => (0.55, 0.80, 0.45), "bailian" => (0.38, 0.36, 0.93), "qwen" => (0.38, 0.36, 0.93), "grok" => (0.45, 0.47, 0.52), _ => (0.22, 0.78, 0.96),
         };
         var k = dark ?? Dark ? 255 : 255 * 0.7;
         return Color.FromRgb((byte)(r * k), (byte)(g * k), (byte)(b * k));
     }
 
     /// 有图标的品牌，按选图标时的次序。
-    public static readonly string[] Brands = ["claude", "codex", "antigravity", "cursor", "kimi", "moonshot", "zai", "minimax", "deepseek", "opencode", "openrouter", "mimo", "ollama", "volcengine", "stepfun", "copilot", "mistral", "xai", "sakana", "commandcode", "bailian", "qwen"];
+    public static readonly string[] Brands = ["claude", "codex", "antigravity", "cursor", "kimi", "moonshot", "zai", "minimax", "deepseek", "opencode", "openrouter", "mimo", "ollama", "volcengine", "stepfun", "copilot", "mistral", "xai", "sakana", "commandcode", "bailian", "qwen", "grok"];
     static readonly Dictionary<(string, bool), ImageSource> logos = [];
 
     /// 没有图标时写的字母，和 macOS 版一样。Factory 的官方图标没有给使用许可。

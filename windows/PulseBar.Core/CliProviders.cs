@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -17,6 +18,15 @@ static class Cli
         try { using var doc = JsonDocument.Parse(errors); if (doc.RootElement.Get("error")?.Str("message") is { } message) return message; }
         catch (JsonException) { }
         return CommandLine.Reason(code, errors);
+    }
+
+    /// 每行一个 JSON 的输出里，第一行符合条件的。别的消息和还没收全的行解不出来，跳过。
+    public static JsonElement? Line(byte[] output, Func<JsonElement, bool> matches)
+    {
+        foreach (var line in Encoding.UTF8.GetString(output).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            try { using var doc = JsonDocument.Parse(line); if (matches(doc.RootElement)) return doc.RootElement.Clone(); }
+            catch (JsonException) { }
+        return null;
     }
 }
 
@@ -114,5 +124,56 @@ static class QwenCloudProvider
         }
         if (snapshot.Windows.Count > 0) return snapshot;
         throw plan.Items("diagnostics").Select(d => d.Need("errorMessage")).FirstOrDefault() is { } reason ? new(Cli.Reply("qwencloud", reason)) : Cli.NoQuota("Qwen Cloud");
+    }
+}
+
+/// 终端里的 Grok（SuperGrok 等订阅）：启动用户装的 `grok`，用它给编辑器用的本机协议问一次额度就退出。不建会话，不发提问。
+/// 方法没写进公开文档，格式取自官方开源代码：https://github.com/xai-org/grok-build 的 crates/codegen/xai-grok-shell/src/extensions/billing.rs
+static class GrokCliProvider
+{
+    /// 官方安装脚本和 npm 包都装到第一个位置；用不了时 npm 的入口还在第二个位置。
+    public static readonly string[] Tools = [@"%USERPROFILE%\.grok\bin\grok.exe", @"%APPDATA%\npm\grok.cmd"];
+    const string Login = "grok login";
+    const int BillingId = 2;
+
+    public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
+    {
+        var tool = CommandLine.Find(c.Source, "grok.exe", "grok.cmd") ?? throw Cli.NotFound("grok", "npm install -g @xai-official/grok", Login);
+        var (code, output, errors) = await CommandLine.Converse(tool, "grok", c.ProbeDirectory, 30, Questions, [], "--no-auto-update", "agent", "stdio");
+        return Read(Answer(BillingId, output) ?? throw new ProviderException(Cli.Reply("Grok CLI", CommandLine.Reason(code, errors))), DateTimeOffset.Now);
+    }
+
+    public static readonly Dialogue Questions = new([
+        [.. """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}}"""u8, (byte)'\n'],
+        [.. """{"jsonrpc":"2.0","id":2,"method":"_x.ai/billing","params":{}}"""u8, (byte)'\n']], (index, output) => Answer(index + 1, output) is null ? Progress.Waiting : Progress.Next);
+
+    /// 中间会夹着通知，它也可能反过来发请求，那些都带着 `method`。
+    static JsonElement? Answer(int id, byte[] output) => Cli.Line(output, m => m.Get("method") is null && m.Get("id") is { ValueKind: JsonValueKind.Number } n && n.GetInt64() == id);
+
+    public static ProviderSnapshot Read(JsonElement reply, DateTimeOffset now)
+    {
+        if (reply.Get("error") is { } error) throw error.Num("code") == -32000 ? Cli.SignedOut("grok", Login) : new(Cli.Reply("Grok CLI", error.Need("message")));
+        var billing = reply.Get("result");
+        var config = billing?.Get("config");
+        var snapshot = new ProviderSnapshot(billing?.Str("subscription_tier"), now);
+        // 0–100；没有就是不知道，不是 0。
+        if (config?.Num("creditUsagePercent") is { } used)
+        {
+            var period = config.Value.Get("currentPeriod");
+            var (start, end) = (Parse.Iso(period?.Str("start")), Parse.Iso(period?.Str("end")));
+            var seconds = (end - start)?.TotalSeconds;
+            snapshot.Windows.Add(new("credits", period?.Str("type") switch { "USAGE_PERIOD_TYPE_WEEKLY" => Msg.Of("window.weekly"), "USAGE_PERIOD_TYPE_MONTHLY" => Msg.Of("window.monthly"), _ => QuotaWindow.LabelFor(seconds) }, used, end, seconds));
+        }
+        // 美分；是 0 时整个对象可能写成 `{}`。预付余额按记账习惯可能是负数，官方客户端显示时都取绝对值。
+        double? Dollars(string field) => config?.Get(field) is { } cents ? Math.Abs(cents.Num("val") ?? 0) / 100 : null;
+        static string Usd(double value) => Parse.Money((decimal)value, "USD");
+        if (Dollars("prepaidBalance") is { } prepaid)
+        {
+            snapshot.Balances.Add(new(Msg.Of("provider.xai.prepaid"), Usd(prepaid), null));
+            snapshot.Amounts.Add(new("USD", "topped_up", prepaid));
+        }
+        // 上限是 0 就是没开按量付费。
+        if (Dollars("onDemandCap") is > 0 and var cap && Dollars("onDemandUsed") is { } spent) snapshot.Balances.Add(new(Msg.Of("provider.grokcli.onDemand"), $"{Usd(spent)} / {Usd(cap)}", null));
+        return snapshot.Windows.Count + snapshot.Balances.Count > 0 ? snapshot : throw Cli.NoQuota("Grok CLI");
     }
 }

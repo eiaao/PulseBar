@@ -41,4 +41,35 @@ public sealed class CliProviderTests : ChineseTests
         Eq("没登录", QwenCloudProvider.Failure(2, """{"error":{"code":"AUTH_REQUIRED","message":"Not authenticated. Run: qwencloud login","exit_code":2}}""").Msg.Text, SignedOut("qwencloud", "qwencloud login"));
         Assert.Contains("could not be reached", QwenCloudProvider.Failure(3, """{"error":{"code":"NETWORK_ERROR","message":"The service could not be reached.","exit_code":3}}""").Msg.Text);
     }
+
+    static byte[] Lines(params string[] lines) => Encoding.UTF8.GetBytes(string.Concat(lines.Select(l => l + "\n")));
+
+    [Fact] public void GrokCli()
+    {
+        static ProviderSnapshot Read(string config, string tier = ""","subscription_tier":"SuperGrok" """) => GrokCliProvider.Read(J($$$"""{"jsonrpc":"2.0","id":2,"result":{"config":{{{config}}}{{{tier}}} } }"""), now);
+        var noQuota = I18n.t("provider.cli.noQuota", ("provider", "Grok CLI"));
+        var s = Read("""{"creditUsagePercent":37.5,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2027-01-11T00:00:00Z","end":"2027-01-18T00:00:00Z"},"prepaidBalance":{"val":1250},"onDemandCap":{"val":5000},"onDemandUsed":{}}""");
+        Eq("每周", (s.Windows[0].UsedPercent, Kinds(s), s.Windows[0].ResetsAt, s.Plan), (37.5, "week", Iso("2027-01-18T00:00:00Z"), "SuperGrok"));
+        Eq("金额", (Values(s), s.Amounts.Single().Value), ("$12.50|$0.00 / $50.00", 12.5));
+        // 记账时余额是负数，`-453` 是还剩 $4.53。存成负的，花费和充值会反过来。
+        s = Read("""{"creditUsagePercent":100,"prepaidBalance":{"val":-453}}""");
+        Eq("负的预付", (Values(s), s.Amounts.Single().Value), ("$4.53", 4.53));
+        // 上限是 0 就是没开按量付费，用没用过都不列，也不能单靠它就算查到了。
+        foreach (var cap in new[] { "{}", """{"val":0}""" })
+        {
+            Eq("没开按量", Values(Read($$$"""{"prepaidBalance":{"val":750},"onDemandCap":{{{cap}}},"onDemandUsed":{"val":50}}""")), "$7.50");
+            Throws("什么都没有", () => Read($$"""{"onDemandCap":{{cap}},"onDemandUsed":{{cap}} }"""), noQuota);
+        }
+        // 没给百分比是不知道，不能画成 0%。
+        s = Read("""{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_MONTHLY"},"prepaidBalance":{},"onDemandCap":{},"onDemandUsed":{}}""");
+        Eq("不知道", (s.Windows.Count, Values(s)), (0, "$0.00"));
+        Throws("没有 config", () => Read("null", ""), noQuota);
+        Throws("没登录", () => GrokCliProvider.Read(J("""{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required"}}"""), now), SignedOut("grok", "grok login"));
+
+        // 通知、它反过来发的请求、还没收全的行，都不算回答。
+        const string hello = """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""", notice = """{"jsonrpc":"2.0","method":"_x.ai/mcp/servers_updated","params":{"mcpServers":[]}}""", ask = """{"jsonrpc":"2.0","id":2,"method":"fs/read_text_file","params":{}}""", answer = """{"jsonrpc":"2.0","id":2,"result":{}}""";
+        var progress = GrokCliProvider.Questions.Progress;
+        Eq("进度", new[] { progress(0, []), progress(0, Lines(hello)), progress(1, Lines(hello, notice, ask)), progress(1, Lines(hello, notice, ask, answer)[..^4]), progress(1, Lines(hello, notice, ask, answer)) },
+            new[] { Progress.Waiting, Progress.Next, Progress.Waiting, Progress.Waiting, Progress.Next });
+    }
 }

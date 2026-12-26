@@ -150,6 +150,11 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
             Keywords = ["通义千问", "千问", "qwencloud"], Tools = QwenCloudProvider.Tools, SuggestedMinutes = 10,
             Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "qwencloud subscription tokenplan status")), "provider.qwencloud.detail")],
         },
+        new("grokcli", "Grok CLI", "grok", GrokCliProvider.Fetch)
+        {
+            Keywords = ["xAI", "SuperGrok"], Tools = GrokCliProvider.Tools, SuggestedMinutes = 10,
+            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "grok agent stdio")), "provider.grokcli.detail")],
+        },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。
