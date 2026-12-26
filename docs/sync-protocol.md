@@ -41,10 +41,16 @@ Mac 版和 Windows 版都按本文实现。`Tests/Fixtures/sync/` 里的样本�
 | `claude` | `accountUuid` + `/` + `organizationUuid`，转小写 | `.claude.json` 的 `oauthAccount`。默认目录时它在主目录下，即 `.claude` 的旁边；用 `CLAUDE_CONFIG_DIR` 另设的目录，它在目录里面 |
 | `codex` | `chatgpt_user_id` + `/` + `account_id` | `auth.json`；前者在 `id_token` 的 `https://api.openai.com/auth` 里 |
 | `grokbot` | `sub` 按 `\|` 分开的最后一段 | 访问令牌的内容部分 |
-| `glm`、`kimi`、`moonshot`、`minimax`、`deepseek`、`opencodego`、`openrouter`、`mimo`、`ollama`、`factory` | 去掉首尾空白的 API key | 本机保存的 key |
+| `glm`、`kimi`、`moonshot`、`minimax`、`deepseek`、`opencodego`、`openrouter`、`mimo`、`ollama`、`factory`、`claudeapi`、`openaiapi`、`commandcode`、`sakana`、`mistral` | 去掉首尾空白的 API key | 本机保存的 key |
 | `stepfun` | `account.id` | `GET /step_plan/v1/usage` 的返回 |
 | `ark` | `account_id` + `/` + `user_id` | `arkcli usage plan --format json` 的 `viewer` |
 | `copilot` | GitHub 网址 + `/` + 用户名，转小写，例如 `https://github.com/octocat` | Copilot CLI 的 `account.getCurrentAuth` 返回的 `host` 和 `login`。旧版 CLI 的这个回答可能带着令牌，所以只在额度回答里有 `meters` 时才问 |
+| `xai` | 团队编号（UUID，小写） | `GET /auth/management-keys/validation` 的 `scopeId` |
+| `bailian` | 空 | 命令的输出里没有账号 |
+| `qwencloud` | 空 | 命令的输出里没有账号 |
+| `grokcli` | 空 | 回答里没有账号 |
+| `qoder` | `userId` | `qodercli` 的 `get_usage_info` 回答 |
+| `muse` | 空 | 命令的输出里没有账号 |
 | `antigravity` | 登录邮箱，转小写 | 查额度那次运行的日志，见下 |
 
 Antigravity 的 `agy usage --json` 不返回账号，但每次运行都会在日志里写一行 `OAuth: authenticated successfully as <邮箱>`。查额度时改用 `agy --log-file <临时文件> usage --json`（参数必须在 `usage` 前面），从这份日志里取邮箱，读完就删掉。这样邮箱和额度来自同一次查询，也不用翻用户的历史日志。邮箱显示在本机的详情页，并存在本机的额度缓存里；不传给别的机器，对方只收到账号标识。旧版 `agy` 不认识这个参数，会以“flags provided but not defined”退出，这时去掉参数再查一次，账号为空。这行日志不是官方承诺的格式，以后变了就读不到，标识为空，额度照常显示。2026-12-23 在 Mac 上用 agy 1.6.2 实测可行，Windows 待验证。
@@ -153,6 +159,7 @@ keys = HKDF-SHA256(ikm = 组密钥, salt = Rc ‖ Rs, info = "pulsebar-session-v
 - `snapshot.resetsAt` 是上次**成功**读到重置卡的时刻，读到零张也算；没读过为 `null`。查询被拒、或回复里没有重置卡而沿用旧结果时，它不变。两边现有的 `resetsFetchedAt` 是上次查询的时刻，失败也会更新，只能用来限频，所以要另存一个成功时刻，和重置卡列表一起更新。
 - `error` 只传种类：`auth`（要重新登录）、`setup`（没装或没配置）、`limited`、`network`、`changed`（格式变了）、`other`。**错误原文不传**，里面会有目录和 WSL 用户名。
 - `notes` 只传没有参数的词条，理由相同。
+- 来源是订阅、余额还是花费，由各自的厂商表决定，不在消息里传。花费（OpenAI API、Claude API）借 `balances` 传：第一项的 `label` 是 `provider.spending.month`，参数 `year`、`month` 是查的那个 UTC 月份，`value` 是那个月已花的金额；`windows` 为空，也不写历史。对方的版本不认识这个 `provider` 时，整个来源不显示，同一条消息里的其他来源不受影响，所以不用升协议版本。
 - `scannedAt` 是最近一轮扫描开始的时刻。`asOf` 是这个用量来源统计完整到什么时候：这轮列出了它的目录，才更新为扫描开始的时刻；目录读不了、用户自己添加的目录不见了、WSL 没在运行，或整轮失败，都保留原值。自动发现的来源没有目录是没装，照常更新。个别日志读不了不影响它，设置页已有提示。
 - 文字用两边相同的词条格式 `{"key":…,"params":{…}}`。不认识的 `key`：窗口名按时长起名，其余显示“对方版本较新，无法显示”。
 - `duration` 是秒，可以有小数；其余时间都是毫秒。

@@ -1429,11 +1429,426 @@ extension QuotaHistoryStore {
         #expect(isGone(try Data(contentsOf: file)))
     }
 
+    /// nvm 之类把 node 和脚本放在一个目录里，这个目录不在应用的 PATH 里。
+    @Test func scriptFindsTheInterpreterBesideIt() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "pb-node-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (name, text) in [("pb-node", "#!/bin/sh\necho ran $1\n"), ("tool", "#!/usr/bin/env pb-node\n")] {
+            let file = folder.appending(path: name)
+            try Data(text.utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        let result = try await CLIRunner.run(folder.appending(path: "tool").path, [], timeout: 20)
+        #expect(result.stdoutText.hasPrefix("ran "))
+    }
+
     /// 已经退出的程序再写会收到 SIGPIPE，不能把应用带走。
     @Test func programThatExitsAtOnceReportsItsError() async throws {
         let result = try await run("exec 0<&-; echo got one; sleep 0.3; echo 'unknown option' >&2; exit 3", timeout: 20)
         #expect(result.exitCode == 3)
         #expect(result.stderrText.contains("unknown option"))
+    }
+}
+
+// MARK: - Mistral
+
+/// 样例取自官方开源的 mistral-vibe：https://github.com/mistralai/mistral-vibe 的 tests/app_server/test_billing.py ；数字写成字符串的见 https://docs.mistral.ai/api/endpoint/beta/billing
+@Suite struct MistralParsing {
+    let p = MistralProvider()
+
+    @Test func windowsOfEachBudget() throws {
+        let s = try p.parse(json("""
+        {"vibe_budget":{"usage_percentage":42.5,"initial_budget":300.0,"currency":"EUR","reset_at":"2027-02-01T00:00:00Z","payg_enabled":false,"windows":[
+           {"name":"month","counts_for":"customer","amount":300.0,"used":127.5,"usage_percentage":42.5,"resets_at":"2027-02-01T00:00:00Z"},
+           {"name":"week","counts_for":"user","amount":100.0,"used":70.0,"usage_percentage":"70","resets_at":"2027-01-20T09:00:00Z"},
+           {"name":"5h","counts_for":"user","amount":50.0,"used":0.0,"usage_percentage":0.0,"resets_at":null},
+           {"name":"day","counts_for":"user","amount":50.0,"used":5.0,"usage_percentage":10.0,"resets_at":null}]},
+         "api_budget":{"initial_budget":"300","reset_at":"2027-02-01T00:00:00Z","usage_percentage":"3.5"}}
+        """), now: now)
+        #expect(s.windows.map(\.label.zh) == ["Vibe 每月", "Vibe 每周", "Vibe 5 小时", "Vibe day 额度", "API 每月"])
+        #expect(s.windows.map(\.usedPercent) == [42.5, 70, 0, 10, 3.5])
+        #expect(s.windows.map(\.isWeekly) == [false, true, false, false, false])
+        #expect(s.windows.map(\.isFiveHour) == [false, false, true, false, false])
+        #expect(s.windows[2].resetsAt == nil)
+        #expect(s.windows[4].resetsAt == QuotaDates.iso("2027-02-01T00:00:00Z"))
+    }
+
+    /// 套餐里没有的额度接口也写 0%，不能画成满额。金额移除以后只看 `included`。
+    @Test func budgetsOutsideThePlanAreLeftOut() throws {
+        let s = try p.parse(json(#"{"vibe_budget":{"usage_percentage":42.5,"included":true,"reset_at":"2027-02-01T00:00:00Z"},"api_budget":{"usage_percentage":0,"initial_budget":0,"reset_at":null}}"#), now: now)
+        #expect(s.windows.map(\.id) == ["vibe-month"])
+        #expect(s.windows.map(\.label.zh) == ["每月"]) // 只有一份额度，不用写是哪份
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.mistral.noAllowance"))) {
+            try p.parse(json(#"{"vibe_budget":{"usage_percentage":0,"included":false,"initial_budget":300},"api_budget":null}"#), now: now)
+        }
+    }
+}
+
+// MARK: - xAI API
+
+/// 样例取自官方文档：https://docs.x.ai/developers/rest-api-reference/management/billing 、 /management/auth
+@Suite struct XAIParsing {
+    let p = XAIProvider()
+
+    private func balance(_ total: String) -> Data { json(#"{"changes":[{"teamId":"65c1e471-205f-4566-9c5a-07198bcdf4ce","changeOrigin":"PURCHASE","topupStatus":"SUCCEEDED","amount":{"val":"-1000"}}],"total":{"val":"\#(total)"}}"#) }
+    private func invoice(used: String, owed: String = "0") -> Data {
+        json(#"{"coreInvoice":{"lines":[],"amountBeforeVat":"\#(owed)","vatCost":"0","amountAfterVat":"\#(owed)","totalWithCorr":{"val":"0"},"prepaidCredits":{"val":"-4500"},"prepaidCreditsUsed":{"val":"\#(used)"}},"effectiveSpendingLimit":"20000","defaultCredits":"0","billingCycle":{"year":2025,"month":11}}"#)
+    }
+
+    /// 金额的符号是反的，单位是美分；这个月花掉的还没从余额里扣。
+    @Test func signsAreReversedAndThisMonthIsDeducted() throws {
+        let s = try p.parse(balance: balance("-1000"), invoice: invoice(used: "-250"), now: now)
+        #expect(s.balances.map(\.value.zh) == ["$7.50"])
+        #expect(s.balances[0].detail?.zh == "账面 $10.00 · 本月已用、还没入账 $2.50")
+        #expect(s.balanceAmounts == [BalanceAmount(currency: "USD", kind: .toppedUp, value: 7.5)])
+    }
+
+    /// 预付用完后的花费月底另付，不从余额里扣。
+    @Test func invoiceIsShownApart() throws {
+        let s = try p.parse(balance: balance("-1000"), invoice: invoice(used: "-1000", owed: "321"), now: now)
+        #expect(s.balances.map(\.value.zh) == ["$0.00", "$3.21"])
+    }
+
+    @Test func billingNeedsATeamKey() throws {
+        #expect(try p.parseTeam(json(#"{"apiKeyId":"b86ba29d-9f47-4b3a-a6ae-e69432d5f0dc","teamId":"65c1e471-205f-4566-9c5a-07198badf4ce","scope":"SCOPE_TEAM","scopeId":"65c1e471-205f-4566-9c5a-07198badf4ce","acls":[]}"#)) == "65c1e471-205f-4566-9c5a-07198badf4ce")
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.xai.organizationKey"))) {
+            try p.parseTeam(json(#"{"scope":"SCOPE_ORGANIZATION","scopeId":"65c1e471-205f-4566-9c5a-07198badf4ce"}"#))
+        }
+    }
+}
+
+// MARK: - Sakana AI
+
+/// 样例取自官方开源的 SakanaCode：https://github.com/SakanaAI/SakanaCode 的 core/src/providers.rs
+@Suite struct SakanaParsing {
+    let p = SakanaProvider()
+
+    @Test func windowsAndBalance() throws {
+        let s = try p.parse(json("""
+        {"billing_mode":"subscription","plan":null,"window_seconds":18000,
+         "window_usage":{"usage_percent":10.164691041666666,"reset_at":"2027-01-15T10:43:32Z"},
+         "weekly_usage":{"usage_percent":13.250057826086955,"reset_at":"2027-01-18T00:00:00Z"},
+         "pay_as_you_go":{"available_amount_micro_usd":-2510000}}
+        """), now: now)
+        #expect(s.windows.map(\.isFiveHour) == [true, false])
+        #expect(s.windows.map(\.isWeekly) == [false, true])
+        #expect(s.windows.map(\.usedPercent) == [10.164691041666666, 13.250057826086955])
+        #expect(s.windows[0].resetsAt == QuotaDates.iso("2027-01-15T10:43:32Z"))
+        #expect(s.balances.map(\.value.zh) == ["-$2.51"])
+        #expect(s.balanceAmounts?.map(\.value) == [-2.51])
+    }
+
+    /// 样例取自官方客户端 cli/src/tui/app/usage.rs 的测试：没有订阅的也会带着窗口数据，按量付费只看余额，后付费和不认识的什么都不显示。
+    @Test func onlySubscriptionsHaveWindows() throws {
+        func reply(_ mode: String) -> Data { json(#"{"billing_mode":"\#(mode)","window_seconds":18000,"window_usage":{"usage_percent":40,"reset_at":null},"weekly_usage":{"usage_percent":50,"reset_at":null},"pay_as_you_go":{"available_amount_micro_usd":12345678}}"#) }
+        #expect(try p.parse(reply("subscription_then_payasyougo"), now: now).windows.count == 2)
+        let payg = try p.parse(reply("payasyougo"), now: now)
+        #expect(payg.windows.isEmpty)
+        #expect(payg.balances.map(\.value.zh) == ["$12.35"])
+        for mode in ["postpaid_invoice", "something_new"] {
+            #expect(throws: ProviderError.vendor(LocalizedMessage("provider.sakana.otherBilling", ["mode": mode]))) { try p.parse(reply(mode), now: now) }
+        }
+    }
+
+    /// 官方客户端把缺的部分都当作未知。
+    @Test func missingSectionsAreUnknown() throws {
+        let s = try p.parse(json(#"{"billing_mode":"payasyougo","pay_as_you_go":{"available_amount_micro_usd":5000000}}"#), now: now)
+        #expect(s.windows.isEmpty)
+        #expect(s.balances.map(\.value.zh) == ["$5.00"])
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.sakana.noQuota"))) { try p.parse(json(#"{"window_usage":null,"weekly_usage":null}"#), now: now) }
+    }
+}
+
+// MARK: - Command Code
+
+/// 字段按官方 npm 包 command-code 1.100.3 的用法写；`monthlyCreditsGranted` 来自第三方样例。
+@Suite struct CommandCodeParsing {
+    let p = CommandCodeProvider()
+    private let active = json(#"{"success":true,"data":{"status":"active","planId":"individual-pro-v1","currentPeriodEnd":"2027-02-01T00:00:00.000Z"}}"#)
+
+    @Test func windowsMonthAndExtraCredits() throws {
+        let s = try p.parse(credits: json("""
+        {"credits":{"monthlyCredits":20,"monthlyCreditsGranted":80,"purchasedCredits":12.5,"freeCredits":3},
+         "windowLimits":{"limited":true,"fiveHour":{"used":4,"cap":16,"resetAt":1800007200000},"weekly":{"used":40,"cap":40,"resetAt":"1800259200000"}}}
+        """), subscription: active, now: now)
+        #expect(s.windows.map(\.usedPercent) == [25, 100, 75]) // monthlyCredits 是剩下的
+        #expect(s.windows.map(\.isFiveHour) == [true, false, false])
+        #expect(s.windows.map(\.isWeekly) == [false, true, false])
+        #expect(s.windows.map(\.resetsAt) == [now.addingTimeInterval(7200), now.addingTimeInterval(3 * 86400), QuotaDates.iso("2027-02-01T00:00:00Z")])
+        #expect(s.balances.map(\.value.zh) == ["20 Credits", "$12.50", "$3.00"])
+        #expect(s.balanceAmounts?.map(\.value) == [12.5, 3])
+    }
+
+    /// 没给每月总量就不画每月的环；只按量付费的没有窗口。
+    @Test func unknownTotalsAndPayAsYouGoHaveNoRings() throws {
+        let noTotal = try p.parse(credits: json(#"{"credits":{"monthlyCredits":20,"purchasedCredits":0},"windowLimits":{"limited":true,"fiveHour":{"used":0,"cap":16}}}"#), subscription: active, now: now)
+        #expect(noTotal.windows.map(\.id) == ["5h"])
+        #expect(noTotal.balances.map(\.value.zh) == ["20 Credits", "$0.00"])
+        let payg = try p.parse(credits: json(#"{"credits":{"monthlyCredits":0,"purchasedCredits":9},"windowLimits":{"limited":false,"fiveHour":{"used":0,"cap":16}}}"#), subscription: json(#"{"success":true,"data":null}"#), now: now)
+        #expect(payg.windows.isEmpty)
+        #expect(payg.balances.map(\.value.zh) == ["$9.00"])
+    }
+}
+
+// MARK: - 阿里云百炼
+
+/// 样例按官方仓库 https://github.com/modelstudioai/cli 的 coding-plan-usage.test.ts 和 token-plan-usage.test.ts；出错的输出来自 bl 2.28.0 在空的主目录里运行。
+@Suite struct BailianParsing {
+    let p = BailianProvider()
+    private func ok(_ text: String) -> CLIResult { CLIResult(stdout: json(text), stderr: Data(), exitCode: 0) }
+    private func failed(_ code: Int32, _ message: String) -> CLIResult { CLIResult(stdout: Data(), stderr: json(#"{"error":{"code":\#(code),"message":"\#(message)"}}"#), exitCode: code) }
+    private let coding = #"{"instanceType":"pro","per5Hour":{"usedQuota":38,"totalQuota":100,"percentage":0.38,"resetTime":1786000000000},"perWeek":{"usedQuota":1,"totalQuota":4,"percentage":0.25},"perBillMonth":{"totalQuota":100}}"#
+    private let token = #"{"per5HourPercentage":0.43,"per5HourResetTime":1785868560000,"per1WeekPercentage":0.13,"per1WeekResetTime":1786417680000,"hasQuotaData":true}"#
+
+    @Test func codingPlanOnly() throws {
+        let s = try p.parse(coding: ok(coding), token: ok(#"{"hasQuotaData":false}"#), now: now)
+        #expect(s.windows.map(\.label.zh) == ["5 小时", "每周"]) // 没有百分比的那一段不当作 0
+        #expect(s.windows.map(\.usedPercent) == [38, 25])
+        #expect(s.windows[0].isFiveHour && s.windows[1].isWeekly)
+        #expect(s.windows[0].resetsAt == Date(timeIntervalSince1970: 1_786_000_000))
+        #expect(s.plan == "Pro")
+    }
+
+    @Test func bothPlansAreTwoPools() throws {
+        let s = try p.parse(coding: ok(coding), token: ok(token), now: now)
+        guard case let .multiPool(pools, _) = s.windowLayout.mode else { Issue.record("没有分成两个池"); return }
+        #expect(pools.map(\.displayPoolName.zh) == ["Coding Plan", "Token Plan"])
+        #expect(pools[1].fiveHour?.usedPercent == 43 && pools[1].weekly?.usedPercent == 13)
+    }
+
+    @Test func oneFailingPlanLeavesTheOther() throws {
+        let s = try p.parse(coding: failed(6, "socket closed"), token: ok(token), now: now)
+        #expect(s.windows.count == 2)
+        #expect(s.notes.map(\.zh) == ["Coding Plan 返回错误：socket closed"])
+    }
+
+    @Test func nothingToShowIsAnError() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.bailian.noPlan"))) { try p.parse(coding: ok("{}"), token: ok(#"{"hasQuotaData":false}"#), now: now) }
+        #expect(throws: ProviderError.authExpired(LocalizedMessage("provider.cli.signedOut", ["provider": "bl", "command": "bl auth login --oauth"]))) {
+            try p.parse(coding: failed(3, "No console access token found."), token: failed(3, "No console access token found."), now: now)
+        }
+    }
+}
+
+// MARK: - Qwen Cloud
+
+/// 样例按官方仓库 https://github.com/QwenCloud/qwencloud-cli 的 tests/commands/subscription/status.test.ts；没登录的输出来自 1.10.0 在空的主目录里运行。
+@Suite struct QwenCloudParsing {
+    let p = QwenCloudProvider()
+    private func reply(_ status: String, tiers: String = "[]", diagnostics: String = "[]") -> Data {
+        json(#"{"product":"Token Plan","individual":{"edition":"individual","status":"\#(status)","name":"Lite","specCode":"lite","endAt":"2026-12-20T00:00:00.000Z","tiers":\#(tiers),"completeness":"complete","diagnostics":\#(diagnostics)},"diagnostics":[]}"#)
+    }
+
+    @Test func tiersAreWindows() throws {
+        let s = try p.parse(reply("active", tiers: #"[{"tier":"lite","windowType":"monthly","usedPct":25,"remainingPct":75,"resetAt":null},{"tier":"lite","windowType":"weekly","usedPct":0,"remainingPct":100,"resetAt":"2026-12-01T00:00:00.000Z"}]"#), now: now)
+        #expect(s.windows.map(\.label.zh) == ["每月", "每周"])
+        #expect(s.windows.map(\.usedPercent) == [25, 0])
+        #expect(s.windows.map(\.resetsAt) == [nil, QuotaDates.iso("2026-12-01T00:00:00Z")]) // 套餐到期时间不当作重置时间
+        #expect(s.windows[1].isWeekly)
+        #expect(s.plan == "Lite")
+    }
+
+    @Test func missingNumbersAreErrors() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.qwencloud.noPlan"))) { try p.parse(reply("not_subscribed"), now: now) }
+        #expect(throws: ProviderError.vendor(LocalizedMessage("error.vendorReply", ["provider": "qwencloud", "reason": "The response could not be verified."]))) {
+            try p.parse(reply("active", tiers: #"[{"tier":"lite","windowType":"weekly","usedPct":null,"remainingPct":null,"resetAt":null}]"#,
+                              diagnostics: #"[{"api":"usage","errorCode":"PROTOCOL_ERROR","errorMessage":"The response could not be verified."}]"#), now: now)
+        }
+    }
+
+    @Test func signedOutSaysWhatToRun() {
+        let signedOut = CLIResult(stdout: Data(), stderr: json(#"{"error":{"code":"AUTH_REQUIRED","message":"Not authenticated. Run: qwencloud login","exit_code":2}}"#), exitCode: 2)
+        #expect(p.failure(signedOut) == .authExpired(LocalizedMessage("provider.cli.signedOut", ["provider": "qwencloud", "command": "qwencloud login"])))
+        let offline = CLIResult(stdout: Data(), stderr: json(#"{"error":{"code":"NETWORK_ERROR","message":"The service could not be reached.","exit_code":3}}"#), exitCode: 3)
+        #expect(p.failure(offline) == .toolFailed(LocalizedMessage("error.vendorReply", ["provider": "qwencloud", "reason": "The service could not be reached."])))
+    }
+}
+
+// MARK: - Grok CLI
+
+/// 字段按官方开源代码 https://github.com/xai-org/grok-build 的 billing.rs 写；通知和没登录的回答来自 grok 1.0.116 在空的主目录里运行。
+@Suite struct GrokCLIParsing {
+    let p = GrokCLIProvider()
+    private func reply(_ config: String, tier: String = #","subscription_tier":"SuperGrok""#) -> Data { json(#"{"jsonrpc":"2.0","id":2,"result":{"config":\#(config)\#(tier)}}"#) }
+
+    @Test func weeklyQuotaAndMoney() throws {
+        let s = try p.parse(reply(#"{"creditUsagePercent":37.5,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2027-01-11T00:00:00Z","end":"2027-01-18T00:00:00Z"},"prepaidBalance":{"val":1250},"onDemandCap":{"val":5000},"onDemandUsed":{}}"#), now: now)
+        #expect(s.windows.map(\.usedPercent) == [37.5])
+        #expect(s.windows[0].isWeekly)
+        #expect(s.windows[0].resetsAt == QuotaDates.iso("2027-01-18T00:00:00Z"))
+        #expect(s.balances.map(\.value.zh) == ["$12.50", "$0.00 / $50.00"])
+        #expect(s.balanceAmounts?.map(\.value) == [12.5])
+        #expect(s.plan == "SuperGrok")
+    }
+
+    /// 记账时余额是负数，官方客户端的测试写明 `-453` 是还剩 $4.53。存成负的，花费和充值会反过来。
+    @Test func negativePrepaidIsWhatIsLeft() throws {
+        let s = try p.parse(reply(#"{"creditUsagePercent":100,"prepaidBalance":{"val":-453}}"#), now: now)
+        #expect(s.balances.map(\.value.zh) == ["$4.53"])
+        #expect(s.balanceAmounts?.map(\.value) == [4.53])
+    }
+
+    /// 上限是 0 就是没开按量付费，用没用过都不列，也不能单靠它就算查到了。
+    @Test(arguments: ["{}", #"{"val":0}"#]) func zeroCapIsNotPayAsYouGo(cap: String) throws {
+        #expect(try p.parse(reply(#"{"prepaidBalance":{"val":750},"onDemandCap":\#(cap),"onDemandUsed":{"val":50}}"#), now: now).balances.map(\.value.zh) == ["$7.50"])
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.cli.noQuota", ["provider": "Grok CLI"]))) { try p.parse(reply(#"{"onDemandCap":\#(cap),"onDemandUsed":\#(cap)}"#), now: now) }
+    }
+
+    /// 没给百分比是不知道，不能画成 0%。
+    @Test func unknownIsNotZero() throws {
+        let s = try p.parse(reply(#"{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_MONTHLY"},"prepaidBalance":{},"onDemandCap":{},"onDemandUsed":{}}"#), now: now)
+        #expect(s.windows.isEmpty)
+        #expect(s.balances.map(\.value.zh) == ["$0.00"])
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.cli.noQuota", ["provider": "Grok CLI"]))) { try p.parse(reply("null", tier: ""), now: now) }
+    }
+
+    @Test func signedOutSaysWhatToRun() {
+        #expect(throws: ProviderError.authExpired(LocalizedMessage("provider.cli.signedOut", ["provider": "grok", "command": "grok login"]))) {
+            try p.parse(json(#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required","data":"Authentication required to fetch billing data"}}"#), now: now)
+        }
+    }
+
+    /// 通知、它反过来发的请求、还没收全的行，都不算回答。
+    @Test func waitsForTheWholeAnswer() {
+        let progress = GrokCLIProvider.dialogue.progress
+        let hello = json(#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"# + "\n"), noise = json(#"{"jsonrpc":"2.0","method":"_x.ai/mcp/servers_updated","params":{"mcpServers":[]}}"# + "\n" + #"{"jsonrpc":"2.0","id":2,"method":"fs/read_text_file","params":{}}"# + "\n")
+        #expect(progress(0, Data()) == .waiting)
+        #expect(progress(0, hello) == .next)
+        #expect(progress(1, hello + noise) == .waiting)
+        #expect(progress(1, hello + noise + reply("{}").dropLast(3)) == .waiting)
+        #expect(progress(1, hello + noise + reply("{}")) == .next)
+    }
+}
+
+// MARK: - Qoder
+
+/// 字段按官方 SDK（npm 包 @qoder-ai/qoder-agent-sdk 1.0.63）的类型定义写，官方没有给数值样例；没登录的输出来自 qodercli 1.2.6 在空的主目录里运行。
+@Suite struct QoderParsing {
+    let p = QoderProvider()
+    private func reply(_ content: String) -> Data { json(#"{"type":"control_response","response":{"subtype":"success","request_id":"2","response":\#(content)}}"#) }
+
+    @Test func percentComesFromWhatIsLeft() throws {
+        let (s, user) = try p.parse(reply(#"{"usage":{"userId":"u-1","userType":"pro","totalUsagePercentage":12,"expiresAt":1800259200000,"userQuota":{"total":2000,"used":500,"remaining":1500,"percentage":0.25,"unit":"credits"},"addOnQuota":{"total":1000,"used":1.5,"remaining":998.5,"percentage":0.15,"unit":"credits"},"orgResourcePackage":{"cap":0,"used":0,"remaining":0,"available":false},"dedicatedResourcePackages":[{"id":"a","name":"Event","total":10,"used":5,"remaining":5,"available":true}]}}"#), now: now)
+        #expect(user == "u-1")
+        #expect(s.windows.map(\.label.zh) == ["套餐额度"]) // 总量是 0 的不算，加量包这类一次买断的不画环
+        #expect(s.windows.map(\.usedPercent) == [25])
+        #expect(s.windows.allSatisfy { $0.resetsAt == nil })
+        #expect(s.balances.map(\.value.zh) == ["500 / 2,000 Credits", "1.5 / 1,000 Credits", "5 / 10 Credits"])
+    }
+
+    /// 服务器没给已用量时 CLI 补成 0，剩余量还是对的：不能把用完的显示成没用过。
+    @Test func missingUsedIsNotUnused() throws {
+        let s = try p.parse(reply(#"{"usage":{"userId":"u","userQuota":{"total":2000,"used":0,"remaining":200,"percentage":90}}}"#), now: now).0
+        #expect(s.windows.map(\.usedPercent) == [90])
+        #expect(s.balances.map(\.value.zh) == ["1,800 / 2,000 Credits"])
+    }
+
+    /// 团队的点数是共用的，个人上限没到也可能已经用完。
+    @Test(arguments: [("50", "true", 300 / 350.0 * 100, "300 / 350 Credits"), ("0", "false", 100, "300 / 300 Credits"), ("50", "false", 100, "300 / 300 Credits")])
+    func teamPackageFollowsWhatTheTeamHasLeft(remaining: String, available: String, used: Double, text: String) throws {
+        let s = try p.parse(reply(#"{"usage":{"userId":"u","orgResourcePackage":{"cap":1000,"used":300,"remaining":\#(remaining),"available":\#(available)}}}"#), now: now).0
+        #expect(s.windows.map(\.usedPercent) == [used])
+        #expect(s.balances.map(\.value.zh) == [text])
+    }
+
+    @Test func everyDedicatedPackageIsListed() throws {
+        func package(_ name: String, _ remaining: Int) -> String { #"{"id":"\#(name)\#(remaining)","name":"\#(name)","total":200,"used":\#(200 - remaining),"remaining":\#(remaining),"available":true}"# }
+        let s = try p.parse(reply(#"{"usage":{"userId":"u","dedicatedResourcePackages":[\#([package("Pack", 180), package("Pack", 80), package("", 10), package("", 20), package("Event", 30)].joined(separator: ","))]}}"#), now: now).0
+        #expect(s.balances.map(\.label.zh) == ["Pack 1 已用", "Pack 2 已用", "专用资源包 3 已用", "专用资源包 4 已用", "Event 已用"])
+    }
+
+    /// 查不到时不能显示 0；只有本次会话的 Credits 也不算额度。
+    @Test func unavailableIsAnError() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.cli.noQuota", ["provider": "Qoder"]))) { try p.parse(reply(#"{"usage":null,"session":{"total_credits":0,"model_usage":{}}}"#), now: now) }
+        for failed in [reply(#"{"usage":null,"usage_error":"service unavailable"}"#), json(#"{"type":"control_response","response":{"subtype":"error","request_id":"2","error":"service unavailable"}}"#)] {
+            #expect(throws: ProviderError.toolFailed(LocalizedMessage("error.vendorReply", ["provider": "Qoder", "reason": "service unavailable"]))) { try p.parse(failed, now: now) }
+        }
+        #expect(p.failure(stopped: CLIResult(stdout: Data(), stderr: json("Not logged in · Please run /login\n"), exitCode: 1))
+            == .authExpired(LocalizedMessage("provider.cli.signedOut", ["provider": "qodercli", "command": "qodercli login"])))
+    }
+
+    @Test func waitsForItsOwnAnswer() {
+        let progress = QoderProvider.dialogue.progress
+        let hello = json(#"{"type":"control_response","response":{"subtype":"success","request_id":"1","response":{"commands":[]}}}"# + "\n"), noise = json(#"{"type":"control_request","request_id":"2","request":{"subtype":"can_use_tool"}}"# + "\n")
+        #expect(progress(0, hello.dropLast(5)) == .waiting)
+        #expect(progress(0, hello) == .next)
+        #expect(progress(1, hello + noise) == .waiting)
+        #expect(progress(1, hello + noise + reply("{}")) == .next)
+    }
+}
+
+// MARK: - Muse Code
+
+/// 额度样例来自第三方 CodexBar，官方没有写 `--json` 的格式；帮助和没登录的输出来自官方 Muse Code 1.5.5。
+@Suite struct MuseParsing {
+    let p = MuseProvider()
+    private func ok(_ text: String) -> CLIResult { CLIResult(stdout: json(text), stderr: Data(), exitCode: 0) }
+
+    @Test func fiveHourAndWeekly() throws {
+        let s = try p.parse(ok(#"{"schemaVersion":1,"allowance":{"tier":"Muse Code Max Usage","window":{"usedPercent":17.25,"resetsAtMs":1796452519000},"weekly":{"usedPercent":90,"resetsAtMs":1796601600000}},"reason":null,"hint":null}"#), now: now)
+        #expect(s.windows.map(\.usedPercent) == [17.25, 90])
+        #expect(s.windows[0].isFiveHour && s.windows[1].isWeekly)
+        #expect(s.windows[0].resetsAt == Date(timeIntervalSince1970: 1_796_452_519))
+        #expect(s.plan == "Muse Code Max Usage")
+    }
+
+    @Test func missingAllowanceIsNotZero() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.muse.noAllowance", ["reason": "no_allowance"]))) { try p.parse(ok(#"{"schemaVersion":1,"allowance":null,"reason":"no_allowance","hint":null}"#), now: now) }
+        #expect { try p.parse(ok(#"{"schemaVersion":2,"allowance":{"window":{"used":17}}}"#), now: now) } throws: { if case .responseChanged = $0 as? ProviderError { true } else { false } }
+        #expect(throws: ProviderError.authExpired(LocalizedMessage("provider.cli.signedOut", ["provider": "muse", "command": "muse login"]))) {
+            try p.parse(CLIResult(stdout: Data(), stderr: json("muse usage: not logged in: run `muse login` first\n"), exitCode: 1), now: now)
+        }
+    }
+
+    /// 旧版会把不认识的 usage 当成提问，所以只看命令列表里有没有它。
+    @Test func oldVersionsAreNeverAsked() {
+        #expect(MuseProvider.hasUsageCommand("Commands:\n  logout           Remove stored provider credentials\n  usage            Show your subscription allowance\n  init             Scaffold agent config in this workspace\n"))
+        #expect(!MuseProvider.hasUsageCommand("Usage: muse [OPTIONS] [PROMPT]\n\nCommands:\n  login            Log in to a provider\n\nOptions:\n  --stats          Print token usage summary\n"))
+    }
+}
+
+// MARK: - OpenAI API
+
+/// 字段按官方接口文档写：https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs/index.md
+@Suite struct OpenAIAPIParsing {
+    let p = OpenAIAPIProvider()
+
+    @Test func everyDayOnEveryPageIsAdded() throws {
+        let first = try p.parsePage(json(#"{"object":"page","data":[{"object":"bucket","start_time":1,"end_time":2,"results":[{"object":"organization.costs.result","amount":{"value":12.5,"currency":"usd"},"line_item":null}]},{"object":"bucket","start_time":2,"end_time":3,"results":[]}],"has_more":true,"next_page":"page_2"}"#))
+        let last = try p.parsePage(json(#"{"object":"page","data":[{"object":"bucket","start_time":3,"end_time":4,"results":[{"amount":{"value":0.06,"currency":"usd"}},{"amount":{"value":1000,"currency":"usd"}}]}],"has_more":false,"next_page":null}"#))
+        #expect(first.next_page == "page_2" && last.next_page == nil)
+        let s = p.snapshot([first, last], month: QuotaDates.iso("2026-12-31T23:58:00Z")!)
+        #expect(s.balances.map(\.label.zh) == ["2026 年 12 月已花"])
+        #expect(s.balances.map(\.value.zh) == ["$1,012.56"])
+        #expect(s.balances[0].detail?.zh == "按 UTC 月份，不含余额")
+        #expect(s.windows.isEmpty && s.balanceAmounts == nil) // 花费会一直涨，记进余额走势会算错
+    }
+
+    @Test func monthStartsInUTC() {
+        #expect(QuotaDates.utcMonthStart(QuotaDates.iso("2026-12-31T20:00:00-08:00")!) == QuotaDates.iso("2027-01-01T00:00:00Z"))
+        #expect(QuotaDates.utcMonthStart(QuotaDates.iso("2027-01-01T07:59:00+08:00")!) == QuotaDates.iso("2026-12-01T00:00:00Z"))
+    }
+}
+
+// MARK: - Claude API
+
+/// 样例按官方文档写：https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list.md
+@Suite struct ClaudeAPIParsing {
+    let p = ClaudeAPIProvider()
+
+    @Test func amountIsInCents() throws {
+        let s = try p.parse(json(#"{"data":[{"cost":{"amount":"41280.000000","currency":"USD","list_amount":"45000.000000","requests":1520},"starting_at":"2026-12-01T00:00:00Z","ending_at":"2026-12-26T09:00:00Z"}],"data_refreshed_at":"2026-12-26T08:02:11Z","has_more":false,"next_page":null}"#), month: QuotaDates.iso("2026-12-31T23:58:00Z")!)
+        #expect(s.balances.map(\.label.zh) == ["2026 年 12 月已花"])
+        #expect(s.balances.map(\.value.zh) == ["$412.80"])
+        #expect(s.notes.map(\.zh) == ["官方数据最多延迟 24 小时，之后还可能调整"])
+        #expect(s.windows.isEmpty && s.balanceAmounts == nil)
+    }
+
+    /// 没有数据的两种情况：官方还没更新到本月，不能写 $0；更新过了，就是真的没花。
+    @Test func notReadyIsNotZero() throws {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.claudeapi.notReady"))) { try p.parse(json(#"{"data":[],"data_refreshed_at":null,"has_more":false,"next_page":null}"#), month: now) }
+        #expect(try p.parse(json(#"{"data":[],"data_refreshed_at":"2026-12-26T08:02:11Z","has_more":false,"next_page":null}"#), month: now).balances.map(\.value.zh) == ["$0.00"])
     }
 }
 
@@ -1496,10 +1911,29 @@ extension QuotaHistoryStore {
 
 // MARK: - 搜索厂商
 
+/// 花费类来源：只有某个月已花多少，不能当成余额，也不参与剩余、提醒和走势。
+@MainActor @Suite struct SpendingKindTests {
+    private struct Stub: QuotaProvider {
+        let descriptor = ProviderDescriptor(id: "stub", name: "Stub", brandID: "claude", kind: .spending, summary: .verbatim(""),
+                                            access: .apiKey(fieldLabel: .verbatim(""), placeholder: "", helpURL: nil), regions: [], options: [], toolCandidates: [], keywords: [])
+        func fetch(_: ProviderContext) async throws -> ProviderSnapshot { ProviderSnapshot(fetchedAt: now) }
+    }
+
+    @Test func staysOutOfQuotasAndBalances() {
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.balances = [Balance(label: LocalizedMessage("provider.spending.month", ["year": 2026, "month": 12]), value: .verbatim("$12.34"), detail: LocalizedMessage("provider.spending.utcMonth"))]
+        let entry = QuotaStore.Entry(source: QuotaSource(id: UUID(), providerID: "stub", options: [:], addedAt: now), provider: Stub(), state: .init(snapshot: snapshot), effectiveRefreshMinutes: 2)
+        #expect(entry.kind == .spending)
+        #expect(QuotaStore.subscriptions([entry]).isEmpty)
+        #expect(entry.tightestRemaining == nil)
+        #expect(snapshot.readings.isEmpty)
+    }
+}
+
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 17), ("  ", 17), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1),
+        ("", 28), ("  ", 28), ("claude", 2), ("CLAUDE", 2), ("ｃｌａｕｄｅ", 2), ("anthropic", 2), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("claude api", 1), ("openai api", 1), ("muse", 1), ("qoder", 1), ("supergrok", 1), ("千问", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 3), ("mistral", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")

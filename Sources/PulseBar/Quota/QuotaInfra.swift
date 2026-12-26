@@ -177,6 +177,15 @@ enum QuotaDates {
         return fractional.date(from: s) ?? plain.date(from: s)
     }
 
+    static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
+    /// 按 UTC 算的本月 1 日零点。
+    static func utcMonthStart(_ now: Date) -> Date { utc.dateInterval(of: .month, for: now)!.start }
+
     /// 毫秒时间戳；1970 年的“零值”当作没有。
     static func epochMillis(_ ms: Double?) -> Date? {
         guard let ms, ms > 0 else { return nil }
@@ -197,6 +206,11 @@ struct CLIResult: Sendable {
     let exitCode: Int32
     var stdoutText: String { String(decoding: stdout, as: UTF8.self) }
     var stderrText: String { String(decoding: stderr, as: UTF8.self) }
+    /// 没有能认的错误时，拿标准错误里的原话当原因。标准输出里可能有账号，不带。
+    var failureText: String {
+        let text = stderrText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)
+        return text.isEmpty ? "exit \(exitCode)" : String(text)
+    }
 }
 
 /// 启动后还要在标准输入上问答的程序：逐条发 `requests`，答完就关掉标准输入，让程序自己退出。
@@ -205,6 +219,13 @@ struct CLIDialogue: Sendable {
     let requests: [Data]
     /// 参数是正在等第几条的回答，和到目前为止的全部标准输出。
     let progress: @Sendable (Int, Data) -> Progress
+}
+
+extension Data {
+    /// 每行一个 JSON 的输出里，第一行符合条件的。别的消息和还没收全的行解不出来，跳过。
+    func firstLine<Message: Decodable>(where matches: (Message) -> Bool) -> Data? {
+        split(separator: UInt8(ascii: "\n")).first { (try? JSONDecoder().decode(Message.self, from: $0)).map(matches) == true }.map { Data($0) }
+    }
 }
 
 enum CLIRunner {
@@ -227,7 +248,8 @@ enum CLIRunner {
                     process.currentDirectoryURL = workingDirectory
                 }
                 var env = ProcessInfo.processInfo.environment
-                env["PATH"] = augmentedPATH(env["PATH"])
+                // npm 装的多是 node 脚本；node 往往就在脚本旁边，比如 nvm 的目录。
+                env["PATH"] = (executable as NSString).deletingLastPathComponent + ":" + augmentedPATH(env["PATH"])
                 for (k, v) in extra { env[k] = v }
                 process.environment = env
 

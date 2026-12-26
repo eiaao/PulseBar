@@ -405,7 +405,9 @@ enum AccessMode: Sendable {
 }
 
 struct ProviderDescriptor: Sendable {
-    enum Kind: Sendable { case subscription, balance }
+    /// `spending`：只查得到花了多少，没有余额和上限（OpenAI API、Claude API）。不画环，不算剩余，不提醒；
+    /// 也不能填 `balanceAmounts`，走势是按余额下降推算花费的。
+    enum Kind: Sendable { case subscription, balance, spending }
 
     let id: String
     let name: String
@@ -420,6 +422,8 @@ struct ProviderDescriptor: Sendable {
     let toolCandidates: [String]
     /// key 发往哪个网址，写在 key 输入框下面；没写的用所选站点的。填 key 的来源两者必须有一个。
     var apiHost: String? = nil
+    /// 要用哪种 key、权限有多大，写在 key 输入框下面。
+    var keyNote: LocalizedMessage? = nil
     /// 默认的登录所在目录；nil 表示这家不能选目录。
     var defaultRoot: String? = nil
     /// 搜索用的别名：公司名、产品名，和名称不同但用户会输入的。

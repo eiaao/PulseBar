@@ -292,10 +292,46 @@ enum ProviderBrands {
             red: 0.93, green: 0.45, blue: 0.20,
             logoFile: nil, monogram: "F"
         ),
+        "mistral": ProviderBrand(
+            red: 1.00, green: 0.48, blue: 0.18,
+            logoFile: "mistral.png", monogram: "Mi"
+        ),
+        "xai": ProviderBrand(
+            red: 0.62, green: 0.68, blue: 0.78,
+            logoFile: "xai.png", monogram: "x"
+        ),
+        "sakana": ProviderBrand(
+            red: 0.93, green: 0.30, blue: 0.22,
+            logoFile: "sakana.png", monogram: "Sa"
+        ),
+        "commandcode": ProviderBrand(
+            red: 0.55, green: 0.80, blue: 0.45,
+            logoFile: "commandcode.png", monogram: "CC"
+        ),
+        "bailian": ProviderBrand(
+            red: 0.38, green: 0.36, blue: 0.93,
+            logoFile: "bailian.png", monogram: "BL"
+        ),
+        "qwen": ProviderBrand(
+            red: 0.38, green: 0.36, blue: 0.93,
+            logoFile: "qwen.png", monogram: "QW"
+        ),
+        "grok": ProviderBrand(
+            red: 0.45, green: 0.47, blue: 0.52,
+            logoFile: "grok.png", monogram: "Gk"
+        ),
+        "qoder": ProviderBrand(
+            red: 0.12, green: 0.66, blue: 0.42,
+            logoFile: "qoder.png", monogram: "Qo"
+        ),
+        "muse": ProviderBrand(
+            red: 0.10, green: 0.46, blue: 0.98,
+            logoFile: "muse.png", monogram: "Mu"
+        ),
     ]
 
     /// 可供选择的图标，按显示顺序。
-    static let ids = ["claude", "codex", "antigravity", "zai", "kimi", "moonshot", "minimax", "deepseek", "cursor", "opencode", "openrouter", "mimo", "ollama", "volcengine", "stepfun", "copilot"]
+    static let ids = ["claude", "codex", "antigravity", "zai", "kimi", "moonshot", "minimax", "deepseek", "cursor", "opencode", "openrouter", "mimo", "ollama", "volcengine", "stepfun", "copilot", "mistral", "xai", "sakana", "commandcode", "bailian", "qwen", "grok", "qoder", "muse"]
 
     private static let logoDirectory: URL = {
         #if DEBUG
