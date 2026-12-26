@@ -89,4 +89,14 @@ public sealed class ApiProviderTests : ChineseTests
         Eq("种类", (entry.IsBalance, entry.IsSpending, entry.State.Snapshot!.Tightest), (false, true, (QuotaWindow?)null));
         Eq("词条", entry.State.Snapshot.Balances[0].Label.Text, "2026 年 12 月已花");
     }
+
+    [Fact] public void ClaudeCost()
+    {
+        var month = Iso("2027-01-01T07:58:00+08:00")!.Value; // UTC 还是 12 月
+        var s = KeyProviders.ReadClaudeCost(J("""{"data":[{"cost":{"amount":"41280.000000","currency":"USD","list_amount":"45000.000000","requests":1520}}],"data_refreshed_at":"2026-12-26T08:02:11Z","has_more":false,"next_page":null}"""), month);
+        Eq("单位是美分", $"{s.Balances[0].Label} {Values(s)} {s.Balances[0].Detail} {s.Amounts.Count} {s.Notes.Single().Key}", "2026 年 12 月已花 $412.80 按 UTC 月份，不含余额 0 provider.claudeapi.delay");
+        // 官方还没更新到本月，不能写 $0；更新过了，就是真的没花。
+        Throws("还没有数据", () => KeyProviders.ReadClaudeCost(J("""{"data":[],"data_refreshed_at":null}"""), month), I18n.t("provider.claudeapi.notReady"));
+        Eq("真的没花", Values(KeyProviders.ReadClaudeCost(J("""{"data":[],"data_refreshed_at":"2026-12-26T08:02:11Z"}"""), month)), "$0.00");
+    }
 }

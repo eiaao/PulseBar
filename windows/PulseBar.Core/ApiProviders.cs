@@ -179,4 +179,24 @@ static partial class KeyProviders
     /// 单位是美元，不是美分。最后一页的 `next_page` 是 null。
     public static (double Dollars, string? Next) ReadOpenAICosts(JsonElement root) =>
         (root.Part("data").EnumerateArray().SelectMany(day => day.Part("results").EnumerateArray()).Sum(row => row.Part("amount").Number("value")), root.Str("next_page"));
+
+    /// 整个组织本月的花费。不写结束时间就是到现在；不分组、不分天，返回一行合计。
+    /// 文档：https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list.md 、https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api.md
+    public static async Task<ProviderSnapshot> ClaudeApi(ProviderContext c)
+    {
+        var now = DateTimeOffset.Now;
+        using var doc = (await HttpReply.Get($"https://api.anthropic.com/v1/organizations/analytics/cost?starting_at={MonthStart(now):yyyy-MM-dd}T00:00:00Z",
+            ("x-api-key", Key(c)), ("anthropic-version", "2023-06-01"), ("anthropic-beta", "analytics-usage-cost-2026-08-24"))) // 文档写明测试期间必须带
+            .Ok(Msg.Of("provider.spending.keyRejected", ("provider", "Claude")));
+        return Known(c, ReadClaudeCost(doc.RootElement, now));
+    }
+
+    public static ProviderSnapshot ReadClaudeCost(JsonElement root, DateTimeOffset month)
+    {
+        // 官方还没更新到本月，不是没花钱。
+        if (root.Str("data_refreshed_at") is null) throw new ProviderException(Msg.Of("provider.claudeapi.notReady"));
+        // 单位是美分，带小数的字符串：`"41280.000000"` 是 $412.80。
+        var cents = root.Part("data").EnumerateArray().Sum(row => row.Part("cost").Number("amount"));
+        return new(null, DateTimeOffset.Now) { Balances = [Spent(cents / 100, month)], Notes = [Msg.Of("provider.claudeapi.delay")] };
+    }
 }

@@ -135,6 +135,11 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
             IsSpending = true, Key = (Msg.Of("provider.spending.keyLabel", ("provider", "OpenAI")), "sk-admin-…", "https://platform.openai.com/settings/organization/admin-keys"),
             ApiHost = "api.openai.com", KeyNote = Msg.Of("provider.openaiapi.keyNote"), SuggestedMinutes = 15, // 花费按天汇总，不用查得太勤
         },
+        new("claudeapi", "Claude API", "claude", KeyProviders.ClaudeApi)
+        {
+            IsSpending = true, Keywords = ["Anthropic"], Key = (Msg.Of("provider.spending.keyLabel", ("provider", "Claude")), "sk-ant-admin…", "https://platform.claude.com/settings/admin-keys"),
+            ApiHost = "api.anthropic.com", KeyNote = Msg.Of("provider.claudeapi.keyNote"), SuggestedMinutes = 15, // 官方几个小时才更新一次
+        },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。
