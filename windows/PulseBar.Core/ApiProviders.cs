@@ -185,11 +185,14 @@ static partial class KeyProviders
     public static async Task<ProviderSnapshot> ClaudeApi(ProviderContext c)
     {
         var now = DateTimeOffset.Now;
-        using var doc = (await HttpReply.Get($"https://api.anthropic.com/v1/organizations/analytics/cost?starting_at={MonthStart(now):yyyy-MM-dd}T00:00:00Z",
+        using var doc = (await HttpReply.Get(ClaudeCostUrl(now),
             ("x-api-key", Key(c)), ("anthropic-version", "2023-06-01"), ("anthropic-beta", "analytics-usage-cost-2026-08-24"))) // 文档写明测试期间必须带
             .Ok(Msg.Of("provider.spending.keyRejected", ("provider", "Claude")));
         return Known(c, ReadClaudeCost(doc.RootElement, now));
     }
+
+    /// 日期写明用公历，不跟随系统区域：泰国、沙特、伊朗的默认历法年份不同。
+    public static string ClaudeCostUrl(DateTimeOffset now) => "https://api.anthropic.com/v1/organizations/analytics/cost?starting_at=" + MonthStart(now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "T00:00:00Z";
 
     public static ProviderSnapshot ReadClaudeCost(JsonElement root, DateTimeOffset month)
     {

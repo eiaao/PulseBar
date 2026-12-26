@@ -1,3 +1,4 @@
+using System.Globalization;
 using static PulseBar.TestTools;
 
 namespace PulseBar;
@@ -97,6 +98,13 @@ public sealed class ApiProviderTests : ChineseTests
         Eq("单位是美分", $"{s.Balances[0].Label} {Values(s)} {s.Balances[0].Detail} {s.Amounts.Count} {s.Notes.Single().Key}", "2026 年 12 月已花 $412.80 按 UTC 月份，不含余额 0 provider.claudeapi.delay");
         // 官方还没更新到本月，不能写 $0；更新过了，就是真的没花。
         Throws("还没有数据", () => KeyProviders.ReadClaudeCost(J("""{"data":[],"data_refreshed_at":null}"""), month), I18n.t("provider.claudeapi.notReady"));
+        // 泰国、沙特、伊朗的系统区域用别的历法，发给官方的日期必须还是公历。
+        var culture = CultureInfo.CurrentCulture;
+        try
+        {
+            Eq("起始日期", new[] { "th-TH", "ar-SA", "fa-IR" }.Select(name => { CultureInfo.CurrentCulture = new(name); return KeyProviders.ClaudeCostUrl(month).Split('=')[1]; }), Enumerable.Repeat("2026-12-01T00:00:00Z", 3));
+        }
+        finally { CultureInfo.CurrentCulture = culture; }
         Eq("真的没花", Values(KeyProviders.ReadClaudeCost(J("""{"data":[],"data_refreshed_at":"2026-12-26T08:02:11Z"}"""), month)), "$0.00");
     }
 }
