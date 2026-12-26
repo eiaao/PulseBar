@@ -56,6 +56,7 @@ enum ProviderRegistry {
         FactoryProvider(),
         StepFunProvider(),
         CopilotProvider(),
+        MistralProvider(),
     ]
 
     static func provider(_ id: String) -> (any QuotaProvider)? {

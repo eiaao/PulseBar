@@ -1437,6 +1437,39 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - Mistral
+
+/// 样例取自官方开源的 mistral-vibe：https://github.com/mistralai/mistral-vibe 的 tests/app_server/test_billing.py ；数字写成字符串的见 https://docs.mistral.ai/api/endpoint/beta/billing
+@Suite struct MistralParsing {
+    let p = MistralProvider()
+
+    @Test func windowsOfEachBudget() throws {
+        let s = try p.parse(json("""
+        {"vibe_budget":{"usage_percentage":42.5,"initial_budget":300.0,"currency":"EUR","reset_at":"2027-02-01T00:00:00Z","payg_enabled":false,"windows":[
+           {"name":"month","counts_for":"customer","amount":300.0,"used":127.5,"usage_percentage":42.5,"resets_at":"2027-02-01T00:00:00Z"},
+           {"name":"week","counts_for":"user","amount":100.0,"used":70.0,"usage_percentage":"70","resets_at":"2027-01-20T09:00:00Z"},
+           {"name":"5h","counts_for":"user","amount":50.0,"used":0.0,"usage_percentage":0.0,"resets_at":null},
+           {"name":"day","counts_for":"user","amount":50.0,"used":5.0,"usage_percentage":10.0,"resets_at":null}]},
+         "api_budget":{"initial_budget":"300","reset_at":"2027-02-01T00:00:00Z","usage_percentage":"3.5"}}
+        """), now: now)
+        #expect(s.windows.map(\.label.zh) == ["Vibe Code 每月", "Vibe Code 每周", "Vibe Code 5 小时", "Vibe Code day 额度", "API 每月"])
+        #expect(s.windows.map(\.usedPercent) == [42.5, 70, 0, 10, 3.5])
+        #expect(s.windows.map(\.isWeekly) == [false, true, false, false, false])
+        #expect(s.windows.map(\.isFiveHour) == [false, false, true, false, false])
+        #expect(s.windows[2].resetsAt == nil)
+        #expect(s.windows[4].resetsAt == QuotaDates.iso("2027-02-01T00:00:00Z"))
+    }
+
+    /// 套餐里没有的额度接口也写 0%，不能画成满额。金额移除以后只看 `included`。
+    @Test func budgetsOutsideThePlanAreLeftOut() throws {
+        let s = try p.parse(json(#"{"vibe_budget":{"usage_percentage":42.5,"included":true,"reset_at":"2027-02-01T00:00:00Z"},"api_budget":{"usage_percentage":0,"initial_budget":0,"reset_at":null}}"#), now: now)
+        #expect(s.windows.map(\.id) == ["vibe-month"])
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.mistral.noAllowance"))) {
+            try p.parse(json(#"{"vibe_budget":{"usage_percentage":0,"included":false,"initial_budget":300},"api_budget":null}"#), now: now)
+        }
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1498,8 +1531,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 17), ("  ", 17), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1),
+        ("", 18), ("  ", 18), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("mistral", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")

@@ -76,6 +76,7 @@ PulseBar only reads and queries the sources you add.
 | Factory Droid\* | 5-hour, weekly and monthly quotas for standard models and Droid Core; extra usage balance | API key |
 | StepFun Step Plan\* | Plan credits and add-on packs, with expiry dates (China site) | API key |
 | GitHub Copilot\* | AI Credits or premium requests, chat and completions quotas; needs Copilot CLI 1.0.130 or later, through an experimental interface | Local `copilot` CLI |
+| Mistral\* | Plan allowances for Vibe Code and the API: 5-hour, weekly and monthly, depending on the plan | API key |
 
 \* Built from the provider’s official documentation and sample responses. Not yet checked with a real account.
 
