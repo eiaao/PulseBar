@@ -24,7 +24,7 @@ struct ArkProvider: QuotaProvider {
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {
-        guard let tool = CLIRunner.findTool(custom: context.source.toolPath, candidates: Self.candidates + Self.nvmCandidates()) else {
+        guard let tool = CLIRunner.findTool(custom: context.source.toolPath, candidates: Self.candidates + CLIRunner.nvmCandidates("arkcli")) else {
             throw ProviderError.notConfigured(LocalizedMessage("provider.ark.notFound"))
         }
         let result = try await CLIRunner.run(Self.executable(tool), ["usage", "plan", "--format", "json"], workingDirectory: QuotaPaths.probeDirectory,
@@ -33,13 +33,6 @@ struct ArkProvider: QuotaProvider {
         var (snapshot, account) = try parse(result.stdout, now: Date())
         snapshot.accountKey = context.accountKey(account)
         return snapshot
-    }
-
-    /// nvm 装的 node 每个版本一个目录，应用的 PATH 里没有。
-    private static func nvmCandidates() -> [String] {
-        let versions = QuotaPaths.expand("~/.nvm/versions/node")
-        return ((try? FileManager.default.contentsOfDirectory(atPath: versions)) ?? []).sorted { $0.compare($1, options: .numeric) == .orderedDescending }
-            .map { "\(versions)/\($0)/bin/arkcli" }
     }
 
     /// npm 装的 arkcli 是一个 node 脚本，从 Finder 启动的应用往往找不到 node。脚本只是转去运行包里的程序，这里直接运行它。

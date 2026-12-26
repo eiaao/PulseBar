@@ -351,7 +351,7 @@ struct QuotaSource: Codable, Equatable, Identifiable, Sendable {
     var regionID: String?
     /// 厂商自定义开关，比如 Claude 的“读取重置卡”。
     var options: [String: Bool]
-    /// 自定义 CLI 路径（Antigravity、火山方舟）。
+    /// 自定义 CLI 路径（Antigravity、火山方舟、GitHub Copilot）。
     var toolPath: String?
     /// Claude、Codex 的数据目录，绝对路径；nil 表示默认目录。
     var root: String? = nil
@@ -419,6 +419,8 @@ struct ProviderDescriptor: Sendable {
     var defaultRoot: String? = nil
     /// 搜索用的别名：公司名、产品名，和名称不同但用户会输入的。
     var keywords: [String] = []
+    /// 添加时预先填好的刷新间隔（分钟），用户可以改；nil 表示跟随全局。
+    var suggestedRefreshMinutes: Int? = nil
 
     func region(_ id: String?) -> RegionOption? {
         regions.first { $0.id == id } ?? regions.first

@@ -1260,6 +1260,143 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - GitHub Copilot
+
+/// 字段按官方 SDK 的类型定义写：https://github.com/microsoft/copilot-sdk 的 nodejs/src/generated/rpc.ts、session-events.ts。
+/// 没登录的回答是 Copilot CLI 1.0.130-12 实际返回的。
+@Suite struct CopilotParsing {
+    let p = CopilotProvider()
+
+    private static func frame(_ body: String) -> Data { Data("Content-Length: \(body.utf8.count)\r\n\r\n\(body)".utf8) }
+    private let hello = frame(#"{"jsonrpc":"2.0","method":"account.authChanged","params":{}}"#)
+        + frame(#"{"jsonrpc":"2.0","id":1,"result":{"ok":true,"protocolVersion":4,"version":"1.0.130-12"}}"#)
+
+    private func quota(meters: String, details: String = "") -> Data {
+        hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"result":{"meters":[\#(meters)]\#(details),"quotaSnapshots":{"premium_interactions":{"remainingPercentage":0}}}}"#)
+    }
+    private let identity = frame(#"{"jsonrpc":"2.0","id":3,"result":{"authInfo":{"type":"user","host":"https://github.com","login":"OctoCat"}}}"#)
+
+    @Test func windowsUnlimitedAndUnknown() throws {
+        let output = quota(meters: #"""
+        {"id":"premium_interactions","percentRemaining":25.5,"resetsAt":"2027-01-15T10:00:00Z","unlimited":false,"windowDuration":"PT5H","windowDisplayName":"5-hour"},
+        {"id":"premium_interactions","percentRemaining":80,"resetsAt":"2027-01-20T00:00:00Z","unlimited":false,"windowDuration":"P1W"},
+        {"id":"premium_interactions","percentRemaining":0,"resetsAt":"2027-02-01T00:00:00Z","unlimited":false,"windowDuration":"P1M","windowDisplayName":"Monthly"},
+        {"id":"chat","percentRemaining":null,"unlimited":true,"windowDuration":"P1M"},
+        {"id":"completions","percentRemaining":null,"unlimited":false}
+        """#, details: #","details":{"provider":"copilot","snapshots":{"premium_interactions":{"entitlementRequests":1500,"usedRequests":1512.5,"overage":12.5,"isUnlimitedEntitlement":false,"overageAllowedWithExhaustedQuota":true,"remainingPercentage":0,"usageAllowedWithExhaustedQuota":true,"tokenBasedBilling":true}}}"#)
+        let (s, account) = try p.parse(output + identity, now: now)
+        #expect(account == "https://github.com/octocat")
+        #expect(s.windows.map(\.label.zh) == ["AI Credits 5 小时", "AI Credits 每周", "AI Credits 每月"])
+        #expect(s.windows.map(\.usedPercent) == [74.5, 20, 100])
+        #expect(s.windows.map(\.isFiveHour) == [true, false, false])
+        #expect(s.windows.map(\.isWeekly) == [false, true, false])
+        #expect(s.windows[2].duration == 31 * 86400.0) // 从 2 月 1 日往前推一个月
+        #expect(Set(s.windows.map(\.id)).count == 3)
+        // 不限量和不知道的都不画环
+        #expect(s.balances.map(\.label.zh) == ["AI Credits 已用", "聊天 每月", "代码补全 额度"])
+        #expect(s.balances.map(\.value.zh) == ["1,512.5 / 1,500", "不限", "剩余未知"])
+        #expect(s.balances[0].detail?.zh == "另有超出套餐的用量 12.5")
+    }
+
+    @Test(arguments: [("P1M", 720), ("P1W", 168), ("PT5H", 5), ("P1DT12H", 36), ("PT30M", 0.5), ("weekly", nil)] as [(String, Double?)])
+    func readsDurations(text: String, hours: Double?) { #expect(CopilotProvider.seconds(text, endingAt: nil) == hours.map { $0 * 3600 }) }
+
+    /// 空的 `meters` 是不知道；没有 `meters` 是 CLI 太旧，不能退回已弃用的 `quotaSnapshots`。
+    @Test func missingReadingsAreNotExhaustion() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.copilot.noReading"))) { try p.parse(quota(meters: ""), now: now) }
+        let outdated = ProviderError.notConfigured(LocalizedMessage("provider.copilot.outdated", ["version": "1.0.130"]))
+        #expect(throws: outdated) {
+            try p.parse(hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"result":{"quotaSnapshots":{"premium_interactions":{"remainingPercentage":40}}}}"#), now: now)
+        }
+        #expect(throws: outdated) { try p.parse(Self.frame(#"{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"Unhandled method account.getQuota"}}"#), now: now) }
+        for stderr in ["error: unknown option '--headless'", "Error: unknown flag: --headless", "env: node: No such file or directory"] {
+            #expect(p.failure(stopped: CLIResult(stdout: Data(), stderr: Data(stderr.utf8), exitCode: 1)) == outdated)
+        }
+        #expect(throws: ProviderError.authExpired(LocalizedMessage("provider.copilot.signedOut"))) {
+            try p.parse(hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Request account.getQuota failed with message: Not authenticated. Please authenticate first."}}"#), now: now)
+        }
+    }
+
+    /// 旧版的“登录的是谁”可能带着令牌：看到 `meters` 才能问。CLI 反过来发的请求编号可能重复，不算回答。
+    @Test func asksWhoIsSignedInOnlyAfterSeeingMeters() {
+        let progress = CopilotProvider.dialogue.progress
+        let full = quota(meters: #"{"id":"chat","percentRemaining":1,"unlimited":false}"#)
+        #expect(progress(0, full.dropLast()) == .waiting)
+        #expect(progress(0, hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"method":"ui.prompt","params":{}}"#)) == .waiting)
+        #expect(progress(0, full) == .next)
+        #expect(progress(0, hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"result":{"quotaSnapshots":{}}}"#)) == .finished)
+        #expect(progress(0, hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"x"}}"#)) == .finished)
+        #expect(progress(1, full) == .waiting)
+        #expect(progress(1, full + identity) == .finished)
+    }
+
+    /// npm 装的入口是 node 脚本；平台包可能在它里面，也可能在它旁边。
+    @Test(arguments: ["copilot/node_modules/@github", "."]) func runsTheProgramInsideTheNpmPackage(parent: String) throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appending(path: UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: home) }
+        let scope = home.appending(path: "lib/node_modules/@github")
+        func add(_ path: String) throws -> String {
+            let url = scope.appending(path: path).standardizedFileURL
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            fm.createFile(atPath: url.path, contents: Data(), attributes: [.posixPermissions: 0o755])
+            return url.path
+        }
+        let script = try add("copilot/npm-loader.js")
+        let programs = try ["arm64", "x64"].map { try add("\(parent)/copilot-darwin-\($0)/copilot") }
+        let entry = home.appending(path: "copilot").path
+        try fm.createSymbolicLink(atPath: entry, withDestinationPath: script)
+        #expect(programs.contains(CopilotProvider.executable(entry)))
+        #expect(CopilotProvider.executable("/usr/bin/true") == "/usr/bin/true")
+    }
+}
+
+/// 问答式的程序：无论怎么结束，都不能留下进程。
+@Suite struct CLIDialogueTests {
+    private let dialogue = CLIDialogue(requests: [Data("one\n".utf8), Data("two\n".utf8)], progress: { index, output in
+        String(decoding: output, as: UTF8.self).contains(index == 0 ? "got one" : "got two") ? .next : .waiting
+    })
+
+    private func run(_ script: String, timeout: TimeInterval) async throws -> CLIResult {
+        try await CLIRunner.run("/bin/sh", ["-c", "echo pid $$; " + script], timeout: timeout, dialogue: dialogue)
+    }
+
+    private func isGone(_ output: Data) -> Bool {
+        let pid = String(decoding: output, as: UTF8.self).split(separator: "\n").first.flatMap { Int32($0.dropFirst(4)) }!
+        return kill(pid, 0) == -1 && errno == ESRCH
+    }
+
+    @Test func sendsTheNextRequestAfterTheAnswerThenClosesInput() async throws {
+        let result = try await run("while read line; do echo got $line; done; echo closed", timeout: 20)
+        #expect(result.stdoutText.contains("got one\ngot two\nclosed"))
+        #expect(result.exitCode == 0)
+        #expect(isGone(result.stdout))
+    }
+
+    /// 答完不肯退出，连 SIGTERM 都不理：结束它，答案照用。
+    @Test func answeredButStuckProgramIsKilled() async throws {
+        let result = try await run("trap '' TERM; read a; echo got $a; read b; echo got $b; while :; do sleep 0.2; done", timeout: 60)
+        #expect(result.stdoutText.contains("got two"))
+        #expect(isGone(result.stdout))
+    }
+
+    @Test func silentProgramTimesOutAndIsKilled() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "pb-pid-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        await #expect(throws: ProviderError.toolFailed(LocalizedMessage("error.tool.timeout", ["tool": "sh", "seconds": 1]))) {
+            try await run("echo pid $$ > '\(file.path)'; trap '' TERM; while :; do sleep 0.2; done", timeout: 1)
+        }
+        #expect(isGone(try Data(contentsOf: file)))
+    }
+
+    /// 已经退出的程序再写会收到 SIGPIPE，不能把应用带走。
+    @Test func programThatExitsAtOnceReportsItsError() async throws {
+        let result = try await run("exec 0<&-; echo got one; sleep 0.3; echo 'unknown option' >&2; exit 3", timeout: 20)
+        #expect(result.exitCode == 3)
+        #expect(result.stderrText.contains("unknown option"))
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1321,8 +1458,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 16), ("  ", 16), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1),
+        ("", 17), ("  ", 17), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")

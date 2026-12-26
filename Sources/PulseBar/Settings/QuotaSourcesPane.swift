@@ -521,8 +521,9 @@ struct QuotaSourceEditor: View {
         nickname = existing?.nickname ?? ""
         toolPath = existing?.toolPath ?? ""
         root = existing?.root ?? descriptor.defaultRoot ?? ""
-        useCustomInterval = existing?.refreshMinutes != nil
-        customRefreshMinutes = QuotaSource.clampMinutes(existing?.refreshMinutes ?? store.defaultRefreshMinutes)
+        let minutes = existing == nil ? descriptor.suggestedRefreshMinutes : existing?.refreshMinutes
+        useCustomInterval = minutes != nil
+        customRefreshMinutes = QuotaSource.clampMinutes(minutes ?? store.defaultRefreshMinutes)
         if let existing {
             usageSourceIDs = Set(store.usageLinks(usage)[existing.id] ?? [])
         } else {
