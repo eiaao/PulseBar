@@ -64,6 +64,19 @@ struct GeneralPane: View {
                     SettingsProblem(text: problem.text) {}
                 }
             }
+            SettingsGroup(title: t("settings.statusFile.group")) {
+                SettingsRow(title: t("settings.statusFile.title"), detail: t("settings.statusFile.detail")) {
+                    HStack(spacing: 8) {
+                        if state.writesStatusFile {
+                            Button(t("settings.statusFile.reveal")) { NSWorkspace.shared.activateFileViewerSelecting([state.statusFileURL]) }.controlSize(.small).fixedSize()
+                        }
+                        Toggle(t("settings.statusFile.title"), isOn: $state.writesStatusFile).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                }
+                if let problem = state.statusFileError {
+                    SettingsProblem(text: t("settings.statusFile.failed", ["reason": problem])) {}
+                }
+            }
             appGroup
             SettingsGroup(title: t("settings.hotKey.group")) {
                 SettingsRow(title: t("settings.hotKey.title"), detail: t("settings.hotKey.detail")) { HotKeyRecorder(state: state) }

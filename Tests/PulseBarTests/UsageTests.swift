@@ -849,6 +849,58 @@ struct MenuBarWindowTests {
     }
 }
 
+/// 给脚本读的 status.json。
+@MainActor struct StatusFileTests {
+    private func entry(_ state: QuotaStore.SourceState) -> QuotaStore.Entry {
+        let source = QuotaSource(id: UUID(), providerID: "claude", nickname: "nick@example.com", regionID: nil, options: [:], root: "/Users/someone/.claude-work", addedAt: Date())
+        return QuotaStore.Entry(source: source, provider: ProviderRegistry.provider("claude")!, state: state, effectiveRefreshMinutes: 2)
+    }
+
+    /// 刷新失败时沿用的旧额度要带着原来的读取时间；用户起的名字、账号、目录、错误原文、项目名都不能出现。
+    @Test func leavesPrivateTextOutAndKeepsTheReadTime() throws {
+        var snapshot = ProviderSnapshot(plan: "MAX", account: "me@example.com", fetchedAt: Date(timeIntervalSince1970: 1_797_000_000))
+        snapshot.windows = [QuotaWindow(id: "5h", label: LocalizedMessage("window.fiveHour"), usedPercent: 38.4, resetsAt: Date(timeIntervalSince1970: 1_797_007_200), duration: 18_000)]
+        snapshot.accountKey = "secret-key"
+        snapshot.notes = [LocalizedMessage("provider.credit.unreadable", ["reason": "/Users/someone/x"])]
+        var state = QuotaStore.SourceState(snapshot: snapshot, error: LocalizedMessage("provider.claude.notFoundIn", ["path": "/Users/someone/.claude-work"]))
+        state.failure = .setup
+        let source = UsageSource.builtIn()[0], day = Date(timeIntervalSince1970: 1_797_811_200), readAt = Date(timeIntervalSince1970: 1_797_830_000)
+        let usage = UsageSummary(days: [day.addingTimeInterval(-86400), day], cells: [
+            .init(day: 0, source: source, model: "old"): UsageTotals(input: 1000), .init(day: 1, source: source, model: "m"): UsageTotals(input: 7, cacheRead: 5),
+        ], projectCells: [.init(day: 1, project: .path("/Users/someone/project")): UsageTotals(input: 7)])
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = .gmt
+        let entry = entry(state), url = FileManager.default.temporaryDirectory.appending(path: "pb-status-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try StatusFile(entries: [entry], usage: usage, usageReadAt: readAt, calendar: utc, now: readAt).write(to: url)
+        let text = try String(contentsOf: url, encoding: .utf8)
+        #expect(!text.contains("someone") && !text.contains("example.com") && !text.contains("secret-key"))
+        let name = LocalizedMessage("window.fiveHour").short.text
+        let expected = """
+        {"version":1,"writtenAt":1797830000,"today":{"date":"2026-12-21","tokens":12,"readAt":1797830000},
+         "sources":[{"id":"\(entry.id)","provider":"claude","name":"Claude","readAt":1797000000,"error":"setup","windows":[{"id":"5h","name":"\(name)","remaining":62,"resetsAt":1797007200}]}]}
+        """
+        #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? NSDictionary == JSONSerialization.jsonObject(with: Data(expected.utf8)) as? NSDictionary)
+        // 这次启动还没统计完，不能把不完整的数当成今日用量。
+        #expect(StatusFile(entries: [], usage: usage, usageReadAt: nil, calendar: utc, now: readAt).today == nil)
+    }
+
+    @Test func turningItOffDeletesTheFile() throws {
+        let suite = "pb-status-\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState.isolated(defaults), path = state.statusFileURL.path
+        try FileManager.default.createDirectory(at: state.statusFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #expect(!state.writesStatusFile)
+        state.quotaStore.onChange?()
+        #expect(!FileManager.default.fileExists(atPath: path)) // 默认不写
+        state.writesStatusFile = true
+        #expect(FileManager.default.fileExists(atPath: path))
+        state.writesStatusFile = false
+        #expect(!FileManager.default.fileExists(atPath: path))
+        #expect(state.statusFileError == nil)
+    }
+}
+
 /// 用真实日志的副本核对；没设环境变量时跳过。
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["PB_SAMPLE_HOME"] != nil))
 struct SampleScan {

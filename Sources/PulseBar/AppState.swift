@@ -81,6 +81,19 @@ final class AppState {
             reloadUsageSoon()
         }
     }
+    /// 每次刷新后写一份 `status.json` 给状态栏脚本读；关掉时删掉它。
+    var writesStatusFile: Bool {
+        didSet {
+            defaults.set(writesStatusFile, forKey: "pb.statusFile")
+            attemptStatusFile {
+                if writesStatusFile { try statusFile.write(to: statusFileURL) }
+                else if FileManager.default.fileExists(atPath: statusFileURL.path) { try FileManager.default.removeItem(at: statusFileURL) }
+            }
+        }
+    }
+    /// 上次没写成、没删掉的原因。
+    private(set) var statusFileError: LocalizedMessage?
+    let statusFileURL: URL
     /// 用户手动合并或拆开的卡片，只存在本机：来源 → 归卡用的键。
     private(set) var quotaGroups: [SyncMember: String]
     /// 菜单栏同时显示几个来源（1–5）。
@@ -150,6 +163,8 @@ final class AppState {
         self.quotaStore = quotaStore
         self.usageDatabaseURL = usageDatabaseURL
         devicesDatabaseURL = usageDatabaseURL.deletingLastPathComponent().appending(path: "devices.sqlite") // 两个库总是放在一起
+        statusFileURL = usageDatabaseURL.deletingLastPathComponent().appending(path: "status.json")
+        writesStatusFile = defaults.bool(forKey: "pb.statusFile")
         self.sync = sync ?? SyncCenter(defaults: defaults, usageURL: usageDatabaseURL, devicesURL: devicesDatabaseURL, history: quotaStore.historyStore)
         updates = AppUpdater(defaults: defaults)
         alerts = QuotaAlerts(defaults: defaults, notifier: notifier ?? SystemNotifier.shared)
@@ -173,7 +188,10 @@ final class AppState {
         let savedCarousel = UserDefaults.standard.integer(forKey: "pb.carouselInterval")
         self.carouselIntervalSeconds = savedCarousel > 0 ? savedCarousel : 6
 
-        quotaStore.onChange = { [weak self] in self?.onMenuBarNeedsUpdate?() }
+        quotaStore.onChange = { [weak self] in
+            self?.onMenuBarNeedsUpdate?()
+            self?.updateStatusFile()
+        }
         alerts.entries = { [quotaStore] in quotaStore.entries } // 只看本机读到的，不看别的电脑同步来的
         alerts.calendar = { [weak self] in self?.calendar ?? .current }
         quotaStore.onRefreshed = { [alerts] in await alerts.check() }
@@ -309,6 +327,7 @@ final class AppState {
         if scope == usageScope, project == usageProject { usage = shown } // 期间又切换了的话，后面那次会更新
         usageRevision &+= 1
         onMenuBarNeedsUpdate?()
+        updateStatusFile()
     }
 
     /// 切换范围、收到别的机器的数据后，不重新扫描，只重新合计。
@@ -643,6 +662,26 @@ final class AppState {
         case .tokens: return statusUsage.days.isEmpty ? "—" : MetricFormat.tokens(statusUsage.totals(last: 1).tokens)
         case .tpm: return statusUsage.rates.map { MetricFormat.tpm($0.current.tpm) } ?? "—"
         case .rpm: return statusUsage.rates.map { MetricFormat.rpm($0.current.rpm) } ?? "—"
+        }
+    }
+
+    // MARK: - 状态文件
+
+    /// 和面板上的卡片、状态栏上的今日用量同一份数据。
+    private var statusFile: StatusFile {
+        StatusFile(entries: entries, usage: statusUsage, usageReadAt: usageUpdatedAt, calendar: calendar, now: Date())
+    }
+
+    private func updateStatusFile() {
+        if writesStatusFile { attemptStatusFile { try statusFile.write(to: statusFileURL) } }
+    }
+
+    private func attemptStatusFile(_ change: () throws -> Void) {
+        do {
+            try change()
+            statusFileError = nil
+        } catch {
+            statusFileError = LocalizedMessage(error)
         }
     }
 
