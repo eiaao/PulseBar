@@ -15,3 +15,4 @@ Factory Droid 没有图标文件，界面上用字母 F：Lobe Icons 等图标�
 | `moonshot.png` | `moonshot.svg` |
 | `stepfun.png` | `stepfun-color.svg` |
 | `mistral.png` | `mistral-color.svg` |
+| `xai.png` | `xai.svg` |

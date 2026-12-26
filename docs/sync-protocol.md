@@ -45,6 +45,7 @@ Mac 版和 Windows 版都按本文实现。`Tests/Fixtures/sync/` 里的样本�
 | `stepfun` | `account.id` | `GET /step_plan/v1/usage` 的返回 |
 | `ark` | `account_id` + `/` + `user_id` | `arkcli usage plan --format json` 的 `viewer` |
 | `copilot` | GitHub 网址 + `/` + 用户名，转小写，例如 `https://github.com/octocat` | Copilot CLI 的 `account.getCurrentAuth` 返回的 `host` 和 `login`。旧版 CLI 的这个回答可能带着令牌，所以只在额度回答里有 `meters` 时才问 |
+| `xai` | 团队编号（UUID，小写） | `GET /auth/management-keys/validation` 的 `scopeId` |
 | `antigravity` | 登录邮箱，转小写 | 查额度那次运行的日志，见下 |
 
 Antigravity 的 `agy usage --json` 不返回账号，但每次运行都会在日志里写一行 `OAuth: authenticated successfully as <邮箱>`。查额度时改用 `agy --log-file <临时文件> usage --json`（参数必须在 `usage` 前面），从这份日志里取邮箱，读完就删掉。这样邮箱和额度来自同一次查询，也不用翻用户的历史日志。邮箱显示在本机的详情页，并存在本机的额度缓存里；不传给别的机器，对方只收到账号标识。旧版 `agy` 不认识这个参数，会以“flags provided but not defined”退出，这时去掉参数再查一次，账号为空。这行日志不是官方承诺的格式，以后变了就读不到，标识为空，额度照常显示。2026-12-23 在 Mac 上用 agy 1.6.2 实测可行，Windows 待验证。

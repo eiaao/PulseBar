@@ -77,6 +77,7 @@
 | 阶跃 Step Plan\* | 套餐额度和加油包的剩余、到期时间（国内站） | API key |
 | GitHub Copilot\* | AI Credits 或高级请求、聊天、代码补全额度；要 Copilot CLI 1.0.130 或更新，用的是实验性接口 | 本机 `copilot` CLI |
 | Mistral\* | Vibe Code 和 API 的套餐额度；5 小时、每周、每月窗口，看套餐 | API key |
+| xAI API\* | 预付余额，已扣掉本月花费 | 管理 key |
 
 \* 按厂商的官方文档和样例实现，还没有用真实账号验证过。
 

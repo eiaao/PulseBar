@@ -1470,6 +1470,39 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - xAI API
+
+/// 样例取自官方文档：https://docs.x.ai/developers/rest-api-reference/management/billing 、 /management/auth
+@Suite struct XAIParsing {
+    let p = XAIProvider()
+
+    private func balance(_ total: String) -> Data { json(#"{"changes":[{"teamId":"65c1e471-205f-4566-9c5a-07198bcdf4ce","changeOrigin":"PURCHASE","topupStatus":"SUCCEEDED","amount":{"val":"-1000"}}],"total":{"val":"\#(total)"}}"#) }
+    private func invoice(used: String, owed: String = "0") -> Data {
+        json(#"{"coreInvoice":{"lines":[],"amountBeforeVat":"\#(owed)","vatCost":"0","amountAfterVat":"\#(owed)","totalWithCorr":{"val":"0"},"prepaidCredits":{"val":"-4500"},"prepaidCreditsUsed":{"val":"\#(used)"}},"effectiveSpendingLimit":"20000","defaultCredits":"0","billingCycle":{"year":2025,"month":11}}"#)
+    }
+
+    /// 金额的符号是反的，单位是美分；这个月花掉的还没从余额里扣。
+    @Test func signsAreReversedAndThisMonthIsDeducted() throws {
+        let s = try p.parse(balance: balance("-1000"), invoice: invoice(used: "-250"), now: now)
+        #expect(s.balances.map(\.value.zh) == ["$7.50"])
+        #expect(s.balances[0].detail?.zh == "账面 $10.00 · 本月已用、还没入账 $2.50")
+        #expect(s.balanceAmounts == [BalanceAmount(currency: "USD", kind: .toppedUp, value: 7.5)])
+    }
+
+    /// 预付用完后的花费月底另付，不从余额里扣。
+    @Test func invoiceIsShownApart() throws {
+        let s = try p.parse(balance: balance("-1000"), invoice: invoice(used: "-1000", owed: "321"), now: now)
+        #expect(s.balances.map(\.value.zh) == ["$0.00", "$3.21"])
+    }
+
+    @Test func billingNeedsATeamKey() throws {
+        #expect(try p.parseTeam(json(#"{"apiKeyId":"b86ba29d-9f47-4b3a-a6ae-e69432d5f0dc","teamId":"65c1e471-205f-4566-9c5a-07198badf4ce","scope":"SCOPE_TEAM","scopeId":"65c1e471-205f-4566-9c5a-07198badf4ce","acls":[]}"#)) == "65c1e471-205f-4566-9c5a-07198badf4ce")
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.xai.organizationKey"))) {
+            try p.parseTeam(json(#"{"scope":"SCOPE_ORGANIZATION","scopeId":"65c1e471-205f-4566-9c5a-07198badf4ce"}"#))
+        }
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1531,8 +1564,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 18), ("  ", 18), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("mistral", 1),
+        ("", 19), ("  ", 19), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("xai", 2), ("mistral", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")
