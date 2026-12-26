@@ -320,10 +320,14 @@ enum ProviderBrands {
             red: 0.45, green: 0.47, blue: 0.52,
             logoFile: "grok.png", monogram: "Gk"
         ),
+        "qoder": ProviderBrand(
+            red: 0.12, green: 0.66, blue: 0.42,
+            logoFile: "qoder.png", monogram: "Qo"
+        ),
     ]
 
     /// 可供选择的图标，按显示顺序。
-    static let ids = ["claude", "codex", "antigravity", "zai", "kimi", "moonshot", "minimax", "deepseek", "cursor", "opencode", "openrouter", "mimo", "ollama", "volcengine", "stepfun", "copilot", "mistral", "xai", "sakana", "commandcode", "bailian", "qwen", "grok"]
+    static let ids = ["claude", "codex", "antigravity", "zai", "kimi", "moonshot", "minimax", "deepseek", "cursor", "opencode", "openrouter", "mimo", "ollama", "volcengine", "stepfun", "copilot", "mistral", "xai", "sakana", "commandcode", "bailian", "qwen", "grok", "qoder"]
 
     private static let logoDirectory: URL = {
         #if DEBUG

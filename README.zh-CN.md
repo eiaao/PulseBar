@@ -83,6 +83,7 @@
 | 阿里云百炼\* | Coding Plan 与 Token Plan 个人版的 5 小时、每周、每月额度 | 本机 `bl` CLI |
 | Qwen Cloud\* | Token Plan 个人版的每周或每月额度 | 本机 `qwencloud` CLI |
 | Grok CLI\* † | SuperGrok 等订阅的每周或每月额度；预付余额 | 本机 `grok` CLI |
+| Qoder\* | 套餐、加量包和团队的 Credits 额度 | 本机 `qodercli` CLI |
 
 \* 按厂商的官方文档和样例实现，还没有用真实账号验证过。
 

@@ -1695,6 +1695,42 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - Qoder
+
+/// 字段按官方 SDK（npm 包 @qoder-ai/qoder-agent-sdk 1.0.63）的类型定义写，官方没有给数值样例；没登录的输出来自 qodercli 1.2.6 在空的主目录里运行。
+@Suite struct QoderParsing {
+    let p = QoderProvider()
+    private func reply(_ content: String) -> Data { json(#"{"type":"control_response","response":{"subtype":"success","request_id":"2","response":\#(content)}}"#) }
+
+    @Test func percentComesFromUsedAndTotal() throws {
+        let (s, user) = try p.parse(reply(#"{"usage":{"userId":"u-1","userType":"pro","totalUsagePercentage":12,"expiresAt":1800259200000,"userQuota":{"total":2000,"used":500,"remaining":1500,"percentage":0.25,"unit":"credits"},"addOnQuota":{"total":1000,"used":1.5,"remaining":998.5,"percentage":0.15,"unit":"credits"},"orgResourcePackage":{"cap":0,"used":0,"available":false},"dedicatedResourcePackages":[{"id":"a","name":"Event","total":10,"used":5,"available":true}]}}"#), now: now)
+        #expect(user == "u-1")
+        #expect(s.windows.map(\.label.zh) == ["套餐额度"]) // 总量是 0 的不算，加量包这类一次买断的不画环
+        #expect(s.windows.map(\.usedPercent) == [25])
+        #expect(s.windows.allSatisfy { $0.resetsAt == nil })
+        #expect(s.balances.map(\.value.zh) == ["500 / 2,000 Credits", "1.5 / 1,000 Credits", "5 / 10 Credits"])
+    }
+
+    /// 查不到时不能显示 0；只有本次会话的 Credits 也不算额度。
+    @Test func unavailableIsAnError() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.cli.noQuota", ["provider": "Qoder"]))) { try p.parse(reply(#"{"usage":null,"session":{"total_credits":0,"model_usage":{}}}"#), now: now) }
+        for failed in [reply(#"{"usage":null,"usage_error":"service unavailable"}"#), json(#"{"type":"control_response","response":{"subtype":"error","request_id":"2","error":"service unavailable"}}"#)] {
+            #expect(throws: ProviderError.toolFailed(LocalizedMessage("error.vendorReply", ["provider": "Qoder", "reason": "service unavailable"]))) { try p.parse(failed, now: now) }
+        }
+        #expect(p.failure(stopped: CLIResult(stdout: Data(), stderr: json("Not logged in · Please run /login\n"), exitCode: 1))
+            == .authExpired(LocalizedMessage("provider.cli.signedOut", ["provider": "qodercli", "command": "qodercli login"])))
+    }
+
+    @Test func waitsForItsOwnAnswer() {
+        let progress = QoderProvider.dialogue.progress
+        let hello = json(#"{"type":"control_response","response":{"subtype":"success","request_id":"1","response":{"commands":[]}}}"# + "\n"), noise = json(#"{"type":"control_request","request_id":"2","request":{"subtype":"can_use_tool"}}"# + "\n")
+        #expect(progress(0, hello.dropLast(5)) == .waiting)
+        #expect(progress(0, hello) == .next)
+        #expect(progress(1, hello + noise) == .waiting)
+        #expect(progress(1, hello + noise + reply("{}")) == .next)
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1756,8 +1792,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 24), ("  ", 24), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("supergrok", 1), ("千问", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 3), ("mistral", 1),
+        ("", 25), ("  ", 25), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("qoder", 1), ("supergrok", 1), ("千问", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 3), ("mistral", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")
