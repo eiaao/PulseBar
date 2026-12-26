@@ -22,8 +22,8 @@ enum OpenCodeLogReader {
         let model, provider: String?
     }
 
-    /// 1.4.0 起 `output` 不含推理（官方提交 280eb16e77，2026-04-04T00:00:00Z）。
-    private static let reasoningSplitOut: Int64 = 1_775_260_800_000
+    /// v1.3.16 起 `output` 不含推理（官方提交 280eb16e77）。这是它的发布时间，2026-04-06T03:45:09Z。
+    private static let reasoningSplitOut: Int64 = 1_775_447_109_000
 
     static func read(_ log: UsageLog, previous: LogProgress?) throws -> LogReadResult {
         let version = log.source.parserVersion
@@ -88,7 +88,7 @@ enum OpenCodeLogReader {
         return queries
     }
 
-    /// `input` 不含缓存。`output` 现在不含推理，1.4.0 以前含：有总数的按总数判断，没有的按时间。
+    /// `input` 不含缓存。`output` 现在不含推理，1.3.16 以前含：有总数的按总数判断，没有的按时间。
     private static func event(_ record: Record, ts: Int64, sessionID: String, project: String?) -> UsageEvent? {
         guard let tokens = record.tokens else { return nil } // 没有发出去，或者失败了
         // 官方读的时候也把负数当 0：1.x 有过缓存比输入还多的记录。

@@ -502,7 +502,7 @@ struct UsageTests {
         #expect(events[1].project == "/p") // OpenCode 自己建的工作树算进原项目
     }
 
-    /// 1.x 的表。1.4.0 以前 `output` 已含推理；升级后两张表都有同一条消息，编号不变。
+    /// 1.x 的表。1.3.16 以前 `output` 已含推理；升级后两张表都有同一条消息，编号不变。
     @Test func openCodeOldTableAddsReasoningOnlyWhenItIsSeparate() async throws {
         let box = try Sandbox(), code = try OpenCode(box)
         try code.db!.execute("""
@@ -517,15 +517,15 @@ struct UsageTests {
         try code.session("one")
         try old("m1", at: 1_797_760_801_000, output: 11, total: 341) // 含
         try old("m2", at: 1_797_760_802_000, output: 12, total: 345) // 不含
-        try old("m3", at: 1_770_000_000_000, output: 13, total: nil) // 早期没有总数：含
-        try old("m4", at: 1_797_760_804_000, output: 14, total: nil) // 不含
+        try old("m3", at: 1_775_447_108_999, output: 13, total: nil) // 没有总数，1.3.16 发布前：含
+        try old("m4", at: 1_775_447_109_000, output: 14, total: nil) // 发布后：不含
         try old("m5", at: 1_797_760_805_000, output: 15, total: nil, input: -5) // 早期写过负数
         try old("u", at: 1_797_760_806_000, output: 99, total: nil, role: "user")
         try code.message("m1", in: "one", 1)
         try code.message("new", in: "one", 50)
         try await box.scan()
         let events = try box.events().values.sorted { $0.ts < $1.ts }
-        #expect(events.map(\.output) == [13, 11, 15, 17, 18, 53])
+        #expect(events.map(\.output) == [13, 17, 11, 15, 18, 53])
         #expect(events[4].input == 0)
         #expect(events.allSatisfy { $0.project == "/p" })
     }
