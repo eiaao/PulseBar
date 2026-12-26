@@ -332,7 +332,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
             return
         }
 
-        if QuotaCycleProgress(active).contains(used: window.usedPercent, resetsAt: window.resetsAt, duration: window.duration, now: now) {
+        if QuotaCycleProgress(active).contains(used: window.usedPercent, resetsAt: window.cycleEnd, duration: window.duration, now: now) {
             try updateActiveRecord(active, incoming: window, used: used, now: now, db: db)
         } else {
             // 跨入新周期：先把上一周期封账（短期窗口若全程几乎为 0 则清理），再开启新周期
@@ -360,7 +360,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
 
     private func updateActiveRecord(_ active: QuotaCycleRecord, incoming: QuotaWindow, used: Double, now: Date, db: SQLiteConnection) throws {
         var progress = QuotaCycleProgress(active)
-        progress.add(used: used, resetsAt: incoming.resetsAt, duration: incoming.duration)
+        progress.add(used: used, resetsAt: incoming.cycleEnd, duration: incoming.duration)
         let peak = max(active.peakUsedPercent, used)
         let startAt: Date? = {
             if let resetAt = progress.resetsAt, let duration = progress.duration, duration > 0 {
@@ -383,7 +383,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
 
     private func insertActiveRecord(sourceID: String, providerID: String, window: QuotaWindow, used: Double, now: Date, db: SQLiteConnection) throws {
         let startAt: Date? = {
-            if let reset = window.resetsAt, let d = window.duration, d > 0 {
+            if let reset = window.cycleEnd, let d = window.duration, d > 0 {
                 return reset.addingTimeInterval(-d)
             }
             return nil
@@ -397,7 +397,7 @@ final class QuotaHistoryStore: @unchecked Sendable {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, 1, 0, 0)
         """, [
             .text(sourceID), .text(providerID), .text(window.id), .text(window.label.encoded), .double(window.duration),
-            .double(startAt?.timeIntervalSince1970), .double(window.resetsAt?.timeIntervalSince1970),
+            .double(startAt?.timeIntervalSince1970), .double(window.cycleEnd?.timeIntervalSince1970),
             .double(now.timeIntervalSince1970), .double(now.timeIntervalSince1970), .double(used), .double(used), .double(used), .double(used),
         ])
     }

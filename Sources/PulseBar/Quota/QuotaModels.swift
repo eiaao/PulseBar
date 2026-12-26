@@ -14,6 +14,9 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
     /// 额度到期作废的时间，和重置是两回事：到期后不会自动补满（阶跃 Step Plan）。只在本机显示，不同步。
     var expiresAt: Date? = nil
 
+    /// 这一期什么时候结束。没有重置时间、到期作废的额度，到期就是结束。历史靠它分清是不是同一期，界面不能把它写成重置时间。
+    var cycleEnd: Date? { resetsAt ?? expiresAt }
+
     var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
 
     /// 周额度。厂商标的种类和长度都要对得上：Cursor 的月度账期也可能只有 7 天。
@@ -415,6 +418,8 @@ struct ProviderDescriptor: Sendable {
     let options: [ProviderOption]
     /// 需要用户指定 CLI 路径时的默认候选。
     let toolCandidates: [String]
+    /// key 发往哪个网址，写在 key 输入框下面；有站点选项的看所选站点。
+    var apiHost: String? = nil
     /// 默认的登录所在目录；nil 表示这家不能选目录。
     var defaultRoot: String? = nil
     /// 搜索用的别名：公司名、产品名，和名称不同但用户会输入的。

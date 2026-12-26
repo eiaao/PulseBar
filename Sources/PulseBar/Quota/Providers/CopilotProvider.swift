@@ -201,8 +201,9 @@ struct CopilotProvider: QuotaProvider {
 
     /// 没回答就退出了。不认识启动参数的是太旧，或者是另一个也叫 copilot 的程序；旧的 npm 包没有平台包，又找不到 node。
     func failure(stopped result: CLIResult) -> ProviderError {
-        let reason = String((result.stderrText + result.stdoutText).trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
-        if reason.range(of: "unknown (option|flag|argument|command)|unexpected argument|env: node", options: [.regularExpression, .caseInsensitive]) != nil { return Self.outdated }
+        if (result.stderrText + result.stdoutText).range(of: "unknown (option|flag|argument|command)|unexpected argument|env: node", options: [.regularExpression, .caseInsensitive]) != nil { return Self.outdated }
+        // 标准输出是协议正文，里面可能有用户名，不能写进错误。
+        let reason = String(result.stderrText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
         return .toolFailed(LocalizedMessage("error.vendorReply", ["provider": "Copilot CLI", "reason": reason.isEmpty ? "exit \(result.exitCode)" : reason]))
     }
 }

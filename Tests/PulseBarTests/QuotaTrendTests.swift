@@ -37,6 +37,13 @@ private final class Box {
         try await store.record(sourceID: id, providerID: "claude", snapshot: snapshot, at: now)
     }
 
+    /// 不重置、到期作废的额度。
+    func see(_ used: Double, at now: Date, expiresAt: Date) async throws {
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.windows = [QuotaWindow(id: "subscription", label: LocalizedMessage("window.plan"), usedPercent: used, resetsAt: nil, duration: nil, expiresAt: expiresAt)]
+        try await store.record(sourceID: id, providerID: "stepfun", snapshot: snapshot, at: now)
+    }
+
     /// `parts`：分项名 → 金额。
     func see(balance parts: [BalanceAmount.Kind: Double], currency: String = "CNY", at now: Date) async throws {
         var snapshot = ProviderSnapshot(fetchedAt: now)
@@ -427,6 +434,21 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         #expect(trend.points.first?.value == 15)
         #expect(trend.points.last?.value == 59)
         #expect(trend.dailySpend == 3) // 记录了两天
+    }
+
+    /// 阶跃每月发放，当期剩余到期清零：到期时间变了就是新的一期，回落多少都不是用了重置卡。
+    @Test(arguments: [(85.0, 17.0), (8, 2)])
+    func newExpiryIsANewCycle(before: Double, after: Double) async throws {
+        let box = Box(), start = date("2026-12-16T10:00:00Z"), expiry = date("2026-12-16T16:00:00Z"), next = date("2027-01-16T16:00:00Z")
+        try await box.see(before, at: start, expiresAt: expiry)
+        try await box.see(0, at: expiry.addingTimeInterval(600), expiresAt: next)
+        try await box.see(after, at: expiry.addingTimeInterval(3600), expiresAt: next)
+        let records = box.store.records(sourceID: box.id, windowID: "subscription")
+        #expect(Set(records.map(\.totalUsedPercent)) == [before, after])
+        #expect(records.allSatisfy { $0.resetCardUses == 0 })
+        let trend = try #require(QuotaTrend.percent(try await box.rows("subscription", now: next.addingTimeInterval(-86400 * 30)), now: expiry.addingTimeInterval(3600), calendar: utc))
+        #expect(amounts(trend) == ["2026-12-16": after])
+        #expect(trend.resets.count == 1)
     }
 
     @Test func currencyWithMoneyComesFirst() async throws {

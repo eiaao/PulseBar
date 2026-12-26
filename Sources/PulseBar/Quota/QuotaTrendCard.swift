@@ -218,7 +218,7 @@ struct QuotaTrendCard: View {
                             subtitle: day.includesOffline ? t("trend.includesOffline") : content.hasUsage ? MetricFormat.tokens(today.tokens) : " ",
                             tint: day.includesOffline ? Theme.amber : Theme.textSecondary)
                     if content.hasUsage { perPointTile(content) }
-                    forecastTile(trend.forecast)
+                    forecastTile(trend.forecast, expires: content.window?.resetsAt == nil)
                 }
             } else {
                 usageTile(t("trend.today"), today)
@@ -246,7 +246,8 @@ struct QuotaTrendCard: View {
         KPITile(title: title, value: MetricFormat.tokens(totals.tokens), number: Double(totals.tokens), subtitle: MetricFormat.cost(totals), tint: Theme.emerald)
     }
 
-    private func forecastTile(_ forecast: QuotaTrend.Forecast) -> KPITile {
+    /// `expires`：这个额度不重置，到期作废。
+    private func forecastTile(_ forecast: QuotaTrend.Forecast, expires: Bool) -> KPITile {
         let (value, number, subtitle, tint): (String, Double, String, Color) = switch forecast {
         case .collecting: ("—", 0, t("trend.forecast.collecting"), Theme.textMuted)
         case .stale: ("—", 0, t("history.waiting"), Theme.textMuted)
@@ -254,7 +255,7 @@ struct QuotaTrendCard: View {
         case .full: (QuotaFormat.percent(100), 100, t("trend.forecast.full"), Theme.coral)
         case let .runsOut(date):
             (QuotaFormat.shortReset(date, now: now) ?? "—", date.timeIntervalSince(now), t("trend.forecast.runsOut"), Theme.amber)
-        case let .atReset(percent): (QuotaFormat.percent(percent), percent, t("trend.forecast.atReset"), Theme.emerald)
+        case let .atReset(percent): (QuotaFormat.percent(percent), percent, t(expires ? "trend.forecast.atExpiry" : "trend.forecast.atReset"), Theme.emerald)
         }
         return KPITile(title: t("trend.forecast.title"), value: value, number: number, subtitle: subtitle, tint: tint)
     }

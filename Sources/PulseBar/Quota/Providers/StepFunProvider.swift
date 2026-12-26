@@ -14,6 +14,7 @@ struct StepFunProvider: QuotaProvider {
         regions: [],
         options: [],
         toolCandidates: [],
+        apiHost: "api.stepfun.com",
         keywords: ["阶跃星辰", "Step Plan"] // i18n:allow
     )
 

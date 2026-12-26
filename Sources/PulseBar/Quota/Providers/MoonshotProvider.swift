@@ -56,8 +56,8 @@ struct MoonshotProvider: QuotaProvider {
                                detail: LocalizedMessage("provider.moonshot.cashAndVoucher", ["cash": amount(wallet.cash_balance), "voucher": amount(wallet.voucher_balance)]))],
             notes: wallet.available_balance > 0 ? [] : [LocalizedMessage("provider.moonshot.unavailable")],
             fetchedAt: now,
-            balanceAmounts: [BalanceAmount(currency: currency, kind: .toppedUp, value: wallet.cash_balance),
-                             BalanceAmount(currency: currency, kind: .granted, value: wallet.voucher_balance)]
+            // 欠费的现金不能和代金券相加，所以只记可用余额一笔。
+            balanceAmounts: [BalanceAmount(currency: currency, kind: .total, value: wallet.available_balance)]
         )
     }
 }

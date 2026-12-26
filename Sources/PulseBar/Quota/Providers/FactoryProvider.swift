@@ -14,6 +14,7 @@ struct FactoryProvider: QuotaProvider {
         regions: [],
         options: [],
         toolCandidates: [],
+        apiHost: "api.factory.ai",
         keywords: ["Factory AI", "Droid Core"]
     )
 

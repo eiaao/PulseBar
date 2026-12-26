@@ -1135,7 +1135,7 @@ extension QuotaHistoryStore {
         let s = try p.parse(reply(available: "49.58894", voucher: "46.58893", cash: "3.00001"), regionID: region, now: now)
         #expect(s.balances.map(\.value.zh) == [total])
         #expect(s.balances[0].detail?.zh == detail)
-        #expect(s.balanceAmounts == [BalanceAmount(currency: currency, kind: .toppedUp, value: 3.00001), BalanceAmount(currency: currency, kind: .granted, value: 46.58893)])
+        #expect(s.balanceAmounts == [BalanceAmount(currency: currency, kind: .total, value: 49.58894)])
         #expect(s.notes.isEmpty)
     }
 
@@ -1144,7 +1144,8 @@ extension QuotaHistoryStore {
         let covered = try p.parse(reply(available: "10", voucher: "10", cash: "-1234.5"), regionID: "china", now: now)
         #expect(covered.balances[0].value.zh == "¥10.00")
         #expect(covered.balances[0].detail?.zh == "现金 -¥1,234.50 · 代金券 ¥10.00")
-        #expect(covered.balanceAmounts?.first?.value == -1234.5)
+        // 走势用这里的合计算还能用几天，欠费不能算进去。
+        #expect(covered.balanceAmounts?.reduce(0) { $0 + $1.value } == 10)
         #expect(covered.notes.isEmpty)
         let empty = try p.parse(reply(available: "0", voucher: "0", cash: "-3"), regionID: "china", now: now)
         #expect(empty.notes.map(\.key) == ["provider.moonshot.unavailable"])
@@ -1315,6 +1316,14 @@ extension QuotaHistoryStore {
         #expect(throws: ProviderError.authExpired(LocalizedMessage("provider.copilot.signedOut"))) {
             try p.parse(hello + Self.frame(#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Request account.getQuota failed with message: Not authenticated. Please authenticate first."}}"#), now: now)
         }
+    }
+
+    /// 启动后它会先推一条带用户名的登录通知；这时退出，错误里不能有它。
+    @Test func earlyExitDoesNotLeakTheAccount() {
+        let notice = Self.frame(#"{"jsonrpc":"2.0","method":"account.authChanged","params":{"authInfo":{"host":"https://github.com","login":"octocat"}}}"#)
+        func reason(_ stderr: String) -> ProviderError { p.failure(stopped: CLIResult(stdout: notice, stderr: Data(stderr.utf8), exitCode: 1)) }
+        #expect(reason("socket closed\n") == .toolFailed(LocalizedMessage("error.vendorReply", ["provider": "Copilot CLI", "reason": "socket closed"])))
+        #expect(reason("") == .toolFailed(LocalizedMessage("error.vendorReply", ["provider": "Copilot CLI", "reason": "exit 1"])))
     }
 
     /// 旧版的“登录的是谁”可能带着令牌：看到 `meters` 才能问。CLI 反过来发的请求编号可能重复，不算回答。

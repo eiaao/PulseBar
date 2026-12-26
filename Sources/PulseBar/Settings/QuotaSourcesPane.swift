@@ -410,7 +410,7 @@ struct QuotaSourceEditor: View {
     private var currentHost: String {
         // MiMo 的套餐 key 发到所选站点，按量付费的 key 发到 api.xiaomimimo.com：写两者共同的域名。
         if descriptor.id == "mimo" { return "xiaomimimo.com" }
-        return descriptor.region(regionID)?.host ?? descriptor.regions.first?.host ?? t("quotaSources.editor.providerHost")
+        return descriptor.region(regionID)?.host ?? descriptor.apiHost ?? t("quotaSources.editor.providerHost")
     }
 
     private var refreshIntervalField: some View {
@@ -499,7 +499,7 @@ struct QuotaSourceEditor: View {
             Spacer()
             if phase == .testing { ProgressView().controlSize(.small) }
             if case .failed = phase {
-                Button(isAPIKey ? t("quotaSources.editor.saveAnyway") : t("quotaSources.editor.addAnyway")) { commit(snapshot: nil) }
+                Button(isAPIKey ? t("quotaSources.editor.saveAnyway") : t("quotaSources.editor.addAnyway")) { commit(makeSource(), secret: secret, snapshot: nil) }
             }
             Button(primaryTitle) { primary() }
                 .keyboardShortcut(.defaultAction)
@@ -514,6 +514,8 @@ struct QuotaSourceEditor: View {
     }
 
     private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// 编辑时留空表示不换 key。
+    private var secret: String? { isAPIKey && !trimmedKey.isEmpty ? trimmedKey : nil }
 
     private func load() {
         regionID = existing?.regionID ?? descriptor.regions.first?.id
@@ -553,25 +555,23 @@ struct QuotaSourceEditor: View {
 
     private func primary() {
         if existing != nil {
-            commit(snapshot: nil)
+            commit(makeSource(), secret: secret, snapshot: nil)
             return
         }
         phase = .testing
-        let source = makeSource()
-        let secret = isAPIKey ? trimmedKey : nil
+        // 等结果时表单还能改：存的必须是验证过的这一组。
+        let source = makeSource(), secret = secret
         Task {
             do {
                 let snapshot = try await store.test(source, secret: secret)
-                commit(snapshot: snapshot, source: source)
+                commit(source, secret: secret, snapshot: snapshot)
             } catch {
                 phase = .failed(LocalizedMessage(error))
             }
         }
     }
 
-    private func commit(snapshot: ProviderSnapshot?, source: QuotaSource? = nil) {
-        let source = source ?? makeSource()
-        let secret = isAPIKey && !trimmedKey.isEmpty ? trimmedKey : nil
+    private func commit(_ source: QuotaSource, secret: String?, snapshot: ProviderSnapshot?) {
         do {
             if existing != nil {
                 try store.update(source, secret: secret)

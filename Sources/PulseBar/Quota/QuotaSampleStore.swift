@@ -17,7 +17,7 @@ extension ProviderSnapshot {
     /// 要记录的数值。5 小时窗口变化太快，不记。
     var readings: [QuotaReading] {
         windows.filter { !QuotaHistoryStore.isShortWindow($0) }.map {
-            QuotaReading(seriesID: $0.id, unit: QuotaReading.percentUnit, value: $0.usedPercent, resetsAt: $0.resetsAt, duration: $0.duration)
+            QuotaReading(seriesID: $0.id, unit: QuotaReading.percentUnit, value: $0.usedPercent, resetsAt: $0.cycleEnd, duration: $0.duration)
         } + (balanceAmounts ?? []).map {
             QuotaReading(seriesID: "balance:\($0.currency):\($0.kind.rawValue)", unit: $0.currency, value: $0.value)
         }
