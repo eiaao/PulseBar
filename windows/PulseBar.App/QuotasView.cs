@@ -139,6 +139,14 @@ static class QuotasView
     static FrameworkElement Metrics(QuotaLayout layout, DateTimeOffset now)
     {
         List<UIElement?> rows = [];
+        // 附加项里最紧的一个，和另外还有几个。
+        UIElement Extra(QuotaWindow extra)
+        {
+            var color = extra.Status() == QuotaStatus.Good ? Theme.TextSecondary : extra.Status().Color();
+            var more = layout.Extras.Count - 1;
+            return UI.Between(UI.H(4, UI.Dot(Theme.Fade(extra.Status().Color(), 0.85), 4.5), UI.Text(extra.Label.Short.Text, 9.5, Theme.TextMuted)),
+                UI.H(3, UI.Text(Metric.Percent(extra.Remaining), 10.5, color, FontWeights.Bold, font: Theme.Number), more > 0 ? UI.Text("+" + more, 8.5, Theme.TextMuted, mono: true) : null), 2);
+        }
         if (layout.Pairs.Count >= 2)
         {
             Grid Row(UIElement name, UIElement a, UIElement b)
@@ -154,7 +162,8 @@ static class QuotasView
             rows.Add(Row(new Border(), Head("window.fiveHour.short"), Head("window.weekly.short")));
             rows.AddRange(layout.Pairs.Take(3).Select(p => Row(UI.Text(p.Name?.Text ?? t("quota.mainPool"), 10, Theme.TextSecondary, FontWeights.Medium), Cell(p.Five), Cell(p.Week))));
             var hidden = Math.Max(0, layout.Pairs.Count - 3) + layout.Extras.Count;
-            if (hidden > 0) rows.Add(UI.Text(t("quota.moreItems", ("count", hidden)), 9, Theme.TextMuted));
+            if (layout.Pairs.Count == 2 && hidden > 0) rows.Add(Extra(layout.Extras[0]));
+            else if (hidden > 0) rows.Add(UI.Text(t("quota.moreItems", ("count", hidden)), 9, Theme.TextMuted));
             return UI.V(3, [.. rows]);
         }
         if (layout.Primary.Count == 1 && layout.Extras.Count == 0)
@@ -172,13 +181,7 @@ static class QuotasView
             rows.Add(UI.Between(UI.H(4, UI.Dot(w.Status().Color()), tag, UI.Text(Metric.Percent(w.Remaining), 12.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number)),
                 UI.Text(w.ResetsAt is null || !paired ? "" : UI.Until(w.ResetsAt, now, "compact") ?? t("duration.compact.soon"), 9, Theme.TextMuted, FontWeights.Medium, mono: true), 2));
         }
-        if (layout.Extras is [var extra, ..])
-        {
-            var color = extra.Status() == QuotaStatus.Good ? Theme.TextSecondary : extra.Status().Color();
-            var more = layout.Extras.Count - 1;
-            rows.Add(UI.Between(UI.H(4, UI.Dot(Theme.Fade(extra.Status().Color(), 0.85), 4.5), UI.Text(extra.Label.Short.Text, 9.5, Theme.TextMuted)),
-                UI.H(3, UI.Text(Metric.Percent(extra.Remaining), 10.5, color, FontWeights.Bold, font: Theme.Number), more > 0 ? UI.Text("+" + more, 8.5, Theme.TextMuted, mono: true) : null), 2));
-        }
+        if (layout.Extras.Count > 0) rows.Add(Extra(layout.Extras[0]));
         return UI.V(3, [.. rows]);
     }
 

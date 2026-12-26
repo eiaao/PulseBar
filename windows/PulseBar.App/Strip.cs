@@ -153,7 +153,7 @@ static class Strip
             dc.DrawEllipse(null, Stroke(Theme.Fade(ink, 0.22), 1.8), center, 8, 8);
             var color = left <= 15 ? red : left <= 30 ? amber : Theme.Brand(brand, dark: true);
             if (left > 0.5) Arc(dc, center, 8, Math.Clamp(left / 100, 0.01, 1), Stroke(color, 2, round: true));
-            if (Theme.Logo(brand, dark: true) is { } logo) dc.DrawImage(logo, new(4, 4, 10, 10));
+            Theme.DrawMark(dc, brand, new(4, 4, 10, 10), dark: true);
         }
     }
 }

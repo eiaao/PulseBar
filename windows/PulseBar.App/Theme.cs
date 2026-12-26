@@ -60,7 +60,7 @@ static class Theme
         {
             "claude" => (0.88, 0.50, 0.36), "codex" => (0.16, 0.82, 0.62), "antigravity" => (0.33, 0.62, 1.00), "deepseek" => (0.34, 0.52, 1.00),
             "kimi" => (0.18, 0.84, 0.78), "minimax" => (0.98, 0.34, 0.46), "cursor" => (0.30, 0.78, 0.98), "zai" => (0.25, 0.72, 0.98),
-            "opencode" => (0.98, 0.70, 0.40), "openrouter" => (0.58, 0.54, 1.00), "mimo" => (1.00, 0.48, 0.16), "ollama" => (0.72, 0.76, 0.82), "volcengine" => (0.16, 0.62, 1.00), "copilot" => (0.62, 0.50, 0.98), "moonshot" => (0.45, 0.58, 0.98), _ => (0.22, 0.78, 0.96),
+            "opencode" => (0.98, 0.70, 0.40), "openrouter" => (0.58, 0.54, 1.00), "mimo" => (1.00, 0.48, 0.16), "ollama" => (0.72, 0.76, 0.82), "volcengine" => (0.16, 0.62, 1.00), "copilot" => (0.62, 0.50, 0.98), "moonshot" => (0.45, 0.58, 0.98), "factory" => (0.93, 0.45, 0.20), _ => (0.22, 0.78, 0.96),
         };
         var k = dark ?? Dark ? 255 : 255 * 0.7;
         return Color.FromRgb((byte)(r * k), (byte)(g * k), (byte)(b * k));
@@ -69,6 +69,23 @@ static class Theme
     /// 有图标的品牌，按选图标时的次序。
     public static readonly string[] Brands = ["claude", "codex", "antigravity", "cursor", "kimi", "moonshot", "zai", "minimax", "deepseek", "opencode", "openrouter", "mimo", "ollama", "volcengine", "copilot"];
     static readonly Dictionary<(string, bool), ImageSource> logos = [];
+
+    /// 没有图标时写的字母，和 macOS 版一样。Factory 的官方图标没有给使用许可。
+    public static string Letters(string id) => id == "factory" ? "F" : id[..Math.Min(2, id.Length)].ToUpperInvariant();
+
+    /// 在 `area` 正中画图标，没有图标的写字母。
+    public static void DrawMark(DrawingContext dc, string id, Rect area, bool? dark = null)
+    {
+        var center = new Point(area.X + area.Width / 2, area.Y + area.Height / 2);
+        if (Logo(id, dark) is { } logo)
+        {
+            var k = Math.Min(area.Width / logo.Width, area.Height / logo.Height);
+            dc.DrawImage(logo, new(center.X - logo.Width * k / 2, center.Y - logo.Height * k / 2, logo.Width * k, logo.Height * k));
+            return;
+        }
+        var text = new FormattedText(Letters(id), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new(Sans, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), area.Height * 0.8, Brand(id, dark).Brush(), 1);
+        dc.DrawText(text, new(center.X - text.Width / 2, center.Y - text.Height / 2));
+    }
 
     /// 别的电脑版本较新时，同步来的图标这一版可能没有，这时为空。
     public static ImageSource? Logo(string id, bool? dark = null)

@@ -142,6 +142,28 @@ public sealed class MoreProviderTests : ChineseTests
         Throws("业务错误", () => KeyProviders.ReadMoonshot(J("""{"code":5,"data":null,"scode":"0x5","status":false}"""), "china", now), I18n.t("provider.minimax.statusCode", ("code", 5)));
     }
 
+    static ProviderSnapshot Factory(string standard, string core, string extra = "") => KeyProviders.ReadFactory(J($$$"""{"usesTokenRateLimitsBilling":true,"hasActiveSubscription":true,"limits":{"standard":{{{standard}}},"core":{{{core}}}}{{{extra}}}}"""), now);
+
+    /// 字段按官方接口定义写：https://docs.factory.com/openapi.json 的 GetBillingTokenLimits200ResponseBody
+    [Fact] public void FactoryPools()
+    {
+        const string idle = """{"usedPercent":0,"windowEnd":null,"secondsRemaining":null}""", unlimited = """{"usedPercent":0,"windowEnd":null,"secondsRemaining":null,"unlimited":true}""";
+        var s = Factory("""{"fiveHour":{"usedPercent":100,"windowEnd":"2027-01-15T10:00:00.000Z"},"weekly":{"usedPercent":40,"windowEnd":"2027-01-20T00:00:00.000Z"},"monthly":{"usedPercent":12,"windowEnd":"2027-02-01T00:00:00.000Z"}}""",
+            $$$"""{"fiveHour":{{{idle}}},"weekly":{{{idle}}},"monthly":{"usedPercent":3,"windowEnd":"2027-02-01T00:00:00.000Z"}}""", ""","extraUsageBalanceCents":1234""");
+        Eq("窗口", s.Windows.Select(w => $"{w.Id} {w.Label.Text} {w.UsedPercent}"), new[] { "standard-5h 标准模型 5 小时 100", "standard-weekly 标准模型 每周 40", "standard-monthly 标准模型 每月 12", "core-5h Droid Core 5 小时 0", "core-weekly Droid Core 每周 0", "core-monthly Droid Core 每月 3" });
+        Eq("还没开始的没有重置时间", (s.Windows[0].ResetsAt, s.Windows[3].ResetsAt), (now.AddHours(2), (DateTimeOffset?)null));
+        Eq("接上提醒", s.Windows.Select(w => w.IsFiveHour ? "5h" : w.IsWeekly ? "week" : ""), new[] { "5h", "week", "", "5h", "week", "" });
+        Eq("两个池", QuotaLayout.Build(s.Windows).Pairs.Select(p => p.Name!.Text), new[] { "标准模型", "Droid Core" });
+        Eq("额外用量", (string.Join(",", Values(s)), string.Join(",", Amounts(s))), ("$12.34", "USD:topped_up:12.34"));
+
+        // 不限量的窗口接口也写 0%，不能画成满额。
+        s = Factory($$$"""{"fiveHour":{{{unlimited}}},"weekly":{{{unlimited}}},"monthly":{{{unlimited}}}}""", $$$"""{"fiveHour":{{{idle}}},"weekly":{{{idle}}},"monthly":{{{unlimited}}}}""");
+        Eq("只画有限的", s.Windows.Select(w => w.Id), new[] { "core-5h", "core-weekly" });
+        Eq("不限量", s.Balances.Select(b => $"{b.Label} {b.Value}"), new[] { "标准模型 5 小时 不限", "标准模型 每周 不限", "标准模型 每月 不限", "Droid Core 每月 不限" });
+        foreach (var (subscribed, key) in new[] { ("false", "provider.factory.noPlan"), ("true", "provider.factory.noLimits") })
+            Throws(key, () => KeyProviders.ReadFactory(J($$"""{"hasActiveSubscription":{{subscribed}}}"""), now), I18n.t(key));
+    }
+
     /// 填 key 的来源都要写明 key 发往哪里。
     [Fact] public void EveryKeySourceNamesItsHost() => Eq("没写网址的", ProviderInfo.All.Where(p => p.Key is not null && p.ApiHost is null && p.Regions.Length == 0).Select(p => p.Id), Array.Empty<string>());
 

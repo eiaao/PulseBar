@@ -85,11 +85,7 @@ sealed class Rings : Drawn
         dc.DrawRoundedRectangle(Theme.Fade(accent, 0.13).Brush(), Stroke(Theme.Fade(accent, 0.32), 0.75), rect, badge * 0.28, badge * 0.28);
         rect.Inflate(-badge * 0.2, -badge * 0.2);
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
-        if (Theme.Logo(brand) is { } logo)
-        {
-            var k = Math.Min(rect.Width / logo.Width, rect.Height / logo.Height);
-            dc.DrawImage(logo, new(center.X - logo.Width * k / 2, center.Y - logo.Height * k / 2, logo.Width * k, logo.Height * k));
-        }
+        Theme.DrawMark(dc, brand, rect);
     }
 }
 

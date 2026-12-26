@@ -194,6 +194,38 @@ static partial class KeyProviders
         snapshot.Balances.Add(new(Msg.Of("provider.ollama.purchased"), Usd(purchased), null));
         return snapshot;
     }
+
+    // MARK: Factory Droid
+
+    /// 标准模型和 Droid Core 两组额度，各有 5 小时、7 天、30 天三个窗口。
+    /// 文档：https://docs.factory.com/api-reference/organization.md 的 `GET /api/billing/limits`；窗口规则见 https://docs.factory.com/pricing/individuals.md
+    public static async Task<ProviderSnapshot> Factory(ProviderContext c)
+    {
+        using var doc = (await HttpReply.Get("https://api.factory.ai/api/billing/limits", Auth(c))).Ok(KeyRejected("Factory Droid"));
+        return Known(c, ReadFactory(doc.RootElement, DateTimeOffset.Now));
+    }
+
+    public static ProviderSnapshot ReadFactory(JsonElement root, DateTimeOffset now)
+    {
+        var subscribed = root.Bool("hasActiveSubscription") ?? throw new FormatException("hasActiveSubscription");
+        if (root.Get("limits") is not { } limits) throw new ProviderException(Msg.Of(subscribed ? "provider.factory.noLimits" : "provider.factory.noPlan"));
+        var snapshot = new ProviderSnapshot(null, now);
+        foreach (var (id, name) in new[] { ("standard", Msg.Of("provider.factory.standardPool")), ("core", (Msg)"Droid Core") })
+            foreach (var (period, field, seconds) in new[] { ("5h", "fiveHour", 5 * 3600), ("weekly", "weekly", 7 * 86400), ("monthly", "monthly", 30 * 86400) })
+            {
+                var (window, label) = (limits.Part(id).Part(field), QuotaWindow.LabelFor(seconds, name));
+                // 不限量的窗口也写 0%，不能画成满额。窗口从第一次使用才开始算，没开始时没有结束时间。
+                if (window.Bool("unlimited") == true) snapshot.Balances.Add(new(label, Msg.Of("provider.codex.creditsUnlimited"), null));
+                else snapshot.Windows.Add(new($"{id}-{period}", label, window.Number("usedPercent"), Parse.Iso(window.Str("windowEnd")), seconds));
+            }
+        // 只有组织的管理员能看到。
+        if (root.Num("extraUsageBalanceCents") is { } cents)
+        {
+            snapshot.Balances.Add(new(Msg.Of("provider.factory.extraUsage"), Usd((decimal)cents / 100), null));
+            snapshot.Amounts.Add(new("USD", "topped_up", cents / 100));
+        }
+        return snapshot;
+    }
 }
 
 /// 火山方舟个人版 Agent Plan、Coding Plan：只调用官方 CLI `arkcli usage plan`，登录由 arkcli 自己管。
