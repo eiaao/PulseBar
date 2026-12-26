@@ -408,7 +408,9 @@ struct QuotaSourceEditor: View {
     }
 
     private var currentHost: String {
-        descriptor.region(regionID)?.host ?? descriptor.regions.first?.host ?? t("quotaSources.editor.providerHost")
+        // MiMo 的套餐 key 发到所选站点，按量付费的 key 发到 api.xiaomimimo.com：写两者共同的域名。
+        if descriptor.id == "mimo" { return "xiaomimimo.com" }
+        return descriptor.region(regionID)?.host ?? descriptor.regions.first?.host ?? t("quotaSources.editor.providerHost")
     }
 
     private var refreshIntervalField: some View {
