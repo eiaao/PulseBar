@@ -74,6 +74,7 @@
 | Ollama Cloud\* | 每月套餐额度，旧套餐是 5 小时与每周额度；另购的额度 | API key |
 | 火山方舟\* | 个人版 Agent Plan、Coding Plan 的 5 小时、每周、每月额度 | 本机 `arkcli` CLI |
 | Factory Droid\* | 标准模型和 Droid Core 的 5 小时、每周、每月额度；额外用量余额 | API key |
+| 阶跃 Step Plan\* | 套餐额度和加油包的剩余、到期时间（国内站） | API key |
 
 \* 按厂商的官方文档和样例实现，还没有用真实账号验证过。
 

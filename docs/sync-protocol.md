@@ -42,6 +42,7 @@ Mac 版和 Windows 版都按本文实现。`Tests/Fixtures/sync/` 里的样本�
 | `codex` | `chatgpt_user_id` + `/` + `account_id` | `auth.json`；前者在 `id_token` 的 `https://api.openai.com/auth` 里 |
 | `grokbot` | `sub` 按 `\|` 分开的最后一段 | 访问令牌的内容部分 |
 | `glm`、`kimi`、`moonshot`、`minimax`、`deepseek`、`opencodego`、`openrouter`、`mimo`、`ollama`、`factory` | 去掉首尾空白的 API key | 本机保存的 key |
+| `stepfun` | `account.id` | `GET /step_plan/v1/usage` 的返回 |
 | `ark` | `account_id` + `/` + `user_id` | `arkcli usage plan --format json` 的 `viewer` |
 | `antigravity` | 登录邮箱，转小写 | 查额度那次运行的日志，见下 |
 

@@ -11,6 +11,8 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
     let resetsAt: Date?
     /// 窗口长度（秒），用来算“是否超速”。厂商没给就留空，不猜。
     let duration: TimeInterval?
+    /// 额度到期作废的时间，和重置是两回事：到期后不会自动补满（阶跃 Step Plan）。只在本机显示，不同步。
+    var expiresAt: Date? = nil
 
     var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
 
@@ -41,7 +43,8 @@ extension QuotaWindow {
             label: c.decode(LocalizedMessage.self, forKey: .label).restoringWindowName(duration: duration),
             usedPercent: c.decode(Double.self, forKey: .usedPercent),
             resetsAt: c.decodeIfPresent(Date.self, forKey: .resetsAt),
-            duration: duration
+            duration: duration,
+            expiresAt: c.decodeIfPresent(Date.self, forKey: .expiresAt)
         )
     }
 }

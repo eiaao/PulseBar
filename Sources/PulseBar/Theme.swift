@@ -283,6 +283,10 @@ enum ProviderBrands {
             red: 0.62, green: 0.50, blue: 0.98,
             logoFile: "copilot.png", monogram: "Co"
         ),
+        "stepfun": ProviderBrand(
+            red: 0.22, green: 0.56, blue: 1.00,
+            logoFile: "stepfun.png", monogram: "S"
+        ),
         // 官方图标没有给使用许可，用字母代替；没有图标，所以不在下面的 `ids` 里。
         "factory": ProviderBrand(
             red: 0.93, green: 0.45, blue: 0.20,
@@ -291,7 +295,7 @@ enum ProviderBrands {
     ]
 
     /// 可供选择的图标，按显示顺序。
-    static let ids = ["claude", "codex", "antigravity", "zai", "kimi", "moonshot", "minimax", "deepseek", "cursor", "opencode", "openrouter", "mimo", "ollama", "volcengine", "copilot"]
+    static let ids = ["claude", "codex", "antigravity", "zai", "kimi", "moonshot", "minimax", "deepseek", "cursor", "opencode", "openrouter", "mimo", "ollama", "volcengine", "stepfun", "copilot"]
 
     private static let logoDirectory: URL = {
         #if DEBUG

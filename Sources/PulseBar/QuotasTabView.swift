@@ -420,7 +420,7 @@ private struct QuotaDetailView: View {
                 }
 
                 if let tight {
-                    Text(t("quota.tightestReset", ["window": tight.label.short, "reset": QuotaFormat.resetText(tight.resetsAt, now: now)]))
+                    Text(t("quota.tightestReset", ["window": tight.label.short, "reset": QuotaFormat.resetText(tight, now: now)]))
                         .font(.system(size: 9.5))
                         .foregroundStyle(Theme.textMuted)
                         .lineLimit(1)
@@ -445,7 +445,7 @@ private struct QuotaDetailView: View {
                     }
                     .foregroundStyle(Theme.textPrimary)
                     Text(t("quota.windowRemaining", ["window": tight.label])).font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
-                    Text(QuotaFormat.resetText(tight.resetsAt, now: now)).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
+                    Text(QuotaFormat.resetText(tight, now: now)).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                 }
             }
         }
@@ -483,7 +483,7 @@ private struct QuotaDetailView: View {
                     .foregroundStyle(Theme.textSecondary)
             }
             .foregroundStyle(Theme.textPrimary)
-            Text(QuotaFormat.resetText(window.resetsAt, now: now))
+            Text(QuotaFormat.resetText(window, now: now))
                 .font(.system(size: 9.5))
                 .foregroundStyle(Theme.textMuted)
                 .lineLimit(1)

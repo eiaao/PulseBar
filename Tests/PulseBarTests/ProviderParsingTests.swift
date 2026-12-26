@@ -1204,6 +1204,62 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - 阶跃 Step Plan
+
+/// 样例取自官方文档：https://platform.stepfun.com/docs/zh/step-plan/usage.md
+@Suite struct StepFunParsing {
+    let p = StepFunProvider()
+
+    private let monthly = #"{"type":"subscription","total":"1600000000","remaining":"983000000","used_percent":38.5625,"resets_at_ms":null,"expires_at_ms":1769875200000}"#
+
+    private func reply(buckets: [String], windows: String = "[]", state: String = "known", allowed: String = #"true,"reason":null"#, subscriptionEnds: String = "1769875200000") -> Data {
+        json(#"{"schema_version":1,"observed_at_ms":1767196800000,"scope":"personal_account","account":{"id":"123456789012345678"},"plan":{"state":"known","family":"token","name":"Token-Plus-月付-官方原价","subscription":{"id":"123456","expires_at_ms":\#(subscriptionEnds)}},"quota":{"state":"\#(state)","allowed":\#(allowed),"windows":\#(windows),"credit_buckets":[\#(buckets.joined(separator: ","))]}}"#)
+    }
+
+    /// 官方样例：到期时间不能当成重置时间。
+    @MainActor @Test func expiryIsNotAReset() throws {
+        let (s, account) = try p.parse(reply(buckets: [monthly]), now: now)
+        #expect(account == "123456789012345678")
+        #expect(s.plan == "Token-Plus")
+        #expect(s.windows.map(\.usedPercent) == [38.5625])
+        #expect(s.windows[0].resetsAt == nil)
+        let expiry = Date(timeIntervalSince1970: 1_769_875_200)
+        #expect(s.windows[0].expiresAt == expiry)
+        let day = expiry.addingTimeInterval(-86400 * 2)
+        #expect(QuotaFormat.resetText(s.windows[0], now: day) == t("quota.credit.expiresIn", ["duration": try #require(QuotaFormat.until(expiry, now: day))]))
+        #expect(s.balances.map(\.value.zh) == ["983M"])
+        #expect(s.balances[0].detail?.zh == "共 1,600M Credit · 2026-02-01 00:00（北京时间）到期")
+        #expect(s.notes.isEmpty)
+        // 缓存读回来到期时间还在
+        #expect(try JSONDecoder().decode(ProviderSnapshot.self, from: JSONEncoder().encode(s)) == s)
+    }
+
+    /// 每个桶单独显示，先到期的在前；同类的名称不能重复。年付的订阅另写到期时间。
+    @Test func bucketsStaySeparate() throws {
+        func pack(_ remaining: String, _ percent: String, _ expires: String) -> String {
+            #"{"type":"addon","total":"400000000","remaining":"\#(remaining)","used_percent":\#(percent),"resets_at_ms":null,"expires_at_ms":\#(expires)}"#
+        }
+        let (s, _) = try p.parse(reply(buckets: [pack("400000000", "0", "1771000000000"), monthly, pack("500000", "99.875", "1769000000000")], subscriptionEnds: "1798732800000"), now: now)
+        #expect(s.windows.map(\.id) == ["addon", "subscription", "addon-2"])
+        #expect(s.windows.map(\.label.zh) == ["其他额度 addon", "套餐额度", "其他额度 addon 2"])
+        #expect(s.windows.map(\.usedPercent) == [99.875, 38.5625, 0])
+        #expect(s.balances.map(\.value.zh) == ["0.5M", "983M", "400M"])
+        #expect(s.notes.map(\.zh) == ["订阅 2027-01-01 00:00（北京时间）到期，套餐额度在这之前按月发放"])
+    }
+
+    @Test func missingQuotaIsAnError() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.stepfun.noPlan"))) { try p.parse(reply(buckets: []), now: now) }
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.stepfun.unknownState", ["state": "unknown"]))) { try p.parse(reply(buckets: [monthly], state: "unknown"), now: now) }
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.stepfun.windowsUnsupported"))) { try p.parse(reply(buckets: [], windows: #"[{"any":1}]"#), now: now) }
+    }
+
+    /// 还有额度也可能不让调用；读不懂的时间窗口也要说出来。
+    @Test func blockedAndUnreadableWindowsAreNoted() throws {
+        let (s, _) = try p.parse(reply(buckets: [monthly], windows: #"[{"any":1}]"#, allowed: #"false,"reason":"risk_control""#), now: now)
+        #expect(s.notes == [LocalizedMessage("provider.stepfun.blocked", ["reason": "risk_control"]), LocalizedMessage("provider.stepfun.windowsUnsupported")])
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1265,8 +1321,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 15), ("  ", 15), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1),
+        ("", 16), ("  ", 16), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")

@@ -54,6 +54,7 @@ enum ProviderRegistry {
         OllamaCloudProvider(),
         ArkProvider(),
         FactoryProvider(),
+        StepFunProvider(),
     ]
 
     static func provider(_ id: String) -> (any QuotaProvider)? {
