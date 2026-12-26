@@ -109,7 +109,7 @@ See [docs/local-usage.md](docs/local-usage.md) (in Chinese) for the design and k
 
 ## Windows
 
-The Windows version is a preview. It covers the same thirteen providers, quota history, local usage, export and syncing, with the same colors and the same counting rules, in 11 languages. What is different:
+The Windows version is a preview. It covers the same seventeen providers, quota history, local usage, export and syncing, with the same colors and the same counting rules, in 11 languages. What is different:
 
 - A small strip sits at the left, right or top edge of the screen. Point at it to open the panel, move away to close it, or drag the panel out to keep it floating. It gets out of the way of full-screen apps.
 - Claude Code, Codex, Antigravity CLI, Copilot CLI and Kimi Code logs inside WSL are read as separate sources while WSL is running. They are looked for in the default folders; folders set with environment variables inside WSL are not.

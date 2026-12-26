@@ -11,6 +11,9 @@ static class DemoData
         QuotaWindow W(string id, string? name, double remaining, double hoursLeft, double hours) => new(id, QuotaWindow.LabelFor(hours * 3600, name is null ? null : Msg.Quoted(name)), 100 - remaining, now.AddHours(hoursLeft + 0.01), hours * 3600);
         QuotaEntry E(string id, string? plan, List<QuotaWindow> windows, List<ResetCredit>? resets = null, List<Balance>? balances = null) =>
             new(new() { Id = id, Provider = id, UsageSources = id is "claude" or "codex" ? [id] : [] }, new() { Snapshot = new(plan, now) { AccountKey = id,  Windows = windows, Resets = resets ?? [], Balances = balances ?? [] } });
+        // 阶跃的额度桶：不重置，只会到期。
+        QuotaWindow Bucket(string id, Msg label, double remaining, int days) => new(id, label, 100 - remaining, null, null) { ExpiresAt = now.AddDays(days).AddHours(3) };
+        Balance Credits(Msg label, string left, string total, int days) => new(label, left, Msg.Of("provider.stepfun.totalAndExpiry", ("total", total), ("date", now.AddDays(days).AddHours(3).ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm"))));
         return
         [
             E("claude", "MAX",
@@ -23,6 +26,12 @@ static class DemoData
             E("minimax", null, [W("MiniMax-M3-5h", "MiniMax-M3", 94, 4.39, 5), W("MiniMax-M3-weekly", "MiniMax-M3", 82, 134, 168)]),
             E("grokbot", null, [W("monthly", null, 88, 300, 720)]),
             E("ollama", null, [W("monthly", null, 72.5, 300, 720)], balances: [new(Msg.Of("provider.ollama.included"), "$72.50", Msg.Of("provider.ollama.allowance", ("amount", "$100.00"))), new(Msg.Of("provider.ollama.purchased"), "$25.00", null)]),
+            E("copilot", null, [W("premium_interactions-P1M", "AI Credits", 38, 300, 720)], balances: [new(Msg.Of("provider.copilot.used", ("name", Msg.Quoted("AI Credits"))), "930 / 1,500", null), new(Msg.Of("window.scoped.monthly", ("name", Msg.Of("provider.copilot.chat"))), Msg.Of("provider.codex.creditsUnlimited"), null)]),
+            E("factory", null, [.. new[] { ("standard", Msg.Of("provider.factory.standardPool"), 64.0), ("core", Msg.Quoted("Droid Core"), 92.0) }.SelectMany(p => new QuotaWindow[] {
+                new(p.Item1 + "-5h", QuotaWindow.LabelFor(5 * 3600, p.Item2), 100 - p.Item3, now.AddHours(2.4), 5 * 3600), new(p.Item1 + "-weekly", QuotaWindow.LabelFor(7 * 86400, p.Item2), 104 - p.Item3, now.AddHours(70), 7 * 86400),
+                new(p.Item1 + "-monthly", QuotaWindow.LabelFor(30 * 86400, p.Item2), 110 - p.Item3, now.AddHours(400), 30 * 86400) })], balances: [new(Msg.Of("provider.factory.extraUsage"), "$12.34", null)]),
+            E("stepfun", "Token-Plus", [Bucket("addon", Msg.Of("provider.stepfun.otherBucket", ("type", "addon")), 12.5, 6), Bucket("subscription", Msg.Of("window.plan"), 61.4, 19)], balances: [Credits(Msg.Of("provider.stepfun.otherBucket", ("type", "addon")), "50M", "400M", 6), Credits(Msg.Of("window.plan"), "983M", "1,600M", 19)]),
+            E("moonshot", null, [], balances: [new(Msg.Of("provider.mimo.available"), "¥46.59", Msg.Of("provider.moonshot.cashAndVoucher", ("cash", "-¥3.00"), ("voucher", "¥46.59")))]),
             E("mimo", null, [], balances: [new(Msg.Of("provider.mimo.available"), "¥95.50", Msg.Of("provider.mimo.cashAndGift", ("cash", "¥90.00"), ("gift", "¥5.50")))]),
             E("deepseek", null, [], balances: [new(Msg.Of("provider.deepseek.balance"), "¥86.40", Msg.Of("provider.deepseek.toppedUp", ("amount", "¥86.40")))]),
         ];
@@ -56,7 +65,7 @@ static class DemoData
         if (details.TryGetValue(entry.Source.Id, out var known)) return known;
         var (source, now, random) = (entry.Source, DateTimeOffset.Now, new Random(11));
         var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"pulsebar-demo-{Guid.NewGuid():N}.sqlite");
-        var windows = entry.State.Snapshot!.Windows;
+        var windows = entry.State.Snapshot!.Windows.Where(w => w.IsRecorded).ToList();
         QuotaDetails d;
         using (var history = new QuotaHistory(path))
         {

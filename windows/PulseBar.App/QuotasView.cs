@@ -144,7 +144,7 @@ static class QuotasView
         {
             var color = extra.Status() == QuotaStatus.Good ? Theme.TextSecondary : extra.Status().Color();
             var more = layout.Extras.Count - 1;
-            return UI.Between(UI.H(4, UI.Dot(Theme.Fade(extra.Status().Color(), 0.85), 4.5), UI.Text(extra.Label.Short.Text, 9.5, Theme.TextMuted)),
+            return UI.Between(UI.Lead(4, UI.Dot(Theme.Fade(extra.Status().Color(), 0.85), 4.5), UI.Text(extra.Label.Short.Text, 9.5, Theme.TextMuted)),
                 UI.H(3, UI.Text(Metric.Percent(extra.Remaining), 10.5, color, FontWeights.Bold, font: Theme.Number), more > 0 ? UI.Text("+" + more, 8.5, Theme.TextMuted, mono: true) : null), 2);
         }
         if (layout.Pairs.Count >= 2)
@@ -178,8 +178,9 @@ static class QuotasView
         {
             var tag = UI.Text(paired ? t(w == layout.Pairs[0].Five ? "window.fiveHour.short" : "window.weekly.short") : w.Label.Short.Text, 10.5, Theme.TextSecondary, FontWeights.SemiBold);
             tag.MinWidth = 17;
-            rows.Add(UI.Between(UI.H(4, UI.Dot(w.Status().Color()), tag, UI.Text(Metric.Percent(w.Remaining), 12.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number)),
-                UI.Text(w.ResetsAt is null || !paired ? "" : UI.Until(w.ResetsAt, now, "compact") ?? t("duration.compact.soon"), 9, Theme.TextMuted, FontWeights.Medium, mono: true), 2));
+            var percent = UI.Text(Metric.Percent(w.Remaining), 12.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number);
+            rows.Add(paired ? UI.Between(UI.H(4, UI.Dot(w.Status().Color()), tag, percent), UI.Text(w.ResetsAt is null ? "" : UI.Until(w.ResetsAt, now, "compact") ?? t("duration.compact.soon"), 9, Theme.TextMuted, FontWeights.Medium, mono: true), 2)
+                : UI.Between(UI.Lead(4, UI.Dot(w.Status().Color()), tag), percent, 2)); // 名称可能很长，截名称，不截数字
         }
         if (layout.Extras.Count > 0) rows.Add(Extra(layout.Extras[0]));
         return UI.V(3, [.. rows]);
@@ -286,8 +287,8 @@ static class QuotasView
         var status = tight.Status();
         var chip = UI.Box(UI.H(3, UI.Icon(status.Icon(), status == QuotaStatus.Warn ? 7 : 9.5, status.Color()), UI.Text(status.Label(), 10, status.Color(), FontWeights.SemiBold)), Theme.Fade(status.Color(), 0.13), new(6, 1.5, 6, 1.5), 9);
         chip.HorizontalAlignment = HorizontalAlignment.Left;
-        FrameworkElement Column(QuotaWindow w) => UI.V(1, UI.H(4, UI.Dot(w.Status().Color()), UI.Text(w.Label.Text, 10.5, Theme.TextSecondary, FontWeights.SemiBold)),
-            UI.H(2, UI.Text($"{Math.Round(w.Remaining)}", 27, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), Percent()), UI.Text(UI.Reset(w, now), 9.5, Theme.TextMuted));
+        FrameworkElement Column(QuotaWindow w) => UI.V(1, UI.Lead(4, UI.Dot(w.Status().Color()), UI.Text(w.Label.Text, 10.5, Theme.TextSecondary, FontWeights.SemiBold)),
+            UI.H(2, UI.Text(Metric.Percent(w.Remaining).TrimEnd('%'), 27, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), Percent()), UI.Text(UI.Reset(w, now), 9.5, Theme.TextMuted));
         FrameworkElement body;
         if (layout.Pairs.Count >= 2)
         {

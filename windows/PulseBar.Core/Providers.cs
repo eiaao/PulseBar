@@ -29,6 +29,8 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
     public string? ApiHost { get; init; }
     public Func<string, Disclosure[]> Disclosures { get; init; } = _ => [];
     public string[] Tools { get; init; } = [];
+    /// 添加时预填的刷新间隔；为空就跟随通用设置。
+    public int? SuggestedMinutes { get; init; }
     /// 搜索用的别名：公司名、产品名，和名称不同但用户会输入的。
     public string[] Keywords { get; init; } = [];
     public bool HasRoot => Id is "claude" or "codex";
@@ -114,6 +116,11 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
         },
         new("factory", "Factory Droid", "factory", KeyProviders.Factory) { Keywords = ["Factory AI", "Droid Core"], Key = ("Factory API key", "fk-…", "https://app.factory.ai/settings/api-keys"), ApiHost = "api.factory.ai" },
         new("stepfun", "StepFun", "stepfun", KeyProviders.StepFun) { Keywords = ["阶跃星辰", "Step Plan"], Key = ("Step API key", "", "https://platform.stepfun.com/interface-key"), ApiHost = "api.stepfun.com" },
+        new("copilot", "GitHub Copilot", "copilot", CopilotProvider.Fetch)
+        {
+            Tools = CopilotProvider.Tools, SuggestedMinutes = 10, // 每次都要启动一个程序，额度又多是按月算的，不用跟着通用的间隔
+            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.copilot.command.title"), "provider.copilot.command.detail")],
+        },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。

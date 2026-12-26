@@ -49,7 +49,7 @@ sealed class QuotaEditor
         (this.window, this.state, this.info, this.existing) = (window, state, info, existing);
         id = existing?.Id ?? Guid.NewGuid().ToString();
         region = existing?.Region ?? info.Regions.FirstOrDefault()?.Id;
-        (resets, minutes) = (existing?.ReadResets ?? true, existing?.RefreshMinutes);
+        (resets, minutes) = (existing?.ReadResets ?? true, existing is null ? info.SuggestedMinutes : existing.RefreshMinutes);
         if (info.HasRoot)
         {
             // 默认选还没添加过、又确实有登录文件的目录。

@@ -94,7 +94,7 @@ sealed class Tray : IDisposable
         }
         tip = lines.Count == 0 ? "PulseBar" : string.Join("\n", lines);
         if (tip.Length > 127) tip = tip[..127];
-        Draw(tight is null ? null : $"{Math.Round(tight.Remaining)}", tight?.Status().Color() ?? Colors.Transparent);
+        Draw(tight is null ? null : Metric.Percent(tight.Remaining).TrimEnd('%'), tight?.Status().Color() ?? Colors.Transparent);
         var data = Data();
         Native.Shell_NotifyIconW(Modify, ref data);
     }

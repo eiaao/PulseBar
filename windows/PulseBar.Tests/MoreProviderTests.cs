@@ -2,7 +2,7 @@ using static PulseBar.TestTools;
 
 namespace PulseBar;
 
-/// 后加的五家。样例和 macOS 版的 ProviderParsingTests 相同，取自各家官方文档。
+/// 后加的几家。样例和 macOS 版的 ProviderParsingTests 相同，取自各家官方文档。
 public sealed class MoreProviderTests : ChineseTests
 {
     static IEnumerable<string> Values(ProviderSnapshot s) => s.Balances.Select(b => b.Value.Text);
@@ -223,6 +223,76 @@ public sealed class MoreProviderTests : ChineseTests
         Assert.Empty(new QuotaDetails { Days = [] }.TrendWindows(SyncState.Snapshot.From(s).Local.Windows, "stepfun"));
         // 给了重置时间的，照常当周期额度。
         Eq("会重置的", Drawn(See(33, Bucket("subscription", 17, 59, "1772380800000")), 33).Select(w => w.Id), new[] { "subscription" });
+    }
+
+    static byte[] Frame(string body) => System.Text.Encoding.UTF8.GetBytes($"Content-Length: {System.Text.Encoding.UTF8.GetByteCount(body)}\r\n\r\n{body}");
+    // 启动后它会先推一条带用户名的登录通知，中间夹着非 ASCII 的文字：长度按字节算。
+    static readonly byte[] hello = [.. Frame("""{"jsonrpc":"2.0","method":"account.authChanged","params":{"name":"章鱼猫"}}"""), .. Frame("""{"jsonrpc":"2.0","id":1,"result":{"ok":true,"protocolVersion":4,"version":"1.0.130-12"}}""")];
+    static readonly byte[] identity = Frame("""{"jsonrpc":"2.0","id":3,"result":{"authInfo":{"type":"user","host":"https://github.com","login":"OctoCat"}}}""");
+    static byte[] CopilotSays(string body) => [.. hello, .. Frame($$$"""{"jsonrpc":"2.0","id":2,"{{{body}}}}""")]; // `body` 省掉开头的引号
+    static byte[] Meters(string meters, string details = "") => CopilotSays($$""""result":{"quotaSnapshots":{"premium_interactions":{"remainingPercentage":0} },"meters":[{{meters}}]{{details}} }"""");
+
+    /// 字段按官方 SDK 的类型定义写：https://github.com/microsoft/copilot-sdk 的 nodejs/src/generated/rpc.ts、session-events.ts
+    [Fact] public void CopilotWindows()
+    {
+        var output = Meters("""
+            {"id":"premium_interactions","percentRemaining":25.5,"resetsAt":"2027-01-15T10:00:00Z","unlimited":false,"windowDuration":"PT5H","windowDisplayName":"5-hour"},
+            {"id":"premium_interactions","percentRemaining":80,"resetsAt":"2027-01-20T00:00:00Z","unlimited":false,"windowDuration":"P1W"},
+            {"id":"premium_interactions","percentRemaining":0,"resetsAt":"2027-02-01T00:00:00Z","unlimited":false,"windowDuration":"P1M","windowDisplayName":"Monthly"},
+            {"id":"chat","percentRemaining":null,"unlimited":true,"windowDuration":"P1M"},
+            {"id":"completions","percentRemaining":null,"unlimited":false}
+            """, ""","details":{"provider":"copilot","snapshots":{"premium_interactions":{"entitlementRequests":1500,"usedRequests":1512.5,"overage":12.5,"tokenBasedBilling":true}}}""");
+        var (s, account) = CopilotProvider.Read([.. output, .. identity], now);
+        Eq("账号", account, "https://github.com/octocat");
+        Eq("窗口", s.Windows.Select(w => $"{w.Id} {w.Label} {w.UsedPercent} {(w.IsFiveHour ? "5h" : w.IsWeekly ? "week" : "")}"), new[] { "premium_interactions-PT5H AI Credits 5 小时 74.5 5h", "premium_interactions-P1W AI Credits 每周 20 week", "premium_interactions-P1M AI Credits 每月 100 " });
+        Eq("从 2 月 1 日往前推一个月", s.Windows[2].DurationSeconds, 31 * 86400.0);
+        // 不限量和不知道的都不画环。
+        Eq("其余", s.Balances.Select(b => $"{b.Label}：{b.Value}"), new[] { "AI Credits 已用：1,512.5 / 1,500", "聊天 每月：不限", "代码补全 额度：剩余未知" });
+        Eq("超出", s.Balances[0].Detail!.Text, "另有超出套餐的用量 12.5");
+    }
+
+    [Theory, InlineData("P1M", 720.0), InlineData("P1W", 168.0), InlineData("PT5H", 5.0), InlineData("P1DT12H", 36.0), InlineData("PT30M", 0.5), InlineData("weekly", null)]
+    public void CopilotDurations(string text, double? hours) => Assert.Equal(hours * 3600, CopilotProvider.Seconds(text, null));
+
+    /// 空的 meters 是不知道，没有 meters 是 CLI 太旧，都不能当成用完了；也不能退回已弃用的 quotaSnapshots。
+    [Fact] public void CopilotFailures()
+    {
+        static (string?, SyncFailure) Of(ProviderException e) => (e.Msg.Key, e.Failure);
+        (string?, SyncFailure) Read(byte[] output) => Of(Assert.Throws<ProviderException>(() => CopilotProvider.Read(output, now)));
+        var outdated = ((string?)"provider.copilot.outdated", SyncFailure.Setup);
+        Eq("不知道", Read(Meters("")), ("provider.copilot.noReading", SyncFailure.Other));
+        Eq("旧版", Read(CopilotSays(""""result":{"quotaSnapshots":{"premium_interactions":{"remainingPercentage":40}}}"""")), outdated);
+        Eq("没有这个方法", Read(CopilotSays(""""error":{"code":-32601,"message":"Unhandled method account.getQuota"}"""")), outdated);
+        // 没登录的回答是 Copilot CLI 1.0.130-12 实际返回的。
+        Eq("没登录", Read(CopilotSays(""""error":{"code":-32603,"message":"Request account.getQuota failed with message: Not authenticated. Please authenticate first."}"""")), ("provider.copilot.signedOut", SyncFailure.Auth));
+        // 没回答就退出：标准输出里有用户名，不能写进错误。
+        foreach (var stderr in new[] { "error: unknown option '--headless'", "Error: unknown flag: --headless" }) Eq(stderr, Of(CopilotProvider.Stopped(1, hello, stderr)), outdated);
+        // VS Code 自带的 copilot.exe 在没装 CLI 时的真实输出。
+        Eq("转发程序", Of(CopilotProvider.Stopped(1, [], "GitHub Copilot CLI was not found. Run copilot in a terminal to install it, or see https://docs.github.com/")), ("provider.copilot.notFound", SyncFailure.Setup));
+        Eq("原因", CopilotProvider.Stopped(1, hello, "socket closed\n").Msg.Text, I18n.t("error.vendorReply", ("provider", "Copilot CLI"), ("reason", "socket closed")));
+        Eq("没写原因", CopilotProvider.Stopped(1, hello, "").Msg.Text, I18n.t("error.vendorReply", ("provider", "Copilot CLI"), ("reason", "exit 1")));
+    }
+
+    /// 旧版的“登录的是谁”可能带着令牌：看到 meters 才能问。CLI 反过来发的请求编号可能重复，不算回答。
+    [Fact] public void CopilotAsksWhoOnlyAfterSeeingMeters()
+    {
+        var progress = CopilotProvider.Questions.Progress;
+        var full = Meters("""{"id":"chat","percentRemaining":1,"unlimited":false}""");
+        Eq("进度", new[] { progress(0, full[..^1]), progress(0, CopilotSays(""""method":"ui.prompt","params":{}"""")), progress(0, full), progress(0, CopilotSays(""""result":{"quotaSnapshots":{}}"""")),
+            progress(0, CopilotSays(""""error":{"code":-32603,"message":"x"}"""")), progress(1, full), progress(1, [.. full, .. identity]) },
+            new[] { Progress.Waiting, Progress.Waiting, Progress.Next, Progress.Finished, Progress.Finished, Progress.Waiting, Progress.Finished });
+    }
+
+    /// npm 装的入口是 node 脚本；平台包可能在它里面，也可能在它旁边。
+    [Theory, InlineData(@"copilot\node_modules\@github"), InlineData(".")] public void CopilotRunsTheProgramInsideTheNpmPackage(string parent)
+    {
+        var home = Temp();
+        var shim = Path.Combine(home, "copilot.cmd");
+        Assert.Equal(shim, CopilotProvider.Program(shim));
+        var program = Path.GetFullPath(Path.Combine(home, @"node_modules\@github", parent, @"copilot-win32-x64\copilot.exe"));
+        Directory.CreateDirectory(Path.GetDirectoryName(program)!);
+        File.WriteAllText(program, "");
+        Assert.Equal(program, CopilotProvider.Program(shim));
     }
 
     /// 填 key 的来源都要写明 key 发往哪里。

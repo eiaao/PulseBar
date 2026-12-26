@@ -10,7 +10,7 @@ namespace PulseBar;
 static partial class KeyProviders
 {
     static Msg KeyRejected(string provider) => Msg.Of("provider.keyRejected", ("provider", provider));
-    static double Number(this JsonElement e, string field) => e.Num(field) ?? throw new FormatException(field);
+    internal static double Number(this JsonElement e, string field) => e.Num(field) ?? throw new FormatException(field);
     static JsonElement Part(this JsonElement e, string field) => e.Get(field) ?? throw new FormatException(field);
     static string Usd(decimal value) => Parse.Money(value, "USD");
     /// `medium` 写成 `Medium`。
@@ -210,7 +210,7 @@ static partial class KeyProviders
         var subscribed = root.Bool("hasActiveSubscription") ?? throw new FormatException("hasActiveSubscription");
         if (root.Get("limits") is not { } limits) throw new ProviderException(Msg.Of(subscribed ? "provider.factory.noLimits" : "provider.factory.noPlan"));
         var snapshot = new ProviderSnapshot(null, now);
-        foreach (var (id, name) in new[] { ("standard", Msg.Of("provider.factory.standardPool")), ("core", (Msg)"Droid Core") })
+        foreach (var (id, name) in new[] { ("standard", Msg.Of("provider.factory.standardPool")), ("core", Msg.Quoted("Droid Core")) })
             foreach (var (period, field, seconds) in new[] { ("5h", "fiveHour", 5 * 3600), ("weekly", "weekly", 7 * 86400), ("monthly", "monthly", 30 * 86400) })
             {
                 var (window, label) = (limits.Part(id).Part(field), QuotaWindow.LabelFor(seconds, name));
@@ -341,6 +341,158 @@ static partial class ArkProvider
     }
 }
 
+/// GitHub Copilot：启动用户装的 Copilot CLI，用官方 SDK 的本机协议问一次账户额度就退出。不建会话，不发提问，登录由 CLI 自己管。
+/// 文档：https://github.com/microsoft/copilot-sdk/blob/main/docs/features/usage-and-billing.md 的 “Account quota and premium interactions”。接口标着实验性。
+static partial class CopilotProvider
+{
+    /// 官方 MSI、WinGet 和 `npm install -g` 的位置。
+    public static readonly string[] Tools = [@"%LOCALAPPDATA%\GitHubCopilotCLI\copilot.exe", @"%LOCALAPPDATA%\Microsoft\WinGet\Links\copilot.exe", @"%APPDATA%\npm\copilot.cmd"];
+    const int QuotaId = 2, AccountId = 3;
+
+    /// 从 1.0.130 起才返回 `meters`（最早是预发布的 1.0.130-4；1.0.129 没有）。
+    static ProviderException Outdated => new(Msg.Of("provider.copilot.outdated", ("version", "1.0.130")));
+
+    public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
+    {
+        var tool = CommandLine.Find(c.Source, "copilot.exe", "copilot.cmd") ?? throw new ProviderException(Msg.Of("provider.copilot.notFound"));
+        // 每次运行都会写一个日志文件，关掉日志也会留下空文件：写到临时目录，用完删掉。
+        var logs = Directory.CreateTempSubdirectory("pulsebar-copilot-").FullName;
+        try
+        {
+            var (code, output, errors) = await CommandLine.Converse(Program(tool), "copilot", c.ProbeDirectory, 30, Questions, "--headless", "--no-auto-update", "--log-level", "none", "--log-dir", logs, "--stdio");
+            if (Answer(QuotaId, output) is null) throw Stopped(code, output, errors);
+            var (snapshot, account) = Read(output, DateTimeOffset.Now);
+            return snapshot with { AccountKey = c.AccountKey(account) };
+        }
+        finally
+        {
+            try { Directory.Delete(logs, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // 删不掉不影响额度
+        }
+    }
+
+    /// npm 装的 copilot.cmd 要靠 node 转去运行同时装好的平台包，应用的 PATH 里不一定有 node，所以直接运行包里的程序。
+    public static string Program(string tool)
+    {
+        var scope = Path.Combine(Path.GetDirectoryName(tool)!, @"node_modules\@github");
+        return new[] { @"copilot\node_modules\@github\copilot-win32-x64", @"copilot\node_modules\@github\copilot-win32-arm64", "copilot-win32-x64", "copilot-win32-arm64" }
+            .Select(p => Path.Combine(scope, p, "copilot.exe")).FirstOrDefault(File.Exists) ?? tool;
+    }
+
+    // MARK: 对话
+
+    /// 握手、问额度，再问登录的是谁。旧版回答“是谁”时可能带着 gh 的令牌，所以先看到额度里有 `meters`（新版才有）再问。
+    public static readonly Dialogue Questions = new([[.. Request(1, "connect"), .. Request(QuotaId, "account.getQuota", """{"cachePolicy":"refresh"}""")], Request(AccountId, "account.getCurrentAuth")],
+        (index, output) => Answer(index == 0 ? QuotaId : AccountId, output) is not { } answer ? Progress.Waiting
+            // 没有额度可看时不必再问；第二条的回答里也没有 `meters`，到这里就结束。
+            : answer.Get("result")?.Items("meters").Any() == true ? Progress.Next : Progress.Finished);
+
+    /// 每条消息是 `Content-Length: 字节数`、空行、JSON。
+    static byte[] Request(int id, string method, string parameters = "{}")
+    {
+        var body = $$"""{"jsonrpc":"2.0","id":{{id}},"method":"{{method}}","params":{{parameters}}}""";
+        return Encoding.UTF8.GetBytes($"Content-Length: {Encoding.UTF8.GetByteCount(body)}\r\n\r\n{body}");
+    }
+
+    /// 找出对某个请求的回答；还没收全时为空。中间会夹着通知，CLI 也可能反过来发请求，编号和我们的重复，但带着 `method`。
+    static JsonElement? Answer(int id, byte[] output)
+    {
+        var rest = output.AsMemory();
+        while (rest.Span.IndexOf("\r\n\r\n"u8) is >= 0 and var end)
+        {
+            if (!int.TryParse(Length().Match(Encoding.UTF8.GetString(rest.Span[..end])).Groups[1].Value, out var length) || rest.Length < end + 4 + length) return null;
+            using var message = JsonDocument.Parse(rest.Slice(end + 4, length));
+            if (message.RootElement.Get("method") is null && message.RootElement.Get("id") is { ValueKind: JsonValueKind.Number } number && number.GetInt64() == id) return message.RootElement.Clone();
+            rest = rest[(end + 4 + length)..];
+        }
+        return null;
+    }
+
+    [GeneratedRegex(@"^content-length:\s*([0-9]+)", RegexOptions.IgnoreCase | RegexOptions.Multiline)] private static partial Regex Length();
+
+    // MARK: 解析
+
+    /// 第二项是账号：GitHub 网址 / 用户名。
+    public static (ProviderSnapshot Snapshot, string? Account) Read(byte[] output, DateTimeOffset now)
+    {
+        var reply = Answer(QuotaId, output)!.Value;
+        if (reply.Get("error") is { } error) throw Failure(error);
+        if (reply.Get("result") is not { } result || result.Get("meters") is null) throw Outdated;
+        var meters = result.Items("meters").ToList();
+        // 官方写明：空的表示不知道，不是用完了。
+        if (meters.Count == 0) throw new ProviderException(Msg.Of("provider.copilot.noReading"));
+
+        static string Amount(double value) => value.ToString("#,0.##", CultureInfo.InvariantCulture);
+        var snapshot = new ProviderSnapshot(null, now);
+        HashSet<string> counted = [];
+        foreach (var meter in meters)
+        {
+            var (id, window) = (meter.Need("id"), meter.Str("windowDuration"));
+            var detail = result.Get("details")?.Get("snapshots")?.Get(id);
+            var name = id switch
+            {
+                "premium_interactions" => detail?.Bool("tokenBasedBilling") == true ? Msg.Quoted("AI Credits") : Msg.Of("provider.copilot.premium"), // 按 AI Credits 计费的不是按次数
+                "chat" => Msg.Of("provider.copilot.chat"), "completions" => Msg.Of("provider.copilot.completions"), _ => Msg.Quoted(id),
+            };
+            var reset = Parse.Iso(meter.Str("resetsAt"));
+            var seconds = Seconds(window, reset);
+            var label = QuotaWindow.LabelFor(seconds, name);
+            var unlimited = meter.Bool("unlimited") ?? throw new FormatException("unlimited");
+            // 不限量和不知道的都不画环。
+            if (unlimited || meter.Num("percentRemaining") is not { } remaining)
+            {
+                snapshot.Balances.Add(new(label, Msg.Of(unlimited ? "provider.codex.creditsUnlimited" : "provider.copilot.unknown"), null));
+                continue;
+            }
+            snapshot.Windows.Add(new(window is null ? id : $"{id}-{window}", label, 100 - remaining, reset, seconds));
+            // 同一种额度有几个窗口时，用量只写一次。
+            if (detail is { } d && d.Number("entitlementRequests") is > 0 and var total && counted.Add(id))
+                snapshot.Balances.Add(new(Msg.Of("provider.copilot.used", ("name", name)), $"{Amount(d.Number("usedRequests"))} / {Amount(total)}",
+                    d.Number("overage") is > 0 and var over ? Msg.Of("provider.copilot.overage", ("amount", Amount(over))) : null));
+        }
+        var user = Answer(AccountId, output)?.Get("result")?.Get("authInfo");
+        return (snapshot, user?.Str("login") is { } login ? $"{user.Value.Need("host")}/{login}".ToLowerInvariant() : null);
+    }
+
+    /// ISO 8601 时长：`PT5H`、`P1W`、`P1M`。月的长度不固定，从重置时间往前推；没有重置时间时按 30 天。
+    public static double? Seconds(string? duration, DateTimeOffset? end)
+    {
+        if (duration is null || Duration().Match(duration) is not { Success: true } match) return null;
+        int N(int group) => match.Groups[group].Success ? int.Parse(match.Groups[group].Value, CultureInfo.InvariantCulture) : 0;
+        var months = end is { } at ? (at - at.ToUniversalTime().AddMonths(-N(1))).TotalSeconds : N(1) * 30 * 86400.0;
+        return months + N(2) * 7 * 86400.0 + N(3) * 86400.0 + N(4) * 3600.0 + N(5) * 60.0;
+    }
+
+    [GeneratedRegex("^P(?:([0-9]+)M)?(?:([0-9]+)W)?(?:([0-9]+)D)?(?:T(?:([0-9]+)H)?(?:([0-9]+)M)?)?$")] private static partial Regex Duration();
+
+    // MARK: 出错
+
+    static ProviderException Failure(JsonElement error)
+    {
+        if (error.Num("code") == -32601) return Outdated; // 没有这个方法
+        var message = error.Need("message");
+        return new(message.Contains("not authenticated", StringComparison.OrdinalIgnoreCase) ? Msg.Of("provider.copilot.signedOut") : Msg.Of("error.vendorReply", ("provider", "Copilot CLI"), ("reason", message)));
+    }
+
+    /// 没回答就退出了。不认识启动参数的是太旧，或者是另一个也叫 copilot 的程序。
+    public static ProviderException Stopped(int code, byte[] output, string errors)
+    {
+        if (Unknown().IsMatch(errors + Encoding.UTF8.GetString(output))) return Outdated;
+        // VS Code 在 PATH 里放了一个同名的转发程序，没装 CLI 时它这样说。
+        if (errors.Contains("Copilot CLI was not found")) return new(Msg.Of("provider.copilot.notFound"));
+        // 标准输出是协议正文，里面可能有用户名，不能写进错误。
+        var reason = errors.Trim();
+        return new(Msg.Of("error.vendorReply", ("provider", "Copilot CLI"), ("reason", reason.Length == 0 ? $"exit {code}" : reason[..Math.Min(200, reason.Length)])));
+    }
+
+    [GeneratedRegex("unknown (option|flag|argument|command)|unexpected argument", RegexOptions.IgnoreCase)] private static partial Regex Unknown();
+}
+
+/// 对话进行到哪里：还在等、可以发下一条、答完了。
+public enum Progress { Waiting, Next, Finished }
+/// 启动后还要在标准输入上问答的程序：逐条发 `Requests`，答完就关掉标准输入，让程序自己退出。
+/// `Progress` 的参数是正在等第几条的回答，和到目前为止的全部标准输出。
+public sealed record Dialogue(byte[][] Requests, Func<int, byte[], Progress> Progress);
+
 /// 找到并运行厂商的官方 CLI。
 static class CommandLine
 {
@@ -354,26 +506,59 @@ static class CommandLine
     /// 在 `directory` 里运行，超时就结束整个进程树。
     public static async Task<(int Code, string Output, string Errors)> Run(string tool, string name, string directory, int seconds, (string Name, string Value) variable, params string[] arguments)
     {
+        var (code, output, errors) = await Run(tool, name, directory, seconds, null, variable, arguments);
+        using var text = new StreamReader(new MemoryStream(output), Encoding.UTF8);
+        return (code, text.ReadToEnd(), errors);
+    }
+
+    /// 运行并按 `dialogue` 问答。答完 3 秒还没退出也结束整个进程树，答案照用。
+    public static Task<(int Code, byte[] Output, string Errors)> Converse(string tool, string name, string directory, int seconds, Dialogue dialogue, params string[] arguments) => Run(tool, name, directory, seconds, dialogue, null, arguments);
+
+    static async Task<(int Code, byte[] Output, string Errors)> Run(string tool, string name, string directory, int seconds, Dialogue? dialogue, (string Name, string Value)? variable, string[] arguments)
+    {
         Directory.CreateDirectory(directory);
         var start = new ProcessStartInfo(tool, arguments)
-        { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8 };
-        start.Environment[variable.Name] = variable.Value;
+        { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardErrorEncoding = Encoding.UTF8 };
+        if (variable is { } v) start.Environment[v.Name] = v.Value;
         Process process;
         try { process = Process.Start(start)!; }
         catch (System.ComponentModel.Win32Exception e) { throw new ProviderException(Msg.Of("error.tool.cannotStart", ("tool", tool), ("reason", e.Message))); }
         using (process)
         {
-            process.StandardInput.Close();
-            Task<string> output = process.StandardOutput.ReadToEndAsync(), errors = process.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
-            try { await process.WaitForExitAsync(timeout.Token); }
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+            var output = new MemoryStream();
+            byte[]? answered = null;
+
+            async Task Talk()
+            {
+                var index = 0;
+                async Task Ask()
+                {
+                    try { await process.StandardInput.BaseStream.WriteAsync(dialogue!.Requests[index]); }
+                    catch (IOException) { } // 程序不再读了：原因在它的退出码和 stderr 里，由调用方看有没有回答来判断
+                }
+                if (dialogue is null) process.StandardInput.Close(); else await Ask();
+                var buffer = new byte[16384];
+                while (await process.StandardOutput.BaseStream.ReadAsync(buffer) is > 0 and var count)
+                {
+                    output.Write(buffer, 0, count);
+                    if (dialogue is null || answered is not null || dialogue.Progress(index, output.ToArray()) is var progress && progress == Progress.Waiting) continue;
+                    if (progress == Progress.Next && ++index < dialogue.Requests.Length) { await Ask(); continue; }
+                    answered = output.ToArray();
+                    limit.CancelAfter(TimeSpan.FromSeconds(3));
+                    process.StandardInput.Close();
+                }
+            }
+
+            var errors = process.StandardError.ReadToEndAsync();
+            try { await Task.WhenAll(Talk(), errors, process.WaitForExitAsync()).WaitAsync(limit.Token); }
             catch (OperationCanceledException)
             {
                 process.Kill(entireProcessTree: true);
                 await process.WaitForExitAsync(); // 退出后才删得掉它写的文件
-                throw new ProviderException(Msg.Of("error.tool.timeout", ("tool", name), ("seconds", seconds)));
+                return answered is null ? throw new ProviderException(Msg.Of("error.tool.timeout", ("tool", name), ("seconds", seconds))) : (process.ExitCode, answered, "");
             }
-            return (process.ExitCode, await output, await errors);
+            return (process.ExitCode, output.ToArray(), await errors);
         }
     }
 }
