@@ -96,6 +96,86 @@ public sealed class UsageTests : ChineseTests
                     Eq($"从第 {cut} 行分开", Codex(string.Concat(lines[..cut]), string.Concat(lines[cut..]), again), "r2=/two:m2 r3=/three:m3 r4=/two:m2");
     }
 
+    /// 一种工具的目录和它的库，按顺序写几批日志，每批写完扫描一遍。
+    sealed class Tool(LogKind kind) : IDisposable
+    {
+        readonly string root = Temp(), database = Path.Combine(Temp(), "u.sqlite");
+        readonly UsageSource source = new(kind.ToString().ToLowerInvariant(), kind, "T", "claude", "");
+        public void Write(string path, string text)
+        {
+            path = Path.Combine(root, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.AppendAllText(path, text);
+        }
+        public void Scan() { using var store = new UsageStore(database); Assert.Empty(new UsageScanner(store).Scan([source with { Root = root }], noDistros)); }
+        public SourceStatus Status { get { using var store = new UsageStore(database); return store.Status()[source.Id]; } }
+        /// 去重后的请求，按时间排。
+        public List<UsageEvent> Events
+        {
+            get
+            {
+                using var db = Sql.Open(database);
+                return [.. db.Rows("SELECT event_id, ts, session_id, project, model, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h FROM usage_events ORDER BY ts, log_id",
+                    r => new UsageEvent(r.GetString(0), r.GetInt64(1), r.GetString(2), r.Text(3), r.Text(4), null, r.GetInt64(5), r.GetInt64(6), r.IsDBNull(7) ? null : r.GetInt64(7), r.GetInt64(8), r.GetInt64(9), r.GetInt64(10))).DistinctBy(e => e.Id)];
+            }
+        }
+        public void Dispose() => SqliteConnection.ClearAllPools();
+    }
+
+    /// 字段和官方 CLI 写出的一致：input 含缓存读写，output 含推理。`id` 是这一行自己的 ID，抄到别处会变。
+    static string Copilot(int sequence, string id) => $$$$$"""{"type":"session.usage_record","id":"{{{{{id}}}}}","parentId":null,"timestamp":"2026-12-20T10:00:0{{{{{sequence}}}}}.000Z","data":{"usage":{"model":"claude-opus-4.6-1m","inputTokens":1200,"outputTokens":80,"cacheReadTokens":1000,"cacheWriteTokens":150,"reasoningTokens":20,"accounting":{"sourceSessionId":"one","sequence":{{{{{sequence}}}}},"usageId":"call"}}}}""" + "\n";
+
+    /// 累计值、分叉出来的副本、附件里的文件都不能再算一遍；目录写在别的行里，续读时也要记得。
+    [Fact] public void CopilotCountsEachCallOnce()
+    {
+        using var t = new Tool(LogKind.Copilot);
+        t.Write("session-state/one/events.jsonl", """{"type":"session.start","id":"s","timestamp":"2026-12-20T10:00:00.000Z","data":{"sessionId":"one","context":{"cwd":"C:\\p"}}}""" + "\n" + Copilot(1, "e1")
+            + """{"type":"session.shutdown","id":"d","timestamp":"2026-12-20T11:00:00.000Z","data":{"modelMetrics":{"claude-opus-4.6-1m":{"requests":{"count":1},"usage":{"inputTokens":1200,"outputTokens":80}}}}}""" + "\n");
+        t.Scan();
+        t.Write("session-state/one/events.jsonl", Copilot(2, "e2"));
+        t.Write("session-state/two/events.jsonl", Copilot(1, "copied"));
+        t.Write("session-state/one/files/copy/events.jsonl", Copilot(9, "attachment"));
+        t.Scan();
+        Eq("两次调用", t.Events.Select(e => $"{e.Input} {e.Output} {e.CacheRead} {e.CacheWrite5m} {e.CacheWrite1h} {e.Reasoning} {e.Project}"), Enumerable.Repeat(@"50 80 1000 150 0 20 C:\p", 2));
+        Eq("读不了的行", t.Status.BadLines, 0);
+        Assert.All(t.Events, e => Assert.True(e.Id.Length == 32 && !e.Id.Contains("one"))); // 会同步出去，不能带会话 ID
+    }
+
+    static string KimiLog(string session, string agent = "main") => $"sessions/wd_app_0123456789ab/{session}/agents/{agent}/wire.jsonl";
+    /// 字段和官方源码写出的一致。`time` 是秒数，写进日志时是毫秒。
+    static string Kimi(int time, string scope = "turn", string model = "kimi-code/k3", int output = 5) => $$$"""{"type":"usage.record","agentId":"main","model":"{{{model}}}","usage":{"inputOther":10,"output":{{{output}}},"inputCacheRead":300,"inputCacheCreation":20},"usageScope":"{{{scope}}}","time":{{{1_797_760_800_000 + time * 1000}}}}""" + "\n";
+    static string KimiStep(int output, string? model = null) => $$$$"""{"type":"context.append_loop_event","event":{"type":"step.end","uuid":"s","turnId":"0","step":1,"usage":{"inputOther":10,"output":{{{{output}}}},"inputCacheRead":300,"inputCacheCreation":20}{{{{(model is null ? "" : $",\"model\":\"{model}\"")}}}}},"time":1797760801000}""" + "\n";
+
+    /// 三种范围都是单次请求，不是累计；`step.end` 里的同一份用量不能再算；分叉把记录连同时间原样抄到新会话，只算一次。
+    [Fact] public void KimiCountsEachRequestOnce()
+    {
+        using var t = new Tool(LogKind.Kimi);
+        var request = """{"type":"llm.request","agentId":"main","kind":"loop","model":"kimi-for-coding","modelAlias":"my-model","time":1797760800000}""" + "\n";
+        t.Write("sessions/wd_app_0123456789ab/one/state.json", """{"id":"one","version":2,"cwd":"C:\\p"}""");
+        t.Write(KimiLog("one"), request + KimiStep(5) + Kimi(1));
+        t.Scan();
+        t.Write(KimiLog("one"), Kimi(2, "session", output: 6) + Kimi(3, "prediction", "my-model", 7));
+        t.Write(KimiLog("one", "agent-0"), Kimi(4, output: 8));
+        t.Write(KimiLog("fork"), request + Kimi(1) + Kimi(2, "session", output: 6));
+        t.Scan();
+        Eq("四次请求", t.Events.Select(e => $"{e.Model} {e.Input} {e.Output} {e.CacheRead} {e.CacheWrite5m} {e.CacheWrite1h}"), new[] { "k3 10 5 300 20 0", "k3 10 6 300 20 0", "kimi-for-coding 10 7 300 20 0", "k3 10 8 300 20 0" });
+        Eq("项目", t.Events[3].Project, @"C:\p");
+        Eq("读不了的行", t.Status.BadLines, 0);
+    }
+
+    /// 用量记录写的是用户起的别名，新版在随后的 `step.end` 里才有型号，两条可能不在同一批读到。
+    [Fact] public void KimiAliasTakesTheModelFromTheStepThatFollows()
+    {
+        using var t = new Tool(LogKind.Kimi);
+        static string Used(int time, string scope = "turn", string model = "k3-max") => Kimi(time, scope, model, time);
+        void Then(string what, string lines, params string[] want) { t.Write(KimiLog("one"), lines); t.Scan(); Eq(what, t.Events.Select(e => e.Model), want); }
+        Then("还没见过对应的型号，保留原名", Used(1, "session") + Used(2), "k3-max", "k3-max");
+        Then("下一批才读到也能改过来；压缩上下文没有 step.end，沿用认出的型号", KimiStep(2, "k3") + Used(3, "session"), "k3-max", "k3", "k3");
+        Then("用量对不上的不是同一次请求", Used(4, model: "other") + KimiStep(99, "k3.1-pro"), "k3-max", "k3", "k3", "other");
+        Then("别名改指别的型号，以前的不变", Used(5) + KimiStep(5, "k3.1-pro") + Used(6, "prediction"), "k3-max", "k3", "k3", "other", "k3.1-pro", "k3.1-pro");
+        Eq("读不了的行", t.Status.BadLines, 0);
+    }
+
     /// 报错要是当前语言的句子，不能是系统的英文或内部代号。
     [Fact] public void LockedLogIsExplainedThenRecovers()
     {
@@ -170,7 +250,11 @@ public sealed class UsageTests : ChineseTests
             ("2026-12-21T10:00:00Z", 1), ("2026-12-25T09:59:59Z", 2), ("2026-12-26T02:00:00Z", 1), ("2026-12-27T02:00:00Z", 1) })
             Costs(factor * (0.66 + 1.98 + 0.022), "deepseek-v4-pro", [m, m, m, 0, 0], time);
         Costs(0.15, "deepseek-v4-flash", [m, 0, 0, 0, 0]);
-        foreach (var unpublished in new[] { "kimi-for-coding", "k3.1-pro", "MiniMax-M2.7", "deepseek-chat" }) Assert.Equal(m, Totals(unpublished, [m, 0, 0, 0, 0]).Unpriced);
+        // Kimi Code 里的型号 ID、Copilot 的写法都和公开 API 的不同
+        foreach (var (id, model) in new[] { ("k3.1-pro", "kimi-k3.1-pro"), ("k3.1-pro-highspeed", "kimi-k3.1-pro-highspeed"), ("k3", "kimi-k3"), ("k3-256k", "kimi-k3"), ("kimi-for-coding-highspeed", "kimi-k2.7-code-highspeed"),
+            ("claude-opus-4.6-1m", "claude-opus-4-6"), ("claude-opus-4.6-1m-internal", "claude-opus-4-6"), ("claude-haiku-4.5", "claude-haiku-4-5") })
+            Costs(Totals(model, [m, m, m, m, m]).Cost, id, [m, m, m, m, m]);
+        foreach (var unpublished in new[] { "kimi-for-coding", "MiniMax-M2.7", "deepseek-chat" }) Assert.Equal(m, Totals(unpublished, [m, 0, 0, 0, 0]).Unpriced);
     }
 
     [StructLayout(LayoutKind.Sequential)] struct B { public int Size; public IntPtr Data; }

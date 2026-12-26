@@ -78,7 +78,7 @@ pwsh -File Scripts/build_windows.ps1
 
 - API key 存在 Windows 凭据管理器里，目标名是 `PulseBar/<来源编号>`。
 - Claude 另设了登录目录时，只读那个目录里的 `.credentials.json`；macOS 版还会查对应的钥匙串条目。
-- WSL 里的 Claude Code、Codex、Antigravity CLI 作为独立来源，经 `\\wsl.localhost` 只读访问，只在 WSL 已经运行时读。正在使用的 agy 库隔着网络共享没法安全读，跳过并提示。
+- WSL 里的 Claude Code、Codex、Antigravity CLI、Copilot CLI、Kimi Code 作为独立来源，经 `\\wsl.localhost` 只读访问，只在 WSL 已经运行时读。只看默认目录：WSL 里设的 `COPILOT_HOME`、`KIMI_CODE_HOME` 等读不到。正在使用的 agy 库隔着网络共享没法安全读，跳过并提示。
 - Antigravity 额度只支持装在 Windows 上的 `agy`，不支持 WSL 里的。
 - 全局快捷键默认是 Ctrl+Alt+P。`--data` 和 `--demo` 启动的不注册快捷键。
 - 入口是贴在屏幕左、右或上边缘的信息条，鼠标停 0.15 秒展开，移开 0.4 秒收回；托盘只是备用入口。面板可以拖成悬浮窗，拖回离边 24 像素内又会吸附。同一块屏幕上有全屏程序时自动让开。
@@ -89,7 +89,8 @@ pwsh -File Scripts/build_windows.ps1
 
 ## 没用真实账号验证过的
 
-Antigravity 的额度只用样例数据验证过，请求方式和字段照 macOS 版。
+- Antigravity 的额度只用样例数据验证过，请求方式和字段照 macOS 版。
+- Copilot CLI、Kimi Code 的本机用量只用按格式构造的日志验证过。
 
 ## 还没做
 

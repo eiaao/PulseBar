@@ -776,6 +776,34 @@
   "write5m": 3.0,
   "write1h": 6.0
  },
+ "k3.1-pro": {
+  "input": 2.0,
+  "output": 10.0,
+  "read": 0.2,
+  "write5m": 2.0,
+  "write1h": 4.0
+ },
+ "k3.1-pro-highspeed": {
+  "input": 4.0,
+  "output": 20.0,
+  "read": 0.2,
+  "write5m": 4.0,
+  "write1h": 8.0
+ },
+ "k3": {
+  "input": 3.0,
+  "output": 15.0,
+  "read": 0.3,
+  "write5m": 3.0,
+  "write1h": 6.0
+ },
+ "k3-256k": {
+  "input": 3.0,
+  "output": 15.0,
+  "read": 0.3,
+  "write5m": 3.0,
+  "write1h": 6.0
+ },
  "kimi-k2.7-code": {
   "input": 0.95,
   "output": 4.0,
@@ -784,6 +812,13 @@
   "write1h": 0
  },
  "kimi-k2.7-code-highspeed": {
+  "input": 1.9,
+  "output": 8.0,
+  "read": 0.38,
+  "write5m": 0,
+  "write1h": 0
+ },
+ "kimi-for-coding-highspeed": {
   "input": 1.9,
   "output": 8.0,
   "read": 0.38,
@@ -861,5 +896,29 @@
   "write5m": 0,
   "write1h": 0,
   "peak": 2
+ },
+ "grok-4.5": {
+  "input": 2.0,
+  "output": 6.0,
+  "read": 0.5,
+  "write5m": 0,
+  "write1h": 0,
+  "long": [
+   200000.0,
+   2.0,
+   2.0
+  ]
+ },
+ "grok-4.7": {
+  "input": 2.0,
+  "output": 6.0,
+  "read": 0.5,
+  "write5m": 0,
+  "write1h": 0,
+  "long": [
+   200000.0,
+   2.0,
+   2.0
+  ]
  }
 }

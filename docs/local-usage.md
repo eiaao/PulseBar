@@ -277,7 +277,7 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 
 ## 十六、Copilot CLI、Kimi Code
 
-2026-12-26 加入，Mac 已实现，Windows 待做。两家的规则和前三家相同：增量续读、按请求 ID 去重、原日志删掉后统计保留。**格式按官方资料实现，还没有用真实会话核对过。**
+2026-12-26 加入，两端都已实现。两家的规则和前三家相同：增量续读、按请求 ID 去重、原日志删掉后统计保留。**格式按官方资料实现，还没有用真实会话核对过。**
 
 | | Copilot CLI | Kimi Code |
 |---|---|---|
@@ -313,13 +313,8 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 - **价格**：型号 ID 按[官方型号表](https://www.kimi.com/help/kimi-code/models)对应到公开 API 的价格：`k3.1-pro`、`k3.1-pro-highspeed`、`k3`、`k3-256k`（公开价不分上下文长短）、`kimi-for-coding-highspeed`（K2.7 Code Highspeed）。`kimi-for-coding` 是 K2.8 Preview，没有公开价，显示“未定价”。
 - **关联额度**：Kimi 的额度来源填的是 key，没有目录，和别的填 key 的厂商一样默认不关联，要在来源的编辑框里勾选 Kimi Code。
 
-### Windows 端要改的
+### Windows 版
 
-- `LogKind` 加 `Copilot`、`Kimi`；`AppState.cs` 的内置来源加 `copilot`（`%USERPROFILE%\.copilot`，或 `COPILOT_HOME`）、`kimi`（`%USERPROFILE%\.kimi-code`，或 `KIMI_CODE_HOME`），以及 WSL 里的 `copilot@发行版/用户`、`kimi@发行版/用户`。
-- `SyncIdentity.cs` 的 `Source`：`copilot`、`kimi` 直接用，不哈希。漏了的话对方仍按 `kind` 去重，但编号和本文不一致。
-- `UsageScanner.cs`：读取和列日志的两处分支都加上。现在不认识的类型会分别落到 agy 的读取器和 Codex 的目录。
-- Kimi 读取器的续读状态里，除了别名和型号的对应，还要记最近一条对话用量；型号 ID 有了价格，`UsageTests.cs` 里“没有公开价”的清单去掉 `k3.1-pro`。
-- `BaseName` 加上 `-1m`、`-1m-internal` 和 Claude 小数版本号的归一，重跑 `export_pricing.py`，合计的版本号加一。
-- `Theme.cs` 加品牌 `copilot` 和图标。
+- 位置是 `%USERPROFILE%\.copilot`、`%USERPROFILE%\.kimi-code`，同样支持 `COPILOT_HOME`、`KIMI_CODE_HOME`。WSL 里的是另外的来源（`copilot@发行版/用户`、`kimi@发行版/用户`），只看默认目录。
 - 日志标识里的 `\` 换成 `/`，和 Claude 的一样。
-- 测试读 `identity.json` 的 `request`，核对编号和请求 ID。
+- Kimi Code 随时会改写 `state.json`。读的时候允许它写和改名；正好读到写了一半的，这份日志记为失败，下轮重读。

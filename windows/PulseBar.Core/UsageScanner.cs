@@ -73,7 +73,7 @@ public sealed class UsageScanner(UsageStore store)
         {
             LogReadResult? result = null;
             Msg? failure = null;
-            try { result = job.Log.Source.Kind switch { LogKind.Claude => ClaudeLogReader.Read(job.Log, job.Previous), LogKind.Codex => CodexLogReader.Read(job.Log, job.Previous), _ => AgyLogReader.Read(job.Log) }; }
+            try { result = job.Log.Source.Kind switch { LogKind.Claude => ClaudeLogReader.Read(job.Log, job.Previous), LogKind.Codex => CodexLogReader.Read(job.Log, job.Previous), LogKind.Copilot => CopilotLogReader.Read(job.Log, job.Previous), LogKind.Kimi => KimiLogReader.Read(job.Log, job.Previous), _ => AgyLogReader.Read(job.Log) }; }
             catch (EndOfStreamException) { failure = Msg.Of(job.Log.Path.EndsWith(".zst") ? "error.usage.incompleteZstd" : "error.usage.changedWhileReading"); }
             catch (ZstdSharp.ZstdException e) { failure = Msg.Of("error.usage.zstd", ("reason", e.Message)); }
             catch (Exception e) when (e is MsgException or Microsoft.Data.Sqlite.SqliteException) { failure = Msg.From(e); }
@@ -99,6 +99,16 @@ public sealed class UsageScanner(UsageStore store)
         }
         if (source.Kind == LogKind.Agy)
             return Files(source, Path.Combine(source.Root, "conversations")).Where(f => f.Name.EndsWith(".db")).Select(f => new UsageLog(source, f.Name, f.FullName, Signature(f))).ToList();
+        // <会话>/events.jsonl。会话目录里还有快照、附件等，不往下看。
+        if (source.Kind == LogKind.Copilot) return Nested("session-state", 1, "events.jsonl");
+        // <工作区>/<会话>/agents/<代理>/wire.jsonl
+        if (source.Kind == LogKind.Kimi) return Nested("sessions", 4, "wire.jsonl");
+        List<UsageLog> Nested(string folder, int depth, string name)
+        {
+            var root = Path.Combine(source.Root, folder);
+            return [.. Files(source, root, depth).Where(f => f.Name == name && f.DirectoryName != root)
+                .Select(f => new UsageLog(source, Path.GetRelativePath(root, f.DirectoryName!).Replace('\\', '/'), f.FullName, Signature(f)))];
+        }
         // 压缩和归档只改后缀和目录，文件名不变。两份同时存在时以 .jsonl 为准。
         Dictionary<string, UsageLog> byId = [];
         foreach (var folder in new[] { "sessions", "archived_sessions" })
@@ -113,12 +123,12 @@ public sealed class UsageScanner(UsageStore store)
         return [.. byId.Values];
     }
 
-    /// 目录不存在表示没装这个工具，不算错误。
-    static IEnumerable<FileInfo> Files(UsageSource source, string root)
+    /// 目录不存在表示没装这个工具，不算错误。`depth`：最多往下看几层目录。
+    static IEnumerable<FileInfo> Files(UsageSource source, string root, int depth = int.MaxValue)
     {
         var directory = new DirectoryInfo(root);
         if (!directory.Exists) yield break;
-        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint };
+        var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = depth, IgnoreInaccessible = false, AttributesToSkip = FileAttributes.ReparsePoint };
         foreach (var file in directory.EnumerateFiles("*", options))
         {
             // NTFS 目录项里的大小在文件被别的程序开着写时可能是旧的，正在写的日志要单独再查一次。

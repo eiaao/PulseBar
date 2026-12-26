@@ -32,6 +32,13 @@ public sealed class SyncTests : ChineseTests
             Eq("来源的账号", new ProviderContext(source, null, null, false, "").AccountKey(s.Need("account")), s.Need("key"));
         }
         foreach (var s in f.Items("source")) Eq("来源", SyncId.Source(s.Need("device"), s.Need("local")), s.Need("ref"));
+        foreach (var s in f.Items("request"))
+        {
+            var (source, log) = (s.Need("source"), s.Get("log")!.Value);
+            Eq("来源编号", SyncId.Source("d", source), source);
+            Eq("请求", source == "kimi" ? KimiLogReader.RequestId(log.Int("time")!.Value, new(log.Int("input")!.Value, log.Int("output")!.Value, log.Int("cacheRead")!.Value, log.Int("cacheWrite")!.Value))
+                : CopilotLogReader.RequestId(log.Need("session"), log.Int("sequence")!.Value), s.Need("id"));
+        }
         Eq("本机", SyncId.ThisDevice().Length, 32);
     }
 

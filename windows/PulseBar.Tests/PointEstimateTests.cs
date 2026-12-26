@@ -117,8 +117,8 @@ public sealed class PointEstimateTests : ChineseTests
         string data = Temp(), logs = Temp();
         var start = new DateTimeOffset(DateTimeOffset.UtcNow.UtcDateTime.Date.AddDays(-2), TimeSpan.Zero);
         var reset = start.AddMinutes(200);
-        List<string> log = [], off = [.. new[] { "claude", "codex", "agy" }];
-        foreach (var distro in Wsl.Running()) foreach (var home in Wsl.Homes(distro)) off.AddRange(off[..3].Select(kind => $"{kind}@{distro}/{Path.GetFileName(home)}"));
+        List<string> log = [], off = [.. new[] { "claude", "codex", "agy", "copilot", "kimi" }];
+        foreach (var distro in Wsl.Running()) foreach (var home in Wsl.Homes(distro)) off.AddRange(off[..5].Select(kind => $"{kind}@{distro}/{Path.GetFileName(home)}"));
         ProviderSnapshot last = null!;
         using (var history = new QuotaHistory(Path.Combine(data, "quota-history.sqlite")))
             // 第一个周期 60…79，第二个 0…23；每个周期第一次涨只是起点，得 18 + 22 = 40 个点。

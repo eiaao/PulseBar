@@ -49,12 +49,12 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
     public static string DefaultRoot(string provider) => provider switch
     {
         "claude" => Path.Combine(Profile, ".claude"),
-        "codex" => CodexRoot(Environment.GetEnvironmentVariable("CODEX_HOME")),
+        "codex" => ToolRoot(Environment.GetEnvironmentVariable("CODEX_HOME"), ".codex"),
         _ => "",
     };
 
-    /// 额度和用量日志都从这里读：设置了 `CODEX_HOME` 就用它。写法统一，才能按目录对上用量来源。
-    internal static string CodexRoot(string? custom) => string.IsNullOrEmpty(custom) ? Path.Combine(Profile, ".codex") : Path.TrimEndingDirectorySeparator(Path.GetFullPath(custom));
+    /// 工具允许用环境变量（例如 `CODEX_HOME`）换数据目录，额度和用量日志都从那里读。写法统一，才能按目录对上用量来源。
+    public static string ToolRoot(string? custom, string folder) => string.IsNullOrEmpty(custom) ? Path.Combine(Profile, folder) : Path.TrimEndingDirectorySeparator(Path.GetFullPath(custom));
 
     static Disclosure D(DisclosureKind kind, Msg title, string detail) => new(kind, title, Msg.Of(detail));
     static ProviderRegion China(string host, string shown, string key = "provider.regionChina") => new("china", Msg.Of(key, ("host", shown)), host);

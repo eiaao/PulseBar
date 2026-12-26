@@ -12,7 +12,7 @@ public static class SyncId
     public static string Device(string hardware, string user) => Hash("pulsebar-device-v1", hardware.ToLowerInvariant(), user)[..32];
     public static string Account(string provider, string site, string account) => Hash("pulsebar-account-v1", provider, site, account);
     /// 内置来源用固定的名字，其余哈希：本机的来源 ID 不外传，WSL 的里面有用户名。
-    public static string Source(string device, string local) => local is "claude" or "codex" or "agy" ? local : Hash("pulsebar-source-v1", device, local)[..16];
+    public static string Source(string device, string local) => local is "claude" or "codex" or "agy" or "copilot" or "kimi" ? local : Hash("pulsebar-source-v1", device, local)[..16];
 
     /// 这台电脑上当前用户的设备 ID。
     public static string ThisDevice()

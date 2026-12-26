@@ -108,8 +108,8 @@ See [docs/local-usage.md](docs/local-usage.md) (in Chinese) for the design and k
 The Windows version is a preview. It covers the same thirteen providers, quota history, local usage, export and syncing, with the same colors and the same counting rules, in 11 languages. What is different:
 
 - A small strip sits at the left, right or top edge of the screen. Point at it to open the panel, move away to close it, or drag the panel out to keep it floating. It gets out of the way of full-screen apps.
-- Claude Code, Codex and Antigravity CLI logs inside WSL are read as separate sources while WSL is running.
-- Copilot CLI and Kimi Code logs are not read yet, and there is no `status.json`.
+- Claude Code, Codex, Antigravity CLI, Copilot CLI and Kimi Code logs inside WSL are read as separate sources while WSL is running. They are looked for in the default folders; folders set with environment variables inside WSL are not.
+- There is no `status.json` yet.
 - API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
 - If Windows Firewall isn’t letting PulseBar through, other computers can’t see this one’s data. Settings → Devices tells you, and **Allow local network connections** fixes it with administrator permission.
 - Quota alerts, opening at login and update checks work as on macOS and are in Settings → General. Antigravity and Grok Build have not been checked with a real account on Windows. For Volcengine Ark, `arkcli` is found whether you install it with npm or the official script.

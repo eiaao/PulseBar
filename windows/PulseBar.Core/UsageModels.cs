@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace PulseBar;
 
-public enum LogKind { Claude, Codex, Agy }
+public enum LogKind { Claude, Codex, Agy, Copilot, Kimi }
 
 /// 一个用量来源。`Distro` 不为空表示在 WSL 里，只在它已经运行时读。`Custom` 是用户自己添加的目录。
 public sealed record UsageSource(string Id, LogKind Kind, string Name, string BrandId, string Root, bool Custom = false)
@@ -78,7 +78,12 @@ public static partial class UsagePricing
     }
 
     /// 不分大小写（官方写 `MiniMax-M4`），去掉 Claude Code 的 `[1m]`、日期后缀和 agy 的推理强度后缀：`claude-haiku-4-5-20251001`、`gemini-4-neon-h`。
-    static string BaseName(string model) => Suffix().Replace(model.ToLowerInvariant().Replace("[1m]", ""), "");
+    /// Copilot 把 Claude 的版本号写成小数，长上下文版带 `-1m`：`claude-opus-4.6-1m`。
+    static string BaseName(string model)
+    {
+        var name = Suffix().Replace(model.ToLowerInvariant().Replace("[1m]", ""), "");
+        return name.StartsWith("claude-") ? name.Replace('.', '-') : name;
+    }
 
     /// DeepSeek 的高峰：UTC 周一到周五 1–4 点、6–10 点，整次请求翻倍。官方把中国法定节假日整天算平峰，这里没有节假日表，那几天的高峰时段会算高一倍。
     static bool IsPeak(long ts)
@@ -87,5 +92,5 @@ public static partial class UsagePricing
         return at.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && at.Hour is >= 1 and < 4 or >= 6 and < 10;
     }
 
-    [GeneratedRegex(@"-(20\d{6}|(tiered-)?(low|medium|high|l|m|h))$")] private static partial Regex Suffix();
+    [GeneratedRegex(@"-(1m(-internal)?|20\d{6}|(tiered-)?(low|medium|high|l|m|h))$")] private static partial Regex Suffix();
 }

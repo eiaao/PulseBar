@@ -22,7 +22,8 @@ public sealed class UsageRollup
     /// 表结构、触发器、计价公式或项目的归法变了就加一，已有的合计会全部重算。
     /// 3：第 2 版收到同步来的时间更正时，旧刻钟的合计没有重算，要整个重来（macOS 版没有这个问题，不用跟着加）。
     /// 4：DeepSeek 高峰翻倍，模型名不分大小写。
-    public const int Version = 4;
+    /// 5：认得 Copilot 写的 Claude 型号，Kimi Code 的型号 ID 有了价格。
+    public const int Version = 5;
 
     /// `local`：`usage.sqlite`，同一请求可能在几份日志里，只算 token 最多的一份。`remote`：`devices.sqlite`，发送方已经去过重。
     public enum Kind { Local, Remote }

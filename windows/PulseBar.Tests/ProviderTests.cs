@@ -172,7 +172,7 @@ public sealed class ProviderTests : ChineseTests
     [Fact] public void CodexHomeIsNormalised()
     {
         var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
-        Eq("目录", new[] { null, "", @"D:\data\codex\", "D:/data/codex" }.Select(ProviderInfo.CodexRoot), new[] { home, home, @"D:\data\codex", @"D:\data\codex" });
+        Eq("目录", new[] { null, "", @"D:\data\codex\", "D:/data/codex" }.Select(x => ProviderInfo.ToolRoot(x, ".codex")), new[] { home, home, @"D:\data\codex", @"D:\data\codex" });
     }
 
     /// 另选的目录里没有登录时，要说是哪个目录。
