@@ -173,7 +173,7 @@ static class UI
 
     public static Border Tag(string text) => new()
     {
-        Child = new TextBlock { Text = text, FontSize = Snap(8, 10), Foreground = Theme.TextSecondary.Brush(), FontWeight = FontWeights.Bold, FontFamily = Theme.Mono }, Padding = new(4, 0, 4, 0), CornerRadius = new(4),
+        Child = new TextBlock { Text = text, FontSize = Snap(8, 10), Foreground = Theme.TextSecondary.Brush(), FontWeight = FontWeights.Bold, FontFamily = Theme.Mono, TextTrimming = TextTrimming.CharacterEllipsis }, Padding = new(4, 0, 4, 0), CornerRadius = new(4),
         BorderBrush = Theme.Ink(0.15).Brush(), BorderThickness = new(0.75), VerticalAlignment = VerticalAlignment.Center,
     };
 

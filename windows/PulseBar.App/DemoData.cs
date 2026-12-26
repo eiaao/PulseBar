@@ -31,6 +31,12 @@ static class DemoData
                 new(p.Item1 + "-5h", QuotaWindow.LabelFor(5 * 3600, p.Item2), 100 - p.Item3, now.AddHours(2.4), 5 * 3600), new(p.Item1 + "-weekly", QuotaWindow.LabelFor(7 * 86400, p.Item2), 104 - p.Item3, now.AddHours(70), 7 * 86400),
                 new(p.Item1 + "-monthly", QuotaWindow.LabelFor(30 * 86400, p.Item2), 110 - p.Item3, now.AddHours(400), 30 * 86400) })], balances: [new(Msg.Of("provider.factory.extraUsage"), "$12.34", null)]),
             E("stepfun", "Token-Plus", [Bucket("addon", Msg.Of("provider.stepfun.otherBucket", ("type", "addon")), 12.5, 6), Bucket("subscription", Msg.Of("window.plan"), 61.4, 19)], balances: [Credits(Msg.Of("provider.stepfun.otherBucket", ("type", "addon")), "50M", "400M", 6), Credits(Msg.Of("window.plan"), "983M", "1,600M", 19)]),
+            E("bailian", null, [W("Coding Plan-5h", "Coding Plan", 62, 2.2, 5), W("Coding Plan-weekly", "Coding Plan", 75, 90, 168), W("Token Plan-per5Hour", "Token Plan", 57, 3.1, 5), W("Token Plan-per1Week", "Token Plan", 87, 120, 168)]),
+            E("grokcli", "SuperGrok", [W("credits", null, 62.5, 80, 168)], balances: [new(Msg.Of("provider.xai.prepaid"), "$12.50", null), new(Msg.Of("provider.grokcli.onDemand"), "$3.20 / $50.00", null)]),
+            E("qoder", null, [new("plan", Msg.Of("window.plan"), 25, null, null), new("organization", Msg.Of("provider.qoder.organization"), 85.7, null, null)], balances: [.. new[] { (Msg.Of("window.plan"), "500 / 2,000"), (Msg.Of("provider.qoder.organization"), "300 / 350"), (Msg.Of("provider.qoder.addOn"), "1.5 / 1,000") }.Select(b => new Balance(Msg.Of("provider.copilot.used", ("name", b.Item1)), b.Item2 + " Credits", null))]),
+            E("muse", "Muse Code Max Usage", [W("5h", null, 82.75, 2.7, 5), W("weekly", null, 41, 60, 168)]),
+            E("xai", null, [], balances: [new(Msg.Of("provider.xai.prepaid"), "$38.20", Msg.Of("provider.xai.booked", ("booked", "$50.00"), ("used", "$11.80")))]),
+            E("openaiapi", null, [], balances: [new(Msg.Of("provider.spending.month", ("year", now.UtcDateTime.Year), ("month", now.UtcDateTime.Month)), "$128.40", Msg.Of("provider.spending.utcMonth"))]),
             E("moonshot", null, [], balances: [new(Msg.Of("provider.mimo.available"), "¥46.59", Msg.Of("provider.moonshot.cashAndVoucher", ("cash", "-¥3.00"), ("voucher", "¥46.59")))]),
             E("mimo", null, [], balances: [new(Msg.Of("provider.mimo.available"), "¥95.50", Msg.Of("provider.mimo.cashAndGift", ("cash", "¥90.00"), ("gift", "¥5.50")))]),
             E("deepseek", null, [], balances: [new(Msg.Of("provider.deepseek.balance"), "¥86.40", Msg.Of("provider.deepseek.toppedUp", ("amount", "¥86.40")))]),
@@ -65,7 +71,7 @@ static class DemoData
         if (details.TryGetValue(entry.Source.Id, out var known)) return known;
         var (source, now, random) = (entry.Source, DateTimeOffset.Now, new Random(11));
         var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"pulsebar-demo-{Guid.NewGuid():N}.sqlite");
-        var windows = entry.State.Snapshot!.Windows.Where(w => w.IsRecorded).ToList();
+        var windows = entry.State.Snapshot!.Windows.Where(w => w.ResetsAt is not null).ToList();
         QuotaDetails d;
         using (var history = new QuotaHistory(path))
         {
@@ -86,7 +92,7 @@ static class DemoData
                 }
                 if (at.Wall().Hour is >= 9 and < 23) money -= random.NextDouble() * 0.23;
                 if (at.AddMinutes(25) > now) money = Math.Min(money, 86.4);
-                history.Record(source.Id, source.Provider, new(null, at) { Windows = [.. windows.Select((w, i) => w with { UsedPercent = used[i], ResetsAt = ends[i] })], Amounts = entry.IsBalance ? [new("CNY", "topped_up", money)] : [] }, at);
+                history.Record(source.Id, source.Provider, new(null, at) { Windows = [.. windows.Select((w, i) => w with { UsedPercent = used[i], ResetsAt = ends[i] })], Amounts = entry.IsBalance ? [new(source.Provider == "xai" ? "USD" : "CNY", "topped_up", money)] : [] }, at);
             }
             var (cycles, brief) = history.Overview(source.Id, windows, now);
             d = new() { Days = QuotaTrend.DayStarts(now, Clock.Zone), Cycles = cycles, Short = brief };

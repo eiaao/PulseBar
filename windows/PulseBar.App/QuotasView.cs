@@ -102,7 +102,8 @@ static class QuotasView
         var status = snapshot?.Tightest?.Status();
         FrameworkElement mark = s.Fetching ? UI.Icon(Icons.Refresh, 10, Theme.TextMuted) : entry.StaleAt is { } at ? UI.H(4, s.Error is null ? null : UI.Icon(Icons.Info, 11, Theme.Amber), Origin.Age(at, now))
             : s.Error is { } error ? HoverTips.Around(UI.Icon(Icons.Info, 11, Theme.Amber), error.Text) : status is { } st ? UI.H(3, UI.Icon(st.Icon(), st == QuotaStatus.Warn ? 7 : 9, st.Color()), UI.Text(st.Label(), 9.5, st.Color(), FontWeights.SemiBold)) : new Border();
-        var header = UI.Between(UI.H(5, UI.Text(source.Title, 12.5, Theme.TextPrimary, FontWeights.SemiBold), snapshot?.Plan is { } plan ? UI.Tag(plan) : null), mark, 3);
+        var title = UI.Text(source.Title, 12.5, Theme.TextPrimary, FontWeights.SemiBold);
+        var header = UI.Between(snapshot?.Plan is { } plan ? UI.Lead(5, title, UI.Tag(plan)) : title, mark, 3);
 
         FrameworkElement body;
         string? footnote = null;
