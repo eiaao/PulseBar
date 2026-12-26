@@ -80,3 +80,39 @@ static partial class BailianProvider
 
     [GeneratedRegex("^(per([0-9]+)(Hour|Day|Week|Month))Percentage$")] private static partial Regex Period();
 }
+
+/// Qwen Cloud 的 Token Plan 个人版：只调用官方 CLI `qwencloud`。
+/// 文档：https://docs.qwencloud.com/api-reference/preparation/cli.md ；输出格式见 https://github.com/QwenCloud/qwencloud-cli 的 src/types/tokenplan-subscription.ts
+static class QwenCloudProvider
+{
+    public static readonly string[] Tools = [@"%APPDATA%\npm\qwencloud.cmd"];
+    const string Login = "qwencloud login";
+
+    public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
+    {
+        var tool = CommandLine.Find(c.Source, "qwencloud.cmd", "qwencloud.exe") ?? throw Cli.NotFound("qwencloud", "npm install -g @qwencloud/qwencloud-cli", Login);
+        var (code, output, errors) = await CommandLine.Run(tool, "qwencloud", c.ProbeDirectory, 30, [], "subscription", "tokenplan", "status", "--edition", "individual", "--format", "json");
+        if (code != 0) throw Failure(code, errors);
+        using var doc = JsonDocument.Parse(output);
+        return Read(doc.RootElement, DateTimeOffset.Now);
+    }
+
+    /// 退出码 2 是没登录或登录过期。
+    public static ProviderException Failure(int code, string errors) => code == 2 ? Cli.SignedOut("qwencloud", Login) : new(Cli.Reply("qwencloud", Cli.Reason(code, errors)));
+
+    public static ProviderSnapshot Read(JsonElement root, DateTimeOffset now)
+    {
+        var plan = root.Get("individual") ?? throw new FormatException("individual");
+        if (plan.Need("status") == "not_subscribed") throw new ProviderException(Msg.Of("provider.qwencloud.noPlan"));
+        var snapshot = new ProviderSnapshot(plan.Str("name"), now);
+        foreach (var tier in plan.Items("tiers"))
+        {
+            if (tier.Num("usedPct") is not { } used) continue; // 0–100；读不到时是 null，不是 0
+            var type = tier.Need("windowType");
+            var (label, seconds) = type switch { "five_hour" => ("fiveHour", 5 * 3600), "weekly" => ("weekly", 7 * 86400), "monthly" => ("monthly", (double?)null), _ => ("generic", null) };
+            snapshot.Windows.Add(new(type, Msg.Of("window." + label), used, Parse.Iso(tier.Str("resetAt")), seconds));
+        }
+        if (snapshot.Windows.Count > 0) return snapshot;
+        throw plan.Items("diagnostics").Select(d => d.Need("errorMessage")).FirstOrDefault() is { } reason ? new(Cli.Reply("qwencloud", reason)) : Cli.NoQuota("Qwen Cloud");
+    }
+}

@@ -145,6 +145,11 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
             Keywords = ["百炼", "阿里云", "Alibaba Cloud", "Model Studio", "Coding Plan", "Token Plan"], Tools = BailianProvider.Tools, SuggestedMinutes = 10,
             Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "bl usage coding-plan / token-plan --output json")), "provider.bailian.detail")],
         },
+        new("qwencloud", "Qwen Cloud", "qwen", QwenCloudProvider.Fetch)
+        {
+            Keywords = ["通义千问", "千问", "qwencloud"], Tools = QwenCloudProvider.Tools, SuggestedMinutes = 10,
+            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "qwencloud subscription tokenplan status")), "provider.qwencloud.detail")],
+        },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。

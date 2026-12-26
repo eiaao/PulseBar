@@ -27,4 +27,18 @@ public sealed class CliProviderTests : ChineseTests
         Throws("没有套餐", () => BailianProvider.Read(Ok("{}"), Ok(nothing), now), I18n.t("provider.bailian.noPlan"));
         Throws("没登录", () => BailianProvider.Read(Failed(3, "No console access token found."), Failed(3, ""), now), SignedOut("bl", "bl auth login --oauth"));
     }
+
+    [Fact] public void QwenCloud()
+    {
+        ProviderSnapshot Read(string status, string tiers = "[]", string diagnostics = "[]") => QwenCloudProvider.Read(J($$$"""
+            {"product":"Token Plan","individual":{"edition":"individual","status":"{{{status}}}","name":"Lite","endAt":"2026-12-20T00:00:00.000Z","tiers":{{{tiers}}},"completeness":"complete","diagnostics":{{{diagnostics}}}},"diagnostics":[]}
+            """), now);
+        var s = Read("active", """[{"windowType":"monthly","usedPct":25,"remainingPct":75,"resetAt":null},{"windowType":"weekly","usedPct":0,"remainingPct":100,"resetAt":"2026-12-01T00:00:00.000Z"}]""");
+        Eq("窗口", s.Windows.Select(w => $"{w.Label} {w.UsedPercent}"), new[] { "每月 25", "每周 0" });
+        Eq("套餐到期不当作重置", (s.Windows[0].ResetsAt, s.Windows[1].ResetsAt, Kinds(s), s.Plan), ((DateTimeOffset?)null, Iso("2026-12-01T00:00:00Z"), "-|week", "Lite"));
+        Throws("没有套餐", () => Read("not_subscribed"), I18n.t("provider.qwencloud.noPlan"));
+        Throws("读不到不是 0", () => Read("active", """[{"windowType":"weekly","usedPct":null,"resetAt":null}]""", """[{"api":"usage","errorCode":"PROTOCOL_ERROR","errorMessage":"The response could not be verified."}]"""), "The response could not be verified.");
+        Eq("没登录", QwenCloudProvider.Failure(2, """{"error":{"code":"AUTH_REQUIRED","message":"Not authenticated. Run: qwencloud login","exit_code":2}}""").Msg.Text, SignedOut("qwencloud", "qwencloud login"));
+        Assert.Contains("could not be reached", QwenCloudProvider.Failure(3, """{"error":{"code":"NETWORK_ERROR","message":"The service could not be reached.","exit_code":3}}""").Msg.Text);
+    }
 }
