@@ -36,6 +36,11 @@ struct FileSignature: Equatable, Sendable {
         self.init(st)
     }
 
+    /// WAL 模式的库：开着时新内容先写进 -wal，主文件不变，所以有 -wal 就看它。`main` 是主文件的状态。
+    static func database(_ path: String, main: FileSignature) -> FileSignature {
+        (try? FileSignature(path: path + "-wal")) ?? main
+    }
+
     init?(encoded: String) {
         let parts = encoded.split(separator: ":")
         guard parts.count == 3, let size = Int64(parts[0]), let mtime = Int64(parts[1]), let inode = UInt64(parts[2]) else { return nil }

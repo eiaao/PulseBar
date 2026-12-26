@@ -544,7 +544,7 @@
   "error.usage.incompleteZstd": "El archivo comprimido está incompleto; se reintentará la próxima vez",
   "error.usage.zstd": "La descompresión ha fallado: {reason}",
   "error.usage.zstdUnavailable": "no se ha podido crear el descompresor",
-  "error.usage.walWithoutShm": "Ahora no se puede leer con seguridad la base de datos de agy; se reintentará la próxima vez",
+  "error.usage.walWithoutShm": "Ahora no se puede leer con seguridad la base de datos; se reintentará la próxima vez",
   "error.usage.malformed": "Formato no reconocido: {what}",
   "error.usage.agyRequestWithoutTime": "la solicitud de agy no tiene fecha",
   "error.quota.clockBehind": "el reloj del sistema va por detrás del último registro",

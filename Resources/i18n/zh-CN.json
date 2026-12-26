@@ -544,7 +544,7 @@
   "error.usage.incompleteZstd": "压缩文件不完整，下轮重试",
   "error.usage.zstd": "解压失败：{reason}",
   "error.usage.zstdUnavailable": "无法创建解压器",
-  "error.usage.walWithoutShm": "agy 数据库暂时不能安全读取，下轮重试",
+  "error.usage.walWithoutShm": "数据库暂时不能安全读取，下轮重试",
   "error.usage.malformed": "格式无法识别：{what}",
   "error.usage.agyRequestWithoutTime": "agy 请求没有时间",
   "error.quota.clockBehind": "系统时间早于上次记录",

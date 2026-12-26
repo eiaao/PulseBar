@@ -19,6 +19,27 @@ final class SQLiteConnection {
         sqlite3_busy_timeout(db, busyTimeout)
     }
 
+    /// 在一个读事务里读别的程序的 WAL 模式的库，不在它的目录里留下任何文件。
+    static func readForeign<T>(_ path: String, _ body: (SQLiteConnection) throws -> T) throws -> T {
+        let hasWal = FileManager.default.fileExists(atPath: path + "-wal")
+        // 只有 -wal 时，普通只读会在那个目录里新建 -shm。
+        if hasWal, !FileManager.default.fileExists(atPath: path + "-shm") { throw UsageError.walWithoutShm }
+
+        let before = try FileSignature(path: path)
+        var uri = URLComponents()
+        uri.scheme = "file"
+        uri.path = path
+        uri.queryItems = [hasWal ? .init(name: "mode", value: "ro") : .init(name: "immutable", value: "1")]
+        let db = try SQLiteConnection(uri: uri.string!, readOnly: true)
+        let result = try db.transaction { try body(db) }
+        if hasWal { return result }
+
+        // immutable 不加锁，读完要确认期间没有人写过。
+        let walAppeared = FileManager.default.fileExists(atPath: path + "-wal")
+        guard !walAppeared, try FileSignature(path: path) == before else { throw UsageError.changedWhileReading }
+        return result
+    }
+
     deinit {
         for statement in statements.values { sqlite3_finalize(statement) }
         sqlite3_close(db)

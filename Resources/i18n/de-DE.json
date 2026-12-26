@@ -544,7 +544,7 @@
   "error.usage.incompleteZstd": "Die komprimierte Datei ist unvollständig; nächster Versuch beim nächsten Mal",
   "error.usage.zstd": "Dekomprimierung fehlgeschlagen: {reason}",
   "error.usage.zstdUnavailable": "Dekomprimierung konnte nicht gestartet werden",
-  "error.usage.walWithoutShm": "Die agy-Datenbank kann derzeit nicht sicher gelesen werden; nächster Versuch beim nächsten Mal",
+  "error.usage.walWithoutShm": "Die Datenbank kann derzeit nicht sicher gelesen werden; nächster Versuch beim nächsten Mal",
   "error.usage.malformed": "Nicht erkanntes Format: {what}",
   "error.usage.agyRequestWithoutTime": "agy-Anfrage ohne Zeitstempel",
   "error.quota.clockBehind": "Die Systemzeit liegt vor der letzten Aufzeichnung",

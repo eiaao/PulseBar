@@ -544,7 +544,7 @@
   "error.usage.incompleteZstd": "Le fichier compressé est incomplet ; nouvel essai la prochaine fois",
   "error.usage.zstd": "Échec de la décompression : {reason}",
   "error.usage.zstdUnavailable": "impossible de créer le décompresseur",
-  "error.usage.walWithoutShm": "La base de données agy ne peut pas être lue en toute sécurité pour le moment ; nouvel essai la prochaine fois",
+  "error.usage.walWithoutShm": "La base de données ne peut pas être lue en toute sécurité pour le moment ; nouvel essai la prochaine fois",
   "error.usage.malformed": "Format non reconnu : {what}",
   "error.usage.agyRequestWithoutTime": "requête agy sans horodatage",
   "error.quota.clockBehind": "l’horloge du système est antérieure au dernier relevé",

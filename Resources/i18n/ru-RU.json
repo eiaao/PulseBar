@@ -544,7 +544,7 @@
   "error.usage.incompleteZstd": "Сжатый файл неполный; повторная попытка будет в следующий раз",
   "error.usage.zstd": "Не удалось распаковать: {reason}",
   "error.usage.zstdUnavailable": "не удалось создать распаковщик",
-  "error.usage.walWithoutShm": "Сейчас базу данных agy нельзя безопасно прочитать; повторная попытка будет в следующий раз",
+  "error.usage.walWithoutShm": "Сейчас базу данных нельзя безопасно прочитать; повторная попытка будет в следующий раз",
   "error.usage.malformed": "Нераспознанный формат: {what}",
   "error.usage.agyRequestWithoutTime": "в запросе agy нет времени",
   "error.quota.clockBehind": "системное время раньше последней записи",

@@ -544,7 +544,7 @@
   "error.usage.incompleteZstd": "The compressed file is incomplete; will retry next time",
   "error.usage.zstd": "Decompression failed: {reason}",
   "error.usage.zstdUnavailable": "couldn’t create the decompressor",
-  "error.usage.walWithoutShm": "The agy database can’t be read safely right now; will retry next time",
+  "error.usage.walWithoutShm": "The database can’t be read safely right now; will retry next time",
   "error.usage.malformed": "Unrecognized format: {what}",
   "error.usage.agyRequestWithoutTime": "agy request has no timestamp",
   "error.quota.clockBehind": "the system clock is earlier than the last record",

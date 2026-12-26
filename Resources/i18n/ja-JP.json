@@ -544,7 +544,7 @@
   "error.usage.incompleteZstd": "圧縮ファイルが不完全です。次回再試行します",
   "error.usage.zstd": "展開に失敗しました：{reason}",
   "error.usage.zstdUnavailable": "展開処理を開始できませんでした",
-  "error.usage.walWithoutShm": "agyのデータベースを現在安全に読み取れません。次回再試行します",
+  "error.usage.walWithoutShm": "データベースを現在安全に読み取れません。次回再試行します",
   "error.usage.malformed": "認識できない形式：{what}",
   "error.usage.agyRequestWithoutTime": "agyのリクエストに時刻がありません",
   "error.quota.clockBehind": "システムの時刻が前回の記録より前です",

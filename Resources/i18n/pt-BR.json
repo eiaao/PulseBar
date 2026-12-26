@@ -544,7 +544,7 @@
   "error.usage.incompleteZstd": "O arquivo compactado está incompleto; nova tentativa na próxima vez",
   "error.usage.zstd": "Falha na descompactação: {reason}",
   "error.usage.zstdUnavailable": "não foi possível criar o descompactador",
-  "error.usage.walWithoutShm": "O banco de dados do agy não pode ser lido com segurança no momento; nova tentativa na próxima vez",
+  "error.usage.walWithoutShm": "O banco de dados não pode ser lido com segurança no momento; nova tentativa na próxima vez",
   "error.usage.malformed": "Formato não reconhecido: {what}",
   "error.usage.agyRequestWithoutTime": "solicitação do agy sem data e hora",
   "error.quota.clockBehind": "o relógio do sistema está antes do último registro",

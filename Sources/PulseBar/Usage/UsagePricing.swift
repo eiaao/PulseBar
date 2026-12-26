@@ -38,6 +38,10 @@ enum UsagePricing {
         Price(input: input, output: output, cacheRead: read, write5m: input, write1h: input * 2)
     }
 
+    private static func grok(_ input: Double, _ output: Double, read: Double) -> Price {
+        flat(input, output, read: read, long: Long(threshold: 200_000, inputFactor: 2, outputFactor: 2))
+    }
+
     /// 填平峰价。
     private static func deepseek(_ input: Double, _ output: Double, read: Double) -> Price {
         Price(input: input, output: output, cacheRead: read, write5m: 0, write1h: 0, doublesAtPeak: true)
@@ -179,9 +183,14 @@ enum UsagePricing {
         "deepseek-v4-flash-vision-exp": deepseek(0.15, 0.6, read: 0.003),
         "deepseek-v4-pro": deepseek(0.66, 1.98, read: 0.022),
 
-        // Copilot CLI 里的 Grok，https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing 。
-        "grok-4.5": flat(2, 6, read: 0.5, long: Long(threshold: 200_000, inputFactor: 2, outputFactor: 2)),
-        "grok-4.7": flat(2, 6, read: 0.5, long: Long(threshold: 200_000, inputFactor: 2, outputFactor: 2)),
+        // Grok，https://docs.x.ai/developers/models 。
+        "grok-4.7": grok(2, 6, read: 0.5),
+        "grok-4.6": grok(2, 6, read: 0.5),
+        "grok-4.5": grok(2, 6, read: 0.3),
+        "grok-4.3": grok(1.25, 2.5, read: 0.2),
+        "grok-4.20-0309-reasoning": grok(1.25, 2.5, read: 0.2),
+        "grok-4.20-0309-non-reasoning": grok(1.25, 2.5, read: 0.2),
+        "grok-4.20-multi-agent-0309": grok(1.25, 2.5, read: 0.2),
     ]
 
     /// 价格表的指纹：存好的费用是按哪份价格算的，见 `UsageRollup`。
@@ -192,8 +201,9 @@ enum UsagePricing {
 
     /// 不分大小写（官方写 `MiniMax-M4`），去掉 Claude Code 的 `[1m]`、日期后缀和 agy 的推理强度后缀：`claude-haiku-4-5-20251001`、`gemini-4-neon-h`。
     /// Copilot 把 Claude 的版本号写成小数，长上下文版带 `-1m`：`claude-opus-4.6-1m`。
+    /// 转发平台在前面加厂商名：`anthropic/claude-opus-4.6`。
     private static func baseName(_ model: String) -> String {
-        let name = model.lowercased().replacing("[1m]", with: "").replacing(#/-(1m(-internal)?|20\d{6}|(tiered-)?(low|medium|high|l|m|h))$/#, with: "")
+        let name = model.lowercased().replacing(#/^.*\//#, with: "").replacing("[1m]", with: "").replacing(#/-(1m(-internal)?|20\d{6}|(tiered-)?(low|medium|high|l|m|h))$/#, with: "")
         return name.hasPrefix("claude-") ? name.replacing(".", with: "-") : name
     }
 
