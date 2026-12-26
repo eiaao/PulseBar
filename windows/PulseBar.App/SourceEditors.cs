@@ -126,7 +126,7 @@ sealed class QuotaEditor
         primary.IsDefault = true;
         UpdateButtons();
         var right = UI.H(8, testing ? UI.Text(t("win.testing"), 11, Theme.TextMuted) : null,
-            failure is not null && existing is null && !testing ? Controls.Push(t(info.Key is null ? "quotaSources.editor.addAnyway" : "quotaSources.editor.saveAnyway"), () => Commit(null)) : null, primary);
+            failure is not null && existing is null && !testing ? Controls.Push(t(info.Key is null ? "quotaSources.editor.addAnyway" : "quotaSources.editor.saveAnyway"), () => Commit(Make(), Secret, null)) : null, primary);
         return UI.V(16, head, scroll, failure is { } f && !testing ? Sheets.Problem(existing is null ? t("quotaSources.editor.testFailed", ("reason", f)) : f.Text) : null, UI.Between(Controls.Push(t("common.cancel"), window.CloseSheet), right));
     }
 
@@ -171,8 +171,7 @@ sealed class QuotaEditor
         List<UIElement?> parts = [];
         if (info.Regions.Length > 0)
             parts.Add(Sheets.Field(t("quotaSources.editor.region"), [.. info.Regions.Select(r => Controls.Choice(UI.Text(r.Name.Text, 12, Theme.TextPrimary), r.Id == region, true, () => Change(() => region = r.Id), r.Name.Text)), Sheets.Hint(t("quotaSources.editor.regionHint"))]));
-        // MiMo 按量付费的 key 不发给所选站点，写两种 key 共同的域名。
-        var host = info.Id == "mimo" ? "xiaomimimo.com" : info.Regions.FirstOrDefault(r => r.Id == region)?.Host ?? t("quotaSources.editor.providerHost");
+        var host = info.ApiHost ?? info.Regions.First(r => r.Id == region).Host;
         var help = UI.Button(UI.Text(t("quotaSources.editor.getKey"), 10.5, Theme.Cyan), () => Process.Start(new ProcessStartInfo(k.Help) { UseShellExecute = true })?.Dispose(), k.Help);
         parts.Add(Sheets.Field(k.Label.Text, Detach(key.View), UI.Between(Sheets.Hint(t("quotaSources.editor.keyStorage", ("host", host))), help)));
         return UI.V(14, [.. parts]);
@@ -199,22 +198,23 @@ sealed class QuotaEditor
 
     async void Submit()
     {
-        if (existing is not null) { Commit(null); return; }
+        if (existing is not null) { Commit(Make(), Secret, null); return; }
         Change(() => (testing, failure) = (true, null));
-        var source = Make();
+        // 等结果时表单还能改，保存的必须是验证过的这一组。
+        var (source, secret) = (Make(), Secret);
         try
         {
-            var snapshot = await state.Test(source, Secret);
-            if (window.Showing(this)) Commit(snapshot);
+            var snapshot = await state.Test(source, secret);
+            if (window.Showing(this)) Commit(source, secret, snapshot);
         }
         catch (ProviderException e) { if (window.Showing(this)) Change(() => (testing, failure) = (false, e.Msg)); }
     }
 
-    void Commit(ProviderSnapshot? snapshot)
+    void Commit(QuotaSource source, string? secret, ProviderSnapshot? snapshot)
     {
         try
         {
-            if (existing is null) state.Add(Make(), Secret, snapshot); else state.Edit(Make(), Secret);
+            if (existing is null) state.Add(source, secret, snapshot); else state.Edit(source, secret);
             window.CloseSheet();
         }
         catch (MsgException e) { Change(() => (testing, failure) = (false, Msg.Of("quotaSources.editor.saveFailed", ("reason", e.Msg)))); }

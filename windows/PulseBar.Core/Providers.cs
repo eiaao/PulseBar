@@ -25,6 +25,8 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
     public bool IsBalance { get; init; }
     public (Msg Label, string Placeholder, string Help)? Key { get; init; }
     public ProviderRegion[] Regions { get; init; } = [];
+    /// key 发往的网址；为空就是所选站点的。
+    public string? ApiHost { get; init; }
     public Func<string, Disclosure[]> Disclosures { get; init; } = _ => [];
     public string[] Tools { get; init; } = [];
     /// 搜索用的别名：公司名、产品名，和名称不同但用户会输入的。
@@ -83,21 +85,28 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
             D(DisclosureKind.Network, Msg.Of("provider.grokbot.network.title"), "provider.grokbot.network.detail")] },
         new("kimi", "Kimi", "kimi", KeyProviders.Kimi)
         { Keywords = ["Moonshot", "月之暗面"], Key = ("Kimi Code API key", "sk-…", "https://www.kimi.com/code/console"), Regions = [China("api.kimi.com", "kimi.com", "provider.kimi.regionChina"), International("api.kimi.ai", "kimi.ai")] },
+        // 两个站的账号、key 和余额互不相通。
+        new("moonshot", "Kimi Open Platform", "moonshot", KeyProviders.Moonshot)
+        {
+            IsBalance = true, Keywords = ["Moonshot", "月之暗面", "Kimi 开放平台"], Key = (Msg.Of("provider.moonshot.keyLabel"), "sk-…", "https://platform.kimi.com/console/api-keys"),
+            Regions = [China("api.moonshot.cn", "platform.kimi.com", "provider.kimi.regionChina"), International("api.moonshot.ai", "platform.kimi.ai")],
+        },
         new("glm", "GLM", "zai", KeyProviders.Glm)
         { Keywords = ["Z.ai", "Zhipu", "智谱"], Key = ("GLM Coding Plan API key", "xxxxxxxx.xxxxxxxx", "https://open.bigmodel.cn/usercenter/apikeys"), Regions = [China("open.bigmodel.cn", "open.bigmodel.cn"), International(KeyProviders.ZaiHost, KeyProviders.ZaiHost)] },
         new("minimax", "MiniMax", "minimax", KeyProviders.MiniMax)
         { Keywords = ["稀宇"], Key = (Msg.Of("provider.minimax.keyLabel"), "eyJ…", "https://platform.minimaxi.com/user-center/payment/token-plan"), Regions = [China("api.minimaxi.com", "minimaxi.com"), International("api.minimax.io", "minimax.io")] },
         new("deepseek", "DeepSeek", "deepseek", KeyProviders.DeepSeek)
-        { IsBalance = true, Keywords = ["深度求索"], Key = ("DeepSeek API key", "sk-…", "https://platform.deepseek.com/api_keys") },
-        new("opencodego", "OpenCode Go", "opencode", KeyProviders.OpenCodeGo) { Keywords = ["Zen"], Key = ("OpenCode Go API key", "sk-…", "https://opencode.ai/docs/console/go/") },
-        new("openrouter", "OpenRouter", "openrouter", KeyProviders.OpenRouter) { IsBalance = true, Key = ("OpenRouter API key", "sk-or-v1-…", "https://openrouter.ai/settings/management-keys") },
+        { IsBalance = true, Keywords = ["深度求索"], Key = ("DeepSeek API key", "sk-…", "https://platform.deepseek.com/api_keys"), ApiHost = "api.deepseek.com" },
+        new("opencodego", "OpenCode Go", "opencode", KeyProviders.OpenCodeGo) { Keywords = ["Zen"], Key = ("OpenCode Go API key", "sk-…", "https://opencode.ai/docs/console/go/"), ApiHost = "opencode.ai" },
+        new("openrouter", "OpenRouter", "openrouter", KeyProviders.OpenRouter) { IsBalance = true, Key = ("OpenRouter API key", "sk-or-v1-…", "https://openrouter.ai/settings/management-keys"), ApiHost = "openrouter.ai" },
         new("mimo", "Xiaomi MiMo", "mimo", KeyProviders.MiMo)
         {
             Keywords = ["小米"], Key = (Msg.Of("provider.mimo.keyLabel"), "tp-… / sk-…", "https://mimo.mi.com/platform/console/plan-manage"),
+            ApiHost = "xiaomimimo.com", // 按量付费的 key 不发给所选站点，写两种 key 共同的域名
             Regions = [China("token-plan-cn.xiaomimimo.com", "token-plan-cn"), new("singapore", Msg.Of("provider.mimo.regionSingapore", ("host", "token-plan-sgp")), "token-plan-sgp.xiaomimimo.com"),
                 new("europe", Msg.Of("provider.mimo.regionEurope", ("host", "token-plan-ams")), "token-plan-ams.xiaomimimo.com")],
         },
-        new("ollama", "Ollama Cloud", "ollama", KeyProviders.Ollama) { Key = ("Ollama API key", "", "https://ollama.com/settings/keys") },
+        new("ollama", "Ollama Cloud", "ollama", KeyProviders.Ollama) { Key = ("Ollama API key", "", "https://ollama.com/settings/keys"), ApiHost = "ollama.com" },
         new("ark", "Volcengine Ark", "volcengine", ArkProvider.Fetch)
         {
             Keywords = ["火山方舟", "火山引擎", "豆包", "Doubao", "arkcli", "Coding Plan", "Agent Plan"], Tools = ArkProvider.Tools,
@@ -189,8 +198,9 @@ static partial class Parse
 
     public static string Money(decimal value, string? currency)
     {
-        var n = value.ToString("N2", CultureInfo.InvariantCulture);
-        return currency?.ToUpperInvariant() switch { "CNY" => "¥" + n, "USD" or null => "$" + n, var c => $"{n} {c}" };
+        // 欠费时是负数，负号写在货币符号前面。
+        var (sign, n) = (value < 0 ? "-" : "", Math.Abs(value).ToString("N2", CultureInfo.InvariantCulture));
+        return sign + currency?.ToUpperInvariant() switch { "CNY" => "¥" + n, "USD" or null => "$" + n, var c => $"{n} {c}" };
     }
 
     [GeneratedRegex(@"(\.\d{7})\d+")] private static partial Regex Fraction();

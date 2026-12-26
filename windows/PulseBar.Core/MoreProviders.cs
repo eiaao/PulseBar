@@ -16,6 +16,34 @@ static partial class KeyProviders
     /// `medium` 写成 `Medium`。
     internal static string? PlanName(string? code) => code is null ? null : CultureInfo.InvariantCulture.TextInfo.ToTitleCase(code.ToLowerInvariant());
 
+    // MARK: Kimi 开放平台
+
+    /// 按量付费的余额，和 Kimi Code 套餐是两种 key。
+    /// 文档：https://platform.kimi.com/docs/api/balance 、https://platform.kimi.ai/docs/api/balance
+    public static async Task<ProviderSnapshot> Moonshot(ProviderContext c)
+    {
+        var site = c.Source.Site!;
+        using var doc = (await HttpReply.Get($"https://{site.Host}/v1/users/me/balance", Auth(c))).Ok(Msg.Of("provider.moonshot.keyRejected"));
+        return Known(c, ReadMoonshot(doc.RootElement, site.Id, DateTimeOffset.Now));
+    }
+
+    /// 返回里没有币种，按站点定。可用余额 = 现金 + 代金券；现金欠费时是负数，这时可用余额等于代金券。
+    public static ProviderSnapshot ReadMoonshot(JsonElement root, string region, DateTimeOffset now)
+    {
+        if (root.Number("code") is var code && code != 0 || root.Get("data") is not { } data)
+            throw new ProviderException(Reply("Kimi Open Platform", Msg.Of("provider.minimax.statusCode", ("code", code))));
+        var currency = region == "china" ? "CNY" : "USD";
+        string Amount(string field) => Parse.Money((decimal)data.Number(field), currency);
+        var available = data.Number("available_balance");
+        return new(null, now)
+        {
+            Balances = [new(Msg.Of("provider.mimo.available"), Amount("available_balance"), Msg.Of("provider.moonshot.cashAndVoucher", ("cash", Amount("cash_balance")), ("voucher", Amount("voucher_balance"))))],
+            Notes = available > 0 ? [] : [Msg.Of("provider.moonshot.unavailable")],
+            // 欠费的现金不能和代金券相加，所以只记可用余额一笔。
+            Amounts = [new(currency, "total", available)],
+        };
+    }
+
     // MARK: OpenCode Go
 
     /// 文档：https://opencode.ai/docs/console/go/ 的 Usage 一节。

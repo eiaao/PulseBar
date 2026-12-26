@@ -121,6 +121,30 @@ public sealed class MoreProviderTests : ChineseTests
         Assert.Equal(program, ArkProvider.Program(shim));
     }
 
+    static ProviderSnapshot Moonshot(string available, string voucher, string cash, string region = "china") =>
+        KeyProviders.ReadMoonshot(J($$$"""{"code":0,"data":{"available_balance":{{{available}}},"voucher_balance":{{{voucher}}},"cash_balance":{{{cash}}}},"scode":"0x0","status":true}"""), region, now);
+
+    [Fact] public void MoonshotBalance()
+    {
+        // 返回里没有币种，按站点定。
+        foreach (var (region, sign, currency) in new[] { ("china", "¥", "CNY"), ("international", "$", "USD") })
+        {
+            var s = Moonshot("49.58894", "46.58893", "3.00001", region);
+            Eq(region, s.Balances[0].Value.Text + s.Balances[0].Detail!.Text, $"{sign}49.59现金 {sign}3.00 · 代金券 {sign}46.59");
+            Eq("记账", (string.Join(",", Amounts(s)), s.Notes.Count), ($"{currency}:total:49.58894", 0));
+        }
+        // 现金是负数表示欠费，这时可用余额等于代金券；欠费不能算进余额走势。
+        var covered = Moonshot("10", "10", "-1234.5");
+        Eq("欠费", covered.Balances[0].Value.Text + covered.Balances[0].Detail!.Text, "¥10.00现金 -¥1,234.50 · 代金券 ¥10.00");
+        Eq("欠费记账", (string.Join(",", Amounts(covered)), covered.Notes.Count), ("CNY:total:10", 0));
+        Eq("用完", Moonshot("0", "0", "-3").Notes.Select(n => n.Key), new[] { "provider.moonshot.unavailable" });
+        // 状态码 200 也可能是业务错误，不能当成没有余额。
+        Throws("业务错误", () => KeyProviders.ReadMoonshot(J("""{"code":5,"data":null,"scode":"0x5","status":false}"""), "china", now), I18n.t("provider.minimax.statusCode", ("code", 5)));
+    }
+
+    /// 填 key 的来源都要写明 key 发往哪里。
+    [Fact] public void EveryKeySourceNamesItsHost() => Eq("没写网址的", ProviderInfo.All.Where(p => p.Key is not null && p.ApiHost is null && p.Regions.Length == 0).Select(p => p.Id), Array.Empty<string>());
+
     /// 账号标识两个平台要一样：站点不同的 key 不是同一个账号，按量付费的 MiMo 不分站点。
     [Theory, InlineData("mimo", "singapore", null, "singapore"), InlineData("mimo", "singapore", "", ""), InlineData("ollama", null, null, "")]
     public void AccountKeys(string provider, string? region, string? site, string expected)

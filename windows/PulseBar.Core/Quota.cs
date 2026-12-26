@@ -107,7 +107,7 @@ public sealed class ProviderException(Msg message, DateTimeOffset? retryAt = nul
     {
         "provider.antigravity.signedOut" or "provider.claude.tokenExpired" or "provider.claude.loginInvalid" or "provider.codex.loginInvalid" or "provider.codex.loginInvalidShort"
             or "provider.grokbot.loginExpired" or "provider.grokbot.loginInvalid" or "provider.grokbot.noUserID" or "provider.grokbot.signedOut"
-            or "provider.keyRejected" or "provider.keyRejectedCheckRegion" or "provider.glm.resetsRejected" or "provider.minimax.keyRejected" or "provider.deepseek.keyRejected" or "provider.ark.signedOut" => SyncFailure.Auth,
+            or "provider.keyRejected" or "provider.keyRejectedCheckRegion" or "provider.glm.resetsRejected" or "provider.minimax.keyRejected" or "provider.deepseek.keyRejected" or "provider.moonshot.keyRejected" or "provider.ark.signedOut" => SyncFailure.Auth,
         "error.database.cannotOpen" or "error.file.unreadable" or "error.keychain.readFailed" or "error.missingKey" or "provider.antigravity.notFound" or "provider.ark.notFound" or "provider.claude.notFound" or "provider.claude.notFoundIn"
             or "provider.claude.noSubscription" or "provider.codex.noSubscription" or "provider.codex.notFound" or "provider.grokbot.noKeychainItem" or "provider.grokbot.notFound" => SyncFailure.Setup,
         "error.rateLimited" => SyncFailure.Limited,
