@@ -60,4 +60,13 @@ public sealed class DialogueTests : ChineseTests
         var (code, _, errors) = await Run("[Console]::OpenStandardInput().Close(); [Console]::Out.WriteLine('got one'); Start-Sleep 1; [Console]::Error.WriteLine('unknown option'); exit 3", 30);
         Eq("退出", (code, errors.Trim()), (3, "unknown option"));
     }
+
+    /// npm 装的命令是 .cmd。用户给 cmd 设了自动运行的命令时（常见的是 `chcp 65001`），它的输出不能混进结果，所以要带 /d；路径和参数里可以有空格。
+    [Fact] public async Task BatchFileRunsWithoutAutoRun()
+    {
+        var tool = Path.Combine(Directory.CreateDirectory(Path.Combine(Temp(), "a b (c) & d")).FullName, "tool.cmd");
+        File.WriteAllText(tool, "@echo %~1^|%~2^|%NAME%\r\n@echo \"%CMDCMDLINE:\"=%\" | find /i \" /d \" >nul && echo skipped\r\n@exit /b 4\r\n");
+        var (code, output, _) = await CommandLine.Run(tool, "tool", Temp(), 30, [("NAME", "value")], "usage", "x y");
+        Eq("输出", (code, output.ReplaceLineEndings("/").Replace(" /", "/")), (4, "usage|x y|value/skipped/"));
+    }
 }

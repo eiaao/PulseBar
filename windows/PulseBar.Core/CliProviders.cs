@@ -34,7 +34,8 @@ static class Cli
 /// 输出格式见 https://github.com/modelstudioai/cli 的 packages/commands/src/commands/usage/coding-plan.ts 和 token-plan.ts
 static partial class BailianProvider
 {
-    public static readonly string[] Tools = [@"%APPDATA%\npm\bl.cmd"];
+    /// 官方安装脚本的位置，和 `npm install -g` 的位置。
+    public static readonly string[] Tools = [@"%LOCALAPPDATA%\bailian-cli\bin\bl.exe", @"%APPDATA%\npm\bl.cmd"];
     const string Login = "bl auth login --oauth";
 
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
@@ -182,7 +183,8 @@ static class GrokCliProvider
 /// 文档：https://docs.qoder.com/cli/sdk/cost-usage.md ；消息格式见 npm 包 @qoder-ai/qoder-agent-sdk 的 dist/protocol
 static class QoderProvider
 {
-    public static readonly string[] Tools = [@"%APPDATA%\npm\qodercli.cmd"];
+    /// 官方安装脚本的位置，和 `npm install -g` 的位置。
+    public static readonly string[] Tools = [@"%USERPROFILE%\.qoder\bin\qodercli\qodercli.exe", @"%APPDATA%\npm\qodercli.cmd"];
     const string Login = "qodercli login", UsageId = "2";
 
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)

@@ -519,8 +519,12 @@ static class CommandLine
     static async Task<(int Code, byte[] Output, string Errors)> Run(string tool, string name, string directory, int seconds, Dialogue? dialogue, (string Name, string Value)[] variables, string[] arguments)
     {
         Directory.CreateDirectory(directory);
-        var start = new ProcessStartInfo(tool, arguments)
-        { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardErrorEncoding = Encoding.UTF8 };
+        // npm 装的命令是 .cmd，由 cmd 运行：带 /d，免得用户给 cmd 设的自动运行命令（如 `chcp 65001`）往标准输出里加字。
+        var start = Path.GetExtension(tool).Equals(".cmd", StringComparison.OrdinalIgnoreCase)
+            ? new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /s /c \"{string.Join(' ', arguments.Prepend(tool).Select(a => $"\"{a}\""))}\"")
+            : new ProcessStartInfo(tool, arguments);
+        (start.WorkingDirectory, start.UseShellExecute, start.CreateNoWindow) = (directory, false, true);
+        (start.RedirectStandardInput, start.RedirectStandardOutput, start.RedirectStandardError, start.StandardErrorEncoding) = (true, true, true, Encoding.UTF8);
         foreach (var (key, value) in variables) start.Environment[key] = value;
         Process process;
         try { process = Process.Start(start)!; }
