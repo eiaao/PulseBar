@@ -73,12 +73,12 @@ CREATE TABLE scan_logs (
 
 ### agy 打开方式
 
-OpenCode 也这样打开；它开着的时候另外看 `-wal` 有没有变，见第十七节。
+OpenCode 也这样打开。有没有变化看签名：有 `-wal` 时取 `-wal` 的，没有时取主文件的，因为开着时新内容先写进 `-wal`，主文件不变。2026-12-26 以前 agy 只看主文件，关着时读过的库再打开，新用量要等合并回主文件才读到。
 
 | 附属文件 | 处理 |
 |---|---|
 | `-wal`、`-shm` 都没有 | `immutable=1`；读完复核签名，变了就丢弃，下轮重读 |
-| 两者都有 | 普通只读，一个读事务内读完；每轮都重读，不靠签名跳过 |
+| 两者都有 | 普通只读，一个读事务内读完；`-wal` 没变就跳过 |
 | 只有 `-wal` | 本轮跳过（普通只读会在 agy 目录新建 `-shm`，已复现） |
 
 ## 四、更新机制
@@ -347,7 +347,8 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 - `SyncIdentity.cs` 的 `Source`：`copilot`、`kimi`、`opencode` 直接用，不哈希。漏了的话对方仍按 `kind` 去重，但编号和本文不一致。
 - `UsageScanner.cs`：读取和列日志的两处分支都加上。现在不认识的类型会分别落到 agy 的读取器和 Codex 的目录。
 - Kimi 读取器的续读状态里，除了别名和型号的对应，还要记最近一条对话用量；型号 ID 有了价格，`UsageTests.cs` 里“没有公开价”的清单去掉 `k3.1-pro`。
-- OpenCode 的读取器和 agy 共用打开方式，但要看 `-wal` 有没有变，结果只追加。`Microsoft.Data.Sqlite` 自带的 SQLite 有 JSON 函数，查询可以照抄。WSL 里的库照 agy 现在的办法处理。
+- OpenCode 的读取器和 agy 共用打开方式，结果只追加。`Microsoft.Data.Sqlite` 自带的 SQLite 有 JSON 函数，查询可以照抄。WSL 里的库照 agy 现在的办法处理。
+- **agy 现在就有漏读**（2026-12-26 读代码确认，没有在 Windows 上复现）：`Logs` 里的签名只取主文件的，关着时读过的库再打开，新内容先写进 `-wal`，主文件没变，`Scan` 就跳过了，要等合并回主文件才读到。agy 和 OpenCode 都要改：有 `-wal` 时不靠主文件的签名跳过。Windows 上文件开着写时，修改时间可能更新得晚，`-wal` 重复利用时大小也不变，所以先确认 `-wal` 的修改时间可靠再照 Mac 比签名，否则有 `-wal` 就每轮都读。
 - `BaseName` 去掉最后一个 `/` 以前的部分，再加上 `-1m`、`-1m-internal` 和 Claude 小数版本号的归一，重跑 `export_pricing.py`，合计的版本号加一。
 - `Theme.cs` 加品牌 `copilot` 和图标。
 - 日志标识里的 `\` 换成 `/`，和 Claude 的一样。

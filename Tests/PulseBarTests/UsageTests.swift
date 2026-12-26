@@ -575,7 +575,22 @@ struct UsageTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path) == ["c.db"])
     }
 
-    @Test func agyOpenDatabaseIsRereadEveryRound() async throws {
+    /// 关着的时候读过，再打开后新内容先写进 -wal，主文件没变。
+    @Test func agyReopenedDatabaseIsReadAgain() async throws {
+        let box = try Sandbox()
+        let url = try box.url(".gemini/antigravity-cli/conversations/c.db")
+        try Self.makeAgyDatabase(at: url).execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for suffix in ["-wal", "-shm"] { try FileManager.default.removeItem(atPath: url.path + suffix) }
+        try await box.scan()
+        #expect(try box.events().count == 2)
+        let writer = try SQLiteConnection(uri: url.absoluteString, readOnly: false)
+        try writer.execute("INSERT INTO steps VALUES (4, x'\(Self.hex(Self.field(1, Self.field(1, 1_797_760_900)) + Self.field(9, Self.agyUsage("new"))))')")
+        try await box.scan()
+        #expect(try box.events().count == 3)
+        withExtendedLifetime(writer) {}
+    }
+
+    @Test func agyOpenDatabaseIsReadAfterEachWrite() async throws {
         let box = try Sandbox()
         let url = try box.url(".gemini/antigravity-cli/conversations/c.db")
         let writer = try Self.makeAgyDatabase(at: url)

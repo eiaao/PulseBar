@@ -31,7 +31,7 @@ enum OpenCodeLogReader {
         let last = try resume?.resumeState.map { try JSONDecoder().decode(State.self, from: Data($0.utf8)) } ?? State()
         var state = last, badRows = resume?.badLines ?? 0
         var events: [UsageEvent] = []
-        _ = try SQLiteConnection.readForeign(log.path) { db in
+        try SQLiteConnection.readForeign(log.path) { db in
             for query in try queries(db, worktrees: log.source.root + "/worktree/") {
                 try db.query(query, [.int(last.updated)]) { row in
                     let updated = Int64(row.int(0))

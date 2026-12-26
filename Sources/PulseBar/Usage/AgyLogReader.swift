@@ -5,14 +5,11 @@ import SQLite3
 /// 只读 `gen_metadata.data` 和 `steps.metadata`，不读对话正文；不能在它的目录里留下任何文件。
 enum AgyLogReader {
     static func read(_ log: UsageLog) throws -> LogReadResult {
-        let ((events, badRows), closed) = try SQLiteConnection.readForeign(log.path) { try events(in: $0, sessionID: log.id) }
+        let (events, badRows) = try SQLiteConnection.readForeign(log.path) { try events(in: $0, sessionID: log.id) }
         return LogReadResult(
             replacesAll: true, events: events,
             progress: LogProgress(
-                path: log.path,
-                // 正在使用的库，主文件的状态不能代表已提交的内容，所以每轮都重读。
-                signature: closed,
-                badLines: badRows, parserVersion: log.source.parserVersion
+                path: log.path, signature: log.signature, badLines: badRows, parserVersion: log.source.parserVersion
             )
         )
     }

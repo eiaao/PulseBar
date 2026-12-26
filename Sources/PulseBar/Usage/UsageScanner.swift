@@ -107,7 +107,7 @@ actor UsageScanner {
             return Array(byID.values)
         case .agy:
             return try files(under: source.root + "/conversations", suffixes: [".db"]).map { path, signature in
-                UsageLog(source: source, id: String((path as NSString).lastPathComponent.dropLast(3)), path: path, signature: signature)
+                UsageLog(source: source, id: String((path as NSString).lastPathComponent.dropLast(3)), path: path, signature: .database(path, main: signature))
             }
         case .copilot:
             // 会话目录里还有快照、附件等，只看第二层的 events.jsonl。
@@ -122,11 +122,10 @@ actor UsageScanner {
                 UsageLog(source: source, id: String(path.dropFirst(root.count + 1).dropLast(11)), path: path, signature: signature)
             }
         case .opencode:
-            // 所有会话都在一个库里。开着的时候，新内容先写进 -wal，看它有没有变。
+            // 所有会话都在一个库里。
             let path = source.root + "/opencode.db"
             guard FileManager.default.fileExists(atPath: path) else { return [] }
-            let wal = path + "-wal"
-            return [UsageLog(source: source, id: "opencode.db", path: path, signature: try FileSignature(path: FileManager.default.fileExists(atPath: wal) ? wal : path))]
+            return [UsageLog(source: source, id: "opencode.db", path: path, signature: .database(path, main: try FileSignature(path: path)))]
         }
     }
 
