@@ -18,3 +18,4 @@ Factory Droid 没有图标文件，界面上用字母 F：Lobe Icons 等图标�
 | `xai.png` | `xai.svg` |
 | `sakana.png` | `sakana-color.svg` |
 | `commandcode.png` | `commandcode.svg` |
+| `bailian.png` | `bailian-color.svg` |

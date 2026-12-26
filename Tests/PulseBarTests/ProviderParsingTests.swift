@@ -1429,6 +1429,20 @@ extension QuotaHistoryStore {
         #expect(isGone(try Data(contentsOf: file)))
     }
 
+    /// nvm 之类把 node 和脚本放在一个目录里，这个目录不在应用的 PATH 里。
+    @Test func scriptFindsTheInterpreterBesideIt() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "pb-node-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (name, text) in [("pb-node", "#!/bin/sh\necho ran $1\n"), ("tool", "#!/usr/bin/env pb-node\n")] {
+            let file = folder.appending(path: name)
+            try Data(text.utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        let result = try await CLIRunner.run(folder.appending(path: "tool").path, [], timeout: 20)
+        #expect(result.stdoutText.hasPrefix("ran "))
+    }
+
     /// 已经退出的程序再写会收到 SIGPIPE，不能把应用带走。
     @Test func programThatExitsAtOnceReportsItsError() async throws {
         let result = try await run("exec 0<&-; echo got one; sleep 0.3; echo 'unknown option' >&2; exit 3", timeout: 20)
@@ -1564,6 +1578,46 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - 阿里云百炼
+
+/// 样例按官方仓库 https://github.com/modelstudioai/cli 的 coding-plan-usage.test.ts 和 token-plan-usage.test.ts；出错的输出来自 bl 2.28.0 在空的主目录里运行。
+@Suite struct BailianParsing {
+    let p = BailianProvider()
+    private func ok(_ text: String) -> CLIResult { CLIResult(stdout: json(text), stderr: Data(), exitCode: 0) }
+    private func failed(_ code: Int32, _ message: String) -> CLIResult { CLIResult(stdout: Data(), stderr: json(#"{"error":{"code":\#(code),"message":"\#(message)"}}"#), exitCode: code) }
+    private let coding = #"{"instanceType":"pro","per5Hour":{"usedQuota":38,"totalQuota":100,"percentage":0.38,"resetTime":1786000000000},"perWeek":{"usedQuota":1,"totalQuota":4,"percentage":0.25},"perBillMonth":{"totalQuota":100}}"#
+    private let token = #"{"per5HourPercentage":0.43,"per5HourResetTime":1785868560000,"per1WeekPercentage":0.13,"per1WeekResetTime":1786417680000,"hasQuotaData":true}"#
+
+    @Test func codingPlanOnly() throws {
+        let s = try p.parse(coding: ok(coding), token: ok(#"{"hasQuotaData":false}"#), now: now)
+        #expect(s.windows.map(\.label.zh) == ["5 小时", "每周"]) // 没有百分比的那一段不当作 0
+        #expect(s.windows.map(\.usedPercent) == [38, 25])
+        #expect(s.windows[0].isFiveHour && s.windows[1].isWeekly)
+        #expect(s.windows[0].resetsAt == Date(timeIntervalSince1970: 1_786_000_000))
+        #expect(s.plan == "Pro")
+    }
+
+    @Test func bothPlansAreTwoPools() throws {
+        let s = try p.parse(coding: ok(coding), token: ok(token), now: now)
+        guard case let .multiPool(pools, _) = s.windowLayout.mode else { Issue.record("没有分成两个池"); return }
+        #expect(pools.map(\.displayPoolName.zh) == ["Coding Plan", "Token Plan"])
+        #expect(pools[1].fiveHour?.usedPercent == 43 && pools[1].weekly?.usedPercent == 13)
+    }
+
+    @Test func oneFailingPlanLeavesTheOther() throws {
+        let s = try p.parse(coding: failed(6, "socket closed"), token: ok(token), now: now)
+        #expect(s.windows.count == 2)
+        #expect(s.notes.map(\.zh) == ["Coding Plan 返回错误：socket closed"])
+    }
+
+    @Test func nothingToShowIsAnError() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.bailian.noPlan"))) { try p.parse(coding: ok("{}"), token: ok(#"{"hasQuotaData":false}"#), now: now) }
+        #expect(throws: ProviderError.authExpired(LocalizedMessage("provider.cli.signedOut", ["provider": "bl", "command": "bl auth login --oauth"]))) {
+            try p.parse(coding: failed(3, "No console access token found."), token: failed(3, "No console access token found."), now: now)
+        }
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1625,8 +1679,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 21), ("  ", 21), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("command code", 1), ("sakana", 1), ("xai", 2), ("mistral", 1),
+        ("", 22), ("  ", 22), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("百炼", 1), ("token plan", 2), ("command code", 1), ("sakana", 1), ("xai", 2), ("mistral", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")

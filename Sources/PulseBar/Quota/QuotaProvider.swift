@@ -60,6 +60,7 @@ enum ProviderRegistry {
         XAIProvider(),
         SakanaProvider(),
         CommandCodeProvider(),
+        BailianProvider(),
     ]
 
     static func provider(_ id: String) -> (any QuotaProvider)? {

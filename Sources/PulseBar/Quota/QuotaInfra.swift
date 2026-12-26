@@ -197,6 +197,11 @@ struct CLIResult: Sendable {
     let exitCode: Int32
     var stdoutText: String { String(decoding: stdout, as: UTF8.self) }
     var stderrText: String { String(decoding: stderr, as: UTF8.self) }
+    /// 没有能认的错误时，拿标准错误里的原话当原因。标准输出里可能有账号，不带。
+    var failureText: String {
+        let text = stderrText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)
+        return text.isEmpty ? "exit \(exitCode)" : String(text)
+    }
 }
 
 /// 启动后还要在标准输入上问答的程序：逐条发 `requests`，答完就关掉标准输入，让程序自己退出。
@@ -227,7 +232,8 @@ enum CLIRunner {
                     process.currentDirectoryURL = workingDirectory
                 }
                 var env = ProcessInfo.processInfo.environment
-                env["PATH"] = augmentedPATH(env["PATH"])
+                // npm 装的多是 node 脚本；node 往往就在脚本旁边，比如 nvm 的目录。
+                env["PATH"] = (executable as NSString).deletingLastPathComponent + ":" + augmentedPATH(env["PATH"])
                 for (k, v) in extra { env[k] = v }
                 process.environment = env
 

@@ -80,6 +80,7 @@ PulseBar only reads and queries the sources you add.
 | xAI API\* | Prepaid balance less this month’s usage | Management key |
 | Sakana AI\* † | 5-hour and weekly quotas; pay-as-you-go balance | API key |
 | Command Code\* † | 5-hour, weekly and monthly quotas; extra credits | API key |
+| Alibaba Cloud Bailian\* | 5-hour, weekly and monthly quotas for Coding Plan and the personal Token Plan | Local `bl` CLI |
 
 \* Built from the provider’s official documentation and sample responses. Not yet checked with a real account.
 
