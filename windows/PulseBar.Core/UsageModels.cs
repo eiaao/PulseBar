@@ -56,7 +56,7 @@ public record struct UsageTotals(long Input, long Output, long CacheRead, long C
 /// 标准 API 价（美元 / 百万 token）。pricing.json 由 tools/export_pricing.py 从 macOS 版导出。
 public static partial class UsagePricing
 {
-    sealed record Price(double input, double output, double read, double write5m, double write1h, double[]? @long, double[]? later);
+    sealed record Price(double input, double output, double read, double write5m, double write1h, double[]? @long, double[]? later, double peak = 1);
 
     static readonly Dictionary<string, Price> prices = Load();
 
@@ -69,12 +69,22 @@ public static partial class UsagePricing
     public static UsageTotals Totals(UsageEvent e)
     {
         var totals = new UsageTotals(e.Input, e.Output, e.CacheRead, e.CacheWrite5m + e.CacheWrite1h, 0, 0);
-        if (e.Model is null || !prices.TryGetValue(e.Model, out var p) && !prices.TryGetValue(Suffix().Replace(e.Model, ""), out p))
+        if (e.Model is null || !prices.TryGetValue(BaseName(e.Model), out var p))
             return totals with { Unpriced = totals.Tokens };
         var (input, output, read) = p.later is { } l && e.Ts >= l[0] ? (l[1], l[2], l[3]) : (p.input, p.output, p.read);
         var big = p.@long is { } g && totals.Tokens - e.Output > g[0] ? p.@long : null;
         var side = e.Input * input + e.CacheRead * read + e.CacheWrite5m * p.write5m + e.CacheWrite1h * p.write1h;
-        return totals with { Cost = (side * (big?[1] ?? 1) + e.Output * output * (big?[2] ?? 1)) / 1e6 };
+        return totals with { Cost = (side * (big?[1] ?? 1) + e.Output * output * (big?[2] ?? 1)) / 1e6 * (IsPeak(e.Ts) ? p.peak : 1) };
+    }
+
+    /// 不分大小写（官方写 `MiniMax-M4`），去掉 Claude Code 的 `[1m]`、日期后缀和 agy 的推理强度后缀：`claude-haiku-4-5-20251001`、`gemini-4-neon-h`。
+    static string BaseName(string model) => Suffix().Replace(model.ToLowerInvariant().Replace("[1m]", ""), "");
+
+    /// DeepSeek 的高峰：UTC 周一到周五 1–4 点、6–10 点，整次请求翻倍。官方把中国法定节假日整天算平峰，这里没有节假日表，那几天的高峰时段会算高一倍。
+    static bool IsPeak(long ts)
+    {
+        var at = DateTimeOffset.FromUnixTimeMilliseconds(ts);
+        return at.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && at.Hour is >= 1 and < 4 or >= 6 and < 10;
     }
 
     [GeneratedRegex(@"-(20\d{6}|(tiered-)?(low|medium|high|l|m|h))$")] private static partial Regex Suffix();

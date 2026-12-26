@@ -138,6 +138,26 @@ public sealed class UsageTests : ChineseTests
         }
     }
 
+    /// 期望值照官方价格页（2026-12-25）手算，每次各 100 万：输入、输出、缓存读、5 分钟写、1 小时写。和 macOS 版的 kimiMiniMaxDeepSeekPrices 相同。
+    [Fact] public void KimiMiniMaxDeepSeekPrices()
+    {
+        const long m = 1_000_000;
+        static UsageTotals Totals(string model, long[] n, string at = "2026-12-21T00:00:00Z") => UsagePricing.Totals(new("", Iso(at)!.Value.ToUnixTimeMilliseconds(), "", null, model, null, n[0], n[1], null, n[2], n[3], n[4]));
+        static void Costs(double want, string model, long[] n, string at = "2026-12-21T00:00:00Z") => Assert.True(Totals(model, n, at) is { Unpriced: 0 } t && Math.Abs(t.Cost - want) < 1e-9, $"{model} {at} 得到 {Totals(model, n, at)}，应为 {want}");
+        Costs(2 + 10 + 0.2 + 2 + 4, "kimi-k3.1-pro", [m, m, m, m, m]);
+        Costs(4 + 20 + 0.2 + 4 + 8, "kimi-k3.1-pro-highspeed", [m, m, m, m, m]);
+        Costs(0.8 + 3.1 + 0.05, "MiniMax-M4[1m]", [m, m, m, 0, 0]);
+        // MiniMax-M3 的分档看含缓存的输入，刚好 512k 还是低档
+        Costs(0.15 + 1.2 + 0.00072, "MiniMax-M3", [500_000, m, 12_000, 0, 0]);
+        Costs(2 * (0.15 + 1.2 + 0.06 * 0.012001), "MiniMax-M3", [500_000, m, 12_001, 0, 0]);
+        // DeepSeek 高峰：UTC 周一到周五 1–4 点、6–10 点
+        foreach (var (time, factor) in new[] { ("2026-12-21T00:59:59Z", 1), ("2026-12-21T01:00:00Z", 2), ("2026-12-21T03:59:59Z", 2), ("2026-12-21T04:00:00Z", 1), ("2026-12-21T06:00:00Z", 2),
+            ("2026-12-21T10:00:00Z", 1), ("2026-12-25T09:59:59Z", 2), ("2026-12-26T02:00:00Z", 1), ("2026-12-27T02:00:00Z", 1) })
+            Costs(factor * (0.66 + 1.98 + 0.022), "deepseek-v4-pro", [m, m, m, 0, 0], time);
+        Costs(0.15, "deepseek-v4-flash", [m, 0, 0, 0, 0]);
+        foreach (var unpublished in new[] { "kimi-for-coding", "k3.1-pro", "MiniMax-M2.7", "deepseek-chat" }) Assert.Equal(m, Totals(unpublished, [m, 0, 0, 0, 0]).Unpriced);
+    }
+
     [StructLayout(LayoutKind.Sequential)] struct B { public int Size; public IntPtr Data; }
     [DllImport("crypt32", SetLastError = true)] static extern bool CryptProtectData(ref B input, string? d, IntPtr e, IntPtr r, IntPtr p, int flags, out B output);
 

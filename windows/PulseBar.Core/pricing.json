@@ -747,5 +747,119 @@
   "read": 0.11,
   "write5m": 0,
   "write1h": 0
+ },
+ "kimi-k3.2-flash": {
+  "input": 0.3,
+  "output": 1.2,
+  "read": 0.006,
+  "write5m": 0.3,
+  "write1h": 0.6
+ },
+ "kimi-k3.1-pro": {
+  "input": 2.0,
+  "output": 10.0,
+  "read": 0.2,
+  "write5m": 2.0,
+  "write1h": 4.0
+ },
+ "kimi-k3.1-pro-highspeed": {
+  "input": 4.0,
+  "output": 20.0,
+  "read": 0.2,
+  "write5m": 4.0,
+  "write1h": 8.0
+ },
+ "kimi-k3": {
+  "input": 3.0,
+  "output": 15.0,
+  "read": 0.3,
+  "write5m": 3.0,
+  "write1h": 6.0
+ },
+ "kimi-k2.7-code": {
+  "input": 0.95,
+  "output": 4.0,
+  "read": 0.19,
+  "write5m": 0,
+  "write1h": 0
+ },
+ "kimi-k2.7-code-highspeed": {
+  "input": 1.9,
+  "output": 8.0,
+  "read": 0.38,
+  "write5m": 0,
+  "write1h": 0
+ },
+ "kimi-k2.6": {
+  "input": 0.95,
+  "output": 4.0,
+  "read": 0.16,
+  "write5m": 0,
+  "write1h": 0
+ },
+ "minimax-m4": {
+  "input": 0.8,
+  "output": 3.1,
+  "read": 0.05,
+  "write5m": 0,
+  "write1h": 0
+ },
+ "minimax-m4-highspeed": {
+  "input": 1.6,
+  "output": 6.2,
+  "read": 0.1,
+  "write5m": 0,
+  "write1h": 0
+ },
+ "minimax-m3.1-flash": {
+  "input": 0.15,
+  "output": 0.6,
+  "read": 0.015,
+  "write5m": 0,
+  "write1h": 0
+ },
+ "minimax-m3": {
+  "input": 0.3,
+  "output": 1.2,
+  "read": 0.06,
+  "write5m": 0,
+  "write1h": 0,
+  "long": [
+   512000.0,
+   2.0,
+   2.0
+  ]
+ },
+ "deepseek-flash": {
+  "input": 0.15,
+  "output": 0.6,
+  "read": 0.003,
+  "write5m": 0,
+  "write1h": 0,
+  "peak": 2
+ },
+ "deepseek-v4-flash": {
+  "input": 0.15,
+  "output": 0.6,
+  "read": 0.003,
+  "write5m": 0,
+  "write1h": 0,
+  "peak": 2
+ },
+ "deepseek-v4-flash-vision-exp": {
+  "input": 0.15,
+  "output": 0.6,
+  "read": 0.003,
+  "write5m": 0,
+  "write1h": 0,
+  "peak": 2
+ },
+ "deepseek-v4-pro": {
+  "input": 0.66,
+  "output": 1.98,
+  "read": 0.022,
+  "write5m": 0,
+  "write1h": 0,
+  "peak": 2
  }
 }

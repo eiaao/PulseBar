@@ -92,7 +92,7 @@ public static partial class UsagePricing
     {
         static string List(double[]? values) => values is null ? "" : string.Join(',', values);
         var table = string.Join('\n', prices.OrderBy(p => p.Key, StringComparer.Ordinal)
-            .Select(p => $"{p.Key} {p.Value.input} {p.Value.output} {p.Value.read} {p.Value.write5m} {p.Value.write1h} {List(p.Value.@long)} {List(p.Value.later)}"));
+            .Select(p => $"{p.Key} {p.Value.input} {p.Value.output} {p.Value.read} {p.Value.write5m} {p.Value.write1h} {List(p.Value.@long)} {List(p.Value.later)} {p.Value.peak}"));
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(table)))[..8];
     }
 }

@@ -22,7 +22,7 @@ def entry(kind, args):
     if kind == "kimi":
         price |= {"write5m": i, "write1h": i * 2}
     if kind == "deepseek":
-        price["peak"] = 2  # UsageModels.cs 还不认识：导出前先照 UsagePricing.isPeak 加上
+        price["peak"] = 2  # 高峰时段整次请求翻倍，时段在 UsageModels.cs 的 IsPeak
     if m := re.search(r"threshold: ([\d_]+), inputFactor: ([\d.]+), outputFactor: ([\d.]+)", args):
         price["long"] = [num(x) for x in m.groups()]
     elif "long: gemini200K" in args:
