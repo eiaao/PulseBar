@@ -245,3 +245,39 @@ static class QoderProvider
         static bool Available(JsonElement e) => e.Bool("available") ?? throw new FormatException("available");
     }
 }
+
+/// Muse Code：只调用官方 CLI `muse usage`。
+/// 命令见 https://dev.meta.ai/docs/muse-code/subscriptions.md ；`--json` 没写进文档，格式取自第三方样例，字段对不上就报错。
+static partial class MuseProvider
+{
+    /// 官方安装脚本的位置。
+    public static readonly string[] Tools = [@"%LOCALAPPDATA%\Programs\muse\muse.cmd"];
+
+    public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
+    {
+        var tool = CommandLine.Find(c.Source, "muse.cmd", "muse.exe") ?? throw new ProviderException(Msg.Of("provider.muse.notFound"));
+        Task<(int Code, string Output, string Errors)> Run(params string[] arguments) => CommandLine.Run(tool, "muse", c.ProbeDirectory, 30, [("MUSE_NO_AUTO_UPDATE", "1"), ("MUSE_LOGIN", "0"), ("NO_COLOR", "1")], arguments);
+        // 旧版没有 usage 命令，会把它当成一句提问发出去：先看命令列表。
+        if (!HasUsageCommand((await Run("--help")).Output)) throw new ProviderException(Msg.Of("provider.muse.outdated"));
+        var (code, output, errors) = await Run("usage", "--json");
+        return Read(code, output, errors, DateTimeOffset.Now);
+    }
+
+    public static bool HasUsageCommand(string help) => Usage().IsMatch(help);
+    [GeneratedRegex(@"^ +usage +\S", RegexOptions.Multiline)] private static partial Regex Usage();
+
+    public static ProviderSnapshot Read(int code, string output, string errors, DateTimeOffset now)
+    {
+        if (errors.Contains("not logged in", StringComparison.OrdinalIgnoreCase)) throw Cli.SignedOut("muse", "muse login");
+        if (string.IsNullOrWhiteSpace(output)) throw new ProviderException(Cli.Reply("muse", CommandLine.Reason(code, errors)));
+        using var doc = JsonDocument.Parse(output);
+        var allowance = doc.RootElement.Get("allowance");
+        var snapshot = new ProviderSnapshot(allowance?.Str("tier"), now);
+        // `window` 是 5 小时那一个。0–100，超额时可能更大。
+        foreach (var (id, field, label, seconds) in new[] { ("5h", "window", "window.fiveHour", 5 * 3600), ("weekly", "weekly", "window.weekly", 7 * 86400) })
+            if (allowance?.Get(field) is { } window) snapshot.Windows.Add(new(id, Msg.Of(label), window.Number("usedPercent"), Parse.Millis(window.Num("resetsAtMs")), seconds));
+        if (snapshot.Windows.Count > 0) return snapshot;
+        // 没有额度时的原因，如 `no_allowance`。
+        throw doc.RootElement.Str("reason") is { } reason ? new(Msg.Of("provider.muse.noAllowance", ("reason", reason))) : Cli.NoQuota("Muse Code");
+    }
+}

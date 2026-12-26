@@ -107,4 +107,16 @@ public sealed class CliProviderTests : ChineseTests
         var progress = QoderProvider.Questions.Progress;
         Eq("进度", new[] { progress(0, Lines(hello)[..^5]), progress(0, Lines(hello)), progress(1, Lines(hello, ask)), progress(1, Lines(hello, ask, answer)) }, new[] { Progress.Waiting, Progress.Next, Progress.Waiting, Progress.Next });
     }
+
+    [Fact] public void Muse()
+    {
+        var s = MuseProvider.Read(0, """{"schemaVersion":1,"allowance":{"tier":"Muse Code Max Usage","window":{"usedPercent":17.25,"resetsAtMs":1796452519000},"weekly":{"usedPercent":90,"resetsAtMs":1796601600000}},"reason":null,"hint":null}""", "", now);
+        Eq("窗口", (string.Join("|", s.Windows.Select(w => w.UsedPercent)), Kinds(s), s.Windows[0].ResetsAt, s.Plan), ("17.25|90", "5h|week", DateTimeOffset.FromUnixTimeSeconds(1_796_452_519), "Muse Code Max Usage"));
+        Throws("没有额度", () => MuseProvider.Read(0, """{"schemaVersion":1,"allowance":null,"reason":"no_allowance","hint":null}""", "", now), I18n.t("provider.muse.noAllowance", ("reason", "no_allowance")));
+        Assert.Throws<FormatException>(() => MuseProvider.Read(0, """{"schemaVersion":2,"allowance":{"window":{"used":17}}}""", "", now)); // 格式变了，不能当成 0
+        Throws("没登录", () => MuseProvider.Read(1, "", "muse usage: not logged in: run `muse login` first\n", now), SignedOut("muse", "muse login"));
+        // 旧版会把不认识的 usage 当成提问，所以只看命令列表里有没有它。
+        Assert.True(MuseProvider.HasUsageCommand("Commands:\r\n  logout           Remove stored provider credentials\r\n  usage            Show your subscription allowance\r\n"));
+        Assert.False(MuseProvider.HasUsageCommand("Usage: muse [OPTIONS] [PROMPT]\n\nCommands:\n  login            Log in to a provider\n\nOptions:\n  --stats          Print token usage summary\n"));
+    }
 }

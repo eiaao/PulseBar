@@ -113,7 +113,7 @@ public sealed class ProviderException(Msg message, DateTimeOffset? retryAt = nul
             or "provider.grokbot.loginExpired" or "provider.grokbot.loginInvalid" or "provider.grokbot.noUserID" or "provider.grokbot.signedOut"
             or "provider.keyRejected" or "provider.keyRejectedCheckRegion" or "provider.glm.resetsRejected" or "provider.minimax.keyRejected" or "provider.deepseek.keyRejected" or "provider.moonshot.keyRejected" or "provider.ark.signedOut" or "provider.copilot.signedOut" or "provider.xai.keyRejected" or "provider.spending.keyRejected" or "provider.cli.signedOut" => SyncFailure.Auth,
         "error.database.cannotOpen" or "error.file.unreadable" or "error.keychain.readFailed" or "error.missingKey" or "provider.antigravity.notFound" or "provider.ark.notFound" or "provider.claude.notFound" or "provider.claude.notFoundIn" or "provider.copilot.notFound" or "provider.copilot.outdated"
-            or "provider.claude.noSubscription" or "provider.codex.noSubscription" or "provider.codex.notFound" or "provider.grokbot.noKeychainItem" or "provider.grokbot.notFound" or "provider.cli.notFound" => SyncFailure.Setup,
+            or "provider.claude.noSubscription" or "provider.codex.noSubscription" or "provider.codex.notFound" or "provider.grokbot.noKeychainItem" or "provider.grokbot.notFound" or "provider.cli.notFound" or "provider.muse.notFound" or "provider.muse.outdated" => SyncFailure.Setup,
         "error.rateLimited" => SyncFailure.Limited,
         "error.responseChanged" or "provider.grokbot.decryptFailed" or "provider.grokbot.unknownTokenFormat" => SyncFailure.Changed,
         _ when key?.StartsWith("error.network.") == true => SyncFailure.Network,
