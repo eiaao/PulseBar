@@ -1503,6 +1503,36 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - Sakana AI
+
+/// 样例取自官方开源的 SakanaCode：https://github.com/SakanaAI/SakanaCode 的 core/src/providers.rs
+@Suite struct SakanaParsing {
+    let p = SakanaProvider()
+
+    @Test func windowsAndBalance() throws {
+        let s = try p.parse(json("""
+        {"billing_mode":"subscription","plan":null,"window_seconds":18000,
+         "window_usage":{"usage_percent":10.164691041666666,"reset_at":"2027-01-15T10:43:32Z"},
+         "weekly_usage":{"usage_percent":13.250057826086955,"reset_at":"2027-01-18T00:00:00Z"},
+         "pay_as_you_go":{"available_amount_micro_usd":-2510000}}
+        """), now: now)
+        #expect(s.windows.map(\.isFiveHour) == [true, false])
+        #expect(s.windows.map(\.isWeekly) == [false, true])
+        #expect(s.windows.map(\.usedPercent) == [10.164691041666666, 13.250057826086955])
+        #expect(s.windows[0].resetsAt == QuotaDates.iso("2027-01-15T10:43:32Z"))
+        #expect(s.balances.map(\.value.zh) == ["-$2.51"])
+        #expect(s.balanceAmounts?.map(\.value) == [-2.51])
+    }
+
+    /// 官方客户端把缺的部分都当作未知。
+    @Test func missingSectionsAreUnknown() throws {
+        let s = try p.parse(json(#"{"billing_mode":"payasyougo","pay_as_you_go":{"available_amount_micro_usd":5000000}}"#), now: now)
+        #expect(s.windows.isEmpty)
+        #expect(s.balances.map(\.value.zh) == ["$5.00"])
+        #expect(throws: ProviderError.vendor(LocalizedMessage("provider.sakana.noQuota"))) { try p.parse(json(#"{"window_usage":null,"weekly_usage":null}"#), now: now) }
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1564,8 +1594,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 19), ("  ", 19), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("xai", 2), ("mistral", 1),
+        ("", 20), ("  ", 20), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("sakana", 1), ("xai", 2), ("mistral", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")
