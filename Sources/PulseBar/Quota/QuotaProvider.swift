@@ -44,6 +44,7 @@ enum ProviderRegistry {
         AntigravityProvider(),
         GrokBotProvider(),
         KimiProvider(),
+        MoonshotProvider(),
         GLMProvider(),
         MiniMaxProvider(),
         DeepSeekProvider(),
@@ -85,11 +86,13 @@ enum MoneyFormat {
         f.numberStyle = .decimal
         f.minimumFractionDigits = 2
         f.maximumFractionDigits = 2
-        let number = f.string(from: value as NSDecimalNumber) ?? "\(value)"
+        // 欠费时是负数，负号写在货币符号前面。
+        let sign = value < 0 ? "-" : ""
+        let number = f.string(from: abs(value) as NSDecimalNumber) ?? "\(abs(value))"
         switch currency?.uppercased() {
-        case "CNY": return "¥\(number)"
-        case "USD", nil: return "$\(number)"
-        case let code?: return "\(number) \(code)"
+        case "CNY": return "\(sign)¥\(number)"
+        case "USD", nil: return "\(sign)$\(number)"
+        case let code?: return "\(sign)\(number) \(code)"
         }
     }
 }

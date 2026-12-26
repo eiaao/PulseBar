@@ -1120,6 +1120,44 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - Kimi 开放平台
+
+/// 样例取自官方文档：https://platform.kimi.com/docs/api/balance
+@Suite struct MoonshotParsing {
+    let p = MoonshotProvider()
+
+    private func reply(available: String, voucher: String, cash: String) -> Data {
+        json(#"{"code":0,"data":{"available_balance":\#(available),"voucher_balance":\#(voucher),"cash_balance":\#(cash)},"scode":"0x0","status":true}"#)
+    }
+
+    @Test(arguments: [("china", "¥49.59", "现金 ¥3.00 · 代金券 ¥46.59", "CNY"), ("international", "$49.59", "现金 $3.00 · 代金券 $46.59", "USD")])
+    func balanceFollowsTheSiteCurrency(region: String, total: String, detail: String, currency: String) throws {
+        let s = try p.parse(reply(available: "49.58894", voucher: "46.58893", cash: "3.00001"), regionID: region, now: now)
+        #expect(s.balances.map(\.value.zh) == [total])
+        #expect(s.balances[0].detail?.zh == detail)
+        #expect(s.balanceAmounts == [BalanceAmount(currency: currency, kind: .toppedUp, value: 3.00001), BalanceAmount(currency: currency, kind: .granted, value: 46.58893)])
+        #expect(s.notes.isEmpty)
+    }
+
+    /// 现金是负数表示欠费；这时可用余额等于代金券，代金券也没有就不能用了。
+    @Test func arrearsStayNegative() throws {
+        let covered = try p.parse(reply(available: "10", voucher: "10", cash: "-1234.5"), regionID: "china", now: now)
+        #expect(covered.balances[0].value.zh == "¥10.00")
+        #expect(covered.balances[0].detail?.zh == "现金 -¥1,234.50 · 代金券 ¥10.00")
+        #expect(covered.balanceAmounts?.first?.value == -1234.5)
+        #expect(covered.notes.isEmpty)
+        let empty = try p.parse(reply(available: "0", voucher: "0", cash: "-3"), regionID: "china", now: now)
+        #expect(empty.notes.map(\.key) == ["provider.moonshot.unavailable"])
+    }
+
+    /// 状态码 200 也可能是业务错误，不能当成没有余额。
+    @Test func businessErrorIsNotAnEmptyBalance() {
+        #expect(throws: ProviderError.vendor(LocalizedMessage("error.vendorReply", [
+            "provider": "Kimi Open Platform", "reason": LocalizedMessage("provider.minimax.statusCode", ["code": 5]),
+        ]))) { try p.parse(json(#"{"code":5,"data":null,"scode":"0x5","status":false}"#), regionID: "china", now: now) }
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1181,8 +1219,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 13), ("  ", 13), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0),
+        ("", 14), ("  ", 14), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")

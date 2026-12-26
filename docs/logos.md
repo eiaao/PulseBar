@@ -10,3 +10,4 @@
 | `ollama.png` | `ollama.svg` |
 | `volcengine.png` | `volcengine-color.svg` |
 | `copilot.png` | `githubcopilot.svg` |
+| `moonshot.png` | `moonshot.svg` |

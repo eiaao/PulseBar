@@ -63,7 +63,8 @@ PulseBar only reads and queries the sources you add.
 | Codex | Short-window, weekly and extra quotas, credits, reset credits | Local sign-in |
 | Antigravity | 5-hour and weekly quotas for the Gemini and Claude pools | Local `agy` CLI |
 | Grok Build (formerly Cursor) / Grok Bot | Weekly and monthly quotas, or the shared weekly pool on The X Subscription | Local desktop app sign-in |
-| Kimi | 5-hour and plan quotas | API key |
+| Kimi | 5-hour and plan quotas for Kimi Code | API key |
+| Kimi Open Platform\* | Pay-as-you-go balance, separate from Kimi Code | API key |
 | GLM | 5-hour, weekly, monthly and MCP quotas; reset credits on the international site | API key |
 | MiniMax | Short-window and weekly quotas for each model | API key |
 | DeepSeek | Account balance | API key |

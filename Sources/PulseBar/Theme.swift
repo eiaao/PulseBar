@@ -243,6 +243,10 @@ enum ProviderBrands {
             red: 0.18, green: 0.84, blue: 0.78,
             logoFile: "kimi-dark.png", monogram: "K"
         ),
+        "moonshot": ProviderBrand(
+            red: 0.45, green: 0.58, blue: 0.98,
+            logoFile: "moonshot.png", monogram: "Ms"
+        ),
         "minimax": ProviderBrand(
             red: 0.98, green: 0.34, blue: 0.46,
             logoFile: "minimax.png", monogram: "M"
@@ -282,7 +286,7 @@ enum ProviderBrands {
     ]
 
     /// 可供选择的图标，按显示顺序。
-    static let ids = ["claude", "codex", "antigravity", "zai", "kimi", "minimax", "deepseek", "cursor", "opencode", "openrouter", "mimo", "ollama", "volcengine", "copilot"]
+    static let ids = ["claude", "codex", "antigravity", "zai", "kimi", "moonshot", "minimax", "deepseek", "cursor", "opencode", "openrouter", "mimo", "ollama", "volcengine", "copilot"]
 
     private static let logoDirectory: URL = {
         #if DEBUG

@@ -162,7 +162,7 @@ private struct TilePressStyle: ButtonStyle {
     }
 }
 
-/// 余额类来源（DeepSeek、OpenRouter，MiMo 的按量付费）：一行，不画环。
+/// 余额类来源（DeepSeek、Kimi 开放平台、OpenRouter，MiMo 的按量付费）：一行，不画环。
 struct BalanceRow: View {
     let entry: QuotaStore.Entry
     let now: Date

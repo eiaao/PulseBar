@@ -63,7 +63,8 @@
 | Codex | 短时段、每周、额外额度，Credits，重置卡 | 本机登录 |
 | Antigravity | Gemini 池与 Claude 池的 5 小时、每周额度 | 本机 `agy` CLI |
 | Grok Build（原 Cursor）/ Grok Bot | 每周与本月额度；The X Subscription 是共用的每周额度 | 本机桌面版登录 |
-| Kimi | 5 小时与套餐额度 | API key |
+| Kimi | Kimi Code 的 5 小时与套餐额度 | API key |
+| Kimi 开放平台\* | 按量付费余额，不含 Kimi Code 套餐 | API key |
 | GLM | 5 小时、每周、每月、MCP 额度；国际站含重置卡 | API key |
 | MiniMax | 每个模型的短时段与每周额度 | API key |
 | DeepSeek | 账户余额 | API key |
