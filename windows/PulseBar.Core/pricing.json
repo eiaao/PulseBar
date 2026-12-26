@@ -897,18 +897,6 @@
   "write1h": 0,
   "peak": 2
  },
- "grok-4.5": {
-  "input": 2.0,
-  "output": 6.0,
-  "read": 0.5,
-  "write5m": 0,
-  "write1h": 0,
-  "long": [
-   200000.0,
-   2.0,
-   2.0
-  ]
- },
  "grok-4.7": {
   "input": 2.0,
   "output": 6.0,
@@ -916,9 +904,81 @@
   "write5m": 0,
   "write1h": 0,
   "long": [
-   200000.0,
-   2.0,
-   2.0
+   200000,
+   2,
+   2
+  ]
+ },
+ "grok-4.6": {
+  "input": 2.0,
+  "output": 6.0,
+  "read": 0.5,
+  "write5m": 0,
+  "write1h": 0,
+  "long": [
+   200000,
+   2,
+   2
+  ]
+ },
+ "grok-4.5": {
+  "input": 2.0,
+  "output": 6.0,
+  "read": 0.3,
+  "write5m": 0,
+  "write1h": 0,
+  "long": [
+   200000,
+   2,
+   2
+  ]
+ },
+ "grok-4.3": {
+  "input": 1.25,
+  "output": 2.5,
+  "read": 0.2,
+  "write5m": 0,
+  "write1h": 0,
+  "long": [
+   200000,
+   2,
+   2
+  ]
+ },
+ "grok-4.20-0309-reasoning": {
+  "input": 1.25,
+  "output": 2.5,
+  "read": 0.2,
+  "write5m": 0,
+  "write1h": 0,
+  "long": [
+   200000,
+   2,
+   2
+  ]
+ },
+ "grok-4.20-0309-non-reasoning": {
+  "input": 1.25,
+  "output": 2.5,
+  "read": 0.2,
+  "write5m": 0,
+  "write1h": 0,
+  "long": [
+   200000,
+   2,
+   2
+  ]
+ },
+ "grok-4.20-multi-agent-0309": {
+  "input": 1.25,
+  "output": 2.5,
+  "read": 0.2,
+  "write5m": 0,
+  "write1h": 0,
+  "long": [
+   200000,
+   2,
+   2
   ]
  }
 }

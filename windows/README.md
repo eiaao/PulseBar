@@ -82,7 +82,7 @@ pwsh -File Scripts/build_windows.ps1
 
 - API key 存在 Windows 凭据管理器里，目标名是 `PulseBar/<来源编号>`。
 - Claude 另设了登录目录时，只读那个目录里的 `.credentials.json`；macOS 版还会查对应的钥匙串条目。
-- WSL 里的 Claude Code、Codex、Antigravity CLI、Copilot CLI、Kimi Code 作为独立来源，经 `\\wsl.localhost` 只读访问，只在 WSL 已经运行时读。只看默认目录：WSL 里设的 `COPILOT_HOME`、`KIMI_CODE_HOME` 等读不到。正在使用的 agy 库隔着网络共享没法安全读，跳过并提示。
+- WSL 里的 Claude Code、Codex、Antigravity CLI、Copilot CLI、Kimi Code、OpenCode 作为独立来源，经 `\\wsl.localhost` 只读访问，只在 WSL 已经运行时读。只看默认目录：WSL 里设的 `COPILOT_HOME`、`KIMI_CODE_HOME`、`XDG_DATA_HOME` 等读不到。正在使用的 agy、OpenCode 库隔着网络共享打不开，跳过并提示。
 - 靠命令行工具查的额度（Antigravity、火山方舟、GitHub Copilot、百炼、Qwen Cloud、Grok CLI、Qoder、Muse Code）只支持装在 Windows 上的工具，不支持 WSL 里的。
 - npm 装的命令是 `.cmd`，用 `cmd /d` 运行：用户给 cmd 设了 `chcp 65001` 这类自动运行命令时，输出不会混进结果。
 - 全局快捷键默认是 Ctrl+Alt+P。`--data` 和 `--demo` 启动的不注册快捷键。
@@ -95,7 +95,7 @@ pwsh -File Scripts/build_windows.ps1
 ## 没用真实账号验证过的
 
 - Antigravity 的额度只用样例数据验证过，请求方式和字段照 macOS 版。
-- Copilot CLI、Kimi Code 的本机用量只用按格式构造的日志验证过。
+- Copilot CLI、Kimi Code 的本机用量只用按格式构造的日志验证过。OpenCode 用官方程序接本机假模型服务写出的库验证过。
 
 ## 还没做
 

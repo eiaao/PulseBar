@@ -73,7 +73,7 @@ public sealed class UsageScanner(UsageStore store)
         {
             LogReadResult? result = null;
             Msg? failure = null;
-            try { result = job.Log.Source.Kind switch { LogKind.Claude => ClaudeLogReader.Read(job.Log, job.Previous), LogKind.Codex => CodexLogReader.Read(job.Log, job.Previous), LogKind.Copilot => CopilotLogReader.Read(job.Log, job.Previous), LogKind.Kimi => KimiLogReader.Read(job.Log, job.Previous), _ => AgyLogReader.Read(job.Log) }; }
+            try { result = job.Log.Source.Kind switch { LogKind.Claude => ClaudeLogReader.Read(job.Log, job.Previous), LogKind.Codex => CodexLogReader.Read(job.Log, job.Previous), LogKind.Copilot => CopilotLogReader.Read(job.Log, job.Previous), LogKind.Kimi => KimiLogReader.Read(job.Log, job.Previous), LogKind.OpenCode => OpenCodeLogReader.Read(job.Log, job.Previous), _ => AgyLogReader.Read(job.Log) }; }
             catch (EndOfStreamException) { failure = Msg.Of(job.Log.Path.EndsWith(".zst") ? "error.usage.incompleteZstd" : "error.usage.changedWhileReading"); }
             catch (ZstdSharp.ZstdException e) { failure = Msg.Of("error.usage.zstd", ("reason", e.Message)); }
             catch (Exception e) when (e is MsgException or Microsoft.Data.Sqlite.SqliteException) { failure = Msg.From(e); }
@@ -103,6 +103,8 @@ public sealed class UsageScanner(UsageStore store)
         if (source.Kind == LogKind.Copilot) return Nested("session-state", 1, "events.jsonl");
         // <工作区>/<会话>/agents/<代理>/wire.jsonl
         if (source.Kind == LogKind.Kimi) return Nested("sessions", 4, "wire.jsonl");
+        // 所有会话都在一个库里。
+        if (source.Kind == LogKind.OpenCode) return Path.Combine(source.Root, "opencode.db") is var path && File.Exists(path) ? [new(source, "opencode.db", path, FileSignature.Database(path))] : [];
         List<UsageLog> Nested(string folder, int depth, string name)
         {
             var root = Path.Combine(source.Root, folder);

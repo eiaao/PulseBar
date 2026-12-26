@@ -125,7 +125,7 @@
 Windows 版还是试用版。同样支持上面的 28 家厂商、额度历史、本机用量、导出和多机同步，配色和统计口径与 macOS 版一致，也有 11 种语言。不同的地方：
 
 - 屏幕左、右或上边缘贴着一条信息条，鼠标停上去展开面板，移开收回，也可以拖出来悬浮。有全屏程序时自动让开。
-- WSL 里的 Claude Code、Codex、Antigravity CLI、Copilot CLI、Kimi Code 日志作为独立来源，在 WSL 运行时读取；只看默认目录，WSL 里用环境变量另设的不认。
+- WSL 里的 Claude Code、Codex、Antigravity CLI、Copilot CLI、Kimi Code、OpenCode 的记录作为独立来源，在 WSL 运行时读取；其中 Antigravity CLI 和 OpenCode 的库要等它们关掉才能读；只看默认目录，WSL 里用环境变量另设的不认。
 - `status.json` 写在 `%LOCALAPPDATA%\PulseBar\status.json`，Windows 和 WSL 里的 Claude Code 各有状态栏示例。
 - API key 存在 Windows 凭据管理器里。全局快捷键是 Ctrl+Alt+P。
 - Windows 防火墙没放行时，别的电脑看不到这台的数据。“配置 → 设备”里会提示，点“允许局域网连接”放行，需要管理员权限。

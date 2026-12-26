@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace PulseBar;
 
-public enum LogKind { Claude, Codex, Agy, Copilot, Kimi }
+public enum LogKind { Claude, Codex, Agy, Copilot, Kimi, OpenCode }
 
 /// 一个用量来源。`Distro` 不为空表示在 WSL 里，只在它已经运行时读。`Custom` 是用户自己添加的目录。
 public sealed record UsageSource(string Id, LogKind Kind, string Name, string BrandId, string Root, bool Custom = false)
@@ -30,6 +30,9 @@ public sealed record FileSignature(long Size, long Mtime, ulong FileId = 0)
         var p = text?.Split(':');
         return p?.Length == 3 ? new(long.Parse(p[0]), long.Parse(p[1]), ulong.Parse(p[2])) : null;
     }
+    public static FileSignature Of(string path) => new FileInfo(path) is var f ? new(f.Length, f.LastWriteTimeUtc.Ticks) : null!;
+    /// WAL 模式的库：开着时新内容先写进 -wal，主文件不变，所以有 -wal 就看它。
+    public static FileSignature Database(string path) => new FileInfo(path + "-wal") is { Exists: true } wal ? new(wal.Length, wal.LastWriteTimeUtc.Ticks) : Of(path);
     public bool SameContent(FileSignature other) => Size == other.Size && Mtime == other.Mtime;
 }
 
@@ -79,9 +82,10 @@ public static partial class UsagePricing
 
     /// 不分大小写（官方写 `MiniMax-M4`），去掉 Claude Code 的 `[1m]`、日期后缀和 agy 的推理强度后缀：`claude-haiku-4-5-20251001`、`gemini-4-neon-h`。
     /// Copilot 把 Claude 的版本号写成小数，长上下文版带 `-1m`：`claude-opus-4.6-1m`。
+    /// 转发平台在前面加厂商名：`anthropic/claude-opus-4.6`。
     static string BaseName(string model)
     {
-        var name = Suffix().Replace(model.ToLowerInvariant().Replace("[1m]", ""), "");
+        var name = Suffix().Replace(model[(model.LastIndexOf('/') + 1)..].ToLowerInvariant().Replace("[1m]", ""), "");
         return name.StartsWith("claude-") ? name.Replace('.', '-') : name;
     }
 

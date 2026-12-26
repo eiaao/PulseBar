@@ -99,15 +99,16 @@ public sealed class UsageTests : ChineseTests
     /// 一种工具的目录和它的库，按顺序写几批日志，每批写完扫描一遍。
     sealed class Tool(LogKind kind) : IDisposable
     {
-        readonly string root = Temp(), database = Path.Combine(Temp(), "u.sqlite");
+        public readonly string Root = Temp();
+        readonly string database = Path.Combine(Temp(), "u.sqlite");
         readonly UsageSource source = new(kind.ToString().ToLowerInvariant(), kind, "T", "claude", "");
         public void Write(string path, string text)
         {
-            path = Path.Combine(root, path);
+            path = Path.Combine(Root, path);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.AppendAllText(path, text);
         }
-        public void Scan() { using var store = new UsageStore(database); Assert.Empty(new UsageScanner(store).Scan([source with { Root = root }], noDistros)); }
+        public void Scan(bool rereadAll = false) { using var store = new UsageStore(database); Assert.Empty(new UsageScanner(store).Scan([source with { Root = Root }], noDistros, rereadAll: rereadAll)); }
         public SourceStatus Status { get { using var store = new UsageStore(database); return store.Status()[source.Id]; } }
         /// 去重后的请求，按时间排。
         public List<UsageEvent> Events
@@ -174,6 +175,121 @@ public sealed class UsageTests : ChineseTests
         Then("用量对不上的不是同一次请求", Used(4, model: "other") + KimiStep(99, "k3.1-pro"), "k3-max", "k3", "k3", "other");
         Then("别名改指别的型号，以前的不变", Used(5) + KimiStep(5, "k3.1-pro") + Used(6, "prediction"), "k3-max", "k3", "k3", "other", "k3.1-pro", "k3.1-pro");
         Eq("读不了的行", t.Status.BadLines, 0);
+    }
+
+    /// OpenCode 的库。表和字段照官方源码，只留用得到的列；和 macOS 版的测试相同。
+    sealed class OpenCodeDb : IDisposable
+    {
+        public readonly Tool Tool = new(LogKind.OpenCode);
+        public readonly string Path;
+        public SqliteConnection Db;
+
+        public OpenCodeDb()
+        {
+            Path = System.IO.Path.Combine(Tool.Root, "opencode.db");
+            Db = Sql.Open(Path);
+            Run("""
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT NOT NULL);
+                CREATE TABLE session_v2 (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, fork_session_id TEXT, directory TEXT NOT NULL);
+                CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES session_v2(id) ON DELETE CASCADE, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+                INSERT INTO project VALUES ('p', 'C:\p');
+                """);
+        }
+
+        public void Run(string sql) => Db.Run(sql);
+        public void Session(string id, string directory = @"C:\p") => Run($"INSERT INTO session_v2 VALUES ('{id}', 'p', NULL, '{directory}')");
+
+        /// `time` 是秒数，也用作输出 token 数。没写完的消息没有 `completed`。
+        public void Message(string id, string session, int time, string type = "assistant", string provider = "zen", int? updated = null, bool completed = true, bool tokens = true)
+        {
+            long At(int seconds) => 1_797_760_800_000 + seconds * 1000;
+            var end = completed ? $",\"completed\":{At(time) + 500}" : "";
+            var usage = tokens ? $$$""","cost":9,"tokens":{"input":10,"output":{{{time}}},"reasoning":3,"cache":{"read":300,"write":20}}""" : "";
+            Run($$$"""INSERT OR REPLACE INTO session_message VALUES ('{{{id}}}', '{{{session}}}', '{{{type}}}', {{{time}}}, {{{At(time)}}}, {{{At(updated ?? time)}}}, '{"time":{"created":{{{At(time)}}}{{{end}}}},"model":{"id":"glm-5.4","providerID":"{{{provider}}}"},"content":[]{{{usage}}}}')""");
+        }
+
+        /// 像官方那样退出：没有附属文件。
+        public void Close() { Db.Dispose(); foreach (var x in new[] { "-wal", "-shm" }) File.Delete(Path + x); }
+        public void Reopen() => Db = Sql.Open(Path);
+        public string Outputs { get { Tool.Scan(); return string.Join(" ", Tool.Events.Select(e => e.Output)); } }
+        public void Dispose() { Db.Dispose(); Tool.Dispose(); }
+    }
+
+    [Fact] public void OpenCodeReadsOnlyChangesAndKeepsWhatWasDeleted()
+    {
+        using var code = new OpenCodeDb();
+        code.Session("one");
+        code.Message("m1", "one", 1);
+        code.Message("m2", "one", 2, completed: false);
+        code.Message("failed", "one", 3, tokens: false);
+        code.Message("user", "one", 4, type: "user");
+        code.Message("compact", "one", 5, type: "compaction", completed: false);
+        Eq("推理加进输出", code.Outputs, "4 8");
+        Eq("各项", code.Tool.Events[0], new UsageEvent("1797760801000:10:4:300:20", 1_797_760_801_000, "one", @"C:\p", "glm-5.4", null, 10, 4, 3, 300, 20, 0));
+        code.Message("m2", "one", 2, updated: 10);
+        Eq("写完了，还没写进主文件", code.Outputs, "4 5 8");
+        code.Run("UPDATE session_message SET data = json_set(data, '$.tokens.output', 90) WHERE id = 'm1'");
+        Eq("没动修改时间的行不再读", code.Outputs, "4 5 8");
+        code.Run("INSERT INTO session_message VALUES ('bad', 'one', 'assistant', 9, 0, 1797760811000, 'broken')");
+        code.Tool.Scan();
+        code.Run("UPDATE session_v2 SET directory = 'C:\\q'");
+        code.Tool.Scan();
+        Eq("坏行只数一次", code.Tool.Status.BadLines, 1);
+        // 用户删掉会话、退出、再打开接着用
+        code.Run("PRAGMA foreign_keys=ON; DELETE FROM session_v2 WHERE id = 'one'");
+        code.Close();
+        code.Tool.Scan();
+        Eq("不留文件", Directory.GetFiles(code.Tool.Root).Select(Path.GetFileName), new[] { "opencode.db" });
+        code.Reopen();
+        code.Session("two");
+        code.Message("m6", "two", 20);
+        Eq("删掉的还在，新的读到了", code.Outputs, "4 5 8 23");
+        code.Tool.Scan(rereadAll: true);
+        Eq("重新扫描也不删", string.Join(" ", code.Tool.Events.Select(e => e.Output)), "4 5 8 23");
+    }
+
+    /// 分叉换新的消息编号，时间和用量不变。Claude Agent 的对话已经在 Claude Code 的日志里，它的压缩没有。
+    [Fact] public void OpenCodeCountsForksAndClaudeAgentTurnsOnce()
+    {
+        using var code = new OpenCodeDb();
+        code.Session("one");
+        code.Session("fork", code.Tool.Root.Replace('\\', '/') + "/worktree/p/fix");
+        code.Message("m1", "one", 1);
+        code.Message("evt_1", "fork", 1);
+        code.Message("m2", "fork", 2);
+        code.Message("m3", "one", 3, provider: "claude-agent");
+        code.Message("m4", "one", 4, type: "compaction", provider: "claude-agent");
+        Eq("各算一次", code.Outputs, "4 5 7");
+        Eq("自己建的工作树算进原项目", code.Tool.Events[1].Project, @"C:\p");
+    }
+
+    /// 1.x 的表。1.3.16 以前 `output` 已含推理；升级后两张表都有同一条消息，编号不变。
+    [Fact] public void OpenCodeOldTableAddsReasoningOnlyWhenItIsSeparate()
+    {
+        using var code = new OpenCodeDb();
+        code.Run("""
+            CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, directory TEXT NOT NULL);
+            CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+            INSERT INTO session VALUES ('one', 'p', 'C:\p');
+            """);
+        void Old(string id, long time, int output, int? total, string role = "assistant", int input = 10)
+        {
+            var sum = total is { } t ? $"\"total\":{t}," : "";
+            code.Run($$$"""INSERT INTO message VALUES ('{{{id}}}', 'one', {{{time}}}, {{{time}}}, '{"role":"{{{role}}}","modelID":"glm-5.4","providerID":"zen","tokens":{{{{sum}}}"input":{{{input}}},"output":{{{output}}},"reasoning":3,"cache":{"read":300,"write":20} } }')""");
+        }
+        code.Session("one");
+        Old("m1", 1_797_760_801_000, 11, 341); // 含
+        Old("m2", 1_797_760_802_000, 12, 345); // 不含
+        Old("m3", 1_775_447_108_999, 13, null); // 没有总数，1.3.16 发布前：含
+        Old("m4", 1_775_447_109_000, 14, null); // 发布后：不含
+        Old("m5", 1_797_760_805_000, 15, null, input: -5); // 早期写过负数
+        Old("u", 1_797_760_806_000, 99, null, role: "user");
+        code.Message("m1", "one", 1);
+        code.Message("new", "one", 50);
+        Eq("输出", code.Outputs, "13 17 11 15 18 53");
+        Eq("负数当 0", code.Tool.Events[4].Input, 0L);
+        Assert.All(code.Tool.Events, e => Assert.Equal(@"C:\p", e.Project));
     }
 
     /// 报错要是当前语言的句子，不能是系统的英文或内部代号。
@@ -252,8 +368,9 @@ public sealed class UsageTests : ChineseTests
         Costs(0.15, "deepseek-v4-flash", [m, 0, 0, 0, 0]);
         // Kimi Code 里的型号 ID、Copilot 的写法都和公开 API 的不同
         foreach (var (id, model) in new[] { ("k3.1-pro", "kimi-k3.1-pro"), ("k3.1-pro-highspeed", "kimi-k3.1-pro-highspeed"), ("k3", "kimi-k3"), ("k3-256k", "kimi-k3"), ("kimi-for-coding-highspeed", "kimi-k2.7-code-highspeed"),
-            ("claude-opus-4.6-1m", "claude-opus-4-6"), ("claude-opus-4.6-1m-internal", "claude-opus-4-6"), ("claude-haiku-4.5", "claude-haiku-4-5") })
+            ("claude-opus-4.6-1m", "claude-opus-4-6"), ("claude-opus-4.6-1m-internal", "claude-opus-4-6"), ("claude-haiku-4.5", "claude-haiku-4-5"), ("anthropic/claude-opus-4.6", "claude-opus-4-6") })
             Costs(Totals(model, [m, m, m, m, m]).Cost, id, [m, m, m, m, m]);
+        Costs(2 * (0.25000125 + 2.5), "x-ai/grok-4.3", [200_001, m, 0, 0, 0]);
         foreach (var unpublished in new[] { "kimi-for-coding", "MiniMax-M2.7", "deepseek-chat" }) Assert.Equal(m, Totals(unpublished, [m, 0, 0, 0, 0]).Unpriced);
     }
 

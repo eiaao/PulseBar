@@ -23,6 +23,8 @@ def entry(kind, args):
         price |= {"write5m": i, "write1h": i * 2}
     if kind == "deepseek":
         price["peak"] = 2  # 高峰时段整次请求翻倍，时段在 UsageModels.cs 的 IsPeak
+    if kind == "grok":
+        price["long"] = [200000, 2, 2]
     if m := re.search(r"threshold: ([\d_]+), inputFactor: ([\d.]+), outputFactor: ([\d.]+)", args):
         price["long"] = [num(x) for x in m.groups()]
     elif "long: gemini200K" in args:
@@ -41,7 +43,7 @@ for line in body.splitlines()[1:]:
         continue
     if m := re.match(r'"([^"]+)": geminiFlash,', line):
         table[m.group(1)] = entry("gemini", flash)
-    elif m := re.match(r'"([^"]+)": (claude|gpt|flat|gemini|kimi|deepseek)\((.*)\),$', line):
+    elif m := re.match(r'"([^"]+)": (claude|gpt|flat|gemini|kimi|deepseek|grok)\((.*)\),$', line):
         table[m.group(1)] = entry(m.group(2), m.group(3))
     else:
         raise SystemExit(f"看不懂这一行：{line}")

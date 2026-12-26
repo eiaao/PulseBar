@@ -14,6 +14,23 @@ static class Sql
         return db;
     }
 
+    /// 在一个读事务里读别的程序的 WAL 模式的库，不影响它写入，也不在它的目录里留下任何文件。
+    public static T ReadForeign<T>(string path, Func<SqliteConnection, T> body)
+    {
+        var wal = File.Exists(path + "-wal");
+        // 只有 -wal 时，普通只读会在那个目录里新建 -shm；WSL 里正在用的库隔着网络共享打不开，会等到超时。
+        if (wal && (!File.Exists(path + "-shm") || Wsl.DistroOf(path) is not null)) throw new MsgException(Msg.Of("error.usage.walWithoutShm"));
+        static string Escape(string part) => part.Length == 2 && part[1] == ':' ? part : Uri.EscapeDataString(part);
+        var before = FileSignature.Of(path);
+        var uri = "file:" + (path.StartsWith(@"\\") ? "//" : "/") + string.Join('/', path.Replace('\\', '/').Split('/').Select(Escape)) + (wal ? "" : "?immutable=1");
+        T result;
+        using (var db = Open(uri, readOnly: true))
+        using (db.BeginTransaction(deferred: true)) result = body(db);
+        // immutable 不加锁，读完要确认期间没有人写过。
+        if (!wal && (File.Exists(path + "-wal") || FileSignature.Of(path) != before)) throw new MsgException(Msg.Of("error.usage.changedWhileReading"));
+        return result;
+    }
+
     public static SqliteCommand Command(SqliteConnection db, string sql, params object?[] args)
     {
         var c = db.CreateCommand();

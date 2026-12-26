@@ -323,7 +323,7 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 
 ## 十七、OpenCode
 
-2026-12-26 加入，Mac 已实现，Windows 待做。依据是官方仓库 `sst/opencode` 2026-12-26 的 `7494995`（v2.6 之后），1.x 对照了 v1.0.100 到 v1.17.0；用本机 2.2.5 写出的真实数据库副本对过数。
+2026-12-26 加入，Mac 和 Windows 都已实现。依据是官方仓库 `sst/opencode` 2026-12-26 的 `7494995`（v2.6 之后），1.x 对照了 v1.0.100 到 v1.17.0；用本机 2.2.5 写出的真实数据库副本对过数。
 
 | | OpenCode |
 |---|---|
@@ -350,11 +350,11 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
   - 压缩的结果格式不符时会重试，库里只有几次的合计。按一次请求计价，合计跨过长上下文的分档（例如 20 万）时会误按高档算。
 - **价格**：不用 OpenCode 记的 `cost`。它按 models.dev 目录算，或者照抄供应商报的数，套餐里常是 0。这里仍按型号查标准 API 价，去掉 `anthropic/` 这类厂商前缀。2026-12-26 补了 xAI 官方价的 Grok。查不到的显示“未定价”：用户自己起名的型号（例如经转发工具改过名的）、带 `-free` 后缀的、Bedrock 的长型号名，以及 Qwen（官方价按地域和时段不同，日志里分不出来）、Mistral 等没有录入的厂商。
 
-## 十八、OpenCode 和 agy 在 Windows 端要改的
+### Windows 版
 
-- `LogKind` 加 `Copilot`、`Kimi`、`OpenCode`；`AppState.cs` 的内置来源加 `copilot`（`%USERPROFILE%\.copilot`，或 `COPILOT_HOME`）、`kimi`（`%USERPROFILE%\.kimi-code`，或 `KIMI_CODE_HOME`）、`opencode`（官方代码在 Windows 上也用 `%USERPROFILE%\.local\share\opencode`，或 `XDG_DATA_HOME`），以及 WSL 里的 `copilot@发行版/用户`、`kimi@发行版/用户`、`opencode@发行版/用户`。
-- `SyncIdentity.cs` 的 `Source`：`copilot`、`kimi`、`opencode` 直接用，不哈希。漏了的话对方仍按 `kind` 去重，但编号和本文不一致。
-- `UsageScanner.cs`：读取和列日志的两处分支都加上。现在不认识的类型会分别落到 agy 的读取器和 Codex 的目录。
-- OpenCode 的读取器和 agy 共用打开方式，结果只追加。`Microsoft.Data.Sqlite` 自带的 SQLite 有 JSON 函数，查询可以照抄。WSL 里的库照 agy 现在的办法处理。
-- **agy 现在就有漏读**（2026-12-26 读代码确认，没有在 Windows 上复现）：`Logs` 里的签名只取主文件的，关着时读过的库再打开，新内容先写进 `-wal`，主文件没变，`Scan` 就跳过了，要等合并回主文件才读到。agy 和 OpenCode 都要改：有 `-wal` 时不靠主文件的签名跳过。Windows 上文件开着写时，修改时间可能更新得晚，`-wal` 重复利用时大小也不变，所以先确认 `-wal` 的修改时间可靠再照 Mac 比签名，否则有 `-wal` 就每轮都读。
-- `BaseName` 去掉最后一个 `/` 以前的部分，再加上 `-1m`、`-1m-internal` 和 Claude 小数版本号的归一，重跑 `export_pricing.py`，合计的版本号加一。
+- 位置是 `%USERPROFILE%\.local\share\opencode\opencode.db`，设置了 `XDG_DATA_HOME` 就在它下面。2026-12-26 用官方 1.19.5 的 `opencode debug paths` 核对过。WSL 里的是另外的来源（`opencode@发行版/用户`），只看默认目录。
+- 库里的目录写成正斜杠（`C:/Users/…`），WSL 里的是 Linux 路径；判断是不是 OpenCode 自己建的工作树时按这两种写法比较。
+- 2.x 的命令跑完后，后台进程还会开着库几分钟，所以经常读到正在使用的库。`-wal` 的修改时间在 NTFS 上可靠：每隔 20 毫秒以上写一次，200 次里大小没变的有 152 次，修改时间每次都变，所以和 Mac 一样比签名。
+- 只读连接不影响 OpenCode：读的时候它照常写入，合并 `-wal` 只会晚一点；它退出或被强行结束后，读完也不动它的数据。
+- WSL 里的库只在关着时读。开着时隔着网络共享打不开（`database is locked`），本轮跳过并提示，关掉后再读。
+- 用官方 1.19.5、2.6.7 和从 1.19.5 升级上来的库核对过，对话是接本机假模型服务造的，每次请求都和独立脚本相同。

@@ -2,8 +2,8 @@ namespace PulseBar;
 
 static class DemoData
 {
-    static readonly UsageSource claude = new("claude", LogKind.Claude, "Claude Code", "claude", ""), codex = new("codex", LogKind.Codex, "Codex", "codex", ""), wsl = claude with { Id = "wsl", Name = "Claude Code · WSL" };
-    public static List<UsageSource> Sources() => [claude, codex, wsl];
+    static readonly UsageSource claude = new("claude", LogKind.Claude, "Claude Code", "claude", ""), codex = new("codex", LogKind.Codex, "Codex", "codex", ""), opencode = new("opencode", LogKind.OpenCode, "OpenCode", "opencode", ""), wsl = claude with { Id = "wsl", Name = "Claude Code · WSL" };
+    public static List<UsageSource> Sources() => [claude, codex, opencode, wsl];
 
     public static List<QuotaEntry> Entries()
     {
@@ -121,7 +121,7 @@ static class DemoData
     {
         var random = new Random(7);
         var days = Enumerable.Range(0, UsageSummary.DayCount).Select(i => Clock.Today.AddDays(i - UsageSummary.DayCount + 1)).ToArray();
-        (UsageSource Source, string Model, double Share)[] models = [(claude, "claude-opus-5-6", 1), (claude, "claude-sonnet-5-6", 0.35), (claude, "claude-haiku-5-5", 0.12), (codex, "gpt-6.2-astra", 0.5), (codex, "gpt-6.1-terra", 0.4), (wsl, "glm-5.4", 0.25)];
+        (UsageSource Source, string Model, double Share)[] models = [(claude, "claude-opus-5-6", 1), (claude, "claude-sonnet-5-6", 0.35), (claude, "claude-haiku-5-5", 0.12), (codex, "gpt-6.2-astra", 0.5), (codex, "gpt-6.1-terra", 0.4), (opencode, "glm-5.4", 0.3), (wsl, "glm-5.4", 0.25)];
         Dictionary<UsageSummary.CellKey, UsageTotals> cells = [];
         // 演示项目：两个重名的 web、一个主目录下的，没有写目录的，有别的电脑时再加上它们的。各项目加起来就是总计。
         List<(UsageProject Project, double Share)> projects = [(UsageProject.Folder(@"D:\work\shop\web"), 0.4), (UsageProject.Folder(@"D:\work\blog\web"), 0.25), (UsageProject.Folder(@"D:\work\api"), shared ? 0.1 : 0.25), (UsageProject.Unknown, 0.1)];

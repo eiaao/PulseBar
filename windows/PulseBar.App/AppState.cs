@@ -457,6 +457,7 @@ sealed class AppState : ISyncHost, IDisposable
         yield return new("agy", LogKind.Agy, "Antigravity CLI", "antigravity", Path.Combine(Home, ".gemini", "antigravity-cli"));
         yield return new("copilot", LogKind.Copilot, "Copilot CLI", "copilot", ProviderInfo.ToolRoot(Environment.GetEnvironmentVariable("COPILOT_HOME"), ".copilot"));
         yield return new("kimi", LogKind.Kimi, "Kimi Code", "kimi", ProviderInfo.ToolRoot(Environment.GetEnvironmentVariable("KIMI_CODE_HOME"), ".kimi-code"));
+        yield return new("opencode", LogKind.OpenCode, "OpenCode", "opencode", Path.Combine(ProviderInfo.ToolRoot(Environment.GetEnvironmentVariable("XDG_DATA_HOME"), @".local\share"), "opencode"));
         foreach (var h in settings.WslHomes)
         {
             yield return new($"claude@{h.Distro}/{h.User}", LogKind.Claude, "Claude Code · WSL", "claude", WslPath(h) + @"\.claude");
@@ -464,6 +465,7 @@ sealed class AppState : ISyncHost, IDisposable
             yield return new($"agy@{h.Distro}/{h.User}", LogKind.Agy, "Antigravity CLI · WSL", "antigravity", WslPath(h) + @"\.gemini\antigravity-cli");
             yield return new($"copilot@{h.Distro}/{h.User}", LogKind.Copilot, "Copilot CLI · WSL", "copilot", WslPath(h) + @"\.copilot");
             yield return new($"kimi@{h.Distro}/{h.User}", LogKind.Kimi, "Kimi Code · WSL", "kimi", WslPath(h) + @"\.kimi-code");
+            yield return new($"opencode@{h.Distro}/{h.User}", LogKind.OpenCode, "OpenCode · WSL", "opencode", WslPath(h) + @"\.local\share\opencode");
         }
     }
 
