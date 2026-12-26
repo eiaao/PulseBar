@@ -1533,6 +1533,37 @@ extension QuotaHistoryStore {
     }
 }
 
+// MARK: - Command Code
+
+/// 字段按官方 npm 包 command-code 1.100.3 的用法写；`monthlyCreditsGranted` 来自第三方样例。
+@Suite struct CommandCodeParsing {
+    let p = CommandCodeProvider()
+    private let active = json(#"{"success":true,"data":{"status":"active","planId":"individual-pro-v1","currentPeriodEnd":"2027-02-01T00:00:00.000Z"}}"#)
+
+    @Test func windowsMonthAndExtraCredits() throws {
+        let s = try p.parse(credits: json("""
+        {"credits":{"monthlyCredits":20,"monthlyCreditsGranted":80,"purchasedCredits":12.5,"freeCredits":3},
+         "windowLimits":{"limited":true,"fiveHour":{"used":4,"cap":16,"resetAt":1800007200000},"weekly":{"used":40,"cap":40,"resetAt":"1800259200000"}}}
+        """), subscription: active, now: now)
+        #expect(s.windows.map(\.usedPercent) == [25, 100, 75]) // monthlyCredits 是剩下的
+        #expect(s.windows.map(\.isFiveHour) == [true, false, false])
+        #expect(s.windows.map(\.isWeekly) == [false, true, false])
+        #expect(s.windows.map(\.resetsAt) == [now.addingTimeInterval(7200), now.addingTimeInterval(3 * 86400), QuotaDates.iso("2027-02-01T00:00:00Z")])
+        #expect(s.balances.map(\.value.zh) == ["$20.00", "$12.50", "$3.00"])
+        #expect(s.balanceAmounts?.map(\.value) == [12.5, 3])
+    }
+
+    /// 没给每月总量就不画每月的环；只按量付费的没有窗口。
+    @Test func unknownTotalsAndPayAsYouGoHaveNoRings() throws {
+        let noTotal = try p.parse(credits: json(#"{"credits":{"monthlyCredits":20,"purchasedCredits":0},"windowLimits":{"limited":true,"fiveHour":{"used":0,"cap":16}}}"#), subscription: active, now: now)
+        #expect(noTotal.windows.map(\.id) == ["5h"])
+        #expect(noTotal.balances.map(\.value.zh) == ["$20.00", "$0.00"])
+        let payg = try p.parse(credits: json(#"{"credits":{"monthlyCredits":0,"purchasedCredits":9},"windowLimits":{"limited":false,"fiveHour":{"used":0,"cap":16}}}"#), subscription: json(#"{"success":true,"data":null}"#), now: now)
+        #expect(payg.windows.isEmpty)
+        #expect(payg.balances.map(\.value.zh) == ["$9.00"])
+    }
+}
+
 // MARK: - 登录所在目录
 
 @Suite struct LoginDirectoryTests {
@@ -1594,8 +1625,8 @@ extension QuotaHistoryStore {
 
 @MainActor @Suite struct ProviderSearchTests {
     @Test(arguments: [
-        ("", 20), ("  ", 20), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
-        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("sakana", 1), ("xai", 2), ("mistral", 1),
+        ("", 21), ("  ", 21), ("claude", 1), ("CLAUDE", 1), ("ｃｌａｕｄｅ", 1), ("anthropic", 1), ("chatgpt", 1), ("gemini", 1), ("cursor", 1), ("grok build", 1), ("opencode go", 1), ("豆包", 1),
+        ("智谱", 1), ("z.ai", 1), ("grok cursor", 1), ("claude openai", 0), ("nothing", 0), ("moonshot", 2), ("月之暗面", 2), ("开放平台", 1), ("droid", 1), ("阶跃", 1), ("github", 1), ("copilot", 1), ("command code", 1), ("sakana", 1), ("xai", 2), ("mistral", 1),
     ])
     func findsProvidersByNameAndAlias(query: String, count: Int) {
         #expect(ProviderRegistry.all.filter { $0.descriptor.matches(query) }.count == count, "\(query)")

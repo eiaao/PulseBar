@@ -79,6 +79,7 @@ PulseBar only reads and queries the sources you add.
 | Mistral\* | Plan allowances for Vibe Code and the API: 5-hour, weekly and monthly, depending on the plan | API key |
 | xAI API\* | Prepaid balance less this month’s usage | Management key |
 | Sakana AI\* † | 5-hour and weekly quotas; pay-as-you-go balance | API key |
+| Command Code\* † | 5-hour, weekly and monthly quotas; extra credits | API key |
 
 \* Built from the provider’s official documentation and sample responses. Not yet checked with a real account.
 

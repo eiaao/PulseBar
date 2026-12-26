@@ -79,6 +79,7 @@
 | Mistral\* | Vibe Code 和 API 的套餐额度；5 小时、每周、每月窗口，看套餐 | API key |
 | xAI API\* | 预付余额，已扣掉本月花费 | 管理 key |
 | Sakana AI\* † | 5 小时与每周额度；按量付费余额 | API key |
+| Command Code\* † | 5 小时、每周、每月额度；另购 Credits | API key |
 
 \* 按厂商的官方文档和样例实现，还没有用真实账号验证过。
 

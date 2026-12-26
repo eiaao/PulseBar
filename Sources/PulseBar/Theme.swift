@@ -304,10 +304,14 @@ enum ProviderBrands {
             red: 0.93, green: 0.30, blue: 0.22,
             logoFile: "sakana.png", monogram: "Sa"
         ),
+        "commandcode": ProviderBrand(
+            red: 0.55, green: 0.80, blue: 0.45,
+            logoFile: "commandcode.png", monogram: "CC"
+        ),
     ]
 
     /// 可供选择的图标，按显示顺序。
-    static let ids = ["claude", "codex", "antigravity", "zai", "kimi", "moonshot", "minimax", "deepseek", "cursor", "opencode", "openrouter", "mimo", "ollama", "volcengine", "stepfun", "copilot", "mistral", "xai", "sakana"]
+    static let ids = ["claude", "codex", "antigravity", "zai", "kimi", "moonshot", "minimax", "deepseek", "cursor", "opencode", "openrouter", "mimo", "ollama", "volcengine", "stepfun", "copilot", "mistral", "xai", "sakana", "commandcode"]
 
     private static let logoDirectory: URL = {
         #if DEBUG
