@@ -286,7 +286,7 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 | 一条请求 | `session.usage_record`，每次模型调用一条 | `usage.record`，每次模型调用一条，三种 `usageScope` 都算 |
 | 请求 ID | `accounting` 的 `sourceSessionId` 和 `sequence` 合起来取哈希，算法见协议第一节；没有 `accounting` 的用这一行的 `id` | 日志里没有编号，用毫秒时间加四项用量，见协议第一节 |
 | 时间 | 行的 `timestamp` | 行的 `time` |
-| 模型 | `usage.model` | 用量记录里是用户配置的名字，按最近一条 `llm.request` 的 `modelAlias` 换成 `model`；找不到就去掉 `kimi-code/` 前缀 |
+| 模型 | `usage.model` | 用量记录里是用户配置的名字，换成真正的型号，见下；认不出就去掉 `kimi-code/` 前缀，保留原名 |
 | 项目 | 最近一条 `session.start`、`session.resume` 的 `context.cwd`，或 `session.context_changed` 的 `cwd`；续读时记在 `resume_state` 里 | 会话 `state.json` 的 `cwd`，旧版是 `workDir` |
 | 输入 | `inputTokens` 减去缓存读和缓存写 | `inputOther`，本来就不含缓存 |
 | 输出 | `outputTokens`，已含 `reasoningTokens` | `output` |
@@ -304,12 +304,13 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 
 ### Kimi Code
 
-- **依据**：官方仓库 `MoonshotAI/kimi-code` 的源码，2026-12-26 的 `ad2b0fa`，并对照了 2026-07-08 的 `b89fc1a`。旧的 Python 版 `kimi-cli`（`~/.kimi`）已归档，不读。
+- **依据**：官方仓库 `MoonshotAI/kimi-code` 的源码，2026-12-26 的 `ad2b0fa`，并对照了 2026-07-08 的 `b89fc1a`。官方仓库 `packages/testkit/corpus` 里 2.4.1 到 2.10.2 各版本写出的日志样本也读过，74 条请求和独立脚本的合计相同。旧的 Python 版 `kimi-cli`（`~/.kimi`）已归档，不读。
 - **`usageScope` 不是“每轮”和“会话累计”之分**：`turn` 是一轮对话里的请求，`session` 是压缩上下文、自动审查这类单独的请求，`prediction` 是预测下一句。每条都只记这一次的用量，官方自己也是把三种直接相加（`usageAgentModel.ts`）。ccusage、Tokscale 只算 `turn`，它们的数字会比这里少压缩上下文的那部分。
 - **去重**：`messageId` 只在旧的 `kimi-cli` 格式里有，新格式的 `usage.record` 没有任何编号。分叉会话时，记录连同毫秒时间原样抄到新会话，所以时间加四项用量相同就是同一次。两次请求在同一毫秒结束、四项用量又完全相同才会少算一次。
-- **不重复读**：`step.end` 里有同一次请求的用量，不读。
+- **别名换成型号**：用户可以给型号另起名字（官方文档的例子是 `k3-max`），`usage.record` 记的是这个名字。型号从两处认：旧版写在请求之前的 `llm.request`（`modelAlias` 对应 `model`）；2.10 起写在用量之后的 `context.append_loop_event` 里 `step.end` 的 `model`，它的用量和刚才那条 `usage.record` 完全相同才算同一次。两条可能不在同一轮读到，所以最近一条对话用量记在续读状态里，认出后按同一个请求 ID 改型号。压缩上下文、预测下一句没有 `step.end`，沿用这份日志里已经认出的。别名中途改指别的型号，以前的用量不变。2.6 到 2.9 两处都没有，保留原名。不读 `config.toml`，里面有 key。
+- **不重复计**：`step.end` 里的用量只用来对上请求，不另算一次。
 - **不会和 Claude Code 重复**：Kimi Code 自己调用模型，不启动 Claude Code，也不写它的日志；从 Claude Code 导入时明确不导会话。反过来，在 Claude Code 里接 Kimi 的模型只记在 Claude Code 的日志里。
-- **价格**：`k3` 按 Kimi K3 算。套餐专用的 `kimi-for-coding` 没有公开价，显示“未定价”。
+- **价格**：型号 ID 按[官方型号表](https://www.kimi.com/help/kimi-code/models)对应到公开 API 的价格：`k3.1-pro`、`k3.1-pro-highspeed`、`k3`、`k3-256k`（公开价不分上下文长短）、`kimi-for-coding-highspeed`（K2.7 Code Highspeed）。`kimi-for-coding` 是 K2.8 Preview，没有公开价，显示“未定价”。
 - **关联额度**：Kimi 的额度来源填的是 key，没有目录，和别的填 key 的厂商一样默认不关联，要在来源的编辑框里勾选 Kimi Code。
 
 ### Windows 端要改的
@@ -317,6 +318,7 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 - `LogKind` 加 `Copilot`、`Kimi`；`AppState.cs` 的内置来源加 `copilot`（`%USERPROFILE%\.copilot`，或 `COPILOT_HOME`）、`kimi`（`%USERPROFILE%\.kimi-code`，或 `KIMI_CODE_HOME`），以及 WSL 里的 `copilot@发行版/用户`、`kimi@发行版/用户`。
 - `SyncIdentity.cs` 的 `Source`：`copilot`、`kimi` 直接用，不哈希。漏了的话对方仍按 `kind` 去重，但编号和本文不一致。
 - `UsageScanner.cs`：读取和列日志的两处分支都加上。现在不认识的类型会分别落到 agy 的读取器和 Codex 的目录。
+- Kimi 读取器的续读状态里，除了别名和型号的对应，还要记最近一条对话用量；型号 ID 有了价格，`UsageTests.cs` 里“没有公开价”的清单去掉 `k3.1-pro`。
 - `BaseName` 加上 `-1m`、`-1m-internal` 和 Claude 小数版本号的归一，重跑 `export_pricing.py`，合计的版本号加一。
 - `Theme.cs` 加品牌 `copilot` 和图标。
 - 日志标识里的 `\` 换成 `/`，和 Claude 的一样。

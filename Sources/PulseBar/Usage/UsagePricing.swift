@@ -152,14 +152,19 @@ enum UsagePricing {
         "glm-4.5-flash": flat(0, 0, read: 0),
         "glm-4.5v": flat(0.6, 1.8, read: 0.11),
 
-        // Kimi，https://platform.kimi.ai/docs/pricing/chat 。套餐里的 kimi-for-coding 等没有公开价，不列。
+        // Kimi，https://platform.kimi.ai/docs/pricing/chat 。Kimi Code 里的型号 ID 写法不同，对应关系见
+        // https://www.kimi.com/help/kimi-code/models ；其中 kimi-for-coding（K2.8 Preview）没有公开价，不列。
         "kimi-k3.2-flash": kimi(0.3, 1.2, read: 0.006),
         "kimi-k3.1-pro": kimi(2, 10, read: 0.2),
         "kimi-k3.1-pro-highspeed": kimi(4, 20, read: 0.2),
         "kimi-k3": kimi(3, 15, read: 0.3),
-        "k3": kimi(3, 15, read: 0.3), // Kimi Code 里的型号名
+        "k3.1-pro": kimi(2, 10, read: 0.2),
+        "k3.1-pro-highspeed": kimi(4, 20, read: 0.2),
+        "k3": kimi(3, 15, read: 0.3),
+        "k3-256k": kimi(3, 15, read: 0.3),
         "kimi-k2.7-code": flat(0.95, 4, read: 0.19),
         "kimi-k2.7-code-highspeed": flat(1.9, 8, read: 0.38),
+        "kimi-for-coding-highspeed": flat(1.9, 8, read: 0.38),
         "kimi-k2.6": flat(0.95, 4, read: 0.16),
 
         // MiniMax，https://platform.minimax.io/docs/pricing/overview 。不含美国托管和 priority 的加价：日志里分不出来。

@@ -379,6 +379,33 @@ struct UsageTests {
         #expect(try await box.summary().totals(last: 7).tokens == 4 * 330 + 26)
     }
 
+    /// 用量记录写的是用户起的别名，新版在随后的 `step.end` 里才有型号，两条可能不在同一批读到。
+    @Test func kimiAliasTakesTheModelFromTheStepThatFollows() async throws {
+        func step(_ model: String, output: Int) -> String {
+            #"{"type":"context.append_loop_event","event":{"type":"step.end","uuid":"s","turnId":"0","step":1,"usage":{"inputOther":10,"output":\#(output),"inputCacheRead":300,"inputCacheCreation":20},"provider":"managed:kimi-code","model":"\#(model)"},"time":1797760801000}"# + "\n"
+        }
+        func record(_ time: Int, scope: String = "turn", model: String = "k3-max") -> String { Self.kimi(time, scope: scope, model: model, output: time) }
+        let box = try Sandbox()
+        func models() throws -> [String?] { try box.events().values.sorted { $0.ts < $1.ts }.map(\.model) }
+        // 还没见过对应的型号：保留原名
+        try box.write(Self.kimiLog("one"), record(1, scope: "session") + record(2))
+        try await box.scan()
+        #expect(try models() == ["k3-max", "k3-max"])
+        // 分两批读到也能改过来；压缩上下文没有 `step.end`，沿用认出的型号
+        try box.append(Self.kimiLog("one"), step("k3", output: 2) + record(3, scope: "session"))
+        try await box.scan()
+        #expect(try models() == ["k3-max", "k3", "k3"])
+        // 用量对不上的不是同一次请求
+        try box.append(Self.kimiLog("one"), record(4, model: "other") + step("k3.1-pro", output: 99))
+        try await box.scan()
+        #expect(try models() == ["k3-max", "k3", "k3", "other"])
+        // 别名改指别的型号，以前的不变
+        try box.append(Self.kimiLog("one"), record(5) + step("k3.1-pro", output: 5) + record(6, scope: "prediction"))
+        try await box.scan()
+        #expect(try models() == ["k3-max", "k3", "k3", "other", "k3.1-pro", "k3.1-pro"])
+        #expect(try box.status(.kimi)?.badLines == 0)
+    }
+
     // MARK: - agy
 
     static func field(_ number: Int, _ value: Int) -> Data { varint(number << 3) + varint(value) }
@@ -621,7 +648,11 @@ struct UsageTests {
             #expect(try isClose(cost("deepseek-v4-pro", [m, m, m, 0, 0], at: time), factor * (0.66 + 1.98 + 0.022)), "\(time)")
         }
         #expect(try cost("deepseek-v4-flash", [m, 0, 0, 0, 0]) == 0.15)
-        for unpublished in ["kimi-for-coding", "k3.1-pro", "MiniMax-M2.7", "deepseek-chat"] { #expect(UsagePricing.price(for: unpublished) == nil, "\(unpublished)") }
+        // Kimi Code 里的型号 ID 和公开 API 的写法不同
+        for (id, model) in [("k3.1-pro", "kimi-k3.1-pro"), ("k3.1-pro-highspeed", "kimi-k3.1-pro-highspeed"), ("k3", "kimi-k3"), ("k3-256k", "kimi-k3"), ("kimi-for-coding-highspeed", "kimi-k2.7-code-highspeed")] {
+            #expect(try cost(id, [m, m, m, m, m]) == cost(model, [m, m, m, m, m]), "\(id)")
+        }
+        for unpublished in ["kimi-for-coding", "MiniMax-M2.7", "deepseek-chat"] { #expect(UsagePricing.price(for: unpublished) == nil, "\(unpublished)") }
     }
 }
 
