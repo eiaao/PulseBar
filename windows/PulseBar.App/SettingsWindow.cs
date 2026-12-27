@@ -72,6 +72,7 @@ sealed partial class SettingsWindow : Window
         sheet.Visibility = Visibility.Collapsed;
         sheet.Children.Add(card);
         (card.CornerRadius, card.Padding, card.BorderThickness, card.VerticalAlignment) = (new(12), new(20), new(1), VerticalAlignment.Center);
+        card.Margin = new(0, 16, 0, 16);
         KeyboardNavigation.SetTabNavigation(sheet, KeyboardNavigationMode.Cycle);
         (Width, Height, MinWidth, MinHeight) = (756, 660, 690, 480);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -113,6 +114,7 @@ sealed partial class SettingsWindow : Window
     {
         if (target.Pane is not { } to) return;
         StopRecording();
+        if (sheet.Visibility == Visibility.Visible) CloseSheet(); // 别处跳过来时，留着会挡住新的一页；正在验证的随之作废
         (pane, adding, focusSearch, query, showsEmptyTools) = (to, target.Adding, target.Adding, find, false);
         if (adding) installed = [.. ProviderInfo.All.Where(p => p.Key is null && p.IsInstalled)];
         scroll.ScrollToTop();
@@ -134,7 +136,7 @@ sealed partial class SettingsWindow : Window
 
     public void ShowSheet(Func<FrameworkElement> build, double width, object? owner = null)
     {
-        sheetOwner = owner;
+        (sheetOwner, SheetScroll) = (owner, 0);
         card.Width = width;
         (card.Background, card.BorderBrush) = (Theme.Vertical(Theme.CanvasTop, Theme.CanvasBottom), Theme.Ink(0.18).Brush());
         UpdateSheet(build);
@@ -144,6 +146,8 @@ sealed partial class SettingsWindow : Window
         card.MoveFocus(new(FocusNavigationDirection.First));
     }
 
+    /// 弹框里滚到了哪里：点一下选项会重搭，留在原来的位置。
+    public double SheetScroll { get; set; }
     public void UpdateSheet(Func<FrameworkElement> build) => Scaled(() => card.Child = build());
     public bool Showing(object owner) => sheetOwner == owner;
 

@@ -211,7 +211,7 @@ sealed class AppState : ISyncHost, IDisposable
     /// 默认深色，和 macOS 版截图一致，不跟系统走。
     public Appearance Appearance { get => settings.Appearance; set { settings.Appearance = value; Save(); Changed?.Invoke(); } }
 
-    public PanelSize PanelSize { get => settings.PanelSize; set { settings.PanelSize = value; Save(); SizeChanged?.Invoke(); } }
+    public PanelSize PanelSize { get => settings.PanelSize; set { settings.PanelSize = value; Save(); SizeChanged?.Invoke(); Changed?.Invoke(); } }
     public event Action? SizeChanged;
 
     /// 额度和本机用量多久刷新一次；额度来源可以单独设。

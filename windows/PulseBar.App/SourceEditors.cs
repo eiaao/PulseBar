@@ -15,6 +15,26 @@ static class Sheets
     public static TextBlock Hint(string text) => Wrap(text, 10.5, Theme.TextMuted);
     public static Border Problem(string text) => UI.Box(Wrap(text, 11, Theme.TextPrimary), Theme.Fade(Theme.Amber, 0.12), new(10, 7, 10, 8), 8, Theme.Fade(Theme.Amber, 0.35));
 
+    /// 标题和按钮固定，中间的内容放不下时滚动，高度跟着窗口变。
+    public static Grid Form(SettingsWindow window, FrameworkElement head, UIElement?[] fields, FrameworkElement? problem, FrameworkElement buttons)
+    {
+        var body = UI.V(16, fields);
+        body.Margin = new(0, 0, 12, 2);
+        var scroll = UI.Scroll(body);
+        scroll.Margin = new(0, 16, -12, 0); // 滚动条放在弹框的右边距里
+        scroll.Loaded += (_, _) => scroll.ScrollToVerticalOffset(window.SheetScroll);
+        scroll.ScrollChanged += (_, e) => { if (e.VerticalChange != 0) window.SheetScroll = e.VerticalOffset; };
+        var form = new Grid();
+        foreach (var part in new[] { head, scroll, problem, buttons }.OfType<FrameworkElement>())
+        {
+            if (part == problem || part == buttons) part.Margin = new(0, 16, 0, 0);
+            Grid.SetRow(part, form.RowDefinitions.Count);
+            form.RowDefinitions.Add(new() { Height = part == scroll ? new(1, GridUnitType.Star) : GridLength.Auto });
+            form.Children.Add(part);
+        }
+        return form;
+    }
+
     public static void Confirm(SettingsWindow window, string title, string detail, string action, Action run) => window.ShowSheet(() =>
     {
         var ok = Controls.Push(action, () => { window.CloseSheet(); run(); }, primary: true);
@@ -36,13 +56,16 @@ sealed class QuotaEditor
     readonly QuotaSource? existing;
     readonly string id;
     string? region, root;
-    bool resets, linksTouched, testing;
+    bool resets, testing;
+    /// 这次手动勾过关联，换目录后不再改动它。
+    bool pickedLinks;
+    /// 保存明确的关联；否则存成空，用默认值。
+    bool savesLinks;
     int? minutes;
     List<string> links;
     Msg? failure;
     (FrameworkElement View, TextBox Box) name, tool;
     (FrameworkElement View, PasswordBox Box) key;
-    double scrolled;
 
     QuotaEditor(SettingsWindow window, AppState state, ProviderInfo info, QuotaSource? existing)
     {
@@ -57,9 +80,8 @@ sealed class QuotaEditor
             var free = state.Roots(info.Id).Where(r => !used.Contains(r)).ToList();
             root = existing?.Directory ?? free.FirstOrDefault(HasLogin) ?? free.FirstOrDefault() ?? ProviderInfo.DefaultRoot(info.Id);
         }
-        linksTouched = existing?.UsageSources is not null;
-        links = [.. existing?.UsageSources ?? []];
-        links = DefaultLinks();
+        savesLinks = existing?.UsageSources is not null;
+        links = existing is null ? DefaultLinks() : [.. state.Links().GetValueOrDefault(id) ?? []];
     }
 
     public static void Open(SettingsWindow window, AppState state, ProviderInfo info, QuotaSource? existing)
@@ -87,13 +109,13 @@ sealed class QuotaEditor
         Id = id, Provider = info.Id, Nickname = name.Box?.Text.Trim() is { Length: > 0 } n ? n : null, Region = info.Regions.Length == 0 ? null : region,
         Root = CustomRoot,
         ReadResets = resets, ToolPath = tool.Box?.Text.Trim() is { Length: > 0 } p ? p : null, RefreshMinutes = minutes,
-        UsageSources = linksTouched ? [.. links] : null,
+        UsageSources = savesLinks ? [.. links] : null,
         // 换了目录就是同意读另一个地方，重新记时间。
         ConsentedAt = info.Key is not null ? null : (existing?.Root == CustomRoot ? existing?.ConsentedAt : null) ?? DateTimeOffset.Now,
     };
 
     /// 按“已经添加在最后”算一遍，得到不和别的订阅重复的默认值。
-    List<string> DefaultLinks() => [.. state.Links(Make()).GetValueOrDefault(id) ?? []];
+    List<string> DefaultLinks() => [.. state.Links(Make() with { UsageSources = null }).GetValueOrDefault(id) ?? []];
 
     void Refresh() => window.UpdateSheet(Build);
     void Change(Action change) { change(); Refresh(); }
@@ -114,21 +136,14 @@ sealed class QuotaEditor
         parts.Add(Sheets.Field(t("settings.refresh.interval"), Controls.Minutes(minutes, m => Change(() => minutes = m), t("settings.refresh.interval"), t("quotaSources.editor.defaultInterval", ("count", state.RefreshMinutes)))));
         parts.Add(Sheets.Field(t("quotaSources.editor.name"), Detach(name.View), Sheets.Hint(t("quotaSources.editor.nameHint"))));
 
-        var body = UI.V(16, [.. parts]);
-        body.Margin = new(0, 0, 12, 2);
-        if (testing) (body.IsEnabled, body.Opacity) = (false, 0.5); // 正在验证的就是这一组，等结果时不能改
-        var scroll = UI.Scroll(body);
-        scroll.Margin = new(0, 0, -12, 0); // 滚动条放在弹框的右边距里
-        scroll.MaxHeight = Math.Max(180, window.ActualHeight - 270);
-        scroll.Loaded += (_, _) => scroll.ScrollToVerticalOffset(scrolled); // 点一下选项会重搭，留在原来的位置
-        scroll.ScrollChanged += (_, e) => { if (e.VerticalChange != 0) scrolled = e.VerticalOffset; };
+        if (testing) foreach (var part in parts.OfType<UIElement>()) (part.IsEnabled, part.Opacity) = (false, 0.5); // 正在验证的就是这一组，等结果时不能改
 
         primary = Controls.Push(existing is not null ? t("common.save") : failure is not null ? t("quotaSources.editor.retry") : t(info.Key is null ? "quotaSources.editor.allowAndAdd" : "quotaSources.editor.verifyAndAdd"), Submit, primary: true);
         primary.IsDefault = true;
         UpdateButtons();
         var right = UI.H(8, testing ? UI.Text(t("win.testing"), 11, Theme.TextMuted) : null,
             failure is not null && existing is null && !testing ? Controls.Push(t(info.Key is null ? "quotaSources.editor.addAnyway" : "quotaSources.editor.saveAnyway"), () => Commit(Make(), Secret, null)) : null, primary);
-        return UI.V(16, head, scroll, failure is { } f && !testing ? Sheets.Problem(existing is null ? t("quotaSources.editor.testFailed", ("reason", f)) : f.Text) : null, UI.Between(Controls.Push(t("common.cancel"), window.CloseSheet), right));
+        return Sheets.Form(window, head, [.. parts], failure is { } f && !testing ? Sheets.Problem(existing is null ? t("quotaSources.editor.testFailed", ("reason", f)) : f.Text) : null, UI.Between(Controls.Push(t("common.cancel"), window.CloseSheet), right));
     }
 
     /// 输入框在重搭时留用，先从旧的位置取下来。
@@ -147,7 +162,17 @@ sealed class QuotaEditor
         var other = Controls.Push(t("quotaSources.editor.otherRoot"), () => { if (window.ChooseDirectory(root!) is { } chosen) Pick(chosen); });
         other.HorizontalAlignment = HorizontalAlignment.Left;
         return Sheets.Field(t("quotaSources.editor.root"), [.. rows, other]);
-        void Pick(string r) => Change(() => { root = r; failure = null; if (!linksTouched) links = DefaultLinks(); });
+        void Pick(string r)
+        {
+            if (string.Equals(r, root, StringComparison.OrdinalIgnoreCase)) return;
+            Change(() =>
+            {
+                (root, failure) = (r, null);
+                if (pickedLinks) return;
+                links = DefaultLinks();
+                savesLinks = existing is not null; // 按“添加在最后”算的，和它实际的位置不同，要照显示的存
+            });
+        }
     }
 
     FrameworkElement Consent()
@@ -188,7 +213,7 @@ sealed class QuotaEditor
             var owner = state.Added.FirstOrDefault(e => e.Source.Id != id && e.Source.Provider == info.Id && all.GetValueOrDefault(e.Source.Id)?.Contains(u.Id) == true)?.Source.Title;
             var note = owner is not null ? t("quotaSources.editor.usageTaken", ("source", owner)) : !state.IsOn(u) ? t("quotaSources.editor.usageDisabled") : null;
             var row = Controls.Choice(UI.H(6, UI.Badge(u.BrandId, 16), UI.Text(u.Name, 11.5, Theme.TextPrimary), note is null ? null : UI.Text(note, 10, Theme.TextMuted)), owner is null && links.Contains(u.Id), false,
-                () => Change(() => { linksTouched = true; if (!links.Remove(u.Id)) links.Add(u.Id); }), u.Name);
+                () => Change(() => { pickedLinks = savesLinks = true; if (!links.Remove(u.Id)) links.Add(u.Id); }), u.Name);
             if (owner is not null) (row.IsEnabled, row.Opacity) = (false, 0.5);
             rows.Add(row);
         }
@@ -263,8 +288,8 @@ static class UsageEditor
             save.IsDefault = true;
             var buttons = UI.H(8, Controls.Push(t("common.cancel"), window.CloseSheet), save);
             buttons.HorizontalAlignment = HorizontalAlignment.Right;
-            return UI.V(16, UI.Text(t(existing is null ? "usageSources.addFolder" : "usageSources.editor.editTitle"), 15, Theme.TextPrimary, FontWeights.Bold), directory,
-                Sheets.Field(t("usageSources.editor.name"), Detach(name.View)), Sheets.Field(t("usageSources.editor.icon"), icons), failure is { } f ? Sheets.Problem(f.Text) : null, buttons);
+            return Sheets.Form(window, UI.Text(t(existing is null ? "usageSources.addFolder" : "usageSources.editor.editTitle"), 15, Theme.TextPrimary, FontWeights.Bold),
+                [directory, Sheets.Field(t("usageSources.editor.name"), Detach(name.View)), Sheets.Field(t("usageSources.editor.icon"), icons)], failure is { } f ? Sheets.Problem(f.Text) : null, buttons);
         }
 
         void Save()

@@ -92,8 +92,99 @@ public sealed class SettingsWindowTests : ChineseTests
         window.Close();
     });
 
-    /// 用等放行才回答的假 qodercli 验证。期间表单不能改；取消、按 Esc、关窗以后结果才回来，也不再添加。
-    [Theory, InlineData("", 1), InlineData("cancel", 0), InlineData("esc", 0), InlineData("close", 0)] public void LeavingWhileVerifyingDiscardsTheResult(string leaving, int added) => OnWindowThread(async () =>
+    /// 几个 Codex 订阅，默认目录是临时的空目录：没有登录文件，保存后的刷新不会联网。
+    static void WithCodex(Func<string, QuotaSource[]> sources, Func<AppState, SettingsWindow, string, Task> body) => OnWindowThread(async () =>
+    {
+        var (data, home, before) = (Temp(), Temp(), Environment.GetEnvironmentVariable("CODEX_HOME"));
+        Environment.SetEnvironmentVariable("CODEX_HOME", home);
+        try
+        {
+            File.WriteAllText(Path.Combine(data, "settings.json"), JsonSerializer.Serialize(new Settings { Language = "zh-CN", Quotas = [.. sources(home)] }));
+            using var state = new AppState(data);
+            var window = Show(state);
+            await body(state, window, home);
+            window.Close();
+        }
+        finally { Environment.SetEnvironmentVariable("CODEX_HOME", before); }
+    });
+
+    static void Edit(AppState state, SettingsWindow window, string id) { QuotaEditor.Open(window, state, state.Original(id)!.Info, state.Original(id)); window.UpdateLayout(); }
+    static void Press(SettingsWindow window, string name) { Click(Named(window, name)); window.UpdateLayout(); }
+
+    /// 同目录的两个 Codex，日志归先添加的 a。编辑 a 时要看得到，补选别的来源不能把它让给 b。
+    [Fact] public void EditingShowsTheLinksInUse() => WithCodex(_ => [new() { Id = "a", Provider = "codex" }, new() { Id = "b", Provider = "codex" }], (state, window, _) =>
+    {
+        Edit(state, window, "a");
+        Assert.Equal("✓", System.Windows.Automation.AutomationProperties.GetItemStatus(Named(window, "Codex")));
+        Press(window, "OpenCode");
+        Press(window, I18n.t("common.save"));
+        Assert.Equal(["codex", "opencode"], state.Links()["a"].Order());
+        Assert.Empty(state.Links()["b"]);
+        return Task.CompletedTask;
+    });
+
+    /// 编辑时换目录和 macOS 版一样：这次没手动勾过就按新目录重算，保存的就是显示的，不抢别的订阅的。
+    [Theory, InlineData(true), InlineData(false)] public void MovingADirectoryRecountsTheLinks(bool shared) => WithCodex(home =>
+    [
+        new() { Id = "a", Provider = "codex", Root = home + "-old", UsageSources = shared ? null : ["opencode"] }, .. shared ? [new QuotaSource { Id = "b", Provider = "codex" }] : Array.Empty<QuotaSource>(),
+    ], (state, window, home) =>
+    {
+        Edit(state, window, "a");
+        Press(window, home);
+        Assert.Equal(shared ? "" : "✓", System.Windows.Automation.AutomationProperties.GetItemStatus(Named(window, "Codex")));
+        Press(window, I18n.t("common.save"));
+        Assert.Equal(shared ? [] : ["codex"], state.Links()["a"]);
+        if (shared) Assert.Equal(["codex"], state.Links()["b"]);
+        return Task.CompletedTask;
+    });
+
+    /// 最小窗口里，和先打开表单再缩小窗口时，按钮都要看得到；添加目录出错时也一样。
+    [Theory, InlineData("zh-CN"), InlineData("de-DE")] public void ButtonsStayInTheSmallestWindow(string language) => OnWindowThread(async () =>
+    {
+        using var state = Open(Temp());
+        I18n.Use(language);
+        var window = Show(state);
+        List<string> hidden = [];
+        async Task Look(string what, params string[] names)
+        {
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            window.UpdateLayout();
+            var content = (FrameworkElement)window.Content;
+            foreach (var name in names)
+            {
+                var button = Named(window, I18n.t(name));
+                var bounds = button.TransformToAncestor(content).TransformBounds(new(button.RenderSize));
+                if (bounds.Top < 0 || bounds.Bottom > content.ActualHeight) hidden.Add($"{what} {name} {bounds.Top:0}–{bounds.Bottom:0}，窗口高 {content.ActualHeight:0}");
+            }
+        }
+        QuotaEditor.Open(window, state, ProviderInfo.All.First(p => p.Id == "codex"), null);
+        await Look("默认大小", "common.cancel", "quotaSources.editor.allowAndAdd");
+        (window.Width, window.Height) = (window.MinWidth, window.MinHeight);
+        await Look("打开后缩小", "common.cancel", "quotaSources.editor.allowAndAdd");
+        UsageEditor.Open(window, state, null);
+        await Look("添加目录", "common.cancel", "common.add");
+        Press(window, I18n.t("common.add"));
+        await Look("添加目录出错", "common.cancel", "common.add");
+        Assert.Equal([], hidden);
+        window.Close();
+    });
+
+    /// 选了别的大小，高亮马上跟着变。
+    [Fact] public void PanelSizeHighlightFollows() => OnWindowThread(() =>
+    {
+        using var state = Open(Temp());
+        var window = Show(state);
+        window.Go(SettingsTarget.Of(SettingsPane.General));
+        window.UpdateLayout();
+        Press(window, I18n.t("win.size.large"));
+        Assert.Equal(PanelSize.Large, state.PanelSize);
+        Assert.Equal(FontWeights.SemiBold, Find<TextBlock>(window).First(x => x.Text == I18n.t("win.size.large")).FontWeight);
+        window.Close();
+        return Task.CompletedTask;
+    });
+
+    /// 用等放行才回答的假 qodercli 验证。期间表单不能改；取消、按 Esc、关窗、从面板跳到别的页以后结果才回来，也不再添加。
+    [Theory, InlineData("", 1), InlineData("cancel", 0), InlineData("esc", 0), InlineData("close", 0), InlineData("go", 0)] public void LeavingWhileVerifyingDiscardsTheResult(string leaving, int added) => OnWindowThread(async () =>
     {
         var (data, home) = (Temp(), Temp());
         var tool = Path.Combine(home, "qodercli.cmd");
@@ -125,10 +216,17 @@ public sealed class SettingsWindowTests : ChineseTests
         if (leaving == "cancel") Click(Named(window, I18n.t("common.cancel")));
         else if (leaving == "esc") Escape(window);
         else if (leaving == "close") window.Close();
+        else if (leaving == "go") window.Go(SettingsTarget.Of(SettingsPane.LocalUsage));
         File.WriteAllText(Path.Combine(home, "go"), "");
         await Until(() => File.Exists(Path.Combine(home, "answered")), "没有回答");
         for (var i = 0; i < (added == 0 ? 20 : 200) && !state.Added.Any(); i++) await Task.Delay(50);
         Assert.Equal((added, true), (state.Added.Count(), locked));
+        if (leaving == "go")
+        {
+            window.UpdateLayout();
+            Assert.Contains(Find<TextBlock>(window), x => x.Text == I18n.t("usageSources.subtitle")); // 不跳回订阅页
+            Assert.DoesNotContain(Find<Button>(window), b => System.Windows.Automation.AutomationProperties.GetName(b) == I18n.t("common.cancel"));
+        }
         if (leaving != "close") window.Close();
     });
 }
