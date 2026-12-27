@@ -555,7 +555,7 @@
   "provider.payload.weekly": "{provider} 每周额度",
   "provider.payload.monthly": "{provider} 本月用量",
   "provider.payload.output": "{command} 输出",
-  "provider.regionChina": "国内站 {host}",
+  "provider.regionChina": "中国站 {host}",
   "provider.regionInternational": "国际站 {host}",
   "provider.keyRejectedCheckRegion": "{provider} 拒绝了这个 API key：检查 key 是否有效、站点是否选对",
   "provider.keyRejected": "{provider} 拒绝了这个 API key：检查 key 是否有效",
