@@ -27,6 +27,7 @@ struct QuotaSourceEditor: View {
     /// 用户自己勾选过关联后，换目录不再改动它。
     @State private var pickedUsage = false
     @State private var phase = Phase.editing
+    @State private var verification: Task<Void, Never>?
 
     enum Phase: Equatable {
         case editing, testing
@@ -77,6 +78,7 @@ struct QuotaSourceEditor: View {
                     }
                 }
                 .padding(.trailing, 4)
+                .disabled(phase == .testing)
             }
             // 跟着内容变高，到顶以后才滚动。
             .frame(maxHeight: 470)
@@ -98,6 +100,7 @@ struct QuotaSourceEditor: View {
         .frame(width: 480)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear(perform: load)
+        .onDisappear { verification?.cancel() }
     }
 
     // MARK: 登录所在目录
@@ -296,7 +299,11 @@ struct QuotaSourceEditor: View {
     @ViewBuilder
     private var buttons: some View {
         HStack {
-            Button(t("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(t("common.cancel")) {
+                verification?.cancel() // 收起窗口有动画，不能等到消失才取消。
+                dismiss()
+            }
+            .keyboardShortcut(.cancelAction)
             Spacer()
             if phase == .testing { ProgressView().controlSize(.small) }
             if case .failed = phase {
@@ -360,11 +367,11 @@ struct QuotaSourceEditor: View {
             return
         }
         phase = .testing
-        // 等结果时表单还能改：存的必须是验证过的这一组。
         let source = makeSource(), secret = secret
-        Task {
+        verification = Task {
             do {
                 let snapshot = try await store.test(source, secret: secret)
+                if Task.isCancelled { return }
                 commit(source, secret: secret, snapshot: snapshot)
             } catch {
                 phase = .failed(LocalizedMessage(error))

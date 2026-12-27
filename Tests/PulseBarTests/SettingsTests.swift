@@ -140,6 +140,62 @@ import Testing
     }
 }
 
+/// 真的添加窗口，用等放行才回答的假 qodercli 验证。
+@MainActor @Suite struct AddSubscriptionTests {
+    /// 验证期间表单不能改；取消以后结果才回来，也不再添加。
+    @Test(arguments: [false, true]) func cancellingDiscardsTheResult(cancels: Bool) async throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "pb-add-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let tool = home.appending(path: "qodercli")
+        try """
+        #!/bin/sh
+        cd '\(home.path)'
+        read line; echo '{"response":{"request_id":"1"}}'
+        read line; touch asked
+        while [ ! -e go ]; do sleep 0.05; done
+        echo '{"response":{"request_id":"2","response":{"usage":{"userQuota":{"total":100,"remaining":60}}}}}'
+        touch answered
+        """.write(to: tool, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        func wait(for file: String) async throws {
+            for _ in 0..<400 where !FileManager.default.fileExists(atPath: home.appending(path: file).path) { try await Task.sleep(for: .milliseconds(50)) }
+            try #require(FileManager.default.fileExists(atPath: home.appending(path: file).path))
+        }
+
+        let store = QuotaStore(defaults: UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")!, directory: home)
+        var added = 0
+        let descriptor = ProviderRegistry.provider("qoder")!.descriptor
+        let form = NSHostingView(rootView: QuotaSourceEditor(store: store, usage: UsageSourceConfig(), descriptor: descriptor, existing: nil) { added += 1 })
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 480, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = form
+        window.orderFrontRegardless()
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(200))
+        func fields(_ view: NSView) -> [NSTextField] { ([view as? NSTextField].compactMap { $0 } + view.subviews.flatMap(fields)).filter { $0.placeholderString != nil } }
+        func press(_ key: String, _ code: UInt16) throws {
+            window.sendEvent(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                           context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)))
+        }
+        let path = try #require(fields(form).first { $0.placeholderString == descriptor.toolCandidates[0] })
+        window.makeFirstResponder(path)
+        try #require(path.currentEditor() as? NSTextView).insertText(tool.path, replacementRange: NSRange(location: 0, length: 0))
+        window.makeFirstResponder(nil)
+        try await Task.sleep(for: .milliseconds(100))
+
+        try press("\r", 36)
+        try await wait(for: "asked")
+        #expect(fields(form).count == 2 && fields(form).allSatisfy { !$0.isEnabled })
+        if cancels { try press("\u{1b}", 53) }
+        try Data().write(to: home.appending(path: "go"))
+        try await wait(for: "answered")
+        for _ in 0..<(cancels ? 20 : 200) where store.sources.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(store.sources.count == (cancels ? 0 : 1))
+        #expect(added == (cancels ? 0 : 1))
+    }
+}
+
 /// 别处点进配置窗口，都要落到现在管这件事的那一页。
 @MainActor @Suite struct SettingsNavigationTests {
     @Test func destinationsOpenTheRightPage() {
