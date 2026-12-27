@@ -99,15 +99,16 @@ import Testing
         defer { window.close() }
         page.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(200))
-        func mouse(_ type: NSEvent.EventType, _ y: Double) async throws {
+        // 从按下到松开不能用 await：别的测试会插进来，而这边按着鼠标时，那边窗口里的按钮点了没反应。
+        func mouse(_ type: NSEvent.EventType, _ y: Double) throws {
             window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: 330, y: 600 - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
-            try await Task.sleep(for: .milliseconds(30))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
         }
         // 第一行的中间在 110 左右，每行高 52。
-        try await mouse(.leftMouseDown, 110)
-        for distance in distances { try await mouse(.leftMouseDragged, 110 + distance) }
-        try await mouse(.leftMouseUp, 220)
+        try mouse(.leftMouseDown, 110)
+        for distance in distances { try mouse(.leftMouseDragged, 110 + distance) }
+        try mouse(.leftMouseUp, 220)
         #expect(store.displayEntries.map(\.id) == [ids[1], ids[2], ids[0], ids[3]])
     }
 
