@@ -38,7 +38,7 @@ struct QuotasTabView: View {
     // MARK: 总览
 
     private func overview(now: Date) -> some View {
-        let entries = state.entries, subs = QuotaStore.subscriptions(entries)
+        let entries = state.entries, subs = state.subscriptionEntries
         let columnCount = 2
         let rows = stride(from: 0, to: subs.count, by: columnCount).map { Array(subs[$0..<min($0 + columnCount, subs.count)]) }
         return ScrollView(.vertical, showsIndicators: false) {
@@ -79,7 +79,7 @@ struct QuotasTabView: View {
 
     /// 顶部一行：最先见底的那个窗口，以及出错的来源数。
     private func summaryStrip(_ subs: [QuotaStore.Entry], now: Date) -> some View {
-        let first = subs.first { $0.tightestRemaining != nil }
+        let first = subs.filter { $0.tightestRemaining != nil }.min { $0.tightestRemaining! < $1.tightestRemaining! }
         let errors = state.entries.filter { $0.state.error != nil }.count
         return HStack(spacing: 7) {
             if let first, let window = first.state.snapshot?.tightestWindow {

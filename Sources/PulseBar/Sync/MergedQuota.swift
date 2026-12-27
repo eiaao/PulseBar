@@ -73,7 +73,7 @@ struct QuotaMerger {
         let order = Dictionary(uniqueKeysWithValues: locals.enumerated().map { ($1.id, $0) })
         return AccountMerge.cards(sources, local: me, overrides: overrides)
             .map { entry($0, key: keys[$0.members[0]]!, localEntries, remotes) }
-            // 本机的保持原来的次序，别的机器独有的排在后面。
+            // 本机的保持传进来的次序，别的机器独有的排在后面。
             .enumerated().sorted { (order[$0.element.id] ?? .max, $0.offset) < (order[$1.element.id] ?? .max, $1.offset) }.map(\.element)
     }
 

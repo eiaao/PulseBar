@@ -405,14 +405,14 @@ final class AppState {
         return ([mine] + online.compactMap(remote)).min()
     }
 
-    /// 额度页的卡片：同一账号只有一张，不管在几台机器上。没打开同步时就是本机的来源。
+    /// 额度页的卡片，按用户排的顺序：同一账号只有一张，不管在几台机器上。没打开同步时就是本机的来源。
     var entries: [QuotaStore.Entry] {
-        guard sync.isOn else { return quotaStore.entries }
+        guard sync.isOn else { return quotaStore.displayEntries }
         return QuotaMerger(me: sync.me, localName: sync.deviceName, devices: sync.devices, links: sync.links, overrides: quotaGroups, now: Date())
-            .entries(quotaStore.entries, usageLinks: quotaStore.usageLinks(usageSources))
+            .entries(quotaStore.displayEntries, usageLinks: quotaStore.usageLinks(usageSources))
     }
 
-    var subscriptionEntries: [QuotaStore.Entry] { QuotaStore.subscriptions(entries) }
+    var subscriptionEntries: [QuotaStore.Entry] { entries.filter { $0.kind == .subscription } }
     /// 余额和花费：各占一行，排在有窗口的后面。
     var moneyEntries: [QuotaStore.Entry] { entries.filter { $0.kind != .subscription } }
 
@@ -639,7 +639,7 @@ final class AppState {
             // 所属机器早就离线的，旧的低额度不能一直占着位置。
             guard let merged = entry.merged, merged.isRemote else { return true }
             return merged.devices.contains(where: \.isRecent)
-        }
+        }.sorted { $0.tightestRemaining! < $1.tightestRemaining! }
     }
 
     /// 状态栏现在要画的内容；空的时候显示默认图标。

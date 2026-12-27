@@ -41,3 +41,59 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: marker.path))
     }
 }
+
+/// 拖动排序只改显示：默认关联、提醒、同步给别的电脑的内容都不变。
+@MainActor @Suite struct QuotaOrderTests {
+    private let defaults = UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")!
+    private let home = FileManager.default.temporaryDirectory.appending(path: "pb-order-\(UUID().uuidString)")
+    private let now = Date()
+
+    private func makeStore() -> QuotaStore { QuotaStore(defaults: defaults, directory: home) }
+
+    private func add(_ provider: String, used: Double, to store: QuotaStore) throws -> UUID {
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: used, resetsAt: now.addingTimeInterval(86400), duration: 7 * 86400)]
+        let source = QuotaSource(id: UUID(), providerID: provider, options: [:], addedAt: now)
+        try store.add(source, secret: nil, snapshot: snapshot)
+        return source.id
+    }
+
+    @Test func onlyChangesTheDisplay() throws {
+        let store = makeStore(), usage = UsageSourceConfig()
+        // 两个 Claude 都没选过关联：本机日志归先添加的那个。
+        let first = try add("claude", used: 10, to: store), second = try add("claude", used: 90, to: store), codex = try add("codex", used: 50, to: store)
+        let state = AppState(defaults: defaults, quotaStore: store, usageSources: usage, usageDatabaseURL: home.appending(path: "usage.sqlite"))
+        func synced() throws -> Data {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            return try encoder.encode(SyncState(me: "me", scannedAt: nil, sources: store.sources, states: store.states, links: store.usageLinks(usage), usage: usage, asOf: [:]))
+        }
+        let links = store.usageLinks(usage), sent = try synced()
+        #expect(links[first] == ["claude"] && links[second] == [])
+
+        #expect(store.move(codex, by: -1))
+        #expect(store.move(codex, by: -1))
+        #expect(!store.move(codex, by: -1))
+        #expect(store.move(first, by: 1))
+
+        #expect(store.displayEntries.map(\.id) == [codex, second, first])
+        #expect(state.subscriptionEntries.map(\.id) == [codex, second, first]) // 弹窗里的卡片
+        #expect(state.menuBarEligibleEntries.map(\.id) == [second, codex, first]) // 状态栏仍是剩余最少的在前
+        #expect(store.sources.map(\.id) == [first, second, codex])
+        #expect(state.alerts.entries().map(\.id) == [first, second, codex])
+        #expect(store.usageLinks(usage) == links)
+        #expect(try synced() == sent)
+    }
+
+    @Test func isRememberedAndNewOnesGoLast() throws {
+        let store = makeStore()
+        let first = try add("claude", used: 10, to: store), second = try add("codex", used: 10, to: store)
+        store.move(second, by: -1)
+        let reopened = makeStore()
+        #expect(reopened.displayEntries.map(\.id) == [second, first])
+        let third = try add("antigravity", used: 10, to: reopened)
+        #expect(reopened.displayEntries.map(\.id) == [second, first, third])
+        reopened.remove(second)
+        #expect(makeStore().displayEntries.map(\.id) == [first, third])
+    }
+}

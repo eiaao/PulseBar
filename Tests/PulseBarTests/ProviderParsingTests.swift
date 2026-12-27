@@ -1924,7 +1924,6 @@ extension QuotaHistoryStore {
         snapshot.balances = [Balance(label: LocalizedMessage("provider.spending.month", ["year": 2026, "month": 12]), value: .verbatim("$12.34"), detail: LocalizedMessage("provider.spending.utcMonth"))]
         let entry = QuotaStore.Entry(source: QuotaSource(id: UUID(), providerID: "stub", options: [:], addedAt: now), provider: Stub(), state: .init(snapshot: snapshot), effectiveRefreshMinutes: 2)
         #expect(entry.kind == .spending)
-        #expect(QuotaStore.subscriptions([entry]).isEmpty)
         #expect(entry.tightestRemaining == nil)
         #expect(snapshot.readings.isEmpty)
     }

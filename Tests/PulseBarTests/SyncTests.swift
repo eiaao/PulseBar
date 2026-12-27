@@ -1368,7 +1368,7 @@ struct MergedQuotaTests {
         let all = labels(in: page)
         #expect(!NSApp.isActive && !window.isKeyWindow)
         #expect(all.count == 4) // Codex 合卡、两张 Claude、DeepSeek 合卡
-        let codex = try #require(all.first { $0.convert($0.bounds, to: page).minX > 204 }) // 右边那一列只有它
+        let codex = all[0] // 卡片按来源的顺序排，它是第一张
         for label in [codex, all[3]] {
             try hover(page, at: label.convert(NSPoint(x: 5, y: 5), to: nil), enters: label === codex)
             try await expect("Mac Mini · WORK")

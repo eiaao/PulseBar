@@ -50,9 +50,13 @@ final class QuotaStore {
     }
 
     static let defaultRefreshKey = "pb.refreshInterval"
+    private static let displayOrderKey = "pb.quotaOrder"
     static let fallbackRefreshMinutes = 2
 
+    /// 按添加顺序。默认的用量关联和同步都看这个顺序，用户拖动排序时不动它，见 `displayOrder`。
     private(set) var sources: [QuotaSource] = []
+    /// 用户拖出来的显示顺序；没拖过是空的。没列出的排在后面，按添加顺序。
+    private(set) var displayOrder: [UUID]
     private(set) var states: [UUID: SourceState] = [:]
     /// 每次写入周期历史后递增，驱动详情页历史卡片实时重绘。
     private(set) var historyRevision: Int = 0
@@ -93,6 +97,7 @@ final class QuotaStore {
         self.defaults = defaults
         let historyStore = historyStore ?? QuotaHistoryStore(databaseURL: directory.appendingPathComponent("quota-history.sqlite"))
         self.historyStore = historyStore
+        displayOrder = (defaults.stringArray(forKey: Self.displayOrderKey) ?? []).compactMap(UUID.init)
         let savedRefresh = defaults.integer(forKey: Self.defaultRefreshKey)
         self.defaultRefreshMinutes = savedRefresh > 0
             ? QuotaSource.clampMinutes(savedRefresh)
@@ -132,10 +137,26 @@ final class QuotaStore {
         }
     }
 
-    /// 有窗口的来源，按最紧的剩余从少到多排。
-    static func subscriptions(_ entries: [Entry]) -> [Entry] {
-        entries.filter { $0.kind == .subscription }
-            .sorted { ($0.tightestRemaining ?? 101) < ($1.tightestRemaining ?? 101) }
+    /// 配置页和弹窗里显示的顺序。
+    var displayEntries: [Entry] {
+        let rank = Dictionary(uniqueKeysWithValues: displayOrder.enumerated().map { ($1, $0) })
+        return entries.enumerated().sorted { (rank[$0.element.id] ?? .max, $0.offset) < (rank[$1.element.id] ?? .max, $1.offset) }.map(\.element)
+    }
+
+    /// 和上一个（-1）或下一个（1）换位，只影响显示。到头了返回 false。
+    @discardableResult
+    func move(_ id: UUID, by step: Int) -> Bool {
+        var order = displayEntries.map(\.id)
+        guard let from = order.firstIndex(of: id), order.indices.contains(from + step) else { return false }
+        order.swapAt(from, from + step)
+        saveOrder(order)
+        onChange?()
+        return true
+    }
+
+    private func saveOrder(_ order: [UUID]) {
+        displayOrder = order
+        defaults.set(order.map(\.uuidString), forKey: Self.displayOrderKey)
     }
 
     var isAnyFetching: Bool { states.values.contains { $0.isFetching } }
@@ -213,6 +234,7 @@ final class QuotaStore {
 
     func remove(_ id: UUID) {
         sources.removeAll { $0.id == id }
+        if displayOrder.contains(id) { saveOrder(displayOrder.filter { $0 != id }) }
         states[id] = nil
         SecretStore.delete(id)
         secrets[id] = nil
