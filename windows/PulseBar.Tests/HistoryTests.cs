@@ -290,7 +290,7 @@ public sealed class HistoryTests : ChineseTests
                 "3 claude 每周 165 85 1 True 1800000000250 1799400000123 1799999000456", "4 claude 每周 5 0 0 False 1800604800000 1800000100000 1800000200000",
             });
             var m = h.Overview("m", [], now);
-            Eq("名字", (string[])[ m.Short[0].Label.Text, m.Cycles[0].Label.Text, .. h.Overview("g", [], now).Cycles.Select(x => x.Label.Text).Order()],
+            Eq("名字", (string[])[ m.Short[0].Label.Text, m.Cycles[0].Label.Text, .. h.Overview("g", [], now).Cycles.Select(x => x.Label.Text).Order(StringComparer.Ordinal)],
                 new[] { I18n.t("window.scoped.hours", ("name", "general"), ("hours", 4)), I18n.t("window.scoped.weekly", ("name", I18n.t("provider.minimax.modelName"))), "MCP", I18n.t("window.unit", ("unit", 9)) });
         }
         using (var h = new QuotaHistory(file)) h.Record("c", "claude", new(null, now.AddHours(1)) { Windows = [new("weekly", Msg.Of("window.weekly"), 9, now.AddDays(7), Week)] }, now.AddHours(1));
