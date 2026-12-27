@@ -418,7 +418,7 @@
 
   "quotaSources.subtitle": "PulseBar only reads and queries the sources added here. It asks before reading local credentials and never changes them.",
   "quotaSources.page.subtitle": "Quotas and balances come from here, and only from what you add. PulseBar asks before reading a local sign-in and never changes it.",
-  "quotaSources.page.hint": "Drag to reorder. Cards in the popover follow the same order.",
+  "quotaSources.page.hint": "Drag to reorder. Once you do, cards in the popover follow the same order.",
   "quotaSources.page.empty": "No subscriptions yet",
   "quotaSources.page.removeTitle": "Remove this subscription?",
   "quotaSources.add": "Add subscription",

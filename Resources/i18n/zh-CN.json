@@ -418,7 +418,7 @@
 
   "quotaSources.subtitle": "只读取和请求这里添加的来源。读本机凭证前会先征得你同意，凭证不会被改写。",
   "quotaSources.page.subtitle": "额度和余额从这里读取，只读取你添加的。读本机登录信息前会先问你，也不会改动它。",
-  "quotaSources.page.hint": "拖动可以调整顺序，弹窗里的卡片也按这个顺序排。",
+  "quotaSources.page.hint": "拖动可以调整顺序，拖动后弹窗里的卡片也按这个顺序排。",
   "quotaSources.page.empty": "还没有添加订阅",
   "quotaSources.page.removeTitle": "移除这个订阅？",
   "quotaSources.add": "添加订阅",

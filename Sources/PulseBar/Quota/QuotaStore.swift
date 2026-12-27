@@ -137,7 +137,7 @@ final class QuotaStore {
         }
     }
 
-    /// 配置页和弹窗里显示的顺序。
+    /// 订阅页上的顺序；拖动过以后弹窗也用它。
     var displayEntries: [Entry] {
         let rank = Dictionary(uniqueKeysWithValues: displayOrder.enumerated().map { ($1, $0) })
         return entries.enumerated().sorted { (rank[$0.element.id] ?? .max, $0.offset) < (rank[$1.element.id] ?? .max, $1.offset) }.map(\.element)

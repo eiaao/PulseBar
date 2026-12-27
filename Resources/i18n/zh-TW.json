@@ -418,7 +418,7 @@
 
   "quotaSources.subtitle": "PulseBar 只會讀取及查詢在此加入的來源。讀取本機憑證前會先徵求你的同意，且絕不會更改憑證。",
   "quotaSources.page.subtitle": "額度與餘額從這裡讀取，且只讀取你加入的。讀取本機登入資訊前會先詢問你，也不會更改它。",
-  "quotaSources.page.hint": "拖移即可調整順序，彈出視窗裡的卡片也依此排列。",
+  "quotaSources.page.hint": "拖移即可調整順序，拖移後彈出視窗裡的卡片也依此排列。",
   "quotaSources.page.empty": "尚未加入訂閱",
   "quotaSources.page.removeTitle": "要移除這個訂閱嗎？",
   "quotaSources.add": "加入訂閱",

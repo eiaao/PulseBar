@@ -418,7 +418,7 @@
 
   "quotaSources.subtitle": "PulseBar solo lee y consulta las fuentes añadidas aquí. Pide permiso antes de leer credenciales locales y nunca las modifica.",
   "quotaSources.page.subtitle": "Las cuotas y los saldos salen de aquí, solo de lo que añadas. PulseBar pregunta antes de leer una sesión local y nunca la modifica.",
-  "quotaSources.page.hint": "Arrastra para reordenar. Las tarjetas de la ventana emergente siguen el mismo orden.",
+  "quotaSources.page.hint": "Arrastra para reordenar. Al hacerlo, las tarjetas de la ventana emergente siguen el mismo orden.",
   "quotaSources.page.empty": "Aún no hay suscripciones",
   "quotaSources.page.removeTitle": "¿Eliminar esta suscripción?",
   "quotaSources.add": "Añadir suscripción",

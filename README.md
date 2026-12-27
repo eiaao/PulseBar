@@ -21,7 +21,7 @@ Shows how much quota you have left across your AI coding tools, and how many tok
 ## Features
 
 - **Menu bar at a glance**: remaining quota for 1–5 sources, with optional rotation if you have more, plus today's tokens, TPM and RPM. Turn each item on or off and drag to reorder.
-- **Quota overview**: every provider on one page, with the one running lowest named at the top. Drag to reorder them under **Settings → Subscriptions**.
+- **Quota overview**: every provider on one page, with the lowest remaining first. Drag them under **Settings → Subscriptions** to use your own order instead.
 - **Quota details**: pace markers, estimated run-out time, history by cycle, and reset credits with their expiry dates.
 - **Daily trend**: a continuous quota curve and daily bars for each subscription, with tokens and estimated value from the usage sources you link; pay-as-you-go accounts show balance and daily spend. Quota is recorded from the first launch of this version onward.
 - **Local usage**: tokens and estimated API value for today, 7 days or 30 days, by source, model and project, with request rates and an 18-week heatmap. Pick a project to see only its usage.

@@ -111,6 +111,22 @@ import Testing
         #expect(store.displayEntries.map(\.id) == [ids[1], ids[2], ids[0], ids[3]])
     }
 
+    /// 没拖动过：弹窗和以前一样，剩余最少的在前；订阅页按添加顺序，不跟着额度跳。拖动过以后都按用户的，新添加的在最后。
+    @Test func popoverFollowsTheUserOnlyAfterDragging() throws {
+        let store = makeStore()
+        let state = AppState(defaults: defaults, quotaStore: store, usageSources: UsageSourceConfig(), usageDatabaseURL: home.appending(path: "usage.sqlite"))
+        let plenty = try add("claude", used: 10, to: store), low = try add("codex", used: 90, to: store)
+        #expect(state.panelEntries.map(\.id) == [low, plenty])
+        #expect(store.displayEntries.map(\.id) == [plenty, low])
+
+        store.move(low, by: -1)
+        store.move(low, by: 1) // 拖回原处也算拖动过
+        #expect(state.panelEntries.map(\.id) == [plenty, low])
+        let lowest = try add("antigravity", used: 99, to: store)
+        #expect(state.panelEntries.map(\.id) == [plenty, low, lowest])
+        #expect(store.displayEntries.map(\.id) == [plenty, low, lowest])
+    }
+
     @Test func isRememberedAndNewOnesGoLast() throws {
         let store = makeStore()
         let first = try add("claude", used: 10, to: store), second = try add("codex", used: 10, to: store)

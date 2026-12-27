@@ -418,7 +418,7 @@
 
   "quotaSources.subtitle": "PulseBar legge e interroga solo le fonti aggiunte qui. Chiede il permesso prima di leggere credenziali locali e non le modifica mai.",
   "quotaSources.page.subtitle": "Quote e saldi arrivano da qui, solo da ciò che aggiungi. PulseBar chiede prima di leggere un accesso locale e non lo modifica mai.",
-  "quotaSources.page.hint": "Trascina per riordinare. Le schede nel popover seguono lo stesso ordine.",
+  "quotaSources.page.hint": "Trascina per riordinare. Da quel momento le schede nel popover seguono lo stesso ordine.",
   "quotaSources.page.empty": "Ancora nessun abbonamento",
   "quotaSources.page.removeTitle": "Rimuovere questo abbonamento?",
   "quotaSources.add": "Aggiungi abbonamento",

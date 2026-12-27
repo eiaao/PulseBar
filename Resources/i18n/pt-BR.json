@@ -418,7 +418,7 @@
 
   "quotaSources.subtitle": "O PulseBar lê e consulta apenas as fontes adicionadas aqui. Ele pede permissão antes de ler credenciais locais e nunca as altera.",
   "quotaSources.page.subtitle": "As cotas e os saldos vêm daqui, só do que você adicionar. O PulseBar pergunta antes de ler uma sessão local e nunca a altera.",
-  "quotaSources.page.hint": "Arraste para reordenar. Os cartões do popover seguem a mesma ordem.",
+  "quotaSources.page.hint": "Arraste para reordenar. Depois disso, os cartões do popover seguem a mesma ordem.",
   "quotaSources.page.empty": "Ainda não há assinaturas",
   "quotaSources.page.removeTitle": "Remover esta assinatura?",
   "quotaSources.add": "Adicionar assinatura",

@@ -418,7 +418,7 @@
 
   "quotaSources.subtitle": "PulseBarが読み取り、問い合わせるのは、ここに追加したソースだけです。Mac上の認証情報は同意を得てから読み取り、変更することはありません。",
   "quotaSources.page.subtitle": "利用枠と残高はここから読み取ります。対象は追加したものだけです。Macのログイン情報は確認してから読み取り、変更することはありません。",
-  "quotaSources.page.hint": "ドラッグで並べ替えられます。ポップオーバーのカードも同じ順番になります。",
+  "quotaSources.page.hint": "ドラッグで並べ替えられます。並べ替えると、ポップオーバーのカードも同じ順番になります。",
   "quotaSources.page.empty": "サブスクリプションがまだありません",
   "quotaSources.page.removeTitle": "このサブスクリプションを削除しますか？",
   "quotaSources.add": "サブスクリプションを追加",

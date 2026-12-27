@@ -407,16 +407,22 @@ final class AppState {
         return ([mine] + online.compactMap(remote)).min()
     }
 
-    /// 额度页的卡片，按用户排的顺序：同一账号只有一张，不管在几台机器上。没打开同步时就是本机的来源。
+    /// 额度页的卡片，按订阅页上的顺序：同一账号只有一张，不管在几台机器上。没打开同步时就是本机的来源。
     var entries: [QuotaStore.Entry] {
         guard sync.isOn else { return quotaStore.displayEntries }
         return QuotaMerger(me: sync.me, localName: sync.deviceName, devices: sync.devices, links: sync.links, overrides: quotaGroups, now: Date())
             .entries(quotaStore.displayEntries, usageLinks: quotaStore.usageLinks(usageSources))
     }
 
-    var subscriptionEntries: [QuotaStore.Entry] { entries.filter { $0.kind == .subscription } }
+    /// 用户没拖动过顺序时，剩余最少的在前；拖动过就完全按用户的。
+    var subscriptionEntries: [QuotaStore.Entry] {
+        let entries = entries.filter { $0.kind == .subscription }
+        return quotaStore.displayOrder.isEmpty ? entries.sorted { ($0.tightestRemaining ?? 101) < ($1.tightestRemaining ?? 101) } : entries
+    }
     /// 余额和花费：各占一行，排在有窗口的后面。
     var moneyEntries: [QuotaStore.Entry] { entries.filter { $0.kind != .subscription } }
+    /// 面板上从上到下的顺序。
+    var panelEntries: [QuotaStore.Entry] { subscriptionEntries + moneyEntries }
 
     /// 让这张卡和另一张合成一张；`nil` 表示拆开，每个来源各一张。
     func group(_ entry: QuotaStore.Entry, with other: QuotaStore.Entry?) {
@@ -672,7 +678,7 @@ final class AppState {
 
     /// 和面板上的卡片、状态栏上的今日用量同一份数据。
     private var statusFile: StatusFile {
-        StatusFile(entries: entries, usage: statusUsage, usageReadAt: usageUpdatedAt, calendar: calendar, now: Date())
+        StatusFile(entries: panelEntries, usage: statusUsage, usageReadAt: usageUpdatedAt, calendar: calendar, now: Date())
     }
 
     private func updateStatusFile() {

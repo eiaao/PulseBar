@@ -33,7 +33,7 @@ struct QuotasTabView: View {
     }
 
     /// 详情页左右切换的顺序 = 总览上的顺序。
-    private var navigationOrder: [QuotaStore.Entry] { state.subscriptionEntries + state.moneyEntries }
+    private var navigationOrder: [QuotaStore.Entry] { state.panelEntries }
 
     // MARK: 总览
 

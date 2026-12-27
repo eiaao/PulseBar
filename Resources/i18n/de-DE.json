@@ -418,7 +418,7 @@
 
   "quotaSources.subtitle": "PulseBar liest und kontaktiert nur die hier hinzugefügten Quellen. Lokale Anmeldedaten werden erst nach deiner Zustimmung gelesen und nie geändert.",
   "quotaSources.page.subtitle": "Kontingente und Guthaben kommen von hier, und nur von dem, was du hinzufügst. PulseBar fragt, bevor es eine lokale Anmeldung liest, und ändert sie nie.",
-  "quotaSources.page.hint": "Zum Sortieren ziehen. Die Karten im Popover folgen derselben Reihenfolge.",
+  "quotaSources.page.hint": "Zum Sortieren ziehen. Danach folgen auch die Karten im Popover dieser Reihenfolge.",
   "quotaSources.page.empty": "Noch keine Abos",
   "quotaSources.page.removeTitle": "Dieses Abo entfernen?",
   "quotaSources.add": "Abo hinzufügen",
