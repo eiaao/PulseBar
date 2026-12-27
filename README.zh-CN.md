@@ -152,24 +152,23 @@ dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:De
 
 ## 安装
 
-每个版本的安装文件都放在 [Releases](https://github.com/eiaao/PulseBar/releases) 页面：macOS 用 `.dmg`，Windows 用名字里带 `setup` 的 `.exe`。文件名带 `unsigned` 的没有开发者签名，第一次打开会被系统拦下。
+每个版本的安装文件都放在 [Releases](https://github.com/eiaao/PulseBar/releases) 页面：macOS 用 `.dmg`，Windows 用名字里带 `setup` 的 `.exe`。macOS 版已经签名并公证。Windows 安装程序还没有签名，所以文件名带 `unsigned`，运行时 Windows 会提醒。
 
 应用里的检查更新只看正式版；有没有新的预发布版，要自己到 Releases 页面看。
 
 ### macOS
 
-1. 用访达把 PulseBar 拖进“应用程序”，不要直接在磁盘映像里打开。
-2. 打开一次。系统提示无法验证时点“完成”，不要点“移到废纸篓”。
-3. 一小时内到“系统设置 → 隐私与安全性”，在“安全性”下面点“仍要打开”，再输入登录密码。
+1. 打开 `.dmg`，把 PulseBar 拖进“应用程序”。不要直接在磁盘映像里打开。
+2. 从“应用程序”里打开 PulseBar。系统会问一次要不要打开从互联网下载的应用，点“打开”。
 
-更新到下一个未签名版本时要重做一遍，系统还会再问一次能不能读以前存的 API key 和同步码，选“始终允许”。
+以前用 0.2.0 的，系统会再问一次能不能读以前存的 API key 和同步码，选“始终允许”。
 
 ### Windows
 
 1. 运行安装程序。不要管理员权限，也不用另装 .NET。
 2. Windows 提示已保护你的电脑时，点“更多信息”，再点“仍要运行”。
 
-Windows 11 开着“智能应用控制”时会拦下未签名的应用，而且不能单独放行某一个。
+Windows 11 开着“智能应用控制”时，可能直接不让装，而且不能单独放行某一个应用。
 
 在 Windows 设置里卸载。设置、历史记录和存过的 key 会保留。
 

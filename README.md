@@ -152,24 +152,23 @@ PulseBar follows the system language by default. Change it under **Settings → 
 
 ## Install
 
-Each release on the [Releases](https://github.com/eiaao/PulseBar/releases) page has a `.dmg` for macOS and a `setup` `.exe` for Windows. Files whose names contain `unsigned` have no developer signature, so the system blocks them the first time.
+Each release on the [Releases](https://github.com/eiaao/PulseBar/releases) page has a `.dmg` for macOS and a `setup` `.exe` for Windows. The macOS app is signed and notarized. The Windows installer is not signed yet, so its name contains `unsigned` and Windows warns you when you run it.
 
 Update checks only look for regular releases. For a newer pre-release, check the Releases page yourself.
 
 ### macOS
 
-1. Drag PulseBar to **Applications** in Finder. Do not open it from the disk image.
-2. Open it once. When macOS says it cannot verify the app, choose **Done**, not **Move to Trash**.
-3. Within an hour, go to **System Settings → Privacy & Security**, choose **Open Anyway** under **Security**, and enter your login password.
+1. Open the `.dmg` and drag PulseBar to **Applications**. Do not open it from the disk image.
+2. Open PulseBar from **Applications**. macOS asks once whether to open an app downloaded from the internet. Choose **Open**.
 
-You need to do this again for each new unsigned version. macOS also asks again whether PulseBar may read the API keys and sync code you saved earlier; choose **Always Allow**.
+If you used 0.2.0, macOS asks once more whether PulseBar may read the API keys and sync code you saved earlier; choose **Always Allow**.
 
 ### Windows
 
 1. Run the `setup` file. It needs no administrator rights and no separate .NET.
 2. When Windows says it protected your PC, choose **More info**, then **Run anyway**.
 
-If Smart App Control is on in Windows 11, it blocks unsigned apps and has no way to allow just one.
+If Smart App Control is on in Windows 11, it may refuse to install PulseBar, and there is no way to allow just one app.
 
 Uninstall PulseBar in Windows Settings. Settings, history and saved keys are kept.
 
