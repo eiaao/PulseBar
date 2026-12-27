@@ -127,7 +127,7 @@ OpenCode 也这样打开。有没有变化看签名：有 `-wal` 时取 `-wal` �
 
 ## 七、自定义来源
 
-用户在配置页添加另一个 Claude Code 数据目录（例如用 `CLAUDE_CONFIG_DIR` 另设的 `~/.glm-claude`），它就是一个独立来源，与内置三个并列。不自动发现，也不并入 Claude Code。
+用户在“配置 → 本机用量”（Windows 版是“用量来源”）里添加另一个 Claude Code 数据目录（例如用 `CLAUDE_CONFIG_DIR` 另设的 `~/.glm-claude`），它就是一个独立来源，与内置三个并列。不自动发现，也不并入 Claude Code。
 
 - **存储**：配置在 `usage-sources.json`，只记关掉的来源和自定义来源；用量仍在原来的两张表里，`source` 存来源的 UUID。
 - **添加**：目录里要有 `projects`；按 `projects` 的设备号和 inode 判断重复，符号链接或大小写不同的写法也认得出。只读 `projects`，不读含密钥的设置文件。
@@ -189,7 +189,7 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 
 ## 十二、统计时区
 
-设置 → 通用 → 时区，默认跟随系统，也可以指定一个 IANA 时区；存在偏好设置的 `pb.timeZone`，没有这一项就是跟随系统，系统不认识的名称也按跟随系统处理。
+配置 → 通用 → 统计时区，默认跟随系统，也可以指定一个 IANA 时区；存在偏好设置的 `pb.timeZone`，没有这一项就是跟随系统，系统不认识的名称也按跟随系统处理。
 
 - 今日、每日趋势、热力图、各期历史的日期、图上的钟点，都用 `AppState.calendar` 这一个日历；界面里从 `@Environment(\.calendar)` 取，不要用 `Calendar.current`。
 - 换了时区，或者跟随系统时系统换了时区，马上从中间合计重新分天，不用重新扫描。

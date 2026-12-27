@@ -21,7 +21,7 @@ Shows how much quota you have left across your AI coding tools, and how many tok
 ## Features
 
 - **Menu bar at a glance**: remaining quota for 1–5 sources, with optional rotation if you have more, plus today's tokens, TPM and RPM. Turn each item on or off and drag to reorder.
-- **Quota overview**: every provider on one page, sorted with the lowest remaining percentage first.
+- **Quota overview**: every provider on one page, with the one running lowest named at the top. Drag to reorder them under **Settings → Subscriptions**.
 - **Quota details**: pace markers, estimated run-out time, history by cycle, and reset credits with their expiry dates.
 - **Daily trend**: a continuous quota curve and daily bars for each subscription, with tokens and estimated value from the usage sources you link; pay-as-you-go accounts show balance and daily spend. Quota is recorded from the first launch of this version onward.
 - **Local usage**: tokens and estimated API value for today, 7 days or 30 days, by source, model and project, with request rates and an 18-week heatmap. Pick a project to see only its usage.
@@ -53,9 +53,9 @@ Shows how much quota you have left across your AI coding tools, and how many tok
   <img src="docs/screenshots/en/settings-quota-sources.png" width="740" alt="Quota source settings listing all eight providers">
 </p>
 
-## Quota sources
+## Subscriptions
 
-PulseBar only reads and queries the sources you add.
+Add them under **Settings → Subscriptions → Add subscription**. PulseBar only reads and queries the sources you add.
 
 | Provider | What it shows | Access |
 | --- | --- | --- |
@@ -99,7 +99,7 @@ You can add the same provider more than once and give each source its own refres
 - **Existing sign-ins are read-only.** PulseBar asks before reading them and never refreshes or rewrites them, because a refresh could sign you out of the official client. If a sign-in expires, sign in again there.
 - **API keys you enter** are stored in the macOS Keychain.
 - **Quota requests go to the provider.** Local logs and usage statistics are never sent to a server.
-- **Update checks** ask for the latest version number once a day from pulsebar.top, which redirects to GitHub. The request says nothing about you or your computer, and you can turn it off under **Settings → General**.
+- **Update checks** ask for the latest version number once a day from pulsebar.top, which redirects to GitHub. The request says nothing about you or your computer, and you can turn it off under **Settings → About & updates**.
 - **Syncing between computers is off by default.** If you turn it on under **Settings → Devices**, quotas, usage statistics and source names go directly, encrypted, to computers in the same local network that use the same sync code. No server is involved. API keys, sign-in credentials, account emails, conversations and project paths are never sent. Anyone who knows the sync code can see this data, so keep it private. The format is described in [docs/sync-protocol.md](docs/sync-protocol.md) (in Chinese).
 - **Endpoints can change.** DeepSeek and the sources marked \* but not † use documented public APIs or CLIs, and Antigravity uses `agy usage`. The rest are endpoints the official clients use internally. If a source fails to refresh entirely, PulseBar keeps its last snapshot and shows the reason. If only one part of a combined source such as Grok Build / Grok Bot fails, the part that succeeded is updated and a note explains what is missing.
 
@@ -113,10 +113,10 @@ PulseBar reads the local records of **Claude Code**, **Codex**, **Antigravity CL
 - **Projects**: requests are grouped by the folder they were made in. Claude Code worktrees under `.claude/worktrees` count toward their repository. Antigravity logs do not say which folder was used, and synced usage from other computers does not include projects, so both are shown separately.
 - **Rates**: RPM and TPM over 10-minute windows, with the current value, a 24-hour chart and the peak. Only requests with recognizable usage in the local logs are counted, so this does not show how much rate limit headroom you have left.
 - **Export**: saves the range you are viewing as CSV, one row per day, source, model and project, ready for Excel. Full paths and accounts are left out.
-- **Status line scripts**: turn on “Write status.json” in Settings → General, and each refresh writes remaining quota, reset times and today’s tokens to a file, without accounts, paths or project names. Off by default. For the fields and a Claude Code status line example, see [docs/status-file.md](docs/status-file.md) (in Chinese).
+- **Status line scripts**: turn on “Write status.json” in Settings → About & updates, and each refresh writes remaining quota, reset times and today’s tokens to a file, without accounts, paths or project names. Off by default. For the fields and a Claude Code status line example, see [docs/status-file.md](docs/status-file.md) (in Chinese).
 - **Estimated value**: calculated from standard API prices. It is not a bill. Models without a known price are marked as unpriced.
 - **Relocated directories**: if `CODEX_HOME` is set, Codex quotas and logs are both read from there. Copilot CLI and Kimi Code use `COPILOT_HOME` and `KIMI_CODE_HOME`, and OpenCode follows `XDG_DATA_HOME`. Apps opened from Finder do not see variables set in your shell.
-- **Custom directories**: if you use `CLAUDE_CONFIG_DIR`, add that directory under **Settings → Usage sources → Add source**. It is counted as a separate source, and every source can be turned off.
+- **Custom directories**: if you use `CLAUDE_CONFIG_DIR`, add that directory under **Settings → Local usage → Add folder**. It is counted as a separate source, and every source can be turned off.
 
 See [docs/local-usage.md](docs/local-usage.md) (in Chinese) for the design and known limitations.
 
@@ -129,6 +129,7 @@ The Windows version is a preview. It covers the same 28 providers, quota history
 - `status.json` is written to `%LOCALAPPDATA%\PulseBar\status.json`. There are status line examples for Claude Code on Windows and inside WSL.
 - API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
 - If Windows Firewall isn’t letting PulseBar through, other computers can’t see this one’s data. Settings → Devices tells you, and **Allow local network connections** fixes it with administrator permission.
+- The settings window still has its earlier four pages: General, Quota sources, Usage sources and Devices. What macOS shows under Menu bar, Alerts and About & updates is in General here; providers are added under Quota sources and custom directories under Usage sources. Quotas in the panel are sorted by lowest remaining and can’t be dragged.
 - Quota alerts, opening at login and update checks work as on macOS and are in Settings → General. Antigravity and Grok Build have not been checked with a real account on Windows. CLIs must be installed on Windows itself, not in WSL; for `arkcli`, `bl`, `qodercli` and `grok`, both npm and the official installer work.
 
 Building needs the .NET 10 SDK; the computer that runs it does not need .NET:
