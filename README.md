@@ -44,13 +44,13 @@ Shows how much quota you have left across your AI coding tools, and how many tok
 </p>
 
 <p align="center">
-  <strong>General settings</strong><br><br>
-  <img src="docs/screenshots/en/settings-general.png" width="740" alt="General settings with language, time zone, appearance, menu bar items, alerts, startup and updates">
+  <strong>Subscriptions</strong><br><br>
+  <img src="docs/screenshots/en/settings-subscriptions.png" width="740" alt="Subscriptions page in Settings listing eight subscriptions, each with its lowest remaining quota or balance">
 </p>
 
 <p align="center">
-  <strong>Quota sources</strong><br><br>
-  <img src="docs/screenshots/en/settings-quota-sources.png" width="740" alt="Quota source settings listing all eight providers">
+  <strong>Add subscription</strong><br><br>
+  <img src="docs/screenshots/en/settings-add-subscription.png" width="740" alt="Add subscription page with search, tools found on this computer, and 28 providers grouped into coding tools, plans from Chinese providers and model APIs">
 </p>
 
 ## Subscriptions

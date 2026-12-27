@@ -44,13 +44,13 @@
 </p>
 
 <p align="center">
-  <strong>通用设置</strong><br><br>
-  <img src="docs/screenshots/zh-CN/settings-general.png" width="740" alt="通用设置：语言、时区、外观、状态栏内容、提醒、启动与更新">
+  <strong>订阅</strong><br><br>
+  <img src="docs/screenshots/zh-CN/settings-subscriptions.png" width="740" alt="配置窗口的订阅页：八个已添加的订阅，各自显示最紧的一项剩余额度或余额">
 </p>
 
 <p align="center">
-  <strong>额度来源</strong><br><br>
-  <img src="docs/screenshots/zh-CN/settings-quota-sources.png" width="740" alt="额度来源设置：八家厂商">
+  <strong>添加订阅</strong><br><br>
+  <img src="docs/screenshots/zh-CN/settings-add-subscription.png" width="740" alt="添加订阅页：搜索框、在这台电脑上找到的工具，以及按编程工具、国内套餐、模型 API 分类的 28 家厂商">
 </p>
 
 ## 订阅
