@@ -19,8 +19,11 @@ public sealed record ProviderContext(QuotaSource Source, string? Secret, Provide
     public string? AccountKey(string? account, string? site = null) => string.IsNullOrEmpty(account) ? null : SyncId.Account(Source.Provider, site ?? Source.Site?.Id ?? "", account);
 }
 
+/// 在添加页归到哪一类。
+public enum ProviderCategory { CodingTool, ChinaPlan, ModelAPI }
+
 /// 一家厂商。`Key` 不为空表示要用户填 API key，否则读本机登录，添加前先列出 `Disclosures`。
-public sealed record ProviderInfo(string Id, string Name, string Brand, Func<ProviderContext, Task<ProviderSnapshot>> Fetch)
+public sealed record ProviderInfo(string Id, string Name, string Brand, ProviderCategory Category, Func<ProviderContext, Task<ProviderSnapshot>> Fetch)
 {
     public bool IsBalance { get; init; }
     /// 只查得到花了多少，没有余额和上限（OpenAI API、Claude API）。不画环，不算剩余，不提醒；
@@ -33,7 +36,11 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
     /// 要用哪种 key、权限有多大，写在 key 输入框下面。
     public Msg? KeyNote { get; init; }
     public Func<string, Disclosure[]> Disclosures { get; init; } = _ => [];
+    /// 命令行工具的默认位置，和在 PATH 里找时用的文件名。
     public string[] Tools { get; init; } = [];
+    public string[] Commands { get; init; } = [];
+    /// 装了这个应用就会有的目录。能从登录目录、命令行工具看出来的不用写。
+    public string[] Folders { get; init; } = [];
     /// 添加时预填的刷新间隔；为空就跟随通用设置。
     public int? SuggestedMinutes { get; init; }
     /// 搜索用的别名：公司名、产品名，和名称不同但用户会输入的。
@@ -41,11 +48,22 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
     public bool HasRoot => Id is "claude" or "codex";
     public string Summary => I18n.t($"provider.{Id}.summary");
 
-    /// 按空格拆成几个词，每个词都要在名称、别名、站点或 `extra` 里出现；不分大小写和全半角。没输入时都算匹配。
-    public bool Matches(string query, params string[] extra)
+    /// 这台电脑上有没有装：只看默认目录和程序文件在不在，不打开，也不运行。
+    /// WSL 里的不看：访问没运行的发行版会把它启动。
+    public bool IsInstalled
+    {
+        get
+        {
+            static bool Here(string path) => Wsl.DistroOf(path) is null;
+            return Folders.Concat(HasRoot ? [DefaultRoot(Id)] : []).Where(Here).Any(Directory.Exists) || CommandLine.Places(this).Where(Here).Any(File.Exists);
+        }
+    }
+
+    /// 按空格拆成几个词，每个词都要在名称、别名或站点里出现；不分大小写和全半角。没输入时都算匹配。
+    public bool Matches(string query)
     {
         const CompareOptions loose = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreWidth;
-        string[] texts = [Name, .. Keywords, .. Regions.Select(r => r.Name.Text), .. extra];
+        string[] texts = [Name, .. Keywords, .. Regions.Select(r => r.Name.Text)];
         return query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).All(word => texts.Any(x => CultureInfo.InvariantCulture.CompareInfo.IndexOf(x, word, loose) >= 0));
     }
 
@@ -69,102 +87,103 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Func<Pro
     static ProviderRegion China(string host, string shown, string key = "provider.regionChina") => new("china", Msg.Of(key, ("host", shown)), host);
     static ProviderRegion International(string host, string shown) => new("international", Msg.Of("provider.regionInternational", ("host", shown)), host);
 
+    /// 添加页每一类里按这个先后排。
     public static readonly ProviderInfo[] All =
     [
-        new("claude", "Claude", "claude", ClaudeProvider.Fetch) { Keywords = ["Anthropic"], Disclosures = root => [
+        new("claude", "Claude", "claude", ProviderCategory.CodingTool, ClaudeProvider.Fetch) { Keywords = ["Anthropic"], Disclosures = root => [
             D(DisclosureKind.File, Msg.Of("provider.claude.file.title", ("path", Path.Combine(root, ".credentials.json"))), "provider.claude.file.detail"),
             D(DisclosureKind.File, Msg.Of("provider.claude.file.title", ("path", ClaudeProvider.AccountPath(root))), "provider.claude.account.detail"),
             D(DisclosureKind.File, Msg.Of("provider.claude.version.title"), "provider.claude.version.detail"),
             D(DisclosureKind.Network, Msg.Of("provider.claude.network.title"), "provider.claude.network.detail")] },
-        new("codex", "Codex", "codex", CodexProvider.Fetch) { Keywords = ["OpenAI", "ChatGPT"], Disclosures = root => [
+        new("codex", "Codex", "codex", ProviderCategory.CodingTool, CodexProvider.Fetch) { Keywords = ["OpenAI", "ChatGPT"], Disclosures = root => [
             D(DisclosureKind.File, Msg.Of("provider.codex.file.title", ("path", Path.Combine(root, "auth.json"))), "provider.codex.file.detail"),
             D(DisclosureKind.Network, Msg.Of("provider.codex.usage.title"), "provider.codex.usage.detail"),
             D(DisclosureKind.Network, Msg.Of("provider.codex.resets.title"), "provider.codex.resets.detail")] },
-        new("antigravity", "Antigravity", "antigravity", AntigravityProvider.Fetch)
+        new("antigravity", "Antigravity", "antigravity", ProviderCategory.CodingTool, AntigravityProvider.Fetch)
         {
-            Keywords = ["Google", "Gemini", "agy"], Tools = [@"%LOCALAPPDATA%\agy\bin\agy.exe", @"%USERPROFILE%\.local\bin\agy.exe"],
+            Keywords = ["Google", "Gemini", "agy"], Tools = [@"%LOCALAPPDATA%\agy\bin\agy.exe", @"%USERPROFILE%\.local\bin\agy.exe"], Commands = ["agy.exe"],
             Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.antigravity.command.title"), "provider.antigravity.command.detail")],
         },
-        new("grokbot", "Grok Build / Grok Bot", "cursor", GrokBotProvider.Fetch) { Keywords = ["Cursor", "xAI", "The X Subscription"], Disclosures = _ => [
+        new("grokbot", "Grok Build / Grok Bot", "cursor", ProviderCategory.CodingTool, GrokBotProvider.Fetch) { Folders = [GrokBotHome, GrokBuildHome], Keywords = ["Cursor", "xAI", "The X Subscription"], Disclosures = _ => [
             D(DisclosureKind.File, Msg.Of("win.readFile", ("path", Path.Combine(GrokBotHome, "sand-secrets.json"))), "provider.grokbot.file.detail"),
             D(DisclosureKind.Key, Msg.Of("provider.grokbot.keychain.title"), "provider.grokbot.keychain.detail"),
             D(DisclosureKind.Database, Msg.Of("provider.grokbot.database.title"), "provider.grokbot.database.detail"),
             D(DisclosureKind.Network, Msg.Of("provider.grokbot.network.title"), "provider.grokbot.network.detail")] },
-        new("kimi", "Kimi", "kimi", KeyProviders.Kimi)
-        { Keywords = ["Moonshot", "月之暗面"], Key = ("Kimi Code API key", "sk-…", "https://www.kimi.com/code/console"), Regions = [China("api.kimi.com", "kimi.com", "provider.kimi.regionChina"), International("api.kimi.ai", "kimi.ai")] },
-        // 两个站的账号、key 和余额互不相通。
-        new("moonshot", "Kimi Open Platform", "moonshot", KeyProviders.Moonshot)
+        new("grokcli", "Grok CLI", "grok", ProviderCategory.CodingTool, GrokCliProvider.Fetch)
         {
-            IsBalance = true, Keywords = ["Moonshot", "月之暗面", "Kimi 开放平台"], Key = (Msg.Of("provider.moonshot.keyLabel"), "sk-…", "https://platform.kimi.com/console/api-keys"),
-            Regions = [China("api.moonshot.cn", "platform.kimi.com", "provider.kimi.regionChina"), International("api.moonshot.ai", "platform.kimi.ai")],
+            Keywords = ["xAI", "SuperGrok"], Tools = GrokCliProvider.Tools, Commands = ["grok.exe", "grok.cmd"], SuggestedMinutes = 10,
+            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "grok agent stdio")), "provider.grokcli.detail")],
         },
-        new("glm", "GLM", "zai", KeyProviders.Glm)
+        new("copilot", "GitHub Copilot", "copilot", ProviderCategory.CodingTool, CopilotProvider.Fetch)
+        {
+            Tools = CopilotProvider.Tools, Commands = ["copilot.exe", "copilot.cmd"], SuggestedMinutes = 10, // 每次都要启动一个程序，额度又多是按月算的，不用跟着通用的间隔
+            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.copilot.command.title"), "provider.copilot.command.detail")],
+        },
+        new("factory", "Factory Droid", "factory", ProviderCategory.CodingTool, KeyProviders.Factory) { Keywords = ["Factory AI", "Droid Core"], Key = ("Factory API key", "fk-…", "https://app.factory.ai/settings/api-keys"), ApiHost = "api.factory.ai" },
+        new("opencodego", "OpenCode Go", "opencode", ProviderCategory.CodingTool, KeyProviders.OpenCodeGo) { Keywords = ["Zen"], Key = ("OpenCode Go API key", "sk-…", "https://opencode.ai/docs/console/go/"), ApiHost = "opencode.ai" },
+        new("commandcode", "Command Code", "commandcode", ProviderCategory.CodingTool, KeyProviders.CommandCode) { Key = ("Command Code API key", "user_…", "https://commandcode.ai/studio"), ApiHost = "api.commandcode.ai" },
+        new("qoder", "Qoder", "qoder", ProviderCategory.CodingTool, QoderProvider.Fetch)
+        {
+            Keywords = ["qodercli"], Tools = QoderProvider.Tools, Commands = ["qodercli.cmd", "qodercli.exe"], SuggestedMinutes = 10,
+            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "qodercli --print --input-format stream-json")), "provider.qoder.detail")],
+        },
+        new("muse", "Muse Code", "muse", ProviderCategory.CodingTool, MuseProvider.Fetch)
+        {
+            Keywords = ["Meta"], Tools = MuseProvider.Tools, Commands = ["muse.cmd", "muse.exe"], SuggestedMinutes = 10,
+            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "muse usage --json")), "provider.muse.detail")],
+        },
+        new("kimi", "Kimi", "kimi", ProviderCategory.ChinaPlan, KeyProviders.Kimi)
+        { Keywords = ["Moonshot", "月之暗面"], Key = ("Kimi Code API key", "sk-…", "https://www.kimi.com/code/console"), Regions = [China("api.kimi.com", "kimi.com", "provider.kimi.regionChina"), International("api.kimi.ai", "kimi.ai")] },
+        new("glm", "GLM", "zai", ProviderCategory.ChinaPlan, KeyProviders.Glm)
         { Keywords = ["Z.ai", "Zhipu", "智谱"], Key = ("GLM Coding Plan API key", "xxxxxxxx.xxxxxxxx", "https://open.bigmodel.cn/usercenter/apikeys"), Regions = [China("open.bigmodel.cn", "open.bigmodel.cn"), International(KeyProviders.ZaiHost, KeyProviders.ZaiHost)] },
-        new("minimax", "MiniMax", "minimax", KeyProviders.MiniMax)
+        new("minimax", "MiniMax", "minimax", ProviderCategory.ChinaPlan, KeyProviders.MiniMax)
         { Keywords = ["稀宇"], Key = (Msg.Of("provider.minimax.keyLabel"), "eyJ…", "https://platform.minimaxi.com/user-center/payment/token-plan"), Regions = [China("api.minimaxi.com", "minimaxi.com"), International("api.minimax.io", "minimax.io")] },
-        new("deepseek", "DeepSeek", "deepseek", KeyProviders.DeepSeek)
-        { IsBalance = true, Keywords = ["深度求索"], Key = ("DeepSeek API key", "sk-…", "https://platform.deepseek.com/api_keys"), ApiHost = "api.deepseek.com" },
-        new("opencodego", "OpenCode Go", "opencode", KeyProviders.OpenCodeGo) { Keywords = ["Zen"], Key = ("OpenCode Go API key", "sk-…", "https://opencode.ai/docs/console/go/"), ApiHost = "opencode.ai" },
-        new("openrouter", "OpenRouter", "openrouter", KeyProviders.OpenRouter) { IsBalance = true, Key = ("OpenRouter API key", "sk-or-v1-…", "https://openrouter.ai/settings/management-keys"), ApiHost = "openrouter.ai" },
-        new("mimo", "Xiaomi MiMo", "mimo", KeyProviders.MiMo)
+        new("mimo", "Xiaomi MiMo", "mimo", ProviderCategory.ChinaPlan, KeyProviders.MiMo)
         {
             Keywords = ["小米"], Key = (Msg.Of("provider.mimo.keyLabel"), "tp-… / sk-…", "https://mimo.mi.com/platform/console/plan-manage"),
             ApiHost = "xiaomimimo.com", // 按量付费的 key 不发给所选站点，写两种 key 共同的域名
             Regions = [China("token-plan-cn.xiaomimimo.com", "token-plan-cn"), new("singapore", Msg.Of("provider.mimo.regionSingapore", ("host", "token-plan-sgp")), "token-plan-sgp.xiaomimimo.com"),
                 new("europe", Msg.Of("provider.mimo.regionEurope", ("host", "token-plan-ams")), "token-plan-ams.xiaomimimo.com")],
         },
-        new("ollama", "Ollama Cloud", "ollama", KeyProviders.Ollama) { Key = ("Ollama API key", "", "https://ollama.com/settings/keys"), ApiHost = "ollama.com" },
-        new("ark", "Volcengine Ark", "volcengine", ArkProvider.Fetch)
+        new("ark", "Volcengine Ark", "volcengine", ProviderCategory.ChinaPlan, ArkProvider.Fetch)
         {
-            Keywords = ["火山方舟", "火山引擎", "豆包", "Doubao", "arkcli", "Coding Plan", "Agent Plan"], Tools = ArkProvider.Tools,
+            Keywords = ["火山方舟", "火山引擎", "豆包", "Doubao", "arkcli", "Coding Plan", "Agent Plan"], Tools = ArkProvider.Tools, Commands = ["arkcli.exe", "arkcli.cmd"],
             Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.ark.command.title"), "provider.ark.command.detail")],
         },
-        new("factory", "Factory Droid", "factory", KeyProviders.Factory) { Keywords = ["Factory AI", "Droid Core"], Key = ("Factory API key", "fk-…", "https://app.factory.ai/settings/api-keys"), ApiHost = "api.factory.ai" },
-        new("stepfun", "StepFun", "stepfun", KeyProviders.StepFun) { Keywords = ["阶跃星辰", "Step Plan"], Key = ("Step API key", "", "https://platform.stepfun.com/interface-key"), ApiHost = "api.stepfun.com" },
-        new("copilot", "GitHub Copilot", "copilot", CopilotProvider.Fetch)
+        new("stepfun", "StepFun", "stepfun", ProviderCategory.ChinaPlan, KeyProviders.StepFun) { Keywords = ["阶跃星辰", "Step Plan"], Key = ("Step API key", "", "https://platform.stepfun.com/interface-key"), ApiHost = "api.stepfun.com" },
+        new("bailian", "Aliyun Bailian", "bailian", ProviderCategory.ChinaPlan, BailianProvider.Fetch)
         {
-            Tools = CopilotProvider.Tools, SuggestedMinutes = 10, // 每次都要启动一个程序，额度又多是按月算的，不用跟着通用的间隔
-            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.copilot.command.title"), "provider.copilot.command.detail")],
+            Keywords = ["百炼", "阿里云", "Alibaba Cloud", "Model Studio", "Coding Plan", "Token Plan"], Tools = BailianProvider.Tools, Commands = ["bl.cmd", "bl.exe"], SuggestedMinutes = 10,
+            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "bl usage coding-plan / token-plan --output json")), "provider.bailian.detail")],
         },
-        new("mistral", "Mistral", "mistral", KeyProviders.Mistral) { Keywords = ["Vibe", "Le Chat"], Key = ("Mistral API key", "", "https://console.mistral.ai/api-keys"), ApiHost = "api.mistral.ai" },
-        new("xai", "xAI API", "xai", KeyProviders.XAI) { IsBalance = true, Keywords = ["Grok API"], Key = (Msg.Of("provider.xai.keyLabel"), "", "https://docs.x.ai/developers/management-api-guide"), ApiHost = "management-api.x.ai" },
-        new("sakana", "Sakana AI", "sakana", KeyProviders.Sakana) { Keywords = ["SakanaCode"], Key = ("Sakana AI API key", "", "https://platform.sakana.ai"), ApiHost = "api.sakana.ai" },
-        new("commandcode", "Command Code", "commandcode", KeyProviders.CommandCode) { Key = ("Command Code API key", "user_…", "https://commandcode.ai/studio"), ApiHost = "api.commandcode.ai" },
-        new("openaiapi", "OpenAI API", "codex", KeyProviders.OpenAIApi)
+        new("qwencloud", "Qwen Cloud", "qwen", ProviderCategory.ChinaPlan, QwenCloudProvider.Fetch)
+        {
+            Keywords = ["通义千问", "千问", "qwencloud"], Tools = QwenCloudProvider.Tools, Commands = ["qwencloud.cmd", "qwencloud.exe"], SuggestedMinutes = 10,
+            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "qwencloud subscription tokenplan status")), "provider.qwencloud.detail")],
+        },
+        new("openaiapi", "OpenAI API", "codex", ProviderCategory.ModelAPI, KeyProviders.OpenAIApi)
         {
             IsSpending = true, Key = (Msg.Of("provider.spending.keyLabel", ("provider", "OpenAI")), "sk-admin-…", "https://platform.openai.com/settings/organization/admin-keys"),
             ApiHost = "api.openai.com", KeyNote = Msg.Of("provider.openaiapi.keyNote"), SuggestedMinutes = 15, // 花费按天汇总，不用查得太勤
         },
-        new("claudeapi", "Claude API", "claude", KeyProviders.ClaudeApi)
+        new("claudeapi", "Claude API", "claude", ProviderCategory.ModelAPI, KeyProviders.ClaudeApi)
         {
             IsSpending = true, Keywords = ["Anthropic"], Key = (Msg.Of("provider.spending.keyLabel", ("provider", "Claude")), "sk-ant-admin…", "https://platform.claude.com/settings/admin-keys"),
             ApiHost = "api.anthropic.com", KeyNote = Msg.Of("provider.claudeapi.keyNote"), SuggestedMinutes = 15, // 官方几个小时才更新一次
         },
-        new("bailian", "Aliyun Bailian", "bailian", BailianProvider.Fetch)
+        // 两个站的账号、key 和余额互不相通。
+        new("moonshot", "Kimi Open Platform", "moonshot", ProviderCategory.ModelAPI, KeyProviders.Moonshot)
         {
-            Keywords = ["百炼", "阿里云", "Alibaba Cloud", "Model Studio", "Coding Plan", "Token Plan"], Tools = BailianProvider.Tools, SuggestedMinutes = 10,
-            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "bl usage coding-plan / token-plan --output json")), "provider.bailian.detail")],
+            IsBalance = true, Keywords = ["Moonshot", "月之暗面", "Kimi 开放平台"], Key = (Msg.Of("provider.moonshot.keyLabel"), "sk-…", "https://platform.kimi.com/console/api-keys"),
+            Regions = [China("api.moonshot.cn", "platform.kimi.com", "provider.kimi.regionChina"), International("api.moonshot.ai", "platform.kimi.ai")],
         },
-        new("qwencloud", "Qwen Cloud", "qwen", QwenCloudProvider.Fetch)
-        {
-            Keywords = ["通义千问", "千问", "qwencloud"], Tools = QwenCloudProvider.Tools, SuggestedMinutes = 10,
-            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "qwencloud subscription tokenplan status")), "provider.qwencloud.detail")],
-        },
-        new("grokcli", "Grok CLI", "grok", GrokCliProvider.Fetch)
-        {
-            Keywords = ["xAI", "SuperGrok"], Tools = GrokCliProvider.Tools, SuggestedMinutes = 10,
-            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "grok agent stdio")), "provider.grokcli.detail")],
-        },
-        new("qoder", "Qoder", "qoder", QoderProvider.Fetch)
-        {
-            Keywords = ["qodercli"], Tools = QoderProvider.Tools, SuggestedMinutes = 10,
-            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "qodercli --print --input-format stream-json")), "provider.qoder.detail")],
-        },
-        new("muse", "Muse Code", "muse", MuseProvider.Fetch)
-        {
-            Keywords = ["Meta"], Tools = MuseProvider.Tools, SuggestedMinutes = 10,
-            Disclosures = _ => [D(DisclosureKind.Command, Msg.Of("provider.cli.title", ("command", "muse usage --json")), "provider.muse.detail")],
-        },
+        new("deepseek", "DeepSeek", "deepseek", ProviderCategory.ModelAPI, KeyProviders.DeepSeek)
+        { IsBalance = true, Keywords = ["深度求索"], Key = ("DeepSeek API key", "sk-…", "https://platform.deepseek.com/api_keys"), ApiHost = "api.deepseek.com" },
+        new("openrouter", "OpenRouter", "openrouter", ProviderCategory.ModelAPI, KeyProviders.OpenRouter) { IsBalance = true, Key = ("OpenRouter API key", "sk-or-v1-…", "https://openrouter.ai/settings/management-keys"), ApiHost = "openrouter.ai" },
+        new("ollama", "Ollama Cloud", "ollama", ProviderCategory.ModelAPI, KeyProviders.Ollama) { Key = ("Ollama API key", "", "https://ollama.com/settings/keys"), ApiHost = "ollama.com" },
+        new("mistral", "Mistral", "mistral", ProviderCategory.ModelAPI, KeyProviders.Mistral) { Keywords = ["Vibe", "Le Chat"], Key = ("Mistral API key", "", "https://console.mistral.ai/api-keys"), ApiHost = "api.mistral.ai" },
+        new("xai", "xAI API", "xai", ProviderCategory.ModelAPI, KeyProviders.XAI) { IsBalance = true, Keywords = ["Grok API"], Key = (Msg.Of("provider.xai.keyLabel"), "", "https://docs.x.ai/developers/management-api-guide"), ApiHost = "management-api.x.ai" },
+        new("sakana", "Sakana AI", "sakana", ProviderCategory.ModelAPI, KeyProviders.Sakana) { Keywords = ["SakanaCode"], Key = ("Sakana AI API key", "", "https://platform.sakana.ai"), ApiHost = "api.sakana.ai" },
     ];
 
     /// 统一入口：解析不了的返回算“格式变了”。登录凭据只读，不刷新、不写回。
@@ -509,7 +528,7 @@ static partial class AntigravityProvider
 {
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
     {
-        var tool = CommandLine.Find(c.Source, "agy.exe") ?? throw new ProviderException(Msg.Of("provider.antigravity.notFound"));
+        var tool = CommandLine.Find(c.Source) ?? throw new ProviderException(Msg.Of("provider.antigravity.notFound"));
         Directory.CreateDirectory(c.ProbeDirectory);
         // 输出里没有账号，只有日志里有。让它写到单独的文件，读到的就一定是这次查询的账号。
         var log = Path.Combine(c.ProbeDirectory, $"agy-{Guid.NewGuid()}.log");

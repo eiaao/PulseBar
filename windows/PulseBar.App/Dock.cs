@@ -278,11 +278,11 @@ sealed class DockController
     }
 
     /// 面板总在最前，会挡住配置窗口，所以先收起；固定或悬浮的留着。
-    public void ShowSettings(SettingsPane? pane, string? edit = null)
+    public void ShowSettings(SettingsTarget target)
     {
         if (!View.Pinned && !Floating) Close();
         ApplyTheme();
-        SettingsWindow.Open(state, pane, edit);
+        SettingsWindow.Open(state, target);
     }
 
     /// 先算好再问存到哪里。面板和打开配置窗口时一样先收起；固定或悬浮的留着，保存窗口排在它前面。

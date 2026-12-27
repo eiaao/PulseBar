@@ -129,8 +129,7 @@ The Windows version is a preview. It covers the same 28 providers, quota history
 - `status.json` is written to `%LOCALAPPDATA%\PulseBar\status.json`. There are status line examples for Claude Code on Windows and inside WSL.
 - API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
 - If Windows Firewall isn’t letting PulseBar through, other computers can’t see this one’s data. Settings → Devices tells you, and **Allow local network connections** fixes it with administrator permission.
-- The settings window still has its earlier four pages: General, Quota sources, Usage sources and Devices. What macOS shows under Menu bar, Alerts and About & updates is in General here; providers are added under Quota sources and custom directories under Usage sources. Quotas in the panel are sorted by lowest remaining and can’t be dragged.
-- Quota alerts, opening at login and update checks work as on macOS and are in Settings → General. Antigravity and Grok Build have not been checked with a real account on Windows. CLIs must be installed on Windows itself, not in WSL; for `arkcli`, `bl`, `qodercli` and `grok`, both npm and the official installer work.
+- The settings window has the same pages as on macOS, except that Menu bar is called Screen edge. Antigravity and Grok Build have not been checked with a real account on Windows. CLIs must be installed on Windows itself, not in WSL; for `arkcli`, `bl`, `qodercli` and `grok`, both npm and the official installer work.
 
 Building needs the .NET 10 SDK; the computer that runs it does not need .NET:
 

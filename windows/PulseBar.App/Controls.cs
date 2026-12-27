@@ -128,10 +128,10 @@ static class Controls
         return button;
     }
 
-    /// 在按钮下面列出各项；`selected` 小于 0 时不留打勾的位置。
-    public static void Drop(Button button, IReadOnlyList<string> items, int selected, Action<int> select, double size)
+    /// 在按钮下面列出各项，`atPointer` 时在鼠标的位置（右键菜单）；`selected` 小于 0 时不留打勾的位置。
+    public static void Drop(FrameworkElement button, IReadOnlyList<string> items, int selected, Action<int> select, double size, bool atPointer = false)
     {
-        var popup = new Popup { PlacementTarget = button, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = 3 };
+        var popup = new Popup { PlacementTarget = button, Placement = atPointer ? PlacementMode.MousePoint : PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = atPointer ? 0 : 3 };
         var rows = items.Select((item, i) =>
         {
             var row = UI.Button(UI.Box(UI.H(7, selected < 0 ? null : new Border { Width = 10, Child = i == selected ? UI.Text("✓", size, Theme.Cyan, FontWeights.Bold) : null }, UI.Text(item, size, Theme.TextPrimary, i == selected ? FontWeights.SemiBold : null)),
@@ -142,7 +142,7 @@ static class Controls
         var list = UI.Scroll(UI.V(1, rows));
         list.MaxHeight = 330;
         var card = UI.Box(list, Theme.CardElevated, new(4), 9, Theme.Ink(0.18), 1);
-        (card.MinWidth, card.Margin) = (button.ActualWidth, new(0, 0, 6, 6));
+        (card.MinWidth, card.Margin) = (atPointer ? 0 : button.ActualWidth, new(0, 0, 6, 6));
         card.PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) (popup.IsOpen, e.Handled) = (false, true);
@@ -157,8 +157,14 @@ static class Controls
     /// 刷新间隔。`follow` 不为空时第一项是“跟随通用”，对应 null。
     public static Button Minutes(int? value, Action<int?> select, string name, string? follow = null, double size = 12)
     {
-        List<int?> choices = [.. follow is null ? Array.Empty<int?>() : [null], .. Enumerable.Range(AppState.MinMinutes, AppState.MaxMinutes).Select(m => (int?)m)];
-        return Menu([.. choices.Select(c => c is { } m ? I18n.t("common.everyMinutes", ("count", m)) : follow!)], choices.IndexOf(value), i => select(choices[i]), name, size);
+        var (values, titles) = MinuteChoices(follow);
+        return Menu(titles, values.IndexOf(value), i => select(values[i]), name, size);
+    }
+
+    public static (List<int?> Values, List<string> Titles) MinuteChoices(string? follow)
+    {
+        List<int?> values = [.. follow is null ? Array.Empty<int?>() : [null], .. Enumerable.Range(AppState.MinMinutes, AppState.MaxMinutes).Select(m => (int?)m)];
+        return (values, [.. values.Select(c => c is { } m ? I18n.t("common.everyMinutes", ("count", m)) : follow!)]);
     }
 
     public static Button Push(string title, Action action, bool primary = false)

@@ -20,7 +20,7 @@ static class QuotasView
         var rows = entries.Where(e => !e.IsMoney).Chunk(2).Select(row => (UIElement)UI.Columns(8, row
             .Select(e => (UIElement)UI.Button(Tile(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title, slow: true)).Concat(row.Length == 1 ? [new Border()] : []).ToArray()));
         var balances = entries.Where(e => e.IsMoney).Select(e => (UIElement)UI.Button(BalanceRow(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title, slow: true));
-        return UI.V(9, Summary(state, entries, view), UI.V(8, [.. rows, .. balances]), Link(t("quota.manageSources"), () => view.OpenSettings(SettingsPane.Quota)));
+        return UI.V(9, Summary(state, entries, view), UI.V(8, [.. rows, .. balances]), Link(t("quota.manageSubscriptions"), () => view.OpenSettings(SettingsTarget.Of(SettingsPane.Subscriptions))));
     }
 
     public static Button Link(string text, Action action)
@@ -52,7 +52,7 @@ static class QuotasView
     {
         var errors = entries.Count(e => e.State.Error is not null);
         UIElement left;
-        if (entries.FirstOrDefault(e => e.State.Snapshot?.Tightest is not null) is { } first)
+        if (entries.Where(e => e.State.Snapshot?.Tightest is not null).MinBy(e => e.State.Snapshot!.Tightest!.Remaining) is { } first)
         {
             var w = first.State.Snapshot!.Tightest!;
             left = UI.H(7, UI.Icon(w.Status().Icon(), 11, w.Status().Color()), UI.Text(t("quota.tightest"), 10.5, Theme.TextSecondary),
@@ -61,7 +61,7 @@ static class QuotasView
         }
         else left = UI.Text(entries.Any(e => e.State.Fetching) ? t("quota.fetching") : t("quota.noData"), 10.5, Theme.TextSecondary);
         var problems = errors == 0 ? null : UI.Button(UI.H(3, UI.Icon(Icons.Info, 10, Theme.Amber), UI.Text(t("common.needsAttention", ("count", errors)), 10, Theme.Amber, FontWeights.SemiBold)),
-            () => view.OpenSettings(SettingsPane.Quota), t("quota.handleError"));
+            () => view.OpenSettings(SettingsTarget.Of(SettingsPane.Subscriptions)), t("quota.handleError"));
         // 一共同步了几台电脑。
         FrameworkElement? devices = null;
         if (state.Devices.Count > 0)
@@ -82,11 +82,11 @@ static class QuotasView
         var icon = UI.Icon(Icons.Gauge, 24, Theme.Cyan);
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         gauge.Children.Add(icon);
-        var title = UI.Text(t("quota.empty.title"), 14, Theme.TextPrimary, FontWeights.SemiBold);
+        var title = UI.Text(t("quotaSources.page.empty"), 14, Theme.TextPrimary, FontWeights.SemiBold);
         var detail = UI.Text(t("quota.empty.detail"), 11, Theme.TextSecondary);
         (detail.TextAlignment, detail.LineHeight, detail.TextWrapping) = (TextAlignment.Center, 18, TextWrapping.Wrap);
-        var add = UI.Button(UI.Box(UI.Text("＋ " + t("quota.addSource"), 12, Theme.TextPrimary, FontWeights.SemiBold), Theme.Fade(Theme.Cyan, 0.18), new(14, 6, 14, 6), 15, Theme.Fade(Theme.Cyan, 0.5)),
-            () => view.OpenSettings(SettingsPane.Quota), t("quota.addSource"));
+        var add = UI.Button(UI.Box(UI.Text("＋ " + t("quotaSources.add"), 12, Theme.TextPrimary, FontWeights.SemiBold), Theme.Fade(Theme.Cyan, 0.18), new(14, 6, 14, 6), 15, Theme.Fade(Theme.Cyan, 0.5)),
+            () => view.OpenSettings(SettingsTarget.AddSubscription), t("quotaSources.add"));
         title.HorizontalAlignment = detail.HorizontalAlignment = add.HorizontalAlignment = HorizontalAlignment.Center;
         var panel = UI.V(14, gauge, title, detail, add);
         return new Border { Child = panel, Padding = new(0, 60, 0, 0) };
@@ -225,7 +225,7 @@ static class QuotasView
         {
             var text = UI.Text(s.Error.Text, 11, Theme.TextPrimary);
             text.TextWrapping = TextWrapping.Wrap;
-            var handle = Controls.Push(t("quota.handleError"), () => view.OpenSettings(SettingsPane.Quota, source.Id));
+            var handle = Controls.Push(t("quota.handleError"), () => view.OpenSettings(SettingsTarget.EditSubscription(source.Id)));
             handle.HorizontalAlignment = HorizontalAlignment.Left;
             parts.Add(UI.Box(UI.V(5, text, UI.Until(s.RetryAt, now) is { } wait ? UI.Text(t("quota.retryIn", ("duration", wait)), 10, Theme.TextMuted) : null, entry.IsRemote ? null : handle),
                 Theme.Fade(Theme.Amber, 0.08), new(11), 10, Theme.Fade(Theme.Amber, 0.35)));

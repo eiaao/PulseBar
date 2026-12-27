@@ -40,7 +40,7 @@ static partial class BailianProvider
 
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
     {
-        var tool = CommandLine.Find(c.Source, "bl.cmd", "bl.exe") ?? throw Cli.NotFound("bl", "npm install -g bailian-cli", Login);
+        var tool = CommandLine.Find(c.Source) ?? throw Cli.NotFound("bl", "npm install -g bailian-cli", Login);
         // 不设 NO_UPDATE_NOTIFIER 的话，bl 会顺便把自己升级。
         Task<(int, string, string)> Run(string plan) => CommandLine.Run(tool, "bl", c.ProbeDirectory, 30, [("DO_NOT_TRACK", "1"), ("NO_UPDATE_NOTIFIER", "1")], "usage", plan, "--output", "json");
         // 先后运行，免得两个 bl 同时续期登录。
@@ -101,7 +101,7 @@ static class QwenCloudProvider
 
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
     {
-        var tool = CommandLine.Find(c.Source, "qwencloud.cmd", "qwencloud.exe") ?? throw Cli.NotFound("qwencloud", "npm install -g @qwencloud/qwencloud-cli", Login);
+        var tool = CommandLine.Find(c.Source) ?? throw Cli.NotFound("qwencloud", "npm install -g @qwencloud/qwencloud-cli", Login);
         var (code, output, errors) = await CommandLine.Run(tool, "qwencloud", c.ProbeDirectory, 30, [], "subscription", "tokenplan", "status", "--edition", "individual", "--format", "json");
         if (code != 0) throw Failure(code, errors);
         using var doc = JsonDocument.Parse(output);
@@ -139,7 +139,7 @@ static class GrokCliProvider
 
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
     {
-        var tool = CommandLine.Find(c.Source, "grok.exe", "grok.cmd") ?? throw Cli.NotFound("grok", "npm install -g @xai-official/grok", Login);
+        var tool = CommandLine.Find(c.Source) ?? throw Cli.NotFound("grok", "npm install -g @xai-official/grok", Login);
         var (code, output, errors) = await CommandLine.Converse(tool, "grok", c.ProbeDirectory, 30, Questions, [], "--no-auto-update", "agent", "stdio");
         return Read(Answer(BillingId, output) ?? throw new ProviderException(Cli.Reply("Grok CLI", CommandLine.Reason(code, errors))), DateTimeOffset.Now);
     }
@@ -189,7 +189,7 @@ static class QoderProvider
 
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
     {
-        var tool = CommandLine.Find(c.Source, "qodercli.cmd", "qodercli.exe") ?? throw Cli.NotFound("qodercli", "npm install -g @qoder-ai/qodercli", Login);
+        var tool = CommandLine.Find(c.Source) ?? throw Cli.NotFound("qodercli", "npm install -g @qoder-ai/qodercli", Login);
         // 它每次启动都往全局的 Git 忽略文件（`$XDG_CONFIG_HOME/git/ignore`，默认在用户目录的 .config）里加规则：让它写到临时目录，用完删掉。登录在 .qoder，不受影响。
         var config = Directory.CreateTempSubdirectory("pulsebar-qoder-").FullName;
         try
@@ -257,7 +257,7 @@ static partial class MuseProvider
 
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
     {
-        var tool = CommandLine.Find(c.Source, "muse.cmd", "muse.exe") ?? throw new ProviderException(Msg.Of("provider.muse.notFound"));
+        var tool = CommandLine.Find(c.Source) ?? throw new ProviderException(Msg.Of("provider.muse.notFound"));
         Task<(int Code, string Output, string Errors)> Run(params string[] arguments) => CommandLine.Run(tool, "muse", c.ProbeDirectory, 30, [("MUSE_NO_AUTO_UPDATE", "1"), ("MUSE_LOGIN", "0"), ("NO_COLOR", "1")], arguments);
         // 旧版没有 usage 命令，会把它当成一句提问发出去：先看命令列表。
         if (!HasUsageCommand((await Run("--help")).Output)) throw new ProviderException(Msg.Of("provider.muse.outdated"));

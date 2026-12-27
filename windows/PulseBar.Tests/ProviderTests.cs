@@ -158,11 +158,32 @@ public sealed class ProviderTests : ChineseTests
      InlineData("智谱", 1), InlineData("z.ai", 1), InlineData("grok cursor", 1), InlineData("moonshot", 2), InlineData("月之暗面", 2), InlineData("开放平台", 1), InlineData("droid", 1), InlineData("阶跃", 1), InlineData("github", 1), InlineData("copilot", 1), InlineData("mistral", 1), InlineData("xai", 3), InlineData("sakana", 1), InlineData("command code", 1), InlineData("openai api", 1), InlineData("claude api", 1), InlineData("百炼", 1), InlineData("千问", 1), InlineData("supergrok", 1), InlineData("qoder", 1), InlineData("muse", 1), InlineData("token plan", 2), InlineData("claude openai", 0), InlineData("nothing", 0)]
     public void SearchByNameAndAlias(string query, int count) => Assert.Equal(count, ProviderInfo.All.Count(p => p.Matches(query)));
 
-    [Fact] public void AddedSourcesAlsoMatchTheirNickname()
+    /// 每家归在用户会去找的那一类，先后和 macOS 版一样；新增来源时在这里补上。
+    [Fact] public void EveryProviderIsInItsCategory() => Eq("归类", ProviderInfo.All.GroupBy(p => p.Category).Select(g => $"{g.Key}: {string.Join(' ', g.Select(p => p.Id))}"), new[]
     {
-        var claude = ProviderInfo.All.First(p => p.Id == "claude");
-        Assert.True(claude.Matches("work anthropic", "Work"));
-        Assert.False(claude.Matches("work"));
+        "CodingTool: claude codex antigravity grokbot grokcli copilot factory opencodego commandcode qoder muse",
+        "ChinaPlan: kimi glm minimax mimo ark stepfun bailian qwencloud",
+        "ModelAPI: openaiapi claudeapi moonshot deepseek openrouter ollama mistral xai sakana",
+    });
+
+    /// 读本机登录的来源都要能判断装没装，否则永远不会出现在“在这台电脑上找到”里。
+    [Fact] public void EveryLocalLoginCanBeFound() =>
+        Eq("判断不了的", ProviderInfo.All.Where(p => p.Key is null && !p.HasRoot && p.Folders.Length == 0 && (p.Tools.Length == 0 || p.Commands.Length == 0)).Select(p => p.Id), Array.Empty<string>());
+
+    /// 只看在不在：正被独占、读不了的程序也算装了，程序不会被运行。WSL 里的一律不看。
+    [Fact] public void FindingAnInstallReadsAndRunsNothing()
+    {
+        var home = Temp();
+        string tool = Path.Combine(home, "pb-found.cmd"), ran = Path.Combine(home, "ran");
+        File.WriteAllText(tool, $"@echo.> \"{ran}\"");
+        static bool Installed(string[]? tools = null, string[]? folders = null, string[]? commands = null) =>
+            new ProviderInfo("stub", "Stub", "claude", ProviderCategory.CodingTool, _ => throw new InvalidOperationException()) { Tools = tools ?? [], Folders = folders ?? [], Commands = commands ?? [] }.IsInstalled;
+        using (new FileStream(tool, FileMode.Open, FileAccess.Read, FileShare.None)) Assert.True(Installed(tools: [tool]));
+        Assert.True(Installed(folders: [home]));
+        Assert.True(Installed(commands: ["cmd.exe"]));
+        Assert.False(Installed([Path.Combine(home, "missing.exe")], [Path.Combine(home, "missing")], ["pb-missing.exe"]));
+        Assert.False(File.Exists(ran));
+        foreach (var distro in Wsl.Running()) Assert.False(Installed(folders: [$@"\\wsl.localhost\{distro}\home"]));
     }
 
     /// 授权说明里写的就是实际要读的位置。

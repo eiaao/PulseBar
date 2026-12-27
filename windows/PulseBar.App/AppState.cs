@@ -17,6 +17,8 @@ sealed class Settings
     public sealed record WslHome(string Distro, string User);
     /// 用户添加的额度来源，按添加顺序。API key 不在这里，在凭据管理器里。
     public List<QuotaSource> Quotas { get; set; } = [];
+    /// 用户拖出来的显示顺序，存来源编号；没拖过是空的。只在本机，不同步。
+    public List<string> QuotaOrder { get; set; } = [];
     /// 早期版本只存来源的名字；读到后换成 `Quotas`。
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? QuotaSources { get; set; }
     public List<UsageSource> CustomUsage { get; set; } = [];
@@ -83,7 +85,7 @@ sealed class AppState : ISyncHost, IDisposable
     public bool Refreshing => states.Values.Any(s => s.Fetching);
 
     static string Version { get; } = typeof(AppState).Assembly.GetName().Version!.ToString(3);
-    /// 登录时打开、检查更新、额度提醒，都在配置窗口的“通用”页里。
+    /// 登录时打开、检查更新、额度提醒，在配置窗口的“通用”“关于与更新”“提醒”页里。
     public LoginItem Login { get; }
     public AppUpdater Updates { get; }
     public QuotaAlerts Alerts { get; }
@@ -186,12 +188,13 @@ sealed class AppState : ISyncHost, IDisposable
     }
 
     /// 和面板上的卡片、信息条上的今日用量同一份数据。额度或用量变了就写；关着时不留文件。
+    /// 先后固定按添加顺序：脚本可能只取某家的第一个，不能随额度或拖动换成别的账号。
     void UpdateStatusFile()
     {
         if (Demo) return;
         try
         {
-            if (WritesStatusFile) Write(StatusPath, StatusFile.Build(Sync.Me, Entries, StripUsage, usageAt, DateTimeOffset.Now), StatusFile.Format);
+            if (WritesStatusFile) Write(StatusPath, StatusFile.Build(Sync.Me, Cards(Added), StripUsage, usageAt, DateTimeOffset.Now), StatusFile.Format);
             else File.Delete(StatusPath);
             StatusFileError = null;
         }
@@ -472,6 +475,8 @@ sealed class AppState : ISyncHost, IDisposable
     public IReadOnlyList<UsageSource> CustomUsage => settings.CustomUsage;
     public List<UsageSource> AllUsage() => demoUsage ?? [.. BuiltInUsage(), .. settings.CustomUsage];
     public bool IsOn(UsageSource s) => !settings.DisabledUsage.Contains(s.Id);
+    /// 没找到日志的内置工具，在本机用量页折叠成一行。有问题的、第一轮还没读完的不算。
+    public List<UsageSource> EmptyUsage => [.. BuiltInUsage().Where(s => !UsageStatus.ContainsKey(s.Id) && Problem(s) is null && (Demo || usageAt is not null || !IsOn(s)))];
 
     void UsageChanged() { Save(); Changed?.Invoke(); _ = RefreshUsage(); }
 
@@ -574,6 +579,7 @@ sealed class AppState : ISyncHost, IDisposable
     public void Remove(QuotaSource source)
     {
         settings.Quotas.RemoveAll(q => q.Id == source.Id);
+        settings.QuotaOrder.Remove(source.Id);
         states.Remove(source.Id);
         details.Remove(source.Id);
         if (source.Info.Key is not null) SecretStore.Delete(source.Id);
@@ -589,22 +595,39 @@ sealed class AppState : ISyncHost, IDisposable
     List<QuotaEntry>? demoEntries;
     List<UsageSource>? demoUsage;
 
-    /// 已添加的来源，按添加顺序。
+    /// 已添加的来源，按添加顺序。默认的用量关联、提醒和同步都看这个顺序，用户拖动排序时不动它，见 `Listed`。
     public IEnumerable<QuotaEntry> Added => demoEntries ?? settings.Quotas.Select(s => new QuotaEntry(s, State(s)));
 
-    /// 额度页的卡片：同一账号只有一张，不管在几台电脑上；没打开同步时就是本机的来源。订阅在前、剩余最少的在最前；只有余额的排在后面。
-    public List<QuotaEntry> Entries => [.. Cards().OrderBy(e => e.IsMoney).ThenBy(e => e.State.Snapshot?.Tightest?.Remaining ?? 101)];
+    /// 订阅页上的顺序；拖动过以后面板也用它。没拖过的排在后面，按添加顺序。
+    public List<QuotaEntry> Listed => [.. Added.OrderBy(e => settings.QuotaOrder.IndexOf(e.Id) is >= 0 and var at ? at : int.MaxValue)];
 
-    List<QuotaEntry> Cards()
+    /// 把订阅页上的第 `from` 行挪到第 `to` 行，只影响显示。
+    public void MoveQuota(int from, int to)
     {
-        List<QuotaEntry> mine = [.. Added];
+        List<string> order = [.. Listed.Select(e => e.Id)];
+        var id = order[from];
+        order.RemoveAt(from);
+        order.Insert(to, id);
+        settings.QuotaOrder = order;
+        SaveAndRedraw();
+    }
+
+    /// 额度页的卡片：同一账号只有一张，不管在几台电脑上；没打开同步时就是本机的来源。只有余额的排在后面。
+    /// 用户没拖动过顺序时，剩余最少的在前；拖动过就按用户的。
+    public List<QuotaEntry> Entries => Cards(Listed) is var cards && settings.QuotaOrder.Count == 0 ? ByRemaining(cards) : [.. cards.OrderBy(e => e.IsMoney)];
+
+    static List<QuotaEntry> ByRemaining(IEnumerable<QuotaEntry> cards) => [.. cards.OrderBy(e => e.IsMoney).ThenBy(e => e.State.Snapshot?.Tightest?.Remaining ?? 101)];
+
+    List<QuotaEntry> Cards(IEnumerable<QuotaEntry> locals)
+    {
+        List<QuotaEntry> mine = [.. locals];
         if (!IsSyncing) return mine;
         var groups = settings.QuotaGroups.ToDictionary(g => g.Key.Split(' ') is [var device, var source] ? new SyncMember(device, source) : default, g => g.Value);
         return new QuotaMerger(Sync.Me, Sync.DeviceName, Devices, DeviceLinks, groups, DateTimeOffset.Now).Entries(mine, Links());
     }
 
-    /// 信息条、细条和托盘图标看的卡片：所属电脑早就离线的，旧的低额度不能一直占着位置。
-    public List<QuotaEntry> LiveEntries => [.. Entries.Where(e => !e.IsRemote || e.Merged!.Devices.Any(d => d.IsRecent))];
+    /// 信息条、细条和托盘图标看的卡片，始终是剩余最少的在前。所属电脑早就离线的，旧的低额度不能一直占着位置。
+    public List<QuotaEntry> LiveEntries => ByRemaining(Cards(Listed).Where(e => !e.IsRemote || e.Merged!.Devices.Any(d => d.IsRecent)));
 
     QuotaState State(QuotaSource s) => states.TryGetValue(s.Id, out var state) ? state : states[s.Id] = new();
 
@@ -867,6 +890,7 @@ sealed class AppState : ISyncHost, IDisposable
     {
         var state = new AppState(directory, demo: true) { demoEntries = DemoData.Entries(), demoUsage = DemoData.Sources(), demoDevices = shared ? DemoData.Devices() : null, LastUpdated = DateTimeOffset.Now };
         state.Usage = state.StripUsage = DemoData.Usage(shared);
+        state.UsageStatus = DemoData.Status();
         return state;
     }
 }

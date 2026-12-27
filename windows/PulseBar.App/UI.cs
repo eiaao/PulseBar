@@ -171,6 +171,18 @@ static class UI
         return box;
     }
 
+    /// 应用的标志，面板左上角和“关于与更新”里共用。
+    public static Border AppMark(double size)
+    {
+        var pulse = Icon(Icons.Pulse, size * 0.6, Theme.Cyan);
+        pulse.HorizontalAlignment = HorizontalAlignment.Center;
+        return new()
+        {
+            Width = size, Height = size, CornerRadius = new(size * 0.27), Child = pulse, BorderBrush = Theme.Fade(Theme.Cyan, 0.45).Brush(), BorderThickness = new(0.75), VerticalAlignment = VerticalAlignment.Center,
+            Background = Theme.Gradient(Theme.Fade(Theme.Cyan, 0.28), Theme.Fade(Theme.Indigo, 0.22), new(0, 0), new(1, 1)),
+        };
+    }
+
     public static Border Tag(string text) => new()
     {
         Child = new TextBlock { Text = text, FontSize = Snap(8, 10), Foreground = Theme.TextSecondary.Brush(), FontWeight = FontWeights.Bold, FontFamily = Theme.Mono, TextTrimming = TextTrimming.CharacterEllipsis }, Padding = new(4, 0, 4, 0), CornerRadius = new(4),

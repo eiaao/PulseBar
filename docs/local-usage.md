@@ -127,7 +127,7 @@ OpenCode 也这样打开。有没有变化看签名：有 `-wal` 时取 `-wal` �
 
 ## 七、自定义来源
 
-用户在“配置 → 本机用量”（Windows 版是“用量来源”）里添加另一个 Claude Code 数据目录（例如用 `CLAUDE_CONFIG_DIR` 另设的 `~/.glm-claude`），它就是一个独立来源，与内置三个并列。不自动发现，也不并入 Claude Code。
+用户在“配置 → 本机用量”里添加另一个 Claude Code 数据目录（例如用 `CLAUDE_CONFIG_DIR` 另设的 `~/.glm-claude`），它就是一个独立来源，与内置三个并列。不自动发现，也不并入 Claude Code。
 
 - **存储**：配置在 `usage-sources.json`，只记关掉的来源和自定义来源；用量仍在原来的两张表里，`source` 存来源的 UUID。
 - **添加**：目录里要有 `projects`；按 `projects` 的设备号和 inode 判断重复，符号链接或大小写不同的写法也认得出。只读 `projects`，不读含密钥的设置文件。

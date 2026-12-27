@@ -4,6 +4,9 @@ static class DemoData
 {
     static readonly UsageSource claude = new("claude", LogKind.Claude, "Claude Code", "claude", ""), codex = new("codex", LogKind.Codex, "Codex", "codex", ""), opencode = new("opencode", LogKind.OpenCode, "OpenCode", "opencode", ""), wsl = claude with { Id = "wsl", Name = "Claude Code · WSL" };
     public static List<UsageSource> Sources() => [claude, codex, opencode, wsl];
+    /// 其余的内置工具没有记录。
+    public static Dictionary<string, SourceStatus> Status() => new() { ["claude"] = Read(412, 3), ["codex"] = Read(96, 40), ["opencode"] = Read(1, 26 * 60) };
+    static SourceStatus Read(int logs, int minutes) => new(logs, 0, 0, null, DateTimeOffset.Now.AddMinutes(-minutes));
 
     public static List<QuotaEntry> Entries()
     {

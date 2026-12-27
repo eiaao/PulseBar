@@ -286,7 +286,7 @@ static partial class ArkProvider
 
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
     {
-        var tool = CommandLine.Find(c.Source, "arkcli.exe", "arkcli.cmd") ?? throw new ProviderException(Msg.Of("provider.ark.notFound"));
+        var tool = CommandLine.Find(c.Source) ?? throw new ProviderException(Msg.Of("provider.ark.notFound"));
         var (code, output, errors) = await CommandLine.Run(Program(tool), "arkcli", c.ProbeDirectory, 30, [("ARKCLI_NO_UPDATE_NOTIFIER", "1")], "usage", "plan", "--format", "json");
         if (code != 0) throw Failure(output, errors);
         using var doc = JsonDocument.Parse(output);
@@ -354,7 +354,7 @@ static partial class CopilotProvider
 
     public static async Task<ProviderSnapshot> Fetch(ProviderContext c)
     {
-        var tool = CommandLine.Find(c.Source, "copilot.exe", "copilot.cmd") ?? throw new ProviderException(Msg.Of("provider.copilot.notFound"));
+        var tool = CommandLine.Find(c.Source) ?? throw new ProviderException(Msg.Of("provider.copilot.notFound"));
         // 每次运行都会写一个日志文件，关掉日志也会留下空文件：写到临时目录，用完删掉。
         var logs = Directory.CreateTempSubdirectory("pulsebar-copilot-").FullName;
         try
@@ -494,12 +494,13 @@ public sealed record Dialogue(byte[][] Requests, Func<int, byte[], Progress> Pro
 /// 找到并运行厂商的官方 CLI。
 static class CommandLine
 {
-    /// 用户指定的路径优先，其次是常见位置，最后是 PATH。
-    public static string? Find(QuotaSource source, params string[] names)
-    {
-        var onPath = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries).SelectMany(d => names.Select(n => Path.Combine(d.Trim('"'), n)));
-        return new[] { source.ToolPath }.OfType<string>().Concat(source.Info.Tools).Select(Environment.ExpandEnvironmentVariables).Concat(onPath).FirstOrDefault(File.Exists);
-    }
+    /// 用户指定的路径优先。
+    public static string? Find(QuotaSource source) =>
+        (source.ToolPath is { } chosen ? Places(source.Info).Prepend(Environment.ExpandEnvironmentVariables(chosen)) : Places(source.Info)).FirstOrDefault(File.Exists);
+
+    /// 可能在哪里：先是默认位置，再是 PATH。
+    public static IEnumerable<string> Places(ProviderInfo info) => info.Tools.Select(Environment.ExpandEnvironmentVariables)
+        .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries).SelectMany(d => info.Commands.Select(n => Path.Combine(d.Trim('"'), n))));
 
     /// 在 `directory` 里运行，超时就结束整个进程树。
     public static async Task<(int Code, string Output, string Errors)> Run(string tool, string name, string directory, int seconds, (string Name, string Value)[] variables, params string[] arguments)

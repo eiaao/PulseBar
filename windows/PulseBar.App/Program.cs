@@ -50,7 +50,7 @@ static class Program
         var dock = new DockController(state);
         // 演示和测试实例不占用快捷键。
         using var hotKey = state.Demo || Option(args, "--data") is not null ? null : new HotKeyCenter(state, dock.Toggle);
-        var tray = new Tray(dock.Toggle, ("popover.refresh", () => state.Refresh(true)), ("popover.settings", () => dock.ShowSettings(null)), ("popover.quit", app.Shutdown));
+        var tray = new Tray(dock.Toggle, ("popover.refresh", () => state.Refresh(true)), ("popover.settings", () => dock.ShowSettings(SettingsTarget.LastPane)), ("popover.quit", app.Shutdown));
         state.Changed += () => tray.Update(state);
         tray.Update(state);
         app.Startup += (_, _) => { dock.Start(); if (!state.Demo) state.Start(); };
@@ -164,7 +164,7 @@ static class Program
         Save("usage", PopoverView.Page.Usage, null, true);
         if (shared) foreach (var (e, i) in state.Entries.Where(e => e.Merged!.Devices.Any(d => !d.IsLocal)).Select((e, i) => (e, i))) Save($"quota-detail-shared-{i}", PopoverView.Page.Quotas, e.Id, true);
         // 窗口放在屏幕外面，不抢焦点。
-        var window = new SettingsWindow(state) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, Height = 1180, ShowActivated = false, ShowInTaskbar = false };
+        var window = new SettingsWindow(state) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
         window.Show();
         void Shot(string name, Action prepare)
         {
@@ -180,11 +180,16 @@ static class Program
             }
             Store(drawing, content.RenderSize, name);
         }
-        foreach (var pane in Enum.GetValues<SettingsPane>()) Shot("settings-" + pane.ToString().ToLowerInvariant(), () => window.Go(pane));
-        if (shared) foreach (var firewall in new[] { FirewallState.NoRule, FirewallState.Managed }) { state.Firewall = firewall; Shot("settings-devices-" + firewall.ToString().ToLowerInvariant(), () => window.Go(SettingsPane.Devices)); }
-        Shot("settings-general-end", () => { window.Go(SettingsPane.General); window.ScrollToEnd(); });
-        Shot("settings-quota-end", () => { window.Go(SettingsPane.Quota); window.ScrollToEnd(); });
-        Shot("settings-quota-search", () => window.Go(SettingsPane.Quota, "openai"));
+        // 各页和添加页，默认大小和最小窗口各一张；添加页再截一张全的。
+        List<(string Name, SettingsTarget Target)> pages = [.. Enum.GetValues<SettingsPane>().Select(p => (p.ToString().ToLowerInvariant(), SettingsTarget.Of(p))), ("add", SettingsTarget.AddSubscription)];
+        var normal = (window.Width, window.Height);
+        foreach (var (name, target) in pages) Shot("settings-" + name, () => window.Go(target));
+        (window.Width, window.Height) = (window.MinWidth, window.MinHeight);
+        foreach (var (name, target) in pages) Shot($"settings-{name}-min", () => window.Go(target));
+        (window.Width, window.Height) = (normal.Width, 1240);
+        Shot("settings-add-full", () => window.Go(SettingsTarget.AddSubscription));
+        Shot("settings-add-search", () => window.Go(SettingsTarget.AddSubscription, "openai"));
+        if (shared) foreach (var firewall in new[] { FirewallState.NoRule, FirewallState.Managed }) { state.Firewall = firewall; Shot("settings-devices-" + firewall.ToString().ToLowerInvariant(), () => window.Go(SettingsTarget.Of(SettingsPane.Devices))); }
         foreach (var id in new[] { "claude", "glm", "antigravity", "grokbot", "openrouter", "mimo", "ark", "moonshot", "factory", "stepfun", "copilot", "mistral", "xai", "sakana", "commandcode", "bailian", "qwencloud", "grokcli", "qoder", "muse", "openaiapi", "claudeapi" }) Shot("add-" + id, () => QuotaEditor.Open(window, state, ProviderInfo.All.First(p => p.Id == id), null));
         Shot("add-usage", () => UsageEditor.Open(window, state, null));
         window.Close();

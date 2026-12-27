@@ -31,8 +31,8 @@ sealed class PopoverView : Border
     /// 在顶栏空白处按下，用来拖动面板。
     public event Action? HeaderPressed;
     /// 打开配置窗口；不指定时停在上次那页，指定来源时直接编辑它。
-    public Action<SettingsPane?, string?> SettingsRequested { get; set; } = (_, _) => { };
-    public void OpenSettings(SettingsPane? pane, string? edit = null) => SettingsRequested(pane, edit);
+    public Action<SettingsTarget> SettingsRequested { get; set; } = _ => { };
+    public void OpenSettings(SettingsTarget target) => SettingsRequested(target);
     /// 把用量页最近几天的内容存成文件。
     public Action<int> ExportRequested { get; set; } = _ => { };
     /// 详情页卡片里的选择，换来源时重置。
@@ -93,7 +93,7 @@ sealed class PopoverView : Border
         }
         Add(Lined(entry is not null ? DetailFooter(entry) : state.Updates.Available is { } version ? UI.V(0, UpdateBar(version), Footer()) : Footer(), bottom: false), 3);
 
-        var accent = state.Entries.FirstOrDefault(e => e.State.Snapshot?.Tightest is not null) is { } first ? Theme.Brand(first.Source.BrandId) : Theme.Cyan;
+        var accent = state.Carousel.Eligible.FirstOrDefault() is { } first ? Theme.Brand(first.Source.BrandId) : Theme.Cyan;
         var glow = new RadialGradientBrush(Theme.Fade(accent, 0.14), Theme.Fade(accent, 0)) { MappingMode = BrushMappingMode.Absolute, Center = new(0, 0), GradientOrigin = new(0, 0), RadiusX = 260, RadiusY = 260 };
         Background = Theme.Vertical(Theme.CanvasTop, Theme.CanvasBottom);
         Child = new Border { Background = glow, Child = root };
@@ -155,20 +155,13 @@ sealed class PopoverView : Border
 
     FrameworkElement Header()
     {
-        var pulse = UI.Icon(Icons.Pulse, 13, Theme.Cyan);
-        pulse.HorizontalAlignment = HorizontalAlignment.Center;
-        var logo = new Border
-        {
-            Width = 22, Height = 22, CornerRadius = new(6), Child = pulse, BorderBrush = Theme.Fade(Theme.Cyan, 0.45).Brush(), BorderThickness = new(0.75),
-            Background = Theme.Gradient(Theme.Fade(Theme.Cyan, 0.28), Theme.Fade(Theme.Indigo, 0.22), new(0, 0), new(1, 1)),
-        };
         var busy = state.Refreshing || state.Scan is not null;
-        var left = UI.H(6, logo, UI.H(1.4, [.. "PULSEBAR".Select(c => UI.Text(c.ToString(), 12, Theme.TextPrimary, FontWeights.Bold, mono: true))]), UI.Dot(busy ? Theme.Amber : Theme.Emerald));
+        var left = UI.H(6, UI.AppMark(22), UI.H(1.4, [.. "PULSEBAR".Select(c => UI.Text(c.ToString(), 12, Theme.TextPrimary, FontWeights.Bold, mono: true))]), UI.Dot(busy ? Theme.Amber : Theme.Emerald));
         var today = UI.Box(UI.H(4, UI.Text(t("popover.today"), 8.5, Theme.TextMuted, FontWeights.Bold, mono: true),
             UI.Text(state.StripUsage.IsEmpty ? "—" : Metric.Cost(state.StripUsage.Totals(1)), 11.5, Theme.Emerald, FontWeights.Bold, font: Theme.Number)),
             Theme.Fade(Theme.Emerald, 0.10), new(7, 3, 7, 3), 10, Theme.Fade(Theme.Emerald, 0.26));
         today.VerticalAlignment = VerticalAlignment.Center;
-        var right = UI.H(8, today, UI.RoundButton(Icons.Refresh, () => state.Refresh(true), t("popover.refresh")), PinButton(), UI.RoundButton(Icons.Settings, () => OpenSettings(null), t("popover.settings")));
+        var right = UI.H(8, today, UI.RoundButton(Icons.Refresh, () => state.Refresh(true), t("popover.refresh")), PinButton(), UI.RoundButton(Icons.Settings, () => OpenSettings(SettingsTarget.LastPane), t("popover.settings")));
         var tabs = UI.Segmented([(t("popover.tab.quotas"), Icons.Gauge), (t("popover.tab.usage"), Icons.Bars)], Current == Page.Usage ? 1 : 0,
             i => Show(i == 0 ? Page.Quotas : Page.Usage));
         var header = UI.V(10, UI.Between(left, right), tabs);

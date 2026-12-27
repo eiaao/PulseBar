@@ -34,7 +34,7 @@ sealed class UsageView(AppState state, PopoverView view)
         if (!export.IsEnabled) export.Opacity = 0.4;
         var title = UI.H(6, UI.Text(t("usage.title"), 9.5, Theme.TextMuted, FontWeights.Bold, mono: true),
             state.Scan is { Total: > 20 } scan ? UI.Text(t("usage.scanning", ("done", scan.Done), ("total", scan.Total)), 9.5, Theme.Amber, FontWeights.SemiBold) : null);
-        var manage = QuotasView.Link(t("usage.manageSources"), () => view.OpenSettings(SettingsPane.Usage));
+        var manage = QuotasView.Link(t("usage.manageLocal"), () => view.OpenSettings(SettingsTarget.Of(SettingsPane.LocalUsage)));
         // 还没合计过，不是没有用量。出错时上面的横幅已经写明了原因。
         if (usage.IsEmpty) return UI.V(10, title, state.Error is null ? UI.Card(Placeholder(t("win.usage.loading"), 96)) : null, manage);
         var page = UI.V(10, UI.Between(title, UI.H(8, bar, export)), state.Devices.Count > 0 ? DevicePicker() : null, selected is not null ? FilterBar(selected) : null,

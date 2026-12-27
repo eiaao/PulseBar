@@ -129,8 +129,7 @@ Windows 版还是试用版。同样支持上面的 28 家厂商、额度历史�
 - `status.json` 写在 `%LOCALAPPDATA%\PulseBar\status.json`，Windows 和 WSL 里的 Claude Code 各有状态栏示例。
 - API key 存在 Windows 凭据管理器里。全局快捷键是 Ctrl+Alt+P。
 - Windows 防火墙没放行时，别的电脑看不到这台的数据。“配置 → 设备”里会提示，点“允许局域网连接”放行，需要管理员权限。
-- 配置窗口还是原来的四页：通用、额度来源、用量来源、设备。上面写在“状态栏”“提醒”“关于与更新”里的，这里都在“通用”；厂商在“额度来源”里添加，另设的目录在“用量来源”里添加。面板里的额度按剩余最少排，不能拖动。
-- 额度提醒、登录时打开、检查更新和 macOS 版一样，在“配置 → 通用”里。Antigravity 和 Grok Build 还没有在 Windows 上用真实账号核对过；命令行工具要装在 Windows 上，不支持 WSL 里的；`arkcli`、`bl`、`qodercli`、`grok` 用 npm 或官方脚本安装都能找到。
+- 配置窗口的分页和 macOS 版一样，只是“状态栏”那一页叫“贴边”。Antigravity 和 Grok Build 还没有在 Windows 上用真实账号核对过；命令行工具要装在 Windows 上，不支持 WSL 里的；`arkcli`、`bl`、`qodercli`、`grok` 用 npm 或官方脚本安装都能找到。
 
 构建需要 .NET 10 SDK，使用的电脑不用装 .NET：
 

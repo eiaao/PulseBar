@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using static PulseBar.TestTools;
 
@@ -8,13 +10,14 @@ public sealed class AppStateTests : ChineseTests
 {
     readonly string data = Temp(), logs = Temp();
 
-    AppState Open()
+    /// `on`：留着不关的内置来源，数据目录要先用环境变量指到临时目录。
+    AppState Open(params string[] on)
     {
         List<string> off = ["claude", "codex", "agy", "copilot", "kimi", "opencode"];
         foreach (var distro in Wsl.Running())
             foreach (var home in Wsl.Homes(distro))
                 off.AddRange(off[..6].Select(kind => $"{kind}@{distro}/{Path.GetFileName(home)}"));
-        var settings = new Settings { CustomUsage = [new("mine", LogKind.Claude, "Mine", "claude", logs, Custom: true)], DisabledUsage = off };
+        var settings = new Settings { CustomUsage = [new("mine", LogKind.Claude, "Mine", "claude", logs, Custom: true)], DisabledUsage = [.. off.Except(on)] };
         File.WriteAllText(Path.Combine(data, "settings.json"), JsonSerializer.Serialize(settings));
         return new(data);
     }
@@ -72,6 +75,34 @@ public sealed class AppStateTests : ChineseTests
             """), J(text)), text);
         // 这次启动还没统计完，不能把不完整的数当成今日用量。
         Assert.DoesNotContain("today", Text(null));
+    }
+
+    /// 没有日志的内置工具读完一轮才折叠；读不了的要留在上面，不能藏起来。
+    [Fact] public async Task OnlyToolsWithoutLogsAreFolded()
+    {
+        var (home, closed) = (Temp(), Directory.CreateDirectory(Path.Combine(Temp(), "sessions")));
+        var (copilot, kimi) = (Environment.GetEnvironmentVariable("COPILOT_HOME"), Environment.GetEnvironmentVariable("KIMI_CODE_HOME"));
+        Environment.SetEnvironmentVariable("COPILOT_HOME", home);
+        Environment.SetEnvironmentVariable("KIMI_CODE_HOME", closed.Parent!.FullName);
+        var (rules, denied) = (closed.GetAccessControl(), new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.ListDirectory, AccessControlType.Deny));
+        rules.AddAccessRule(denied);
+        closed.SetAccessControl(rules);
+        try
+        {
+            using var state = Open("copilot", "kimi");
+            string[] Folded() => [.. state.EmptyUsage.Select(s => s.Id).Intersect(["claude", "copilot", "kimi"])];
+            Assert.Equal(["claude"], Folded()); // 关着的不用等
+            await state.RefreshUsage();
+            Assert.Equal("error.usage.readDirectory", state.Problem(state.BuiltInUsage().First(s => s.Id == "kimi"))?.Key);
+            Assert.Equal(["claude", "copilot"], Folded());
+        }
+        finally
+        {
+            rules.RemoveAccessRule(denied);
+            closed.SetAccessControl(rules);
+            Environment.SetEnvironmentVariable("COPILOT_HOME", copilot);
+            Environment.SetEnvironmentVariable("KIMI_CODE_HOME", kimi);
+        }
     }
 
     /// 默认不写；打开后每轮统计完更新；关掉就删。

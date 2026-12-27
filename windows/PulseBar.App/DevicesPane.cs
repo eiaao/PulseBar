@@ -16,14 +16,14 @@ sealed partial class SettingsWindow
     /// 因为内容异常没有同步的请求数。
     int skipped;
 
-    (string, FrameworkElement?, FrameworkElement?, List<UIElement?>) DevicesPane()
+    Page DevicesPane()
     {
         var sync = state.Sync;
         List<UIElement?> groups = [];
         if ((syncError ?? sync.Problem) is { } problem) groups.Add(Warning(problem.Text));
         if (state.IsSyncing) Running(groups); else Off(groups);
         foreach (var group in groups.OfType<UIElement>()) group.IsEnabled = !syncBusy;
-        return (t("devices.subtitle"), null, null, groups);
+        return new(TitleOf(SettingsPane.Devices), t("devices.subtitle"), groups);
     }
 
     void Off(List<UIElement?> groups)
@@ -67,8 +67,8 @@ sealed partial class SettingsWindow
         var clock = Math.Abs(d.ClockOffset) > 300 ? Warning(t("devices.clock", ("count", Math.Round(Math.Abs(d.ClockOffset) / 60)))) : null;
         return UI.Between(Titled(Origin.Icon(d.Os), link?.State == SyncLinkState.Online ? Theme.Emerald : Theme.TextMuted, UI.Text(d.Title, 13, Theme.TextPrimary, FontWeights.Medium),
                 Wrap(UI.Text($"{state} · {UI.Ago(d.SyncedAt, DateTimeOffset.Now)}", 11, Theme.TextSecondary)), clock),
-            UI.H(6, UI.RoundButton(Icons.Edit, () => EnterAlias(d), t("devices.rename")),
-                UI.RoundButton(Icons.Remove, () => Sheets.Confirm(this, t("devices.removeTitle", ("device", d.Title)), t("devices.removeDetail"), t("common.remove"), () => Attempt(() => this.state.Sync.Remove(d.Id))), t("common.remove"))), 12);
+            More((t("devices.rename"), () => EnterAlias(d)),
+                (t("common.remove"), () => Sheets.Confirm(this, t("devices.removeTitle", ("device", d.Title)), t("devices.removeDetail"), t("common.remove"), () => Attempt(() => this.state.Sync.Remove(d.Id))))), 12);
     }
 
     /// 还不知道是哪台的：刚发现的，或者手动输入的地址。

@@ -126,7 +126,7 @@ static class TrendCard
         // 没有额度可记、又没关联用量来源时，等多久都不会有数据，只显示关联提示。
         else if (window is not null || balance) parts.Add(Note(t("trend.empty")));
         else if (!canLink) parts.Add(Note(t("trend.noUsage")));
-        if (canLink) parts.Add(UI.Button(UI.H(5, UI.Icon(Icons.Link, 10, Theme.TextSecondary), UI.Text(t("trend.linkHint"), 9.5, Theme.TextSecondary, FontWeights.Medium)), () => view.OpenSettings(SettingsPane.Quota, source.Id), t("trend.linkHint")));
+        if (canLink) parts.Add(UI.Button(UI.H(5, UI.Icon(Icons.Link, 10, Theme.TextSecondary), UI.Text(t("trend.linkHint"), 9.5, Theme.TextSecondary, FontWeights.Medium)), () => view.OpenSettings(SettingsTarget.EditSubscription(source.Id)), t("trend.linkHint")));
         return UI.Card(UI.V(10, [.. parts]));
     }
 

@@ -87,7 +87,7 @@ sealed class QuotaEditor
         Id = id, Provider = info.Id, Nickname = name.Box?.Text.Trim() is { Length: > 0 } n ? n : null, Region = info.Regions.Length == 0 ? null : region,
         Root = CustomRoot,
         ReadResets = resets, ToolPath = tool.Box?.Text.Trim() is { Length: > 0 } p ? p : null, RefreshMinutes = minutes,
-        UsageSources = linksTouched ? [.. links] : null, // 等验证结果时还能改，交出去的要是副本
+        UsageSources = linksTouched ? [.. links] : null,
         // 换了目录就是同意读另一个地方，重新记时间。
         ConsentedAt = info.Key is not null ? null : (existing?.Root == CustomRoot ? existing?.ConsentedAt : null) ?? DateTimeOffset.Now,
     };
@@ -116,6 +116,7 @@ sealed class QuotaEditor
 
         var body = UI.V(16, [.. parts]);
         body.Margin = new(0, 0, 12, 2);
+        if (testing) (body.IsEnabled, body.Opacity) = (false, 0.5); // 正在验证的就是这一组，等结果时不能改
         var scroll = UI.Scroll(body);
         scroll.Margin = new(0, 0, -12, 0); // 滚动条放在弹框的右边距里
         scroll.MaxHeight = Math.Max(180, window.ActualHeight - 270);
@@ -200,7 +201,7 @@ sealed class QuotaEditor
     {
         if (existing is not null) { Commit(Make(), Secret, null); return; }
         Change(() => (testing, failure) = (true, null));
-        // 等结果时表单还能改，保存的必须是验证过的这一组。
+        window.Focus(); // 原来的焦点在锁住的表单里，不移走就收不到 Esc
         var (source, secret) = (Make(), Secret);
         try
         {
@@ -216,6 +217,7 @@ sealed class QuotaEditor
         {
             if (existing is null) state.Add(source, secret, snapshot); else state.Edit(source, secret);
             window.CloseSheet();
+            if (existing is null) window.Go(SettingsTarget.Of(SettingsPane.Subscriptions)); // 添加好了，回到列表
         }
         catch (MsgException e) { Change(() => (testing, failure) = (false, Msg.Of("quotaSources.editor.saveFailed", ("reason", e.Msg)))); }
     }
@@ -261,7 +263,7 @@ static class UsageEditor
             save.IsDefault = true;
             var buttons = UI.H(8, Controls.Push(t("common.cancel"), window.CloseSheet), save);
             buttons.HorizontalAlignment = HorizontalAlignment.Right;
-            return UI.V(16, UI.Text(t(existing is null ? "usageSources.editor.addTitle" : "usageSources.editor.editTitle"), 15, Theme.TextPrimary, FontWeights.Bold), directory,
+            return UI.V(16, UI.Text(t(existing is null ? "usageSources.addFolder" : "usageSources.editor.editTitle"), 15, Theme.TextPrimary, FontWeights.Bold), directory,
                 Sheets.Field(t("usageSources.editor.name"), Detach(name.View)), Sheets.Field(t("usageSources.editor.icon"), icons), failure is { } f ? Sheets.Problem(f.Text) : null, buttons);
         }
 
