@@ -7,6 +7,7 @@ struct CodexProvider: QuotaProvider {
         name: "Codex",
         brandID: "codex",
         kind: .subscription,
+        category: .codingTool,
         summary: LocalizedMessage("provider.codex.summary"),
         access: .localCredential(disclosures: { root in [
             AccessDisclosure(kind: .file, title: LocalizedMessage("provider.codex.file.title", ["path": QuotaPaths.abbreviate(CodexProvider.authPath(root))]),

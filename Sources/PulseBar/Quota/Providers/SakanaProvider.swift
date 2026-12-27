@@ -8,6 +8,7 @@ struct SakanaProvider: QuotaProvider {
         name: "Sakana AI",
         brandID: "sakana",
         kind: .subscription,
+        category: .modelAPI,
         summary: LocalizedMessage("provider.sakana.summary"),
         access: .apiKey(fieldLabel: .verbatim("Sakana AI API key"), placeholder: "",
                         helpURL: URL(string: "https://platform.sakana.ai")),

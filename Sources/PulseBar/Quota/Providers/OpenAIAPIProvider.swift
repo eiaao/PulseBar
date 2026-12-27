@@ -8,6 +8,7 @@ struct OpenAIAPIProvider: QuotaProvider {
         name: "OpenAI API",
         brandID: "codex",
         kind: .spending,
+        category: .modelAPI,
         summary: LocalizedMessage("provider.openaiapi.summary"),
         access: .apiKey(fieldLabel: LocalizedMessage("provider.spending.keyLabel", ["provider": "OpenAI"]), placeholder: "sk-admin-…",
                         helpURL: URL(string: "https://platform.openai.com/settings/organization/admin-keys")),

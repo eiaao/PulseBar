@@ -8,6 +8,7 @@ struct CommandCodeProvider: QuotaProvider {
         name: "Command Code",
         brandID: "commandcode",
         kind: .subscription,
+        category: .codingTool,
         summary: LocalizedMessage("provider.commandcode.summary"),
         access: .apiKey(fieldLabel: .verbatim("Command Code API key"), placeholder: "user_…",
                         helpURL: URL(string: "https://commandcode.ai/studio")),

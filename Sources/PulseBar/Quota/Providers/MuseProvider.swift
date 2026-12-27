@@ -11,6 +11,7 @@ struct MuseProvider: QuotaProvider {
         name: "Muse Code",
         brandID: "muse",
         kind: .subscription,
+        category: .codingTool,
         summary: LocalizedMessage("provider.muse.summary"),
         access: .localCredential(disclosures: { _ in [
             AccessDisclosure(kind: .command, title: LocalizedMessage("provider.cli.title", ["command": "muse usage --json"]), detail: LocalizedMessage("provider.muse.detail")),

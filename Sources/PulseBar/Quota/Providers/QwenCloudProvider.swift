@@ -10,6 +10,7 @@ struct QwenCloudProvider: QuotaProvider {
         name: "Qwen Cloud",
         brandID: "qwen",
         kind: .subscription,
+        category: .chinaPlan,
         summary: LocalizedMessage("provider.qwencloud.summary"),
         access: .localCredential(disclosures: { _ in [
             AccessDisclosure(kind: .command, title: LocalizedMessage("provider.cli.title", ["command": "qwencloud subscription tokenplan status"]), detail: LocalizedMessage("provider.qwencloud.detail")),

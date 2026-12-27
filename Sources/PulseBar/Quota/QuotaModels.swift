@@ -409,11 +409,15 @@ struct ProviderDescriptor: Sendable {
     /// 也不能填 `balanceAmounts`，走势是按余额下降推算花费的。
     enum Kind: Sendable { case subscription, balance, spending }
 
+    /// 在添加页归到哪一类。
+    enum Category: String, Sendable, CaseIterable { case codingTool, chinaPlan, modelAPI }
+
     let id: String
     let name: String
     /// ProviderBrands 里的 id，用来取 logo 和主题色。
     let brandID: String
     let kind: Kind
+    let category: Category
     let summary: LocalizedMessage
     let access: AccessMode
     let regions: [RegionOption]
@@ -426,10 +430,24 @@ struct ProviderDescriptor: Sendable {
     var keyNote: LocalizedMessage? = nil
     /// 默认的登录所在目录；nil 表示这家不能选目录。
     var defaultRoot: String? = nil
+    /// 装了这个工具就会有的目录。能从 `defaultRoot`、`toolCandidates` 看出来的不用写。
+    var installPaths: [String] = []
     /// 搜索用的别名：公司名、产品名，和名称不同但用户会输入的。
     var keywords: [String] = []
     /// 添加时预先填好的刷新间隔（分钟），用户可以改；nil 表示跟随全局。
     var suggestedRefreshMinutes: Int? = nil
+
+    var readsLocalLogin: Bool {
+        if case .localCredential = access { return true }
+        return false
+    }
+
+    /// 这台电脑上有没有装：只看默认目录和程序文件在不在，不打开，也不运行。
+    var isInstalled: Bool {
+        if ([defaultRoot].compactMap(\.self) + installPaths).contains(where: { FileManager.default.fileExists(atPath: QuotaPaths.expand($0)) }) { return true }
+        guard let tool = toolCandidates.first else { return false }
+        return CLIRunner.findTool(custom: nil, candidates: toolCandidates + CLIRunner.nvmCandidates((tool as NSString).lastPathComponent)) != nil
+    }
 
     func region(_ id: String?) -> RegionOption? {
         regions.first { $0.id == id } ?? regions.first

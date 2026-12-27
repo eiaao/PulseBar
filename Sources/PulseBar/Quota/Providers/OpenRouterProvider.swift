@@ -8,6 +8,7 @@ struct OpenRouterProvider: QuotaProvider {
         name: "OpenRouter",
         brandID: "openrouter",
         kind: .balance,
+        category: .modelAPI,
         summary: LocalizedMessage("provider.openrouter.summary"),
         access: .apiKey(fieldLabel: .verbatim("OpenRouter API key"), placeholder: "sk-or-v1-…",
                         helpURL: URL(string: "https://openrouter.ai/settings/management-keys")),

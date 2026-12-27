@@ -8,6 +8,7 @@ struct DeepSeekProvider: QuotaProvider {
         name: "DeepSeek",
         brandID: "deepseek",
         kind: .balance,
+        category: .modelAPI,
         summary: LocalizedMessage("provider.deepseek.summary"),
         access: .apiKey(fieldLabel: .verbatim("DeepSeek API key"), placeholder: "sk-…",
                         helpURL: URL(string: "https://platform.deepseek.com/api_keys")),

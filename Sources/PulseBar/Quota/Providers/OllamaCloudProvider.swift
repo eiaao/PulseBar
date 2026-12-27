@@ -8,6 +8,7 @@ struct OllamaCloudProvider: QuotaProvider {
         name: "Ollama Cloud",
         brandID: "ollama",
         kind: .subscription,
+        category: .modelAPI,
         summary: LocalizedMessage("provider.ollama.summary"),
         access: .apiKey(fieldLabel: .verbatim("Ollama API key"), placeholder: "",
                         helpURL: URL(string: "https://ollama.com/settings/keys")),

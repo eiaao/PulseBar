@@ -22,6 +22,7 @@ struct ClaudeProvider: QuotaProvider {
         name: "Claude",
         brandID: "claude",
         kind: .subscription,
+        category: .codingTool,
         summary: LocalizedMessage("provider.claude.summary"),
         access: .localCredential(disclosures: { root in [
             AccessDisclosure(kind: .file, title: LocalizedMessage("provider.claude.file.title", ["path": QuotaPaths.abbreviate(ClaudeProvider.credentialsPath(root))]),

@@ -8,6 +8,7 @@ struct FactoryProvider: QuotaProvider {
         name: "Factory Droid",
         brandID: "factory",
         kind: .subscription,
+        category: .codingTool,
         summary: LocalizedMessage("provider.factory.summary"),
         access: .apiKey(fieldLabel: .verbatim("Factory API key"), placeholder: "fk-…",
                         helpURL: URL(string: "https://app.factory.ai/settings/api-keys")),

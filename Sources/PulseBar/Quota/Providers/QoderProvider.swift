@@ -11,6 +11,7 @@ struct QoderProvider: QuotaProvider {
         name: "Qoder",
         brandID: "qoder",
         kind: .subscription,
+        category: .codingTool,
         summary: LocalizedMessage("provider.qoder.summary"),
         access: .localCredential(disclosures: { _ in [
             AccessDisclosure(kind: .command, title: LocalizedMessage("provider.cli.title", ["command": "qodercli --print --input-format stream-json"]), detail: LocalizedMessage("provider.qoder.detail")),

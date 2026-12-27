@@ -8,6 +8,7 @@ struct MiniMaxProvider: QuotaProvider {
         name: "MiniMax",
         brandID: "minimax",
         kind: .subscription,
+        category: .chinaPlan,
         summary: LocalizedMessage("provider.minimax.summary"),
         access: .apiKey(fieldLabel: LocalizedMessage("provider.minimax.keyLabel"), placeholder: "eyJ…",
                         helpURL: URL(string: "https://platform.minimaxi.com/user-center/payment/token-plan")),

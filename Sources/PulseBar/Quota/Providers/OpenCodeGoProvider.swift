@@ -8,6 +8,7 @@ struct OpenCodeGoProvider: QuotaProvider {
         name: "OpenCode Go",
         brandID: "opencode",
         kind: .subscription,
+        category: .codingTool,
         summary: LocalizedMessage("provider.opencodego.summary"),
         access: .apiKey(fieldLabel: .verbatim("OpenCode Go API key"), placeholder: "sk-…",
                         helpURL: URL(string: "https://opencode.ai/docs/console/go/")),

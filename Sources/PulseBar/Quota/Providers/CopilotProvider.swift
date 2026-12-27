@@ -13,6 +13,7 @@ struct CopilotProvider: QuotaProvider {
         name: "GitHub Copilot",
         brandID: "copilot",
         kind: .subscription,
+        category: .codingTool,
         summary: LocalizedMessage("provider.copilot.summary"),
         access: .localCredential(disclosures: { _ in [
             AccessDisclosure(kind: .command, title: LocalizedMessage("provider.copilot.command.title"), detail: LocalizedMessage("provider.copilot.command.detail")),

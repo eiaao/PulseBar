@@ -8,6 +8,7 @@ struct StepFunProvider: QuotaProvider {
         name: "StepFun",
         brandID: "stepfun",
         kind: .subscription,
+        category: .chinaPlan,
         summary: LocalizedMessage("provider.stepfun.summary"),
         access: .apiKey(fieldLabel: .verbatim("Step API key"), placeholder: "",
                         helpURL: URL(string: "https://platform.stepfun.com/interface-key")),

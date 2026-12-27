@@ -19,6 +19,7 @@ struct GrokBotProvider: QuotaProvider {
         name: "Grok Build / Grok Bot",
         brandID: "cursor",
         kind: .subscription,
+        category: .codingTool,
         summary: LocalizedMessage("provider.grokbot.summary"),
         access: .localCredential(disclosures: { _ in [
             AccessDisclosure(kind: .file, title: LocalizedMessage("provider.grokbot.file.title"),
@@ -33,6 +34,7 @@ struct GrokBotProvider: QuotaProvider {
         regions: [],
         options: [],
         toolCandidates: [],
+        installPaths: ["~/Library/Application Support/Grok Bot", "~/Library/Application Support/Cursor"],
         keywords: ["Cursor", "xAI", "The X Subscription"]
     )
 

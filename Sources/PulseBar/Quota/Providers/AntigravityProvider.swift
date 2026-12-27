@@ -9,6 +9,7 @@ struct AntigravityProvider: QuotaProvider {
         name: "Antigravity",
         brandID: "antigravity",
         kind: .subscription,
+        category: .codingTool,
         summary: LocalizedMessage("provider.antigravity.summary"),
         access: .localCredential(disclosures: { _ in [
             AccessDisclosure(kind: .command, title: LocalizedMessage("provider.antigravity.command.title"),

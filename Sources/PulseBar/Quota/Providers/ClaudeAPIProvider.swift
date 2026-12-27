@@ -8,6 +8,7 @@ struct ClaudeAPIProvider: QuotaProvider {
         name: "Claude API",
         brandID: "claude",
         kind: .spending,
+        category: .modelAPI,
         summary: LocalizedMessage("provider.claudeapi.summary"),
         access: .apiKey(fieldLabel: LocalizedMessage("provider.spending.keyLabel", ["provider": "Claude"]), placeholder: "sk-ant-admin…",
                         helpURL: URL(string: "https://platform.claude.com/settings/admin-keys")),

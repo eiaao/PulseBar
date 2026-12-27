@@ -1914,7 +1914,7 @@ extension QuotaHistoryStore {
 /// 花费类来源：只有某个月已花多少，不能当成余额，也不参与剩余、提醒和走势。
 @MainActor @Suite struct SpendingKindTests {
     private struct Stub: QuotaProvider {
-        let descriptor = ProviderDescriptor(id: "stub", name: "Stub", brandID: "claude", kind: .spending, summary: .verbatim(""),
+        let descriptor = ProviderDescriptor(id: "stub", name: "Stub", brandID: "claude", kind: .spending, category: .modelAPI, summary: .verbatim(""),
                                             access: .apiKey(fieldLabel: .verbatim(""), placeholder: "", helpURL: nil), regions: [], options: [], toolCandidates: [], keywords: [])
         func fetch(_: ProviderContext) async throws -> ProviderSnapshot { ProviderSnapshot(fetchedAt: now) }
     }

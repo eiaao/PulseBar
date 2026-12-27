@@ -8,6 +8,7 @@ struct MoonshotProvider: QuotaProvider {
         name: "Kimi Open Platform",
         brandID: "moonshot",
         kind: .balance,
+        category: .modelAPI,
         summary: LocalizedMessage("provider.moonshot.summary"),
         access: .apiKey(fieldLabel: LocalizedMessage("provider.moonshot.keyLabel"), placeholder: "sk-…",
                         helpURL: URL(string: "https://platform.kimi.com/console/api-keys")),

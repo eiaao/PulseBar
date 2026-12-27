@@ -8,6 +8,7 @@ struct MiMoProvider: QuotaProvider {
         name: "Xiaomi MiMo",
         brandID: "mimo",
         kind: .subscription,
+        category: .chinaPlan,
         summary: LocalizedMessage("provider.mimo.summary"),
         access: .apiKey(fieldLabel: LocalizedMessage("provider.mimo.keyLabel"), placeholder: "tp-… / sk-…",
                         helpURL: URL(string: "https://mimo.mi.com/platform/console/plan-manage")),

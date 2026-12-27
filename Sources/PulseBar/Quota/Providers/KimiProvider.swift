@@ -7,6 +7,7 @@ struct KimiProvider: QuotaProvider {
         name: "Kimi",
         brandID: "kimi",
         kind: .subscription,
+        category: .chinaPlan,
         summary: LocalizedMessage("provider.kimi.summary"),
         access: .apiKey(fieldLabel: .verbatim("Kimi Code API key"), placeholder: "sk-…",
                         helpURL: URL(string: "https://www.kimi.com/code/console")),

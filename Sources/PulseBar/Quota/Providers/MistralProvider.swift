@@ -8,6 +8,7 @@ struct MistralProvider: QuotaProvider {
         name: "Mistral",
         brandID: "mistral",
         kind: .subscription,
+        category: .modelAPI,
         summary: LocalizedMessage("provider.mistral.summary"),
         access: .apiKey(fieldLabel: .verbatim("Mistral API key"), placeholder: "",
                         helpURL: URL(string: "https://console.mistral.ai/api-keys")),

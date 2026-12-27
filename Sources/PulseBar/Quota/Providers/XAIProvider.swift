@@ -8,6 +8,7 @@ struct XAIProvider: QuotaProvider {
         name: "xAI API",
         brandID: "xai",
         kind: .balance,
+        category: .modelAPI,
         summary: LocalizedMessage("provider.xai.summary"),
         access: .apiKey(fieldLabel: LocalizedMessage("provider.xai.keyLabel"), placeholder: "",
                         helpURL: URL(string: "https://docs.x.ai/developers/management-api-guide")),

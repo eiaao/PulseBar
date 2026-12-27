@@ -13,6 +13,7 @@ struct ArkProvider: QuotaProvider {
         name: "Volcengine Ark",
         brandID: "volcengine",
         kind: .subscription,
+        category: .chinaPlan,
         summary: LocalizedMessage("provider.ark.summary"),
         access: .localCredential(disclosures: { _ in [
             AccessDisclosure(kind: .command, title: LocalizedMessage("provider.ark.command.title"), detail: LocalizedMessage("provider.ark.command.detail")),

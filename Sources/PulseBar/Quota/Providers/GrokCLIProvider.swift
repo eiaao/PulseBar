@@ -11,6 +11,7 @@ struct GrokCLIProvider: QuotaProvider {
         name: "Grok CLI",
         brandID: "grok",
         kind: .subscription,
+        category: .codingTool,
         summary: LocalizedMessage("provider.grokcli.summary"),
         access: .localCredential(disclosures: { _ in [
             AccessDisclosure(kind: .command, title: LocalizedMessage("provider.cli.title", ["command": "grok agent stdio"]), detail: LocalizedMessage("provider.grokcli.detail")),

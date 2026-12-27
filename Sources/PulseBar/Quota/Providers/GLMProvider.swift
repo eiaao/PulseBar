@@ -9,6 +9,7 @@ struct GLMProvider: QuotaProvider {
         name: "GLM",
         brandID: "zai",
         kind: .subscription,
+        category: .chinaPlan,
         summary: LocalizedMessage("provider.glm.summary"),
         access: .apiKey(fieldLabel: .verbatim("GLM Coding Plan API key"), placeholder: "xxxxxxxx.xxxxxxxx",
                         helpURL: URL(string: "https://open.bigmodel.cn/usercenter/apikeys")),

@@ -11,6 +11,7 @@ struct BailianProvider: QuotaProvider {
         name: "Aliyun Bailian",
         brandID: "bailian",
         kind: .subscription,
+        category: .chinaPlan,
         summary: LocalizedMessage("provider.bailian.summary"),
         access: .localCredential(disclosures: { _ in [
             AccessDisclosure(kind: .command, title: LocalizedMessage("provider.cli.title", ["command": "bl usage coding-plan / token-plan --output json"]), detail: LocalizedMessage("provider.bailian.detail")),
