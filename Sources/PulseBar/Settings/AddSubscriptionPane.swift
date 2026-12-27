@@ -37,10 +37,11 @@ struct AddSubscriptionPane: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 40)
             }
         }
-        .onAppear {
-            isSearchFocused = true
-            installed = all.filter { $0.readsLocalLogin && $0.isInstalled }
-        }
+        .onAppear { installed = all.filter { $0.readsLocalLogin && $0.isInstalled } }
+        // 刚出现时输入框还没进窗口，要等这一轮布局完才能拿到焦点。
+        .task { isSearchFocused = true }
+        // Esc 先清空，已经空了就返回；焦点不在输入框里也一样。
+        .onExitCommand { if query.isEmpty { back() } else { query = "" } }
         // 等窗口收起再回到列表，否则它会跟着这一页一起突然消失。
         .sheet(item: $adding, onDismiss: { if isAdded { back() } }) { descriptor in
             QuotaSourceEditor(store: store, usage: usage, descriptor: descriptor, existing: nil) { isAdded = true }
@@ -60,14 +61,12 @@ struct AddSubscriptionPane: View {
         }
     }
 
-    /// Esc 先清空，已经空了就返回。
     private func searchField(count: Int) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(Theme.textMuted)
             TextField(t("quotaSources.add.search", ["count": count]), text: $query)
                 .textFieldStyle(.plain).font(.system(size: 12.5))
                 .focused($isSearchFocused)
-                .onExitCommand { if query.isEmpty { back() } else { query = "" } }
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)) }
                     .buttonStyle(.plain).foregroundStyle(Theme.textMuted)

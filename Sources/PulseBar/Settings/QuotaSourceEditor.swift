@@ -79,7 +79,7 @@ struct QuotaSourceEditor: View {
                 .padding(.trailing, 4)
             }
             // 跟着内容变高，到顶以后才滚动。
-            .frame(maxHeight: 400)
+            .frame(maxHeight: 470)
             .fixedSize(horizontal: false, vertical: true)
 
             if case .failed(let message) = phase {

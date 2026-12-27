@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 @testable import PulseBar
 
@@ -83,6 +84,31 @@ import Testing
         #expect(state.alerts.entries().map(\.id) == [first, second, codex])
         #expect(store.usageLinks(usage) == links)
         #expect(try synced() == sent)
+    }
+
+    /// 真的订阅页：按住一行往下拖，越过几行就换几位。一次移动越过好几行也不能漏。
+    @Test(.serialized, arguments: [[5, 110], [20, 40, 60, 80, 110]]) func draggingARowMovesIt(distances: [Double]) async throws {
+        let store = makeStore()
+        let ids = try ["claude", "codex", "kimi", "glm"].map { try add($0, used: 10, to: store) }
+        let page = NSHostingView(rootView: SubscriptionsPane(store: store, usage: UsageSourceConfig(), editing: .constant(nil), add: {}).frame(width: 552, height: 600))
+        // 窗口放在屏幕外面，不动真的鼠标；没排上去的窗口收不到拖动。
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 552, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = page
+        window.orderFrontRegardless()
+        defer { window.close() }
+        page.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        func mouse(_ type: NSEvent.EventType, _ y: Double) async throws {
+            window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: 330, y: 600 - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        // 第一行的中间在 110 左右，每行高 52。
+        try await mouse(.leftMouseDown, 110)
+        for distance in distances { try await mouse(.leftMouseDragged, 110 + distance) }
+        try await mouse(.leftMouseUp, 220)
+        #expect(store.displayEntries.map(\.id) == [ids[1], ids[2], ids[0], ids[3]])
     }
 
     @Test func isRememberedAndNewOnesGoLast() throws {
