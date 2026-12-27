@@ -2,29 +2,63 @@ import AppKit
 import SwiftUI
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, quota, usage, devices
+    case subscriptions, localUsage, devices
+    case statusBar, alerts, general, about
 
     var id: String { rawValue }
+
+    /// 左侧的两组。
+    static let data = [subscriptions, localUsage, devices], preferences = [statusBar, alerts, general, about]
 
     @MainActor var title: String { t("settings.pane.\(rawValue)") }
 
     var symbol: String {
         switch self {
-        case .general: return "gearshape"
-        case .quota: return "gauge.with.dots.needle.67percent"
-        case .usage: return "chart.bar.xaxis"
+        case .subscriptions: return "gauge.with.dots.needle.67percent"
+        case .localUsage: return "chart.bar.xaxis"
         case .devices: return "laptopcomputer.and.arrow.down"
+        case .statusBar: return "menubar.rectangle"
+        case .alerts: return "bell"
+        case .general: return "gearshape"
+        case .about: return "info.circle"
         }
     }
+}
+
+/// 别处点进配置窗口时要去哪里。
+enum SettingsDestination: Equatable {
+    /// 上次看的那页。
+    case lastPane
+    case pane(SettingsPane)
+    case addSubscription
+    /// 订阅页，并打开这个订阅的编辑窗口。
+    case editSubscription(UUID)
 }
 
 /// 配置窗口当前停在哪一页。窗口已经开着时，别处也能让它跳转。
 @MainActor
 @Observable
 final class SettingsRouter {
-    var pane = SettingsPane.general
+    /// 在左侧点“订阅”也会从添加页回到列表。
+    var pane = SettingsPane.subscriptions { didSet { isAddingSubscription = false } }
+    /// 订阅页里打开了添加页。
+    var isAddingSubscription = false
     /// 非 nil：打开后直接编辑这个额度来源。
     var editingQuota: UUID?
+
+    func open(_ destination: SettingsDestination) {
+        editingQuota = nil
+        switch destination {
+        case .lastPane: break
+        case let .pane(pane): self.pane = pane
+        case .addSubscription:
+            pane = .subscriptions
+            isAddingSubscription = true
+        case let .editSubscription(id):
+            pane = .subscriptions
+            editingQuota = id
+        }
+    }
 }
 
 /// 唯一的配置窗口。菜单栏弹窗一失去焦点就关，填 key、选文件夹都没法放在里面。
@@ -46,12 +80,10 @@ enum SettingsWindow {
 
     static func updateTitle() { window?.title = t("settings.windowTitle") }
 
-    /// 不指定 `pane` 时停在上次看的那页。
-    static func show(_ pane: SettingsPane? = nil, editingQuota: UUID? = nil) {
+    static func show(_ destination: SettingsDestination = .lastPane) {
         guard let state else { return }
         willShow()
-        if let pane { router.pane = pane }
-        router.editingQuota = editingQuota
+        router.open(destination)
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(state: state, router: router)))
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
@@ -81,10 +113,16 @@ struct SettingsView: View {
             Rectangle().fill(Theme.hairline).frame(width: 1)
             Group {
                 switch router.pane {
-                case .general: GeneralPane(state: state, openQuota: { router.pane = .quota })
-                case .quota: QuotaSourcesPane(store: state.quotaStore, usage: state.usageSources, editing: $router.editingQuota)
-                case .usage: UsageSourcesPane(state: state)
+                case .subscriptions where router.isAddingSubscription:
+                    AddSubscriptionPane(store: state.quotaStore, usage: state.usageSources) { router.isAddingSubscription = false }
+                case .subscriptions:
+                    SubscriptionsPane(store: state.quotaStore, usage: state.usageSources, editing: $router.editingQuota) { router.isAddingSubscription = true }
+                case .localUsage: UsageSourcesPane(state: state)
                 case .devices: DevicesPane(state: state)
+                case .statusBar: StatusBarPane(state: state) { router.open(.addSubscription) }
+                case .alerts: AlertsPane(alerts: state.alerts)
+                case .general: GeneralPane(state: state)
+                case .about: AboutPane(state: state)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -97,38 +135,8 @@ struct SettingsView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 3) {
-            ForEach(SettingsPane.allCases) { pane in
-                let selected = router.pane == pane
-                Button { router.pane = pane } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: pane.symbol)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(selected ? Theme.cyan : Theme.textSecondary)
-                            .frame(width: 18)
-                        Text(pane.title)
-                            .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                        Spacer(minLength: 0)
-                        let problems = problemCount(pane)
-                        if problems > 0 {
-                            Text("\(problems)")
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .foregroundStyle(Theme.onAccent)
-                                .frame(minWidth: 16, minHeight: 16)
-                                .background(Capsule().fill(Theme.amber))
-                                .accessibilityLabel(t("common.needsAttention", ["count": problems]))
-                        }
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(selected ? Theme.cardElevated : .clear))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
+            section(t("settings.section.data"), SettingsPane.data)
+            section(t("settings.section.preferences"), SettingsPane.preferences).padding(.top, 14)
             Spacer()
         }
         .padding(.horizontal, 10)
@@ -139,12 +147,55 @@ struct SettingsView: View {
         .background(Theme.well(0.22))
     }
 
-    private func problemCount(_ pane: SettingsPane) -> Int {
+    private func section(_ title: String, _ panes: [SettingsPane]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.textMuted).padding(.horizontal, 9).padding(.bottom, 1)
+            ForEach(panes) { item($0) }
+        }
+    }
+
+    private func item(_ pane: SettingsPane) -> some View {
+        let selected = router.pane == pane, problems = state.settingsProblems(pane)
+        return Button { router.pane = pane } label: {
+            HStack(spacing: 8) {
+                Image(systemName: pane.symbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(selected ? Theme.cyan : Theme.textSecondary)
+                    .frame(width: 18)
+                Text(pane.title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
+                if problems > 0 {
+                    Text("\(problems)")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.onAccent)
+                        .frame(minWidth: 16, minHeight: 16)
+                        .background(Capsule().fill(Theme.amber))
+                        .accessibilityLabel(t("common.needsAttention", ["count": problems]))
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(selected ? Theme.cardElevated : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+extension AppState {
+    /// 这一页有几件事要处理，标在左侧。
+    func settingsProblems(_ pane: SettingsPane) -> Int {
         switch pane {
-        case .general: return state.updates.available == nil ? 0 : 1
-        case .quota: return state.quotaStore.entries.filter { $0.state.error != nil }.count
-        case .usage: return state.usageSources.all().filter { state.usageProblem($0) != nil }.count
-        case .devices: return state.sync.problem == nil ? 0 : 1
+        case .subscriptions: quotaStore.entries.count { $0.state.error != nil }
+        case .localUsage: usageSources.all().count { usageProblem($0) != nil }
+        case .devices: sync.problem == nil ? 0 : 1
+        case .about: updates.available == nil ? 0 : 1
+        case .statusBar, .alerts, .general: 0
         }
     }
 }
@@ -154,7 +205,9 @@ struct SettingsView: View {
 /// 一页：标题、一句说明、右上角操作，下面是可滚动的内容。
 struct SettingsPage<Actions: View, Content: View>: View {
     let title: String
-    let subtitle: String
+    var subtitle: String?
+    /// 从别的页进来的，标题左边有返回。
+    var back: (label: String, action: () -> Void)?
     /// 固定在标题下面、不随内容滚走的部分。
     var pinned: AnyView?
     @ViewBuilder let actions: Actions
@@ -164,12 +217,15 @@ struct SettingsPage<Actions: View, Content: View>: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
+                    if let back { RowIconButton(symbol: "chevron.left", help: back.label, action: back.action) }
                     Text(title).font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.textPrimary)
                     Spacer(minLength: 0)
                     actions
                 }
-                Text(subtitle).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let subtitle {
+                    Text(subtitle).font(.system(size: 11.5)).foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.horizontal, 24)
             .padding(.top, 24)
@@ -184,14 +240,28 @@ struct SettingsPage<Actions: View, Content: View>: View {
     }
 }
 
+/// 一组的小标题，右边可以补一句说明。
+struct SettingsHeading: View {
+    let title: String
+    var note: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+            Spacer(minLength: 0)
+            if let note { Text(note).font(.system(size: 11)).foregroundStyle(Theme.textMuted).multilineTextAlignment(.trailing) }
+        }
+    }
+}
+
 /// 带小标题的一组设置，行与行之间有分隔线。
 struct SettingsGroup<Content: View>: View {
-    let title: String
+    var title: String?
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+            if let title { SettingsHeading(title: title) }
             VStack(spacing: 0) {
                 Group(subviews: content) { rows in
                     ForEach(rows) { row in
@@ -205,21 +275,33 @@ struct SettingsGroup<Content: View>: View {
     }
 }
 
-/// 一项设置：左边名称和说明，右边控件。
+/// 一项设置：左边名称和说明，右边控件。控件太宽、说明会被挤成一长条时，控件换到下面。
 struct SettingsRow<Control: View>: View {
     let title: String
-    let detail: String
+    var detail: String?
     @ViewBuilder let control: Control
 
     var body: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13)).foregroundStyle(Theme.textPrimary)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                texts.frame(minWidth: 170, idealWidth: 170, maxWidth: .infinity, alignment: .leading)
+                control
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                texts
+                control
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var texts: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 13)).foregroundStyle(Theme.textPrimary)
+            if let detail {
                 Text(detail).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
-            control
         }
     }
 }
@@ -252,5 +334,19 @@ struct RowIconButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(Theme.textSecondary).help(help).accessibilityLabel(help)
+    }
+}
+
+/// 来源行右侧的“•••”：不常用的操作都收在里面。
+struct RowMenu<Items: View>: View {
+    @ViewBuilder let items: Items
+
+    var body: some View {
+        Menu { items } label: {
+            Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .foregroundStyle(Theme.textSecondary).help(t("common.more")).accessibilityLabel(t("common.more"))
     }
 }

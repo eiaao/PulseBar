@@ -149,10 +149,14 @@ struct UpdateTests {
         await state.alerts.updatePermission()
         I18n.shared.preview(language)
         defer { I18n.shared.preview(nil) }
-        for (name, view, size) in [
-            ("settings", AnyView(SettingsView(state: state, router: SettingsRouter())), NSSize(width: 740, height: 1420)),
-            ("popover", AnyView(PopoverRootView(state: state)), NSSize(width: 408, height: 560)),
-        ] {
+        func settings(_ destination: SettingsDestination) -> AnyView {
+            let router = SettingsRouter()
+            router.open(destination)
+            return AnyView(SettingsView(state: state, router: router))
+        }
+        let pages = SettingsPane.allCases.map { ("settings-\($0.rawValue)", settings(.pane($0))) } + [("settings-add", settings(.addSubscription))]
+        for (name, view, size) in pages.map({ ($0.0, $0.1, NSSize(width: 740, height: 600)) }) + pages.map({ ("\($0.0)-min", $0.1, NSSize(width: 680, height: 460)) })
+            + [("popover", AnyView(PopoverRootView(state: state)), NSSize(width: 408, height: 560))] {
             let hosting = NSHostingView(rootView: view.environment(\.colorScheme, .dark).frame(width: size.width, height: size.height))
             hosting.frame = NSRect(origin: .zero, size: size)
             hosting.appearance = NSAppearance(named: .darkAqua)

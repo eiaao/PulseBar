@@ -1,204 +1,6 @@
 import AppKit
 import SwiftUI
 
-struct QuotaSourcesPane: View {
-    @Bindable var store: QuotaStore
-    let usage: UsageSourceConfig
-    /// 从“去处理”进来时，直接打开这个来源的编辑框。
-    @Binding var editing: UUID?
-    @State var query = ""
-    @State private var sheet: EditorTarget?
-    @State private var pendingRemoval: QuotaStore.Entry?
-
-    enum EditorTarget: Identifiable {
-        case add(ProviderDescriptor)
-        case edit(QuotaSource, ProviderDescriptor)
-        var id: String {
-            switch self {
-            case .add(let d): "add-\(d.id)"
-            case .edit(let s, _): "edit-\(s.id)"
-            }
-        }
-    }
-
-    var body: some View {
-        SettingsPage(title: t("settings.pane.quota"), subtitle: t("quotaSources.subtitle"), pinned: AnyView(searchField)) {
-        } content: {
-            let added = store.entries.filter { $0.descriptor.matches(query, extra: [$0.title]) }
-            let catalog = ProviderRegistry.all.map(\.descriptor).filter { $0.matches(query) }
-            if store.entries.isEmpty, !isSearching {
-                emptyHint
-            } else if !added.isEmpty {
-                SettingsGroup(title: t("quotaSources.added")) {
-                    ForEach(added) { addedRow($0) }
-                }
-            }
-            if !catalog.isEmpty { catalogSection(catalog) }
-            if added.isEmpty, catalog.isEmpty {
-                Text(t("quotaSources.noMatch", ["query": trimmedQuery]))
-                    .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-                    .frame(maxWidth: .infinity).padding(.vertical, 40)
-            }
-        }
-        .sheet(item: $sheet) { target in
-            switch target {
-            case .add(let d): QuotaSourceEditor(store: store, usage: usage, descriptor: d, existing: nil)
-            case .edit(let s, let d): QuotaSourceEditor(store: store, usage: usage, descriptor: d, existing: s)
-            }
-        }
-        .confirmationDialog(t("quotaSources.removeTitle"), isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
-                            presenting: pendingRemoval) { entry in
-            Button(t("quotaSources.removeAction", ["source": entry.title]), role: .destructive) { store.remove(entry.id) }
-        } message: { entry in
-            Text(isAPIKey(entry.descriptor) ? t("quotaSources.removeKeyDetail") : t("quotaSources.removeLocalDetail"))
-        }
-        .onChange(of: editing, initial: true) {
-            guard let id = editing else { return }
-            editing = nil
-            if let entry = store.entries.first(where: { $0.id == id }) { sheet = .edit(entry.source, entry.descriptor) }
-        }
-    }
-
-    private func isAPIKey(_ d: ProviderDescriptor) -> Bool {
-        if case .apiKey = d.access { return true }
-        return false
-    }
-
-    // MARK: 搜索
-
-    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var isSearching: Bool { !trimmedQuery.isEmpty }
-
-    /// 同时过滤已添加的来源和可添加的厂商；Esc 清空。
-    private var searchField: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(Theme.textMuted)
-            TextField(t("quotaSources.search"), text: $query)
-                .textFieldStyle(.plain).font(.system(size: 12.5))
-                .onExitCommand { query = "" }
-            if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)) }
-                    .buttonStyle(.plain).foregroundStyle(Theme.textMuted)
-                    .help(t("quotaSources.clearSearch")).accessibilityLabel(t("quotaSources.clearSearch"))
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.well(0.4)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
-    }
-
-    // MARK: 已添加
-
-    private var emptyHint: some View {
-        Text(t("quotaSources.empty"))
-            .font(.system(size: 12)).foregroundStyle(Theme.textSecondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .instrumentCard(padding: 14, cornerRadius: 12)
-    }
-
-    private func addedRow(_ entry: QuotaStore.Entry) -> some View {
-        HStack(spacing: 10) {
-            ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(entry.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textPrimary)
-                    if let region = entry.regionName {
-                        Text(region.text).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
-                    }
-                    if let root = entry.source.root {
-                        Text(QuotaPaths.abbreviate(root)).font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.textMuted)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                }
-                statusLine(entry)
-            }
-            Spacer(minLength: 0)
-            intervalMenu(entry)
-            if entry.state.isFetching {
-                ProgressView().controlSize(.small).frame(width: 24, height: 24)
-            } else {
-                RowIconButton(symbol: "arrow.clockwise", help: t("common.refresh")) { Task { await store.refresh(entry.id, force: true) } }
-            }
-            RowIconButton(symbol: "pencil", help: t("common.edit")) { sheet = .edit(entry.source, entry.descriptor) }
-            RowIconButton(symbol: "trash", help: t("common.remove")) { pendingRemoval = entry }
-        }
-    }
-
-    @ViewBuilder
-    private func statusLine(_ entry: QuotaStore.Entry) -> some View {
-        if let error = entry.state.error {
-            Label(error.text, systemImage: "exclamationmark.circle.fill")
-                .font(.system(size: 11)).foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
-        } else if let snapshot = entry.state.snapshot {
-            let parts = [snapshot.tightestWindow.map { t("quotaSources.status", ["window": $0.label, "percent": QuotaFormat.percent($0.remainingPercent)]) },
-                         snapshot.balances.first.map { t("quotaSources.balance", ["label": $0.label, "value": $0.value]) },
-                         QuotaFormat.ago(snapshot.fetchedAt)].compactMap { $0 }
-            Text(parts.joined(separator: " · ")).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(3)
-        } else {
-            Text(t("quota.waitingFirstRefresh")).font(.system(size: 10.5)).foregroundStyle(Theme.textMuted)
-        }
-    }
-
-    private func intervalMenu(_ entry: QuotaStore.Entry) -> some View {
-        Picker(t("settings.refresh.interval"), selection: Binding(
-            get: { entry.source.refreshMinutes },
-            set: { store.setRefreshMinutes($0, for: entry.id) }
-        )) {
-            Text(t("quotaSources.followGeneral")).tag(Int?.none)
-            Divider()
-            ForEach(Array(QuotaSource.refreshMinutesRange), id: \.self) { Text(t("common.everyMinutes", ["count": $0])).tag(Int?.some($0)) }
-        }
-        .labelsHidden().pickerStyle(.menu).controlSize(.small).fixedSize()
-        .help(t("quotaSources.intervalHint", ["count": store.defaultRefreshMinutes]))
-    }
-
-    // MARK: 可添加
-
-    private func catalogSection(_ descriptors: [ProviderDescriptor]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(t("quotaSources.catalog")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textSecondary)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(descriptors, id: \.id) { d in
-                    catalogCard(d)
-                }
-            }
-        }
-    }
-
-    private func catalogCard(_ d: ProviderDescriptor) -> some View {
-        let count = store.sources.filter { $0.providerID == d.id }.count
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                ProviderLogoBadge(providerID: d.brandID, size: 26)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(d.name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1).minimumScaleFactor(0.8)
-                    Text(isAPIKey(d) ? t("quotaSources.needsKey") : t("quotaSources.readsLocalLogin")).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
-                }
-                Spacer()
-                if count > 0 {
-                    Text(t("quotaSources.addedCount", ["count": count])).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.emerald)
-                }
-            }
-            Text(d.summary.text).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary)
-                .lineLimit(2...3).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                if !d.regions.isEmpty {
-                    Text(d.regions.map(\.name.text).joined(separator: "\n")).font(.system(size: 9)).foregroundStyle(Theme.textMuted)
-                        .lineLimit(d.regions.count).minimumScaleFactor(0.7)
-                }
-                Spacer()
-                Button(count > 0 ? t("quotaSources.addAnother") : t("common.add")) { sheet = .add(d) }
-                    .controlSize(.small).fixedSize()
-            }
-        }
-        .instrumentCard(padding: 12, cornerRadius: 12)
-    }
-
-}
-
-// MARK: - 添加 / 编辑弹框
-
 /// 两种接入方式共用一个弹框：
 /// - 读取本机凭证：先列出会读什么，用户点“允许并添加”才第一次读取。
 /// - 填 key：用户自己填，点“验证并添加”试拉一次。
@@ -208,6 +10,8 @@ struct QuotaSourceEditor: View {
     let usage: UsageSourceConfig
     let descriptor: ProviderDescriptor
     let existing: QuotaSource?
+    /// 新来源存好以后调用。
+    var onAdded: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
 
     @State private var nickname = ""
@@ -229,10 +33,7 @@ struct QuotaSourceEditor: View {
         case failed(LocalizedMessage)
     }
 
-    private var isAPIKey: Bool {
-        if case .apiKey = descriptor.access { return true }
-        return false
-    }
+    private var isAPIKey: Bool { !descriptor.readsLocalLogin }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -277,6 +78,9 @@ struct QuotaSourceEditor: View {
                 }
                 .padding(.trailing, 4)
             }
+            // 跟着内容变高，到顶以后才滚动。
+            .frame(maxHeight: 400)
+            .fixedSize(horizontal: false, vertical: true)
 
             if case .failed(let message) = phase {
                 HStack(alignment: .top, spacing: 7) {
@@ -291,7 +95,7 @@ struct QuotaSourceEditor: View {
             buttons
         }
         .padding(20)
-        .frame(width: 480, height: 540)
+        .frame(width: 480)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear(perform: load)
     }
@@ -574,6 +378,7 @@ struct QuotaSourceEditor: View {
                 try store.update(source, secret: secret)
             } else {
                 try store.add(source, secret: secret, snapshot: snapshot)
+                onAdded()
             }
             dismiss()
         } catch {

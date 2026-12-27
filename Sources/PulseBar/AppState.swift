@@ -7,7 +7,7 @@ import SwiftUI
 @Observable
 final class AppState {
     // MARK: - 数据
-    /// 订阅额度：用户在“额度来源”里添加了什么，就只读取和请求什么。
+    /// 订阅额度：用户在“订阅”里添加了什么，就只读取和请求什么。
     let quotaStore: QuotaStore
     /// 和局域网里别的机器同步。
     let sync: SyncCenter
@@ -135,6 +135,8 @@ final class AppState {
     private var openedUsageEngine: (scanner: UsageScanner, reader: UsageReader)?
     /// 上一轮成功的扫描从何时开始：那之前的请求都已入库。
     private var usageUpdatedAt: Date?
+    /// 这次启动以来读完过一轮日志。
+    var hasReadUsage: Bool { usageUpdatedAt != nil }
     /// 每个用量来源统计完整到什么时候：列出了它的目录才更新，读不了时保留原值。
     private var usageAsOf: [String: Date] {
         didSet { defaults.set(usageAsOf, forKey: Self.usageAsOfKey) }

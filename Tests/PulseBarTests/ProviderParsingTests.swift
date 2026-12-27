@@ -1944,10 +1944,4 @@ extension QuotaHistoryStore {
             if case .apiKey = descriptor.access { #expect(descriptor.apiHost != nil || !descriptor.regions.isEmpty, "\(descriptor.id)") }
         }
     }
-
-    @Test func addedSourcesAlsoMatchTheirNickname() throws {
-        let claude = try #require(ProviderRegistry.provider("claude")).descriptor
-        #expect(claude.matches("work anthropic", extra: ["Work"]))
-        #expect(!claude.matches("work"))
-    }
 }

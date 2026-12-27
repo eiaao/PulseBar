@@ -25,7 +25,7 @@ struct UsageSourceEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(existing == nil ? t("usageSources.editor.addTitle") : t("usageSources.editor.editTitle")).font(.system(size: 15, weight: .bold))
+            Text(existing == nil ? t("usageSources.addFolder") : t("usageSources.editor.editTitle")).font(.system(size: 15, weight: .bold))
             field(t("usageSources.editor.directory")) {
                 if existing == nil {
                     HStack {

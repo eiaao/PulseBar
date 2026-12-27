@@ -248,8 +248,8 @@ struct UsageTabView: View {
 
                 if !projects.isEmpty { projectCard(projects) }
 
-                Button { SettingsWindow.show(.usage) } label: {
-                    Label(t("usage.manageSources"), systemImage: "slider.horizontal.3")
+                Button { SettingsWindow.show(.pane(.localUsage)) } label: {
+                    Label(t("usage.manageLocal"), systemImage: "slider.horizontal.3")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Theme.textMuted)
                 }

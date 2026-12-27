@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 额度页：一屏总览（磁贴），点磁贴进详情。数据只来自用户在“配置 → 额度来源”里添加的来源。
+/// 额度页：一屏总览（磁贴），点磁贴进详情。数据只来自用户在“配置 → 订阅”里添加的来源。
 struct QuotasTabView: View {
     @Bindable var state: AppState
     @State private var selectedID: UUID?
@@ -60,8 +60,8 @@ struct QuotasTabView: View {
                     Button { open(entry.id) } label: { BalanceRow(entry: entry, now: now, showsOrigin: entry.needsOrigin(among: entries)) }
                         .buttonStyle(TilePressStyle())
                 }
-                Button { SettingsWindow.show(.quota) } label: {
-                    Label(t("quota.manageSources"), systemImage: "slider.horizontal.3")
+                Button { SettingsWindow.show(.pane(.subscriptions)) } label: {
+                    Label(t("quota.manageSubscriptions"), systemImage: "slider.horizontal.3")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Theme.textMuted)
                 }
@@ -94,7 +94,7 @@ struct QuotasTabView: View {
             }
             Spacer(minLength: 4)
             if errors > 0 {
-                Button { SettingsWindow.show(.quota) } label: {
+                Button { SettingsWindow.show(.pane(.subscriptions)) } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "exclamationmark.circle.fill")
                         Text(t("common.needsAttention", ["count": errors]))
@@ -135,11 +135,11 @@ struct QuotasTabView: View {
                 Image(systemName: "gauge.with.dots.needle.33percent").font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.cyan)
             }
             .frame(height: 110)
-            Text(t("quota.empty.title")).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+            Text(t("quotaSources.page.empty")).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textPrimary)
             Text(t("quota.empty.detail"))
                 .font(.system(size: 11)).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center).lineSpacing(3)
-            Button { SettingsWindow.show(.quota) } label: {
-                Label(t("quota.addSource"), systemImage: "plus.circle.fill")
+            Button { SettingsWindow.show(.addSubscription) } label: {
+                Label(t("quotaSources.add"), systemImage: "plus.circle.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .padding(.horizontal, 14).padding(.vertical, 7)
                     .background(Capsule().fill(Theme.cyan.opacity(0.18)))
@@ -560,7 +560,7 @@ private struct QuotaDetailView: View {
                     Text(t("quota.retryIn", ["duration": wait])).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                 }
                 if entry.merged?.isRemote != true {
-                    Button(t("quota.handleError")) { SettingsWindow.show(.quota, editingQuota: entry.id) }
+                    Button(t("quota.handleError")) { SettingsWindow.show(.editSubscription(entry.id)) }
                         .controlSize(.small)
                 }
             }

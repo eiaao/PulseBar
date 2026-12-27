@@ -97,3 +97,29 @@ import Testing
         #expect(makeStore().displayEntries.map(\.id) == [first, third])
     }
 }
+
+/// 别处点进配置窗口，都要落到现在管这件事的那一页。
+@MainActor @Suite struct SettingsNavigationTests {
+    @Test func destinationsOpenTheRightPage() {
+        let router = SettingsRouter(), id = UUID()
+        func open(_ destination: SettingsDestination) -> [String] {
+            router.open(destination)
+            return [router.pane.rawValue, router.isAddingSubscription ? "add" : "", router.editingQuota == id ? "edit" : ""]
+        }
+        #expect(open(.addSubscription) == ["subscriptions", "add", ""])
+        #expect(open(.lastPane) == ["subscriptions", "add", ""])
+        #expect(open(.editSubscription(id)) == ["subscriptions", "", "edit"]) // 开着添加页时点“去处理”
+        #expect(open(.pane(.localUsage)) == ["localUsage", "", ""])
+        #expect(open(.addSubscription) == ["subscriptions", "add", ""])
+        router.pane = .subscriptions // 在左侧点“订阅”回到列表
+        #expect(!router.isAddingSubscription)
+    }
+
+    @Test func problemsAreCountedOnTheirNewPage() throws {
+        let defaults = UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")!
+        defaults.set("999.0.0", forKey: "pb.updateLatest")
+        let state = AppState.isolated(defaults)
+        #expect(SettingsPane.allCases.filter { state.settingsProblems($0) > 0 } == [.about])
+        #expect(Set(SettingsPane.data + SettingsPane.preferences) == Set(SettingsPane.allCases))
+    }
+}

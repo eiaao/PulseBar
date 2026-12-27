@@ -112,9 +112,9 @@ enum Snapshotter {
              size: NSSize(width: 408, height: 760))
         if let claude = ProviderRegistry.provider("claude"), let kimi = ProviderRegistry.provider("kimi") {
             save(QuotaSourceEditor(store: state.quotaStore, usage: state.usageSources, descriptor: claude.descriptor, existing: nil),
-                 to: outputDirectory.appendingPathComponent("quota_add_claude.png"), size: NSSize(width: 480, height: 540))
+                 to: outputDirectory.appendingPathComponent("quota_add_claude.png"), size: NSSize(width: 480, height: 600))
             save(QuotaSourceEditor(store: state.quotaStore, usage: state.usageSources, descriptor: kimi.descriptor, existing: nil),
-                 to: outputDirectory.appendingPathComponent("quota_add_kimi.png"), size: NSSize(width: 480, height: 540))
+                 to: outputDirectory.appendingPathComponent("quota_add_kimi.png"), size: NSSize(width: 480, height: 600))
         }
 
         // 1c. 重置卡：详情页的卡片和列表磁贴里的标签（光彩由系统合成，截图里是静止的）
@@ -171,15 +171,13 @@ enum Snapshotter {
             await state.refreshUsage()
         }
 
-        save(QuotaSourcesPane(store: state.quotaStore, usage: state.usageSources, editing: .constant(nil), query: "openai").background(Theme.canvasTop),
-             to: outputDirectory.appendingPathComponent("settings_quota_search.png"), size: NSSize(width: 552, height: 400))
-
-        // 4. 配置窗口的三页
-        for (pane, name) in [(SettingsPane.general, "general"), (.quota, "quota"), (.usage, "usage")] {
+        // 4. 配置窗口：各页和添加页，默认大小和最小窗口各一张；添加页再截一张全的
+        for (destination, name) in SettingsPane.allCases.map({ (SettingsDestination.pane($0), $0.rawValue) }) + [(.addSubscription, "add")] {
             let router = SettingsRouter()
-            router.pane = pane
-            save(SettingsView(state: state, router: router), to: outputDirectory.appendingPathComponent("settings_\(name).png"),
-                 size: NSSize(width: 740, height: [.general: 1480, .quota: 1100][pane] ?? 600)) // 前两页较长，截全
+            router.open(destination)
+            for (suffix, size) in [("", NSSize(width: 740, height: 600)), ("_min", NSSize(width: 680, height: 460))] + (name == "add" ? [("_full", NSSize(width: 740, height: 1240))] : []) {
+                save(SettingsView(state: state, router: router), to: outputDirectory.appendingPathComponent("settings_\(name)\(suffix).png"), size: size)
+            }
         }
 
         // 5. 状态栏图像

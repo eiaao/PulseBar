@@ -24,8 +24,7 @@ struct DevicesPane: View {
         SettingsPage(title: t("settings.pane.devices"), subtitle: t("devices.subtitle")) {
         } content: {
             if let problem = error ?? sync.problem {
-                Label(problem.text, systemImage: "exclamationmark.triangle.fill").font(.system(size: 11.5)).foregroundStyle(Theme.amber)
-                    .fixedSize(horizontal: false, vertical: true)
+                SettingsProblem(text: problem.text) {}
             }
             if sync.isOn { running } else { off }
         }
@@ -165,11 +164,14 @@ struct DevicesPane: View {
                 }
             }
             Spacer(minLength: 0)
-            RowIconButton(symbol: "pencil", help: t("devices.rename")) {
-                aliasInput = device.alias ?? ""
-                renaming = device
+            RowMenu {
+                Button(t("devices.rename")) {
+                    aliasInput = device.alias ?? ""
+                    renaming = device
+                }
+                Divider()
+                Button(t("common.remove"), role: .destructive) { removing = device }
             }
-            RowIconButton(symbol: "trash", help: t("common.remove")) { removing = device }
         }
     }
 

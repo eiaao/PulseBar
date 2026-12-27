@@ -321,7 +321,7 @@ struct QuotaTrendCard: View {
     }
 
     private var linkHint: some View {
-        Button { SettingsWindow.show(.quota, editingQuota: entry.id) } label: {
+        Button { SettingsWindow.show(.editSubscription(entry.id)) } label: {
             Label(t("trend.linkHint"), systemImage: "link").font(.system(size: 9.5, weight: .medium)).foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
         }

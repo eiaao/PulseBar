@@ -70,24 +70,7 @@ struct PopoverRootView: View {
             HStack(spacing: 8) {
                 // 标志和运行状态点
                 HStack(spacing: 6) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [Theme.cyan.opacity(0.28), Theme.indigo.opacity(0.22)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(Theme.cyan.opacity(0.45), lineWidth: 0.75)
-                            )
-                        Image(systemName: "waveform.path.ecg")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(Theme.cyan)
-                    }
-                    .frame(width: 22, height: 22)
+                    AppMark(size: 22)
 
                     Text("PULSEBAR")
                         .font(.system(size: 12, weight: .heavy, design: .monospaced))
@@ -265,5 +248,20 @@ struct PopoverRootView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
+    }
+}
+
+/// 应用的标志，弹窗左上角和“关于与更新”里共用。
+struct AppMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+        Image(systemName: "waveform.path.ecg")
+            .font(.system(size: size * 0.48, weight: .bold))
+            .foregroundStyle(Theme.cyan)
+            .frame(width: size, height: size)
+            .background(shape.fill(LinearGradient(colors: [Theme.cyan.opacity(0.28), Theme.indigo.opacity(0.22)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(shape.strokeBorder(Theme.cyan.opacity(0.45), lineWidth: 0.75))
     }
 }

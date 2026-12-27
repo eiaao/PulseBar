@@ -4,6 +4,7 @@ struct UsageSourcesPane: View {
     @Bindable var state: AppState
     @State private var sheet: EditorTarget?
     @State private var pendingRemoval: UsageSource?
+    @State private var showsEmptyTools = false
 
     private enum EditorTarget: Identifiable {
         case add
@@ -21,17 +22,32 @@ struct UsageSourcesPane: View {
     }
 
     var body: some View {
-        SettingsPage(title: t("settings.pane.usage"), subtitle: t("usageSources.subtitle")) {
+        SettingsPage(title: t("settings.pane.localUsage"), subtitle: t("usageSources.subtitle")) {
             rescanButton
-            Button { sheet = .add } label: { Label(t("usageSources.add"), systemImage: "plus") }
+            Button { sheet = .add } label: { Label(t("usageSources.addFolder"), systemImage: "plus") }
         } content: {
             if let error = state.lastError {
                 Label(error.text, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            SettingsGroup(title: t("usageSources.builtIn")) {
-                ForEach(UsageSource.builtIn()) { row($0) }
+            let empty = state.emptyUsageTools
+            let found = UsageSource.builtIn().filter { !empty.contains($0) }
+            if !found.isEmpty {
+                SettingsGroup(title: t("usageSources.withRecords")) {
+                    ForEach(found) { row($0) }
+                }
+            }
+            if !state.usageSources.custom.isEmpty {
+                SettingsGroup(title: t("usageSources.custom")) {
+                    ForEach(state.usageSources.custom) { row($0) }
+                }
+            }
+            if !empty.isEmpty {
+                SettingsGroup {
+                    emptyToolsHeader(empty)
+                    if showsEmptyTools { ForEach(empty) { row($0) } }
+                }
             }
             if state.usageSources.custom.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -41,10 +57,6 @@ struct UsageSourcesPane: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .instrumentCard(padding: 12, cornerRadius: 12)
-            } else {
-                SettingsGroup(title: t("usageSources.custom")) {
-                    ForEach(state.usageSources.custom) { row($0) }
-                }
             }
         }
         .sheet(item: $sheet) { UsageSourceEditor(state: state, existing: $0.source) }
@@ -57,6 +69,19 @@ struct UsageSourcesPane: View {
         } message: { source in
             Text(t("usageSources.removeDetail", ["path": source.displayRoot]))
         }
+    }
+
+    private func emptyToolsHeader(_ tools: [UsageSource]) -> some View {
+        Button { withAnimation(.snappy(duration: 0.2)) { showsEmptyTools.toggle() } } label: {
+            SettingsRow(title: t("usageSources.empty.title", ["count": tools.count]),
+                        detail: t("usageSources.empty.detail", ["tools": tools.map(\.name).joined(separator: t("common.listSeparator"))])) {
+                Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textSecondary)
+                    .rotationEffect(.degrees(showsEmptyTools ? 180 : 0)).frame(width: 24, height: 24)
+            }
+            .multilineTextAlignment(.leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var rescanButton: some View {
@@ -100,8 +125,11 @@ struct UsageSourcesPane: View {
             .opacity(enabled ? 1 : 0.5)
             Spacer(minLength: 0)
             if !source.isBuiltIn {
-                RowIconButton(symbol: "pencil", help: t("usageSources.editHint")) { sheet = .edit(source) }
-                RowIconButton(symbol: "trash", help: t("common.remove")) { pendingRemoval = source }
+                RowMenu {
+                    Button(t("usageSources.editHint")) { sheet = .edit(source) }
+                    Divider()
+                    Button(t("common.remove"), role: .destructive) { pendingRemoval = source }
+                }
             }
             Toggle(source.name, isOn: Binding(
                 get: { enabled },
@@ -132,6 +160,13 @@ struct UsageSourcesPane: View {
 }
 
 extension AppState {
+    /// 没找到日志的内置工具，折叠成一行。有问题的、第一轮还没读完的不算。
+    var emptyUsageTools: [UsageSource] {
+        UsageSource.builtIn().filter { source in
+            usageStatus[source.id] == nil && usageProblem(source) == nil && (hasReadUsage || usageSources.disabled.contains(source.id))
+        }
+    }
+
     /// 已打开的来源有什么要处理的；没有问题为 nil。
     func usageProblem(_ source: UsageSource) -> LocalizedMessage? {
         guard !usageSources.disabled.contains(source.id) else { return nil }
