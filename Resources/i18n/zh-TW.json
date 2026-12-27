@@ -112,7 +112,7 @@
   "quota.paceLegend": "刻度線 = 依時間進度應剩餘的額度",
   "quota.tightestReset": "最低：{window} · {reset}",
   "quota.windowReset": "{window} · {reset}",
-  "quota.windowRemaining": "{window} 剩餘",
+  "quota.windowRemaining": "{window}剩餘",
   "quota.remaining": "剩餘",
   "quota.resetCredits": "重置卡",
   "quota.resetCreditsCount": "重置卡 ×{count}",
