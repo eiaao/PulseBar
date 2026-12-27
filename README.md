@@ -80,7 +80,7 @@ Add them under **Settings → Subscriptions → Add subscription**. PulseBar onl
 | xAI API\* | Prepaid balance less this month’s usage | Management key |
 | Sakana AI\* † | 5-hour and weekly quotas; pay-as-you-go balance | API key |
 | Command Code\* † | 5-hour, weekly and monthly quotas; extra credits | API key |
-| Alibaba Cloud Bailian\* | 5-hour, weekly and monthly quotas for Coding Plan and the personal Token Plan | Local `bl` CLI |
+| Aliyun Bailian\* | 5-hour, weekly and monthly quotas for Coding Plan and the personal Token Plan | Local `bl` CLI |
 | Qwen Cloud\* | Weekly or monthly quota for the individual Token Plan | Local `qwencloud` CLI |
 | Grok CLI\* † | Weekly or monthly quota for SuperGrok and other plans; prepaid balance | Local `grok` CLI |
 | Qoder\* | Credits for your plan, add-ons and team | Local `qodercli` CLI |
