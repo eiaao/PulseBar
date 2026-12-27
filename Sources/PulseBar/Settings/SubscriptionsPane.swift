@@ -101,7 +101,14 @@ struct SubscriptionsPane: View {
     @ViewBuilder
     private func value(_ entry: QuotaStore.Entry) -> some View {
         if entry.state.error != nil {
-            Button(t("quota.handleError")) { sheet = entry }.buttonStyle(.borderedProminent).tint(Theme.amber).foregroundStyle(Theme.onAccent).controlSize(.small).fixedSize()
+            // 系统按钮会把琥珀色压暗、文字改成白的，看不清，所以自己画。
+            Button { sheet = entry } label: {
+                Text(t("quota.handleError")).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.onAccent)
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.amber))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).fixedSize()
         } else if let remaining = entry.tightestRemaining {
             Capsule().fill(Theme.ink(0.09)).frame(width: 74, height: 5)
                 .overlay(alignment: .leading) { Capsule().fill(QuotaStatus(remaining: remaining).color).frame(width: 74 * remaining / 100) }
