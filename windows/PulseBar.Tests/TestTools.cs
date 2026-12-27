@@ -24,6 +24,10 @@ static class TestTools
     public static string Temp() { var d = Path.Combine(root, Guid.NewGuid().ToString("N")[..8]); Directory.CreateDirectory(d); return d; }
     public static void Clean() { if (Directory.Exists(root)) Directory.Delete(root, true); }
 
+    /// 添加、移除来源以后，历史库在后台写，应用里没有人等。写入是排队的：再排一次，轮到时前面的都写完、关掉文件了，临时目录才删得掉。
+    /// 要在界面线程上等。
+    public static Task HistoryWritten(AppState state) => ((ISyncHost)state).History(_ => true);
+
     /// 仓库根目录，用来和 macOS 版的源码、词条对照。
     public static string Repository([CallerFilePath] string here = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", ".."));
 

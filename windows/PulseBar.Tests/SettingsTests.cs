@@ -228,6 +228,7 @@ public sealed class SettingsWindowTests : ChineseTests
             Assert.DoesNotContain(Find<Button>(window), b => System.Windows.Automation.AutomationProperties.GetName(b) == I18n.t("common.cancel"));
         }
         if (leaving != "close") window.Close();
+        await HistoryWritten(state);
     });
 }
 
@@ -275,21 +276,27 @@ public sealed class QuotaOrderTests : ChineseTests
         Assert.Equal(before, await Fixed(state));
         Assert.Equal(script, Written(state));
         Assert.Equal(new[] { first, second, codex }.Select(id => SyncId.Source(state.Sync.Me, id)), script);
+        await HistoryWritten(state);
     });
 
-    [Fact] public void IsRememberedAndNewOnesGoLast() => SettingsWindowTests.OnWindowThread(() =>
+    [Fact] public void IsRememberedAndNewOnesGoLast() => SettingsWindowTests.OnWindowThread(async () =>
     {
         string first, second, third;
-        using (var state = new AppState(data)) { (first, second) = (Add(state, "claude", 10), Add(state, "codex", 20)); state.MoveQuota(1, 0); }
+        using (var state = new AppState(data))
+        {
+            (first, second) = (Add(state, "claude", 10), Add(state, "codex", 20));
+            state.MoveQuota(1, 0);
+            await HistoryWritten(state);
+        }
         using (var state = new AppState(data))
         {
             Assert.Equal([second, first], state.Listed.Select(e => e.Id));
             third = Add(state, "antigravity", 99);
             Assert.Equal([second, first, third], state.Entries.Select(e => e.Id));
             state.Remove(state.Original(second)!);
+            await HistoryWritten(state);
         }
         using (var state = new AppState(data)) Assert.Equal([first, third], state.Listed.Select(e => e.Id));
         Assert.DoesNotContain(second, File.ReadAllText(Path.Combine(data, "settings.json")));
-        return Task.CompletedTask;
     });
 }
