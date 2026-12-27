@@ -117,9 +117,11 @@ import Testing
         let state = AppState(defaults: defaults, quotaStore: store, usageSources: UsageSourceConfig(), usageDatabaseURL: home.appending(path: "usage.sqlite"))
         let plenty = try add("claude", used: 10, to: store), low = try add("codex", used: 90, to: store)
         #expect(state.panelEntries.map(\.id) == [low, plenty])
+        #expect(state.statusFile.sources.map(\.id) == [plenty, low]) // 写给脚本的始终按添加顺序
         #expect(store.displayEntries.map(\.id) == [plenty, low])
 
         store.move(low, by: -1)
+        #expect(state.statusFile.sources.map(\.id) == [plenty, low])
         store.move(low, by: 1) // 拖回原处也算拖动过
         #expect(state.panelEntries.map(\.id) == [plenty, low])
         let lowest = try add("antigravity", used: 99, to: store)

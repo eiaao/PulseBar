@@ -408,10 +408,13 @@ final class AppState {
     }
 
     /// 额度页的卡片，按订阅页上的顺序：同一账号只有一张，不管在几台机器上。没打开同步时就是本机的来源。
-    var entries: [QuotaStore.Entry] {
-        guard sync.isOn else { return quotaStore.displayEntries }
+    var entries: [QuotaStore.Entry] { merged(quotaStore.displayEntries) }
+
+    /// 打开同步时，和别的电脑上同一账号的合成一张。
+    private func merged(_ local: [QuotaStore.Entry]) -> [QuotaStore.Entry] {
+        guard sync.isOn else { return local }
         return QuotaMerger(me: sync.me, localName: sync.deviceName, devices: sync.devices, links: sync.links, overrides: quotaGroups, now: Date())
-            .entries(quotaStore.displayEntries, usageLinks: quotaStore.usageLinks(usageSources))
+            .entries(local, usageLinks: quotaStore.usageLinks(usageSources))
     }
 
     /// 用户没拖动过顺序时，剩余最少的在前；拖动过就完全按用户的。
@@ -676,9 +679,9 @@ final class AppState {
 
     // MARK: - 状态文件
 
-    /// 和面板上的卡片、状态栏上的今日用量同一份数据。
-    private var statusFile: StatusFile {
-        StatusFile(entries: panelEntries, usage: statusUsage, usageReadAt: usageUpdatedAt, calendar: calendar, now: Date())
+    /// 和面板上的卡片、状态栏上的今日用量同一份数据。先后固定按添加顺序：脚本可能只取某家的第一个，不能随额度或拖动换成别的账号。
+    var statusFile: StatusFile {
+        StatusFile(entries: merged(quotaStore.entries), usage: statusUsage, usageReadAt: usageUpdatedAt, calendar: calendar, now: Date())
     }
 
     private func updateStatusFile() {
