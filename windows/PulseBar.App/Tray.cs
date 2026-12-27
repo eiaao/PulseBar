@@ -160,7 +160,7 @@ sealed class Tray : IDisposable
 
     IntPtr Hook(IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled)
     {
-        if (message == taskbarCreated) Register(); // 资源管理器重启后要重新添加
+        if (message == taskbarCreated) { card.Hide(); Register(); } // 资源管理器重启后要重新添加；旧托盘不会再通知鼠标移开
         if (message != Callback) return IntPtr.Zero;
         handled = true;
         switch ((int)(l.ToInt64() & 0xFFFF))
