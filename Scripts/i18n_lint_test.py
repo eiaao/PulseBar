@@ -21,13 +21,15 @@ let u4 = t("b.\\(unit).avg", ["count": 1, "x": 2])
 
 
 class LintTest(unittest.TestCase):
-    def lint(self, code="", tables=None, languages=("zh-CN", "en-US")):
+    def lint(self, code="", tables=None, languages=("zh-CN", "en-US"), windows=""):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "Resources/i18n").mkdir(parents=True)
             (root / "Sources/PulseBar/I18n").mkdir(parents=True)
             (root / "Sources/PulseBar/I18n/Catalog.swift").write_text(f"static let languages = {json.dumps(languages)}\n")
             (root / "Sources/PulseBar/Uses.swift").write_text(USES_ALL + code, encoding="utf-8")
+            (root / "windows/App").mkdir(parents=True)
+            (root / "windows/App/Uses.cs").write_text(windows, encoding="utf-8")
             for language, table in ({"zh-CN": TABLE, "en-US": FOREIGN} if tables is None else tables).items():
                 text = table if isinstance(table, str) else json.dumps(table, ensure_ascii=False)
                 (root / f"Resources/i18n/{language}.json").write_text(text, encoding="utf-8")
@@ -93,7 +95,11 @@ class LintTest(unittest.TestCase):
     def test_unknown_and_unused_keys(self):
         self.assertReports("词条不存在：a.nope", 'let x = t("a.nope")\n')
         extra = TABLE | {"a.unused": "x"}
-        self.assertReports("没有代码在用 a.unused", tables={"zh-CN": extra, "en-US": FOREIGN | {"a.unused": "x"}})
+        tables = {"zh-CN": extra, "en-US": FOREIGN | {"a.unused": "x"}}
+        self.assertReports("没有代码在用 a.unused", tables=tables)
+        self.assertClean(tables=tables, windows='Text(t("a.unused"));')
+        self.assertClean(tables=tables, windows='Text(t("a." + name));')
+        self.assertReports("没有代码在用 a.unused", tables=tables, windows='Text(t("a.unusedToo"));')
 
     def test_every_declared_language_is_required(self):
         self.assertReports("en-US.json: 缺少这个正式语种", tables={"zh-CN": TABLE})

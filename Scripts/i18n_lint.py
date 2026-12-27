@@ -3,7 +3,7 @@
 
 1. 字符串里不许有中文（注释除外）；确实需要的，在同一行加注释 `// i18n:allow`。
 2. 代码里用到的词条 key 必须存在，模板要的 {placeholder} 必须都传了。
-3. 每条词条都要有代码在用。
+3. 每条词条都要有代码在用；只有 Windows 版在用的也算。
 4. Catalog.languages 声明的语种都要有 JSON，key 和占位符与 zh-CN 一致，没有重复的 key。
 5. 筛查译文的字符集：繁中和日文里没有明显的简体字，其他外语里没有中文。
 
@@ -232,6 +232,11 @@ def main():
                 missing = set.intersection(*(set(PLACEHOLDER.findall(catalog[key])) for key in keys)) - passed
                 if missing:
                     report(call.start(), f"{literal} 缺参数：{', '.join(sorted(missing))}")
+
+    # Windows 版读同一份词条，它还在用的不能当成没人用。拼 key 时的前缀（"settings.pane." + 页名）算用到了这一组。
+    for path in sorted((root / "windows").rglob("*.cs")):
+        for text in set(re.findall(r'"(\w+\.[\w.]*)"', path.read_text(encoding="utf-8-sig"))):
+            used.update(key for key in catalog if key == text or (text.endswith(".") and key.startswith(text)))
 
     for key in catalog:
         base = next((key[: -len(suffix)] for suffix in DERIVED if key.endswith(suffix)), key)
