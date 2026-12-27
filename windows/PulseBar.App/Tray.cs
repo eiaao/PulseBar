@@ -35,7 +35,16 @@ static partial class Native
     }
     [StructLayout(LayoutKind.Sequential)] public struct NativeRect { public int Left, Top, Right, Bottom; }
 
+    [StructLayout(LayoutKind.Sequential)] struct NotifyIconIdentifier { public int Size; public IntPtr Window; public int Id; public Guid Guid; }
+
     [DllImport("shell32", CharSet = CharSet.Unicode)] public static extern bool Shell_NotifyIconW(int message, ref NotifyIconData data);
+    [DllImport("shell32")] static extern int Shell_NotifyIconGetRect(ref NotifyIconIdentifier icon, out NativeRect rect);
+    /// 图标现在在屏幕上的位置；系统说不出来时为空。
+    public static PixelRect? TrayIconBounds(IntPtr window, int id)
+    {
+        var icon = new NotifyIconIdentifier { Size = Marshal.SizeOf<NotifyIconIdentifier>(), Window = window, Id = id };
+        return Shell_NotifyIconGetRect(ref icon, out var rect) >= 0 ? Rect(rect) : null;
+    }
     [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessageW(string name);
     [DllImport("user32")] public static extern IntPtr CreateIconFromResourceEx(byte[] bits, int size, bool icon, int version, int width, int height, int flags);
     [DllImport("user32")] public static extern bool DestroyIcon(IntPtr icon);
@@ -50,25 +59,30 @@ static partial class Native
 /// 托盘图标。直接用系统接口，不为它加载整个 WinForms。
 sealed class Tray : IDisposable
 {
-    const int Callback = 0x8001, Add = 0, Modify = 1, Delete = 2, SetVersion = 4;
+    const int Callback = 0x8001, IconId = 1, Add = 0, Modify = 1, Delete = 2, SetVersion = 4;
     readonly HwndSource window = new(new HwndSourceParameters("PulseBar.Tray") { WindowStyle = 0, Width = 0, Height = 0 });
     readonly int taskbarCreated = Native.RegisterWindowMessageW("TaskbarCreated");
+    readonly AppState state;
+    readonly TrayCard card = new();
     readonly Action click;
     readonly (string Key, Action Action)[] menu;
     IntPtr icon;
     (string, bool)? shown;
     string tip = "PulseBar";
 
-    public Tray(Action click, params (string, Action)[] menu)
+    public Tray(AppState state, Action click, params (string, Action)[] menu)
     {
-        (this.click, this.menu) = (click, menu);
+        (this.state, this.click, this.menu) = (state, click, menu);
         window.AddHook(Hook);
         Draw(null, Colors.Transparent);
         Register();
+        state.Changed += Update;
+        Update();
     }
 
+    /// 不加 0x80（NIF_SHOWTIP）：系统不显示自己的文字提示，改为通知我们显示卡片。文字仍要给，读屏软件读的是它。
     Native.NotifyIconData Data() => new()
-    { Size = Marshal.SizeOf<Native.NotifyIconData>(), Window = window.Handle, Id = 1, Flags = 1 | 2 | 4 | 0x80, CallbackMessage = Callback, Icon = icon, Tip = tip, Info = "", InfoTitle = "" };
+    { Size = Marshal.SizeOf<Native.NotifyIconData>(), Window = window.Handle, Id = IconId, Flags = 1 | 2 | 4, CallbackMessage = Callback, Icon = icon, Tip = tip, Info = "", InfoTitle = "" };
 
     void Register()
     {
@@ -78,8 +92,8 @@ sealed class Tray : IDisposable
         Native.Shell_NotifyIconW(SetVersion, ref data);
     }
 
-    /// 图标显示剩余最少的那个窗口；悬停文字列出全部。
-    public void Update(AppState state)
+    /// 图标显示剩余最少的那个窗口；文字说明列出全部，给读屏软件用。
+    void Update()
     {
         var tight = state.LiveEntries.Select(e => e.State.Snapshot?.Tightest).OfType<QuotaWindow>().MinBy(w => w.Remaining);
         List<string> lines = [.. state.LiveEntries.Where(e => e.State.Snapshot?.Tightest is not null)
@@ -88,7 +102,7 @@ sealed class Tray : IDisposable
         {
             var line = $"{I18n.t("statusBar.today")} {Metric.Tokens(state.StripUsage.Totals(1).Tokens)}";
             if (state.StripUsage.Rates is { } r) line += $" · {Metric.Tokens(Math.Round(r.Current.Tpm))} TPM · {Metric.Rpm(r.Current.Rpm)} RPM";
-            // 系统最多显示 127 个字，用量固定留在最后一行。
+            // 系统最多收 127 个字，用量固定留在最后一行。
             while (lines.Count > 0 && string.Join("\n", lines).Length + line.Length + 1 > 127) lines.RemoveAt(lines.Count - 1);
             lines.Add(line);
         }
@@ -97,7 +111,10 @@ sealed class Tray : IDisposable
         Draw(tight is null ? null : Metric.Percent(tight.Remaining).TrimEnd('%'), tight?.Status().Color() ?? Colors.Transparent);
         var data = Data();
         Native.Shell_NotifyIconW(Modify, ref data);
+        if (card.IsVisible) ShowCard();
     }
+
+    void ShowCard() { if (Native.TrayIconBounds(window.Handle, IconId) is { } at) card.ShowAt(at, state); }
 
     void Draw(string? number, Color color)
     {
@@ -148,8 +165,10 @@ sealed class Tray : IDisposable
         handled = true;
         switch ((int)(l.ToInt64() & 0xFFFF))
         {
-            case 0x400 or 0x401: click(); break; // 单击或键盘选中
-            case 0x7B: ShowMenu((short)(w.ToInt64() & 0xFFFF), (short)(w.ToInt64() >> 16 & 0xFFFF)); break;
+            case 0x400 or 0x401: card.Hide(); click(); break; // 单击或键盘选中
+            case 0x406: ShowCard(); break; // 鼠标停在图标上
+            case 0x407: card.Hide(); break; // 鼠标移开
+            case 0x7B: card.Hide(); ShowMenu((short)(w.ToInt64() & 0xFFFF), (short)(w.ToInt64() >> 16 & 0xFFFF)); break;
         }
         return IntPtr.Zero;
     }
@@ -166,6 +185,7 @@ sealed class Tray : IDisposable
 
     public void Dispose()
     {
+        state.Changed -= Update;
         var data = Data();
         Native.Shell_NotifyIconW(Delete, ref data);
         Native.DestroyIcon(icon);

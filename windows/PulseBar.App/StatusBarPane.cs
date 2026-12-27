@@ -67,7 +67,7 @@ sealed partial class SettingsWindow
             HoverTips.Set(grip, t("settings.items.hint"));
             AutomationProperties.SetName(grip, t("settings.items.position", ("item", title)));
             var value = item.Kind == StripKind.Quota
-                ? t(state.Carousel.Rotating ? "settings.items.shownRotating" : "settings.items.shown", ("count", Math.Min(s.Count, state.Carousel.Eligible.Count))) : Strip.Value(state, item.Kind);
+                ? t(state.Carousel.Rotating ? "settings.items.shownRotating" : "settings.items.shown", ("count", Math.Min(s.Count, state.Carousel.Eligible.Count))) : Strip.Value(state.StripUsage, item.Kind);
             UIElement current = item.Kind == StripKind.Quota && state.Carousel.Eligible.Count == 0 ? Controls.Push(t("quotaSources.add"), () => Go(SettingsTarget.AddSubscription)) : UI.Text(value, 12, Theme.TextSecondary, FontWeights.Medium);
             var line = UI.Between(UI.H(4, grip, UI.Text(title, 13, Theme.TextPrimary)), UI.H(12, current, UI.Switch(title, item.On, () => { s.Items[index] = item with { On = !item.On }; state.SaveStrip(); })));
             (line.Margin, line.Opacity) = (new(4, 0, 12, 0), item.On ? 1 : 0.6);

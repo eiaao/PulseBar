@@ -5,7 +5,7 @@ WPF + .NET 10。界面、配色和统计口径照 macOS 版；macOS 版的代码
 | 目录 | 内容 |
 |---|---|
 | `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、28 家额度接口（`Providers.cs`、`MoreProviders.cs`、`ApiProviders.cs`、`CliProviders.cs`）、额度历史和每日变化，局域网同步（`Sync/`）、Windows 防火墙（`Firewall.cs`）、额度提醒、更新的状态和规则（`AppUpdater.cs`）、登录项、`status.json`（`StatusFile.cs`）。不依赖界面 |
-| `PulseBar.App` | 贴边信息条和面板（`Dock.cs`）、配置窗口（`SettingsWindow.cs` 是外框、跳转和共用部件，各页在 `SubscriptionsPane.cs`、`UsagePane.cs`、`DevicesPane.cs`、`StatusBarPane.cs`、`GeneralPane.cs`）、来源编辑框（`SourceEditors.cs`）、全局快捷键、托盘、图表、悬停提示（`HoverTips.cs`）、系统通知（`Toasts.cs`）、下载和安装更新（`VelopackEngine.cs`） |
+| `PulseBar.App` | 贴边信息条和面板（`Dock.cs`）、配置窗口（`SettingsWindow.cs` 是外框、跳转和共用部件，各页在 `SubscriptionsPane.cs`、`UsagePane.cs`、`DevicesPane.cs`、`StatusBarPane.cs`、`GeneralPane.cs`）、来源编辑框（`SourceEditors.cs`）、全局快捷键、托盘（`Tray.cs`，悬停卡片在 `TrayCard.cs`）、图表、悬停提示（`HoverTips.cs`）、系统通知（`Toasts.cs`）、下载和安装更新（`VelopackEngine.cs`） |
 | `PulseBar.Tests` | 自动测试：28 家返回内容、周期和每日变化、日志、凭据、报错文字；数据库表结构直接和 macOS 版源码里的建表语句对照；同步、额度提醒和用量导出用 `Tests/Fixtures/` 里两边共用的样本 |
 | `tools/export_pricing.py` | 从 macOS 版的 `UsagePricing.swift` 导出 `pricing.json`，改了价格就重跑一次 |
 
@@ -86,7 +86,7 @@ pwsh -File Scripts/build_windows.ps1
 - 靠命令行工具查的额度（Antigravity、火山方舟、GitHub Copilot、百炼、Qwen Cloud、Grok CLI、Qoder、Muse Code）只支持装在 Windows 上的工具，不支持 WSL 里的。
 - npm 装的命令是 `.cmd`，用 `cmd /d` 运行：用户给 cmd 设了 `chcp 65001` 这类自动运行命令时，输出不会混进结果。
 - 全局快捷键默认是 Ctrl+Alt+P。`--data` 和 `--demo` 启动的不注册快捷键。
-- 入口是贴在屏幕左、右或上边缘的信息条，鼠标停 0.15 秒展开，移开 0.4 秒收回；托盘只是备用入口。面板可以拖成悬浮窗，拖回离边 24 像素内又会吸附。同一块屏幕上有全屏程序时自动让开。
+- 入口是贴在屏幕左、右或上边缘的信息条，鼠标停 0.15 秒展开，移开 0.4 秒收回；托盘只是备用入口，鼠标停在图标上时用小卡片列出各订阅的剩余额度和今日用量。面板可以拖成悬浮窗，拖回离边 24 像素内又会吸附。同一块屏幕上有全屏程序时自动让开。
 - 贴边的条显示 macOS 状态栏的内容（额度、今日 token、TPM、RPM），内容、顺序、数量和轮换（默认关，和 macOS 版一样）都在“配置 → 贴边”里改；贴左右时竖排。也可以换成 8 像素的细条。这一页对应 macOS 版的“状态栏”。
 - 大小照 macOS 版，“配置 → 通用”里可选小、标准、大。字号取整到像素，最小 11 个实际像素（套餐标签 10），否则小字会糊。
 - 面板和配置窗口的外观默认跟随系统；贴边的信息条始终是深色。

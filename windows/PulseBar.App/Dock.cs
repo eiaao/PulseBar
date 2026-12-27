@@ -268,7 +268,8 @@ sealed class DockController
         PlaceTab();
     }
 
-    void ApplyTheme() => Theme.Dark = state.Appearance switch { Appearance.Dark => true, Appearance.Light => false, _ => Theme.AppsDark };
+    void ApplyTheme() => ApplyTheme(state);
+    public static void ApplyTheme(AppState state) => Theme.Dark = state.Appearance switch { Appearance.Dark => true, Appearance.Light => false, _ => Theme.AppsDark };
 
     /// 点托盘图标。面板先因失去焦点收起、随后才收到点击时，不要又打开。
     public void Toggle()
@@ -380,7 +381,7 @@ sealed class DockController
     }
 
     /// 移到缩放不同的显示器时，系统会先按比例改一次大小，所以再设一次。
-    static void Move(IntPtr hwnd, PixelRect r)
+    public static void Move(IntPtr hwnd, PixelRect r)
     {
         Native.SetBounds(hwnd, r);
         if (Native.Bounds(hwnd) != r) Native.SetBounds(hwnd, r);

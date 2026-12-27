@@ -50,9 +50,7 @@ static class Program
         var dock = new DockController(state);
         // 演示和测试实例不占用快捷键。
         using var hotKey = state.Demo || Option(args, "--data") is not null ? null : new HotKeyCenter(state, dock.Toggle);
-        var tray = new Tray(dock.Toggle, ("popover.refresh", () => state.Refresh(true)), ("popover.settings", () => dock.ShowSettings(SettingsTarget.LastPane)), ("popover.quit", app.Shutdown));
-        state.Changed += () => tray.Update(state);
-        tray.Update(state);
+        var tray = new Tray(state, dock.Toggle, ("popover.refresh", () => state.Refresh(true)), ("popover.settings", () => dock.ShowSettings(SettingsTarget.LastPane)), ("popover.quit", app.Shutdown));
         app.Startup += (_, _) => { dock.Start(); if (!state.Demo) state.Start(); };
         if (Option(args, "--bench") is { } bench) app.Startup += async (_, _) => { await Bench(bench, launched, state, dock); app.Shutdown(); };
         app.Run();
@@ -155,6 +153,18 @@ static class Program
             view.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
             Store(view, view.DesiredSize, name); // 按屏幕的实际像素存，不要另外放大，否则看不出小字糊
         }
+        void Card(string name, List<QuotaEntry> entries, UsageSummary usage, double room)
+        {
+            var card = TrayCard.Build(entries, usage, room, dpi);
+            card.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+            card.Arrange(new(card.DesiredSize));
+            card.UpdateLayout();
+            Store(card, card.DesiredSize, name);
+        }
+        Card("tray-card", [.. state.LiveEntries.Where(e => e.Source.Provider is "claude" or "antigravity" or "codex" or "kimi" or "glm" or "minimax")], state.StripUsage, 1000);
+        Card("tray-card-many", state.LiveEntries, state.StripUsage, 1000);
+        Card("tray-card-cut", state.LiveEntries, state.StripUsage, 400);
+        Card("tray-card-empty", [], UsageSummary.Empty, 1000);
         Save("quotas", PopoverView.Page.Quotas, null, false);
         Save("quotas-all", PopoverView.Page.Quotas, null, true);
         Save("quota-detail", PopoverView.Page.Quotas, "claude", true);

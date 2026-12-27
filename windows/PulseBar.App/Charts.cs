@@ -92,17 +92,20 @@ sealed class Rings : Drawn
 /// 横条：剩余多少，竖线是按时间应剩多少。
 sealed class RemainingBar(QuotaWindow window) : Drawn
 {
-    protected override Size MeasureOverride(Size available) => new(0, 12);
+    /// 细的一条，不画光晕和进度刻度。
+    public bool Thin { get; init; }
+
+    protected override Size MeasureOverride(Size available) => new(0, Thin ? 3 : 12);
 
     protected override void OnRender(DrawingContext dc)
     {
-        double w = ActualWidth, y = 2.5, h = 7;
+        double w = ActualWidth, y = Thin ? 0 : 2.5, h = Thin ? 3 : 7;
         var color = window.Status().Color();
         dc.DrawRoundedRectangle(Theme.Ink(0.07).Brush(), null, new(0, y, w, h), h / 2, h / 2);
         var filled = window.Remaining > 0 ? Math.Max(4, w * window.Remaining / 100) : 0;
-        if (Theme.Dark && filled > 0) dc.DrawRoundedRectangle(Theme.Fade(color, 0.16).Brush(), null, new(-1.5, y - 1.5, filled + 3, h + 3), h / 2 + 1.5, h / 2 + 1.5);
+        if (Theme.Dark && filled > 0 && !Thin) dc.DrawRoundedRectangle(Theme.Fade(color, 0.16).Brush(), null, new(-1.5, y - 1.5, filled + 3, h + 3), h / 2 + 1.5, h / 2 + 1.5);
         dc.DrawRoundedRectangle(Theme.Gradient(Theme.Fade(color, 0.75), color, new(0, 0), new(1, 0)), null, new(0, y, filled, h), h / 2, h / 2);
-        if (window.ExpectedUsed(DateTimeOffset.Now) is { } expected)
+        if (!Thin && window.ExpectedUsed(DateTimeOffset.Now) is { } expected)
             dc.DrawRoundedRectangle(Theme.Ink().Brush(), null, new(Math.Clamp(w * (100 - expected) / 100 - 1, 0, w - 2), 0, 2, 12), 1, 1);
     }
 }
