@@ -80,12 +80,12 @@ public static partial class UsagePricing
         return totals with { Cost = (side * (big?[1] ?? 1) + e.Output * output * (big?[2] ?? 1)) / 1e6 * (IsPeak(e.Ts) ? p.peak : 1) };
     }
 
-    /// 不分大小写（官方写 `MiniMax-M4`），去掉 Claude Code 的 `[1m]`、日期后缀和 agy 的推理强度后缀：`claude-haiku-4-5-20251001`、`gemini-4-neon-h`。
+    /// 不分大小写（官方写 `MiniMax-M4`），去掉转发工具加的前缀、Claude Code 的 `[1m]`、日期后缀和 agy 的推理强度后缀：`claude-haiku-4-5-20251001`、`gemini-4-neon-h`。
+    /// 转发工具会在末尾注明渠道，`-aliyun` 是阿里云，`-hs` 是火山引擎（高速版写作 `-highspeed`），是同一个型号：`kimi-k3.1-pro-aliyun`。
     /// Copilot 把 Claude 的版本号写成小数，长上下文版带 `-1m`：`claude-opus-4.6-1m`。
-    /// 转发平台在前面加厂商名：`anthropic/claude-opus-4.6`。
     static string BaseName(string model)
     {
-        var name = Suffix().Replace(model[(model.LastIndexOf('/') + 1)..].ToLowerInvariant().Replace("[1m]", ""), "");
+        var name = Suffix().Replace(Channel().Replace(UsageLink.BaseName(model).Replace("[1m]", ""), ""), "");
         return name.StartsWith("claude-") ? name.Replace('.', '-') : name;
     }
 
@@ -97,4 +97,5 @@ public static partial class UsagePricing
     }
 
     [GeneratedRegex(@"-(1m(-internal)?|20\d{6}|(tiered-)?(low|medium|high|l|m|h))$")] private static partial Regex Suffix();
+    [GeneratedRegex("-(aliyun|hs)$")] private static partial Regex Channel();
 }

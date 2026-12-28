@@ -413,6 +413,10 @@ public sealed class UsageTests : ChineseTests
         Costs(2 + 10 + 0.2 + 2 + 4, "kimi-k3.1-pro", [m, m, m, m, m]);
         Costs(4 + 20 + 0.2 + 4 + 8, "kimi-k3.1-pro-highspeed", [m, m, m, m, m]);
         Costs(0.8 + 3.1 + 0.05, "MiniMax-M4[1m]", [m, m, m, 0, 0]);
+        // 转发工具加的前缀、末尾的渠道名不影响查价；短日期后缀不在规则里，不猜。
+        foreach (var (relayed, model) in new[] { ("Kimi-K3.1-Pro-hs", "kimi-k3.1-pro"), ("kimi-k3.1-pro-aliyun[1M]", "kimi-k3.1-pro"), ("ccs-claude-zhipu--glm-5.3[1M]", "glm-5.3"), ("relay/x--claude-opus-4.6-1m", "claude-opus-4-6") })
+            Costs(Totals(model, [m, m, m, m, m]).Cost, relayed, [m, m, m, m, m]);
+        Assert.NotEqual(0, Totals("ccs-claude-agw-dsv4--deepseek-v4.1-flash-1017-aliyun[1M]", [m, 0, 0, 0, 0]).Unpriced);
         // MiniMax-M3 的分档看含缓存的输入，刚好 512k 还是低档
         Costs(0.15 + 1.2 + 0.00072, "MiniMax-M3", [500_000, m, 12_000, 0, 0]);
         Costs(2 * (0.15 + 1.2 + 0.06 * 0.012001), "MiniMax-M3", [500_000, m, 12_001, 0, 0]);
