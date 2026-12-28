@@ -763,10 +763,39 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         #expect(!UsageLink.includes(model: "glm-5.3", providerID: "glm", windowID: "mcp"))
     }
 
-    @Test func emptyCardSaysWhatIsMissing() {
-        #expect(QuotaTrendCard.emptyMessage(hasLevel: true, canLink: true)?.key == "trend.empty")
-        #expect(QuotaTrendCard.emptyMessage(hasLevel: false, canLink: false)?.key == "trend.noUsage")
-        #expect(QuotaTrendCard.emptyMessage(hasLevel: false, canLink: true) == nil) // 只留关联提示
+    /// 边界正好在零点：前一毫秒算前一天。四个范围和“每日变化”同几天加起来一样，“全部”连 18 周以前的也算，别家的模型都不算。
+    @Test func rangesMatchTheDailyBars() async throws {
+        let now = date("2026-12-21T03:00:00Z"), midnight = date("2026-12-21T00:00:00Z")
+        func at(_ days: Int, _ offset: TimeInterval = 0) -> String {
+            utc.date(byAdding: .day, value: -days, to: midnight)!.addingTimeInterval(offset).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        }
+        // 每条的输出各不相同，合计对得上就说明算进去的正是这几条。
+        let moments = [at(0), at(0, -0.001), at(6), at(6, -0.001), at(29), at(29, -0.001), at(125), at(125, -0.001), at(400)]
+        let log = moments.enumerated().map { UsageTests.claude("r\($0)", output: 1 << $0, at: $1) }.joined()
+            + UsageTests.claude("glm", output: 1 << 20, at: at(500)).replacing("claude-opus-5-5", with: "glm-5.3")
+        let f = try await fixture(log: log, at: now)
+        await f.state.loadTrend(for: f.entry, now: now, calendar: utc)
+        let data = try #require(f.state.trends[f.entry.id]), linked = try #require(data.linked), daily = try #require(data.usage["weekly"])
+        for (range, days, count) in [(LinkedUsage.Range.today, 1, 1), (.sevenDays, 7, 3), (.thirtyDays, 30, 5)] {
+            let period = try #require(linked.periods[range]), bars = data.days.suffix(days).compactMap { daily[$0] }.reduce(into: UsageTotals()) { $0 += $1 }
+            #expect(period.totals.output == 1 << count - 1, "\(range)")
+            #expect(UsageRollupTests.same(period.totals, bars), "\(range)")
+        }
+        let all = try #require(linked.periods[.all])
+        #expect(all.totals.output == 1 << 9 - 1)
+        #expect(all.models.map(\.name) == ["claude-opus-5-5"] && all.sources == f.state.usageSources.custom.map(\.name))
+        #expect(linked.since == utc.date(byAdding: .day, value: -400, to: midnight))
+    }
+
+    /// 没有额度可画、又没有用量的，“每日变化”不占位置；读取失败的要留着说明原因。
+    @Test func trendWithNothingToShowIsHidden() throws {
+        let now = Date(), claude = try #require(ProviderRegistry.provider("claude"))
+        let entry = QuotaStore.Entry(source: QuotaSource(id: UUID(), providerID: "claude", options: [:], addedAt: now), provider: claude,
+                                     state: QuotaStore.SourceState(snapshot: ProviderSnapshot(fetchedAt: now)), effectiveRefreshMinutes: 2)
+        var data = QuotaTrendData(now: now, calendar: utc)
+        #expect(QuotaTrendCard.isEmpty(entry, data))
+        data.error = .verbatim("x")
+        #expect(!QuotaTrendCard.isEmpty(entry, data))
     }
 
     /// 全部没有价格时不画 $0 的图，部分没有时注明。

@@ -324,6 +324,8 @@ struct QuotaTrendData: Sendable {
     var overview: QuotaHistoryStore.Overview?
     /// 近 30 天各台机器的 token 数，键是设备 ID；只有本机时为空。
     var shares: [String: Int] = [:]
+    /// 今天、7 天、30 天、全部各用了多少；没有关联用量来源时为 nil。
+    var linked: LinkedUsage?
     /// 用量比本机旧 30 分钟以上的机器。
     var waitingFor: [String] = []
     var error: LocalizedMessage?

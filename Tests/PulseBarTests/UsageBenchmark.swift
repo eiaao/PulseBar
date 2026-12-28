@@ -107,3 +107,33 @@ struct UsageBenchmark {
         print("BENCH rows=\(rows) sync=\(sync) usage.sqlite: \(size / 1_048_576) MB, total \(try await summary(reader).totals(last: 126).tokens) tokens")
     }
 }
+
+/// 打开每个订阅的详情要多久。`PB_SAMPLE_SUPPORT` 指向正式数据目录的副本，用 Release 构建跑，做法同上：
+///
+///     PB_SAMPLE_SUPPORT=/tmp/copy swift test --skip-build -c release -Xswiftc -enable-testing --filter DetailBenchmark
+@MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["PB_SAMPLE_SUPPORT"] != nil))
+struct DetailBenchmark {
+    @Test func opensEveryDetail() async throws {
+        let home = URL(filePath: ProcessInfo.processInfo.environment["PB_SAMPLE_SUPPORT"]!), suite = "pb-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = QuotaStore(defaults: defaults, directory: home, readSecret: { _ in nil })
+        let state = AppState(defaults: defaults, quotaStore: store, usageSources: .load(from: home.appending(path: "usage-sources.json")), usageDatabaseURL: home.appending(path: "usage.sqlite"))
+        // 第一次要建合计，不算在内。
+        await state.loadTrend(for: try #require(state.entries.first { $0.source.providerID == "claude" }))
+        // 用量页只看某个项目时，详情要自己从库里合计；同步着几台电脑时也走这条路。
+        for (name, project) in [("shared summary", nil), ("own summary", UsageProject.unknown)] as [(String, UsageProject?)] {
+            state.usageProject = project
+            for entry in state.entries {
+                var all: [Double] = []
+                for _ in 0..<15 {
+                    let start = ContinuousClock.now
+                    await state.loadTrend(for: entry)
+                    all.append((ContinuousClock.now - start) / .milliseconds(1))
+                }
+                #expect(state.trends[entry.id]?.error == nil)
+                print("BENCH \(name) \(entry.source.providerID): \(String(format: "median %.1f ms, max %.1f ms", all.sorted()[7], all.max()!))")
+            }
+        }
+    }
+}

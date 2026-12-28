@@ -159,6 +159,15 @@ struct UsageRollupTests {
             let expected = all.filter { span.contains($0.event.ts) && $0.event.model != "b" }.reduce(into: UsageTotals()) { $0 += pricer.totals(of: $1.event) }
             #expect(same(total, expected), "\(note) \(span)")
         }
+        // 详情页的四个范围：几台机器上的同一请求只算一次，“全部”从最早的一条算起。
+        let linked = try await box.reader.linked(fleet, scope: scope, summary: summary, sources: nil) { $0 != "b" }
+        let mine = all.filter { $0.event.model != "b" && pricer.totals(of: $0.event).tokens > 0 }
+        for (range, start) in [(LinkedUsage.Range.today, summary.days[125]), (.sevenDays, summary.days[119]), (.thirtyDays, summary.days[96]), (.all, .distantPast)] {
+            let expected = mine.filter { $0.event.ts >= start.milliseconds }.reduce(into: UsageTotals()) { $0 += pricer.totals(of: $1.event) }, period = try #require(linked.periods[range])
+            #expect(same(period.totals, expected), "\(note) \(range)")
+            #expect(same(period.models.reduce(into: UsageTotals()) { $0 += $1.totals }, expected), "\(note) \(range)")
+        }
+        #expect(linked.since.map { calendar.startOfDay(for: $0) } == mine.map(\.event.ts).min().map { calendar.startOfDay(for: Date(milliseconds: Int($0))) }, "\(note)")
         let shares = Dictionary(all.map { ($0.member.device, SyncUsageRow(source: "", event: $0.event).tokens) }, uniquingKeysWith: +).filter { $0.value > 0 }
         #expect(try await box.reader.shares(fleet, scope: scope, since: 0) { _ in true } == shares, "\(note)")
     }

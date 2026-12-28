@@ -94,9 +94,17 @@ enum Snapshotter {
         }
         for entry in state.entries {
             save(QuotasTabView(state: state, selectedID: entry.id).background(Theme.canvasTop),
-                 to: outputDirectory.appendingPathComponent("quota_detail_\(entry.source.providerID)_full.png"), size: NSSize(width: 408, height: 1300))
+                 to: outputDirectory.appendingPathComponent("quota_detail_\(entry.source.providerID)_full.png"), size: NSSize(width: 408, height: 1700))
             if let trend = state.trends[entry.id] {
                 let now = Date()
+                if trend.linked?.since != nil {
+                    for range in LinkedUsage.Range.allCases {
+                        state.detailRange = range
+                        save(LinkedUsageCard(state: state, entry: entry, data: trend, now: now).padding(14).frame(width: 408, height: 440, alignment: .top).background(Theme.canvasTop),
+                             to: outputDirectory.appendingPathComponent("quota_usage_\(entry.source.providerID)_\(range.rawValue).png"), size: NSSize(width: 408, height: 440))
+                    }
+                    state.detailRange = .sevenDays
+                }
                 save(QuotaTrendCard(state: state, entry: entry, data: trend, now: now, range: .thirtyDays, hoveredTime: now.addingTimeInterval(-10 * 86400))
                         .padding(14).background(Theme.canvasTop),
                      to: outputDirectory.appendingPathComponent("quota_trend_\(entry.source.providerID)_30d.png"), size: NSSize(width: 408, height: 440))

@@ -254,6 +254,9 @@ private struct QuotaDetailView: View {
                             .staleDimmed(entry.staleAt != nil)
                             .instrumentCard(padding: 12, cornerRadius: 12)
                         }
+                    }
+                    if let trend { LinkedUsageCard(state: state, entry: entry, data: trend, now: now).id(entry.id) }
+                    if let snapshot {
                         if entry.kind == .subscription { trendCard }
                         if !history.summaries.isEmpty || !history.short.isEmpty {
                             QuotaCycleHistoryCard(
@@ -264,7 +267,7 @@ private struct QuotaDetailView: View {
                                 now: now
                             )
                         }
-                        if let trend, trend.shares.count > 1 || !trend.waitingFor.isEmpty { deviceShares(trend) }
+                        if let trend, trend.shares.count > 1 { deviceShares(trend) }
                         if !snapshot.resetCredits.isEmpty { resetCards(snapshot.resetCredits) }
                         if !snapshot.balances.isEmpty { balances(snapshot.balances) }
                         if entry.kind == .balance, snapshot.balanceAmounts != nil || trend?.money.isEmpty == false { trendCard } // key 限额没有余额可记
@@ -649,10 +652,6 @@ private struct QuotaDetailView: View {
                     }
                     .frame(height: 4)
                 }
-            }
-            if !trend.waitingFor.isEmpty {
-                Text(t("quota.waitingFor", ["devices": trend.waitingFor.joined(separator: t("common.listSeparator"))])).font(.system(size: 9.5)).foregroundStyle(Theme.amber)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .instrumentCard(padding: 12, cornerRadius: 12)

@@ -443,7 +443,7 @@ struct UsageTabView: View {
     }
 }
 
-private struct MiniMetricTile: View {
+struct MiniMetricTile: View {
     let label: String
     let tokens: Int
     let sub: String
@@ -458,6 +458,7 @@ private struct MiniMetricTile: View {
                     .foregroundStyle(Theme.textMuted)
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
+                    .frame(height: 10.5) // 标签缩小时，和旁边几格仍然一样高
                 RollingText(MetricFormat.tokens(tokens), value: tokens)
                     .font(.system(size: 14.5, weight: .heavy, design: .monospaced))
                     .monospacedDigit()
@@ -523,7 +524,7 @@ private struct ModelRankRow: View {
 }
 
 /// 名字、token 和费用，底色的长短表示占多少。
-private struct RankRow<Icon: View>: View {
+struct RankRow<Icon: View>: View {
     let title: String
     let totals: UsageTotals
     let ratio: Double

@@ -37,6 +37,8 @@ final class AppState {
     // MARK: - 界面状态
     var selectedTab: AppTab = .quotas
     var selectedRange: UsageRange = .sevenDays
+    /// 订阅详情里的用量看多久，切换订阅时不变。
+    var detailRange: LinkedUsage.Range = .sevenDays
     /// 轮换到第几个来源，从它开始显示。
     private var carouselIndex = 0
     /// 用量页看全部机器还是某一台。
@@ -532,6 +534,10 @@ final class AppState {
         for windowID in entry.historyWindows.map(\.id) + [nil] {
             let daily = summary.daily(sources: displays, calendar: calendar) { UsageLink.includes(model: $0, providerID: providerID, windowID: windowID) }
             if !daily.isEmpty { data.usage[windowID ?? ""] = daily }
+        }
+        // 期间又换了时区或移除了机器时，手上的汇总对不上，后面那次更新会再来一遍。
+        if summary.context == data.context {
+            data.linked = try await reader.linked(fleet, scope: scope, summary: summary, sources: displays) { UsageLink.includes(model: $0, providerID: providerID, windowID: nil) }
         }
 
         // 还要按时间段合计的 token：“1%”，和 5 小时窗口的每一轮。

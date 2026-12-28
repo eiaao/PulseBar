@@ -69,9 +69,9 @@ struct QuotaTrendCard: View {
             .filter { data.windows[$0.id] != nil || $0.isRecorded && ($0.resetsAt != nil || $0.duration != nil) }
     }
 
-    /// 没有可画的窗口，也不能关联本机用量：等多久都是空的，整张卡片不显示。
+    /// 没有可画的窗口，也没有用量：整张卡片不显示。
     static func isEmpty(_ entry: QuotaStore.Entry, _ data: QuotaTrendData) -> Bool {
-        entry.kind == .subscription && windows(entry, data).isEmpty && !UsageLink.isSupported(entry.source.providerID)
+        entry.kind == .subscription && windows(entry, data).isEmpty && data.usage.isEmpty && (data.error == nil || !UsageLink.isSupported(entry.source.providerID))
     }
 
     private var content: Content {
@@ -91,7 +91,8 @@ struct QuotaTrendCard: View {
             content.selected = content.window?.id
             content.trend = content.window.flatMap { data.windows[$0.id] }
         }
-        let usage = data.usage[content.window?.id ?? ""] ?? [:]
+        // 余额类只画余额，用量在上面的卡片里。
+        let usage = entry.kind == .balance ? [:] : data.usage[content.window?.id ?? ""] ?? [:]
         content.hasUsage = !usage.isEmpty
         let quota = Dictionary(uniqueKeysWithValues: (content.trend?.days ?? []).map { ($0.date, $0) })
         content.bars = data.days.suffix(range.dayCount).map {
@@ -117,7 +118,6 @@ struct QuotaTrendCard: View {
 
     private func card(_ content: Content) -> some View {
         let hovered = hoveredTime.flatMap { time in content.bars.last { $0.date <= time } }
-        let canLink = entry.merged?.isRemote != true && UsageLink.isSupported(entry.source.providerID) && state.linkedUsageSources(entry).isEmpty
         return VStack(alignment: .leading, spacing: 10) {
             titleRow
             if let error = data.error { problem(t("trend.loadFailed", ["reason": error])) }
@@ -147,22 +147,14 @@ struct QuotaTrendCard: View {
                     dailyChart(content, metric: metric, hovered: hovered)
                 }
                 notes(content, metric: metric)
-            } else if let message = Self.emptyMessage(hasLevel: content.window != nil || entry.kind == .balance, canLink: canLink) {
-                placeholder(message.text)
+            } else if content.window != nil || entry.kind == .balance {
+                placeholder(t("trend.empty"))
             }
-            if canLink { linkHint }
         }
         .instrumentCard(padding: 12, cornerRadius: 12)
     }
 
     // MARK: 文字部分
-
-    /// 什么都画不出来时的说明。`hasLevel`：有可以记录的额度或余额，只是还没记下第一次。
-    /// 没有额度可记、又没关联用量来源时，等多久都不会有数据，只显示关联提示。
-    static func emptyMessage(hasLevel: Bool, canLink: Bool) -> LocalizedMessage? {
-        if hasLevel { return LocalizedMessage("trend.empty") }
-        return canLink ? nil : LocalizedMessage("trend.noUsage")
-    }
 
     private func placeholder(_ text: String) -> some View {
         Text(text).font(.system(size: 10.5)).foregroundStyle(Theme.textMuted).fixedSize(horizontal: false, vertical: true)
@@ -318,14 +310,6 @@ struct QuotaTrendCard: View {
     static func estimateNote(_ estimate: PointEstimate?, isShared: Bool) -> LocalizedMessage {
         guard let estimate else { return LocalizedMessage(isShared ? "trend.estimateNoteShared" : "trend.estimateNote") }
         return LocalizedMessage(isShared ? "trend.estimateNoteRecentShared" : "trend.estimateNoteRecent", ["points": estimate.usedPoints])
-    }
-
-    private var linkHint: some View {
-        Button { SettingsWindow.show(.editSubscription(entry.id)) } label: {
-            Label(t("trend.linkHint"), systemImage: "link").font(.system(size: 9.5, weight: .medium)).foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-        }
-        .buttonStyle(.plain)
     }
 
     private func problem(_ text: String) -> some View {

@@ -330,6 +330,21 @@ actor UsageReader {
         return UsageSummary(days: days, cells: cells.filter { $0.value.tokens != 0 }, projectCells: projectCells.filter { $0.value.tokens != 0 }, rates: rates, context: DayContext(now: now, calendar: calendar))
     }
 
+    /// 详情页的用量卡片。`summary` 是“每日变化”用的那一份，只有近 18 周；更早的在这里从合计里补上，“全部”才是全部。
+    /// `sources` 为 nil 时算 `summary` 里的全部来源。
+    func linked(_ fleet: UsageFleet, scope: UsageMerge.Scope, summary: UsageSummary, sources: Set<String>?, includes: (String?) -> Bool) throws -> LinkedUsage {
+        var earlier: [UsageSummary.Key: UsageTotals] = [:], tokens: [Int64: Int] = [:]
+        try reading {
+            try forEachPart(fleet, scope, from: 0, to: summary.days[0].milliseconds) { part in
+                guard includes(part.model) else { return }
+                earlier[UsageSummary.Key(day: -1, source: fleet.sources[part.member]!.display, model: part.model), default: UsageTotals()] += part.totals
+                tokens[part.ts, default: 0] += part.totals.tokens // 几台都有的请求会先加后扣，扣完才知道这一刻钟有没有
+            }
+        }
+        return LinkedUsage(days: summary.days, recent: summary.cells.filter { sources?.contains($0.key.source.id) != false && includes($0.key.model) },
+                           earlier: earlier.filter { $0.value.tokens != 0 }, earliest: tokens.filter { $0.value != 0 }.keys.min().map { Date(milliseconds: Int($0)) })
+    }
+
     /// `days` 里最后 `count` 天，每天、每个来源、每种模型、每个项目一行，分天和去重与 `summary` 相同。`names`：设备 ID → 名字。
     func export(_ fleet: UsageFleet, scope: UsageMerge.Scope, project: UsageProject?, days: [Date], last count: Int, names: [String: String]) throws -> [UsageExportRow] {
         struct Key: Hashable { let day: Int, member: SyncMember, model: String?, project: UsageProject }
