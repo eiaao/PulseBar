@@ -288,6 +288,7 @@ private struct QuotaDetailView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 12)
             }
+            .id(entry.id) // 换订阅时回到顶部
         }
         .background(KeyNavigation(onLeft: { step(-1) }, onRight: { step(1) }, onEscape: { select(nil) }))
         .task(id: trendKey) { await state.loadTrend(for: entry) }
