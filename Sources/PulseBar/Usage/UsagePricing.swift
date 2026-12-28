@@ -200,9 +200,10 @@ enum UsagePricing {
     static func price(for model: String) -> Price? { prices[baseName(model)] }
 
     /// 不分大小写（官方写 `MiniMax-M4`），去掉转发工具加的前缀、Claude Code 的 `[1m]`、日期后缀和 agy 的推理强度后缀：`claude-haiku-4-5-20251001`、`gemini-4-neon-h`。
+    /// 转发工具会在末尾注明渠道，`-aliyun` 是阿里云，`-hs` 是火山引擎（高速版写作 `-highspeed`），是同一个型号：`kimi-k3.1-pro-aliyun`。
     /// Copilot 把 Claude 的版本号写成小数，长上下文版带 `-1m`：`claude-opus-4.6-1m`。
     private static func baseName(_ model: String) -> String {
-        let name = String(UsageLink.baseName(model)).replacing("[1m]", with: "").replacing(#/-(1m(-internal)?|20\d{6}|(tiered-)?(low|medium|high|l|m|h))$/#, with: "")
+        let name = String(UsageLink.baseName(model)).replacing("[1m]", with: "").replacing(#/-(aliyun|hs)$/#, with: "").replacing(#/-(1m(-internal)?|20\d{6}|(tiered-)?(low|medium|high|l|m|h))$/#, with: "")
         return name.hasPrefix("claude-") ? name.replacing(".", with: "-") : name
     }
 
