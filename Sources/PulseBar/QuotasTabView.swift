@@ -253,6 +253,8 @@ private struct QuotaDetailView: View {
                             }
                             .staleDimmed(entry.staleAt != nil)
                             .instrumentCard(padding: 12, cornerRadius: 12)
+                        } else if !snapshot.balances.isEmpty {
+                            balances(snapshot.balances) // 没有额度条时，余额最重要
                         }
                     }
                     if let trend { LinkedUsageCard(state: state, entry: entry, data: trend, now: now).id(entry.id) }
@@ -269,7 +271,7 @@ private struct QuotaDetailView: View {
                         }
                         if let trend, trend.shares.count > 1 { deviceShares(trend) }
                         if !snapshot.resetCredits.isEmpty { resetCards(snapshot.resetCredits) }
-                        if !snapshot.balances.isEmpty { balances(snapshot.balances) }
+                        if !snapshot.windows.isEmpty, !snapshot.balances.isEmpty { balances(snapshot.balances) }
                         if entry.kind == .balance, snapshot.balanceAmounts != nil || trend?.money.isEmpty == false { trendCard } // key 限额没有余额可记
                         ForEach(snapshot.notes, id: \.self) { note in
                             Label(note.text, systemImage: "info.circle").font(.system(size: 10)).foregroundStyle(Theme.textMuted)
