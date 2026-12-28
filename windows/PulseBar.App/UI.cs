@@ -256,7 +256,8 @@ sealed class FirstThatFits(params UIElement[] options) : Decorator
         {
             Child = option;
             option.Measure(new(double.PositiveInfinity, available.Height));
-            if (option.DesiredSize.Width <= available.Width) break;
+            // 报出来的宽度按像素四舍五入过，真实的最多宽 0.5；不算上它，刚好放下的文字排版时会被省略。
+            if (option.DesiredSize.Width + 0.5 <= available.Width) break;
         }
         return base.MeasureOverride(available);
     }
