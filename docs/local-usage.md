@@ -313,7 +313,7 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 - **不重复计**：`step.end` 里的用量只用来对上请求，不另算一次。
 - **不会和 Claude Code 重复**：Kimi Code 自己调用模型，不启动 Claude Code，也不写它的日志；从 Claude Code 导入时明确不导会话。反过来，在 Claude Code 里接 Kimi 的模型只记在 Claude Code 的日志里。
 - **价格**：型号 ID 按[官方型号表](https://www.kimi.com/help/kimi-code/models)对应到公开 API 的价格：`k3.1-pro`、`k3.1-pro-highspeed`、`k3`、`k3-256k`（公开价不分上下文长短）、`kimi-for-coding-highspeed`（K2.7 Code Highspeed）。`kimi-for-coding` 是 K2.8 Preview，没有公开价，显示“未定价”。
-- **关联额度**：Kimi 的额度来源填的是 key，没有目录，和别的填 key 的厂商一样默认不关联，要在来源的编辑框里勾选 Kimi Code。
+- **关联额度**：默认关联到 Kimi 套餐，规则见第十八节。
 
 ### Windows 版
 
@@ -349,7 +349,7 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
   - 有推理、有总数的 1.x 记录升级到 2.x 后再分叉，副本丢了 `total`，旧表里也没有它，只能按时间判断。和原件按总数判断的结果不同时，两者的请求 ID 对不上，会重复算一次：发布前的记录里，厂商给的输出本来就不含推理的；发布后仍用旧版写的。没有可靠办法认出来。
   - 压缩的结果格式不符时会重试，库里只有几次的合计。按一次请求计价，合计跨过长上下文的分档（例如 20 万）时会误按高档算。
   - 库被换成另一个（从备份恢复、改了 `XDG_DATA_HOME`）时，仍从上次读到的时间往后读，新库里更早的记录要手动重新扫描才会补上。
-- **关联到订阅**：一个库里有多家的模型，关联后只算属于那家的。Codex 订阅只算 `gpt-`、`codex` 开头和 `o3` 这类型号；在 Codex 里用别家或自己起名的型号，只计入用量页，不计入 Codex 订阅。
+- **关联到订阅**：一个库里有多家的模型，关联后只算属于那家的，规则见第十八节。Codex 订阅只算 `gpt-`、`codex` 开头和 `o3` 这类型号；在 Codex 里用别家或自己起名的型号，只计入用量页，不计入 Codex 订阅。
 - **价格**：不用 OpenCode 记的 `cost`。它按 models.dev 目录算，或者照抄供应商报的数，套餐里常是 0。这里仍按型号查标准 API 价，去掉 `anthropic/` 这类厂商前缀。2026-12-26 补了 xAI 官方价的 Grok。查不到的显示“未定价”：用户自己起名的型号（例如经转发工具改过名的）、带 `-free` 后缀的、Bedrock 的长型号名，以及 Qwen（官方价按地域和时段不同，日志里分不出来）、Mistral 等没有录入的厂商。
 
 ### Windows 版
@@ -360,3 +360,57 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 - 只读连接不影响 OpenCode：读的时候它照常写入，合并 `-wal` 只会晚一点；它退出或被强行结束后，读完也不动它的数据。
 - WSL 里的库只在关着时读。开着时隔着网络共享打不开（`database is locked`），本轮跳过并提示，关掉后再读。
 - 用官方 1.19.5、2.6.7 和从 1.19.5 升级上来的库核对过，对话是接本机假模型服务造的，每次请求都和独立脚本相同。
+
+## 十八、哪些用量算进哪个订阅
+
+2026-12-28 改。同一家的模型可以接进不同的工具里用，所以按“用了谁的模型”归属，不按“用了哪个工具”。代码在 `UsageLink.swift`，详情页的用量卡片、每日变化、“1% ≈ Token”和各台电脑的占比都用它。
+
+一条用量算进某个订阅，要同时满足：它所在的用量来源关联到了这个订阅，而且它的模型属于这家。
+
+### 没选过关联时的默认值
+
+| 订阅 | 默认关联 |
+| --- | --- |
+| Claude、Codex | 自己登录目录里的日志 |
+| Antigravity、GitHub Copilot | Antigravity CLI、Copilot CLI 的日志，里面哪家的模型都算，因为花的都是它自己的额度 |
+| 填 key 的：GLM、Kimi、MiniMax、DeepSeek、xAI、Mistral、阶跃、小米 MiMo、Sakana | 除 Antigravity CLI、Copilot CLI 以外的全部来源，再按模型挑 |
+| Kimi 开放平台 | 同上，另外不含 Kimi Code：它登录的是套餐 |
+
+在编辑框里勾选过的，以勾选的为准；没动过就不保存，以后新加的用量来源会自动关联。
+
+### 不重复计算
+
+同一系列的两个订阅（两个 GLM，或者 Kimi 套餐和 Kimi 开放平台）不能关联同一个来源；花自己额度的工具，它的日志不能再关联给别的订阅。先后次序：工具先拿走自己的日志，然后是用户选过的，最后按添加顺序给默认值。默认关联的可以被用户改选给另一个订阅，选过的要先在原来那边取消。
+
+### 怎么认模型
+
+先转成小写，去掉最后一个 `/` 或 `--` 以前的部分：转发工具会写成 `z-ai/glm-5.4`、`ccs-claude-zhipu--glm-5.3[1M]`。然后只看开头，所以 `[1M]`、`-aliyun` 这类后缀不影响。
+
+| 厂商 | 开头 | 依据 |
+| --- | --- | --- |
+| Claude | `claude-` | 官方价格页 |
+| Codex | `gpt-`、`codex`、`o` 加数字 | 官方价格页；`codex-auto-review` 见本机日志 |
+| GLM | `glm-` | docs.z.ai 价格页 |
+| Kimi、Kimi 开放平台 | `kimi`、`k` 加数字、`moonshot-` | 官方型号表；`k3.1-pro` 是 Kimi Code 里的写法 |
+| MiniMax | `minimax-` | 官方价格页 |
+| DeepSeek | `deepseek-` | 官方价格页 |
+| xAI | `grok-` | docs.x.ai 型号页 |
+| Mistral | `mistral-`、`mixtral-`、`ministral-`、`magistral-`、`codestral-`、`devstral-`、`pixtral-`、`voxtral-`，前面可以有 `open-`、`labs-` | docs.mistral.ai/models |
+| 阶跃 | `step-` 加数字 | 第三方配置指南里的 `step-3.5-flash`，没找到官方型号表 |
+| 小米 MiMo | `mimo-` | mimo.mi.com 更新记录 |
+| Sakana | `fugu`、`sakana-` | 第三方指南，没找到官方型号表 |
+
+Copilot 的用量只对应高级请求（AI Credits）那份额度，不对应聊天和代码补全。Mistral 的 Vibe Code 和 API 各有一份额度，从日志分不出花的是哪份，所以只算整个订阅的用量，不估算“1%”。
+
+### 不自动归属的
+
+- **转接别家模型的**：OpenRouter、阿里云百炼、火山方舟、Qwen Cloud、Ollama Cloud、OpenCode Go。从模型名看不出是谁付的钱。
+- **Anthropic API、OpenAI API 的花费**：和 Claude、Codex 订阅用的是同一批模型，从日志分不出用的是登录还是 key。
+- **Grok CLI、Grok Build**：读的是工具登录的额度，而它们的日志这里不读。
+- **Qwen 的模型**：百炼和 Qwen Cloud 都卖，只看名字分不出是哪个。
+
+已知限制：在 OpenCode 里通过 OpenRouter、OpenCode Go 这类平台用 GLM、DeepSeek 等模型，会算进那家的 key 订阅。OpenCode 的记录里有供应商名，现在没有存进 `usage.sqlite`。
+
+### 多台电脑
+
+每台电脑先定好自己的关联，编号随 `links` 同步，协议没有变。对方是旧版时，它的 GLM、DeepSeek 等订阅没有默认关联，那台电脑上的这部分要等它升级后才算进来，不会重复计算。

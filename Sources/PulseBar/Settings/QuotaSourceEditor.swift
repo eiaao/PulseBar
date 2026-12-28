@@ -253,7 +253,7 @@ struct QuotaSourceEditor: View {
     private var usageLinkField: some View {
         field(t("quotaSources.editor.usage")) {
             ForEach(usage.all()) { source in
-                let owner = owner(of: source.id)
+                let owner = owner(of: source)
                 Toggle(isOn: Binding(
                     get: { usageSourceIDs.contains(source.id) },
                     set: {
@@ -265,26 +265,26 @@ struct QuotaSourceEditor: View {
                         ProviderLogoBadge(providerID: source.brandID, size: 16)
                         Text(source.name).font(.system(size: 11.5))
                         if let owner {
-                            Text(t("quotaSources.editor.usageTaken", ["source": owner])).font(.system(size: 10)).foregroundStyle(.secondary)
+                            Text(t("quotaSources.editor.usageTaken", ["source": owner.title])).font(.system(size: 10)).foregroundStyle(.secondary)
                         } else if usage.disabled.contains(source.id) {
                             Text(t("quotaSources.editor.usageDisabled")).font(.system(size: 10)).foregroundStyle(.secondary)
                         }
                     }
                 }
                 .toggleStyle(.checkbox)
-                .disabled(owner != nil)
+                .disabled(owner.map { UsageLink.isFixed($0.source, source) } ?? false)
             }
             Text(t("quotaSources.editor.usageHint", ["provider": descriptor.name]))
                 .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    /// 同一厂商下已经关联了这个用量来源的另一个订阅。
-    private func owner(of usageSourceID: String) -> String? {
+    /// 已经关联了这个用量来源、再关联就会重复计算的另一个订阅。
+    private func owner(of usageSource: UsageSource) -> QuotaStore.Entry? {
         let links = store.usageLinks(usage)
         return store.entries.first {
-            $0.id != existing?.id && $0.source.providerID == descriptor.id && links[$0.id]?.contains(usageSourceID) == true
-        }?.title
+            $0.id != existing?.id && links[$0.id]?.contains(usageSource.id) == true && UsageLink.overlaps($0.source.providerID, descriptor.id)
+        }
     }
 
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -354,7 +354,7 @@ struct QuotaSourceEditor: View {
             toolPath: path.isEmpty ? nil : path,
             root: customRoot,
             refreshMinutes: useCustomInterval ? QuotaSource.clampMinutes(customRefreshMinutes) : nil,
-            usageSourceIDs: UsageLink.isSupported(descriptor.id) ? usageSourceIDs.sorted() : nil,
+            usageSourceIDs: pickedUsage ? usageSourceIDs.sorted() : existing?.usageSourceIDs, // 没动过就不存，以后新加的用量来源也按默认关联
             addedAt: existing?.addedAt ?? Date(),
             // 换了目录就是同意读另一个地方，重新记时间。
             consentedAt: isAPIKey ? nil : (existing?.root == customRoot ? existing?.consentedAt : nil) ?? Date()

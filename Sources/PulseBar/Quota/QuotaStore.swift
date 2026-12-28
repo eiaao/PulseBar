@@ -29,9 +29,9 @@ final class QuotaStore {
         var id: UUID { source.id }
         var descriptor: ProviderDescriptor { provider.descriptor }
         /// 有的厂商同一个来源可能是套餐，也可能是按量付费（MiMo）：只读到余额时按余额类显示。
-        /// 能关联本机用量的不算，它们没有窗口时还要看用量。
+        /// Claude 和 Codex 不算：企业账号只有额外用量或 Credits，仍是订阅，还要看每日用量。
         var kind: ProviderDescriptor.Kind {
-            if descriptor.kind == .subscription, let snapshot = state.snapshot, snapshot.windows.isEmpty, !snapshot.balances.isEmpty, !UsageLink.isSupported(source.providerID) { return .balance }
+            if descriptor.kind == .subscription, let snapshot = state.snapshot, snapshot.windows.isEmpty, !snapshot.balances.isEmpty, !["claude", "codex"].contains(source.providerID) { return .balance }
             return descriptor.kind
         }
         var title: String { source.nickname?.isEmpty == false ? source.nickname! : descriptor.name }

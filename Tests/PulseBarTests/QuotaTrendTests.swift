@@ -804,11 +804,55 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
     }
 
     @Test func oneUsageSourceBelongsToOneSubscriptionPerProvider() {
-        let first = source("claude"), second = source("claude"), glm = source("glm", ["claude"]), balance = source("deepseek")
-        #expect(UsageLink.resolve([first, second, glm, balance], usage: builtIn) == [first.id: ["claude"], second.id: [], glm.id: ["claude"]])
+        let first = source("claude"), second = source("claude"), glm = source("glm", ["claude"]), other = source("openrouter")
+        #expect(UsageLink.resolve([first, second, glm, other], usage: builtIn) == [first.id: ["claude"], second.id: [], glm.id: ["claude"]])
         // 用户选过的优先于默认值，和添加顺序无关。
         let picked = source("claude", ["claude", "custom"])
         #expect(UsageLink.resolve([first, picked], usage: builtIn) == [first.id: [], picked.id: ["claude", "custom"]])
+    }
+
+    /// 填 key 的没有自己的目录：默认看全部工具，但不看花自己额度的 Copilot CLI、Antigravity。同一系列的两个订阅仍然只归一个。
+    @Test func keysFollowTheirModelsIntoEveryTool() {
+        let shared = ["claude", "codex", "kimi", "opencode"]
+        let glm = source("glm"), deepseek = source("deepseek"), copilot = source("copilot"), agy = source("antigravity"), kimi = source("kimi"), platform = source("moonshot")
+        #expect(UsageLink.resolve([glm, deepseek, copilot, agy, kimi, platform], usage: builtIn)
+            == [glm.id: shared, deepseek.id: shared, copilot.id: ["copilot"], agy.id: ["agy"], kimi.id: shared, platform.id: []])
+        #expect(UsageLink.resolve([platform], usage: builtIn) == [platform.id: ["claude", "codex", "opencode"]]) // Kimi Code 登录的是套餐
+        // 用户给第二个 GLM 选了 OpenCode，第一个的默认值让出来。
+        let work = source("glm", ["opencode"])
+        #expect(UsageLink.resolve([glm, work], usage: builtIn) == [glm.id: ["claude", "codex", "kimi"], work.id: ["opencode"]])
+    }
+
+    /// 不管怎么选，任何一条用量最多算进一个订阅。
+    @Test func noUsageCountsTwice() {
+        let providers = ["claude", "codex", "antigravity", "copilot", "glm", "kimi", "moonshot", "minimax", "deepseek", "xai", "mistral", "stepfun", "mimo", "sakana"]
+        let everything = builtIn.map(\.id)
+        let models = ["claude-opus-4.6-1m", "gpt-6-sol", "gemini-4-neon", "ccs-claude-zhipu--glm-5.3[1M]", "k3.1-pro", "moonshot-v1-8k", "MiniMax-M4", "deepseek/deepseek-v4-pro",
+                      "grok-4.7", "devstral-2512", "step-3.5-flash", "mimo-v2.5-pro", "fugu-ultra", "qwen4-max", nil]
+        for picks in [[], ["claude"], ["glm", "claude", "antigravity"], providers] {
+            let sources = (providers + providers.reversed()).map { source($0, picks.contains($0) ? everything : nil) }
+            let links = UsageLink.resolve(sources, usage: builtIn)
+            for usage in everything {
+                for model in models {
+                    let owners = sources.filter { links[$0.id]!.contains(usage) && UsageLink.includes(model: model, providerID: $0.providerID, windowID: nil) }
+                    #expect(owners.count <= 1, "\(usage) \(model ?? "nil") \(owners.map(\.providerID))")
+                }
+            }
+            // 花的是工具自己的额度，里面哪家的模型都算它的。
+            #expect(sources.filter { links[$0.id]!.contains("copilot") }.map(\.providerID) == ["copilot"])
+            #expect(sources.filter { links[$0.id]!.contains("agy") }.map(\.providerID) == ["antigravity"])
+        }
+    }
+
+    /// 转发工具在型号前后加的名字不影响归属，前面那段里的别家名字也不算数。
+    @Test(arguments: [
+        ("glm", "ccs-claude-zhipu--glm-5.3[1M]"), ("deepseek", "ccs-claude-agw-dsv4--deepseek-v4.1-flash-1017-aliyun[1M]"), ("glm", "z-ai/glm-5.4"),
+        ("kimi", "Kimi-K3.1-Pro-hs"), ("kimi", "moonshotai/kimi-k3.1-pro-aliyun"), ("claude", "anthropic/claude-opus-4.6"), ("xai", "x-ai/grok-4.7"),
+        ("mistral", "labs-devstral-small-2512"), ("mistral", "mistral-large-4"), ("stepfun", "step-3.5-flash"), ("mimo", "xiaomi/mimo-v2.5-pro"), ("sakana", "fugu-ultra-v2.0"),
+    ]) func prefixesAndSuffixesDoNotMatter(owner: String, model: String) {
+        for provider in ["claude", "codex", "glm", "kimi", "minimax", "deepseek", "xai", "mistral", "stepfun", "mimo", "sakana"] {
+            #expect(UsageLink.includes(model: model, providerID: provider, windowID: nil) == (provider == owner), "\(provider)")
+        }
     }
 
     @Test(arguments: [
@@ -825,7 +869,10 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         ("minimax", "MiniMax-M*-weekly", ["MiniMax-M3", "MiniMax-M4"], ["glm-5.4"]),
         ("minimax", "general-weekly", ["MiniMax-M4"], ["glm-5.4"]),
         ("minimax", "speech-hd-weekly", [], ["MiniMax-M4"]),
-        ("deepseek", "", [], ["deepseek-chat"]),
+        ("deepseek", "", ["deepseek-chat"], ["deep-thought"]),
+        ("copilot", "chat-P1M", [], ["claude-opus-4.6"]),
+        ("mistral", "api-week", [], ["mistral-large-4"]),
+        ("openrouter", "", [], ["deepseek-chat"]),
     ]) func modelsPerWindow(provider: String, window: String, included: [String], excluded: [String]) {
         for model in included { #expect(UsageLink.includes(model: model, providerID: provider, windowID: window), "\(model)") }
         for model in excluded { #expect(!UsageLink.includes(model: model, providerID: provider, windowID: window), "\(model)") }
