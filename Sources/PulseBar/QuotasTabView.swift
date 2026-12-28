@@ -246,13 +246,8 @@ private struct QuotaDetailView: View {
                         if !merged.expired.isEmpty { note(t("quota.expired", ["device": merged.resultDevice?.title ?? ""]), symbol: "clock.arrow.circlepath", tint: Theme.textSecondary) }
                     }
                     if let snapshot {
-                        if !snapshot.windows.isEmpty { hero(snapshot) }
                         if !snapshot.windows.isEmpty {
-                            VStack(spacing: 12) {
-                                ForEach(snapshot.windows) { WindowBar(window: $0, now: now) }
-                            }
-                            .staleDimmed(entry.staleAt != nil)
-                            .instrumentCard(padding: 12, cornerRadius: 12)
+                            hero(snapshot)
                         } else if !snapshot.balances.isEmpty {
                             balances(snapshot.balances) // 没有额度条时，余额最重要
                         }
@@ -375,154 +370,18 @@ private struct QuotaDetailView: View {
         .hoverTip(delta < 0 ? t("quota.previous") : t("quota.next"), isLabel: true)
     }
 
+    /// 左边是圆环，右边每个额度一行。
     private func hero(_ snapshot: ProviderSnapshot) -> some View {
-        let tight = snapshot.tightestWindow
-        let layout = snapshot.windowLayout
+        let rings = snapshot.windowLayout.ringWindows
         return HStack(spacing: 14) {
-            ConcentricRings(windows: layout.ringWindows, brandID: entry.descriptor.brandID, size: 112, showPace: true, now: now)
+            ConcentricRings(windows: rings, brandID: entry.descriptor.brandID, size: rings.count > 2 ? 84 : 74, showPace: true, now: now)
                 .id(entry.id)
-            VStack(alignment: .leading, spacing: 6) {
-                if let tight {
-                    HStack(spacing: 6) {
-                        StatusChip(status: QuotaStatus(remaining: tight.remainingPercent))
-                        if case let .paired(_, _, poolName?, _) = layout.mode {
-                            Text(poolName.text)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(Theme.textMuted)
-                        }
-                    }
-                }
-                heroBody(layout: layout, tight: tight)
-                HStack(spacing: 4) {
-                    Capsule().fill(Theme.ink()).frame(width: 2, height: 9)
-                    Text(t("quota.paceLegend")).font(.system(size: 9)).foregroundStyle(Theme.textMuted)
-                }
-                .padding(.top, 1)
+            VStack(spacing: 9) {
+                ForEach(snapshot.windows) { WindowBar(window: $0, now: now) }
             }
-            .fixedSize(horizontal: false, vertical: true) // 否则高度不够时会缩小文字，而不是把卡片撑高
-            Spacer(minLength: 0)
         }
         .staleDimmed(entry.staleAt != nil)
-        .instrumentCard(padding: 14, cornerRadius: 14)
-    }
-
-    @ViewBuilder
-    private func heroBody(layout: QuotaWindowLayout, tight: QuotaWindow?) -> some View {
-        switch layout.mode {
-        case let .paired(fiveHour, weekly, _, _):
-            dualHeroColumns(leftTitle: layout.headings[0].text, left: fiveHour, rightTitle: layout.headings[1].text, right: weekly)
-
-        case let .multiPool(pools, _):
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Spacer(minLength: 0)
-                    ForEach(layout.headings, id: \.self) { Text($0.text).lineLimit(1).minimumScaleFactor(0.7).frame(width: 48, alignment: .trailing) }
-                }
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundStyle(Theme.textMuted)
-
-                ForEach(pools.prefix(3)) { pool in
-                    HStack(spacing: 6) {
-                        Text(pool.displayPoolName.text)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Theme.textSecondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        heroPoolCell(pool.fiveHour)
-                        heroPoolCell(pool.weekly)
-                    }
-                }
-
-                if let tight {
-                    Text(t("quota.tightestReset", ["window": tight.label.short, "reset": QuotaFormat.resetText(tight, now: now)]))
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(Theme.textMuted)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-            }
-
-        case let .list(primary, _):
-            if primary.count == 2 {
-                dualHeroColumns(
-                    leftTitle: layout.headings[0].short.text,
-                    left: primary[0],
-                    rightTitle: layout.headings[1].short.text,
-                    right: primary[1]
-                )
-            } else if let tight {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 2) {
-                        RollingText("\(Int(tight.remainingPercent.rounded()))", value: tight.remainingPercent)
-                            .font(.system(size: 36, weight: .bold, design: .rounded))
-                        Text("%").font(.system(size: 15, weight: .semibold, design: .rounded)).foregroundStyle(Theme.textSecondary)
-                    }
-                    .foregroundStyle(Theme.textPrimary)
-                    Text(t("quota.windowRemaining", ["window": tight.label])).font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
-                    Text(QuotaFormat.resetText(tight, now: now)).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
-                }
-            }
-        }
-    }
-
-    private func dualHeroColumns(leftTitle: String, left: QuotaWindow, rightTitle: String, right: QuotaWindow) -> some View {
-        HStack(alignment: .top, spacing: 11) {
-            heroMetricColumn(title: leftTitle, window: left)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Rectangle()
-                .fill(Theme.hairline)
-                .frame(width: 1, height: 54)
-                .padding(.top, 2)
-            heroMetricColumn(title: rightTitle, window: right)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func heroMetricColumn(title: String, window: QuotaWindow) -> some View {
-        let st = QuotaStatus(remaining: window.remainingPercent)
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                Circle().fill(st.color).frame(width: 5.5, height: 5.5)
-                Text(title)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 1.5) {
-                RollingText("\(Int(window.remainingPercent.rounded()))", value: window.remainingPercent)
-                    .font(.system(size: 27, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                Text("%")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Theme.textSecondary)
-            }
-            .foregroundStyle(Theme.textPrimary)
-            Text(QuotaFormat.resetText(window, now: now))
-                .font(.system(size: 9.5))
-                .foregroundStyle(Theme.textMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-    }
-
-    private func heroPoolCell(_ window: QuotaWindow?) -> some View {
-        Group {
-            if let window {
-                let st = QuotaStatus(remaining: window.remainingPercent)
-                HStack(spacing: 3) {
-                    Circle().fill(st.color).frame(width: 4.5, height: 4.5)
-                    RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent)
-                        .font(.system(size: 13.5, weight: .bold, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.textPrimary)
-                }
-            } else {
-                Text("—")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Theme.textMuted)
-            }
-        }
-        .frame(width: 48, alignment: .trailing)
+        .instrumentCard(padding: 12, cornerRadius: 12)
     }
 
     private func resetCards(_ credits: [ResetCredit]) -> some View {

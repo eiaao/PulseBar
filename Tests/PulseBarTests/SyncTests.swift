@@ -1439,7 +1439,7 @@ struct MergedQuotaTests {
         let header: Set = [t("popover.refresh"), t("popover.settingsHint")], ago = "\(t("devices.offline")) · \(QuotaFormat.ago(Date() - 7200, now: Date()))"
         let overview = try await tips(PopoverRootView(state: state))
         #expect(overview == header.union([ago, "Machine a", "Mac Mini", "WORK", "Mac Mini · WORK\nMac Mini · \(t("devices.offline"))", "Machine a · Mac Mini · WORK"]))
-        let pace = t("quota.pace.expected", ["percent": Int((300_000.0 / 604_800 * 100).rounded())])
+        let pace = t("quota.pace.expected", ["percent": Int((300_000.0 / 604_800 * 100).rounded())]) + "\n" + t("quota.paceLegend")
         let detail = try await tips(PopoverRootView(state: state, quotaSelection: mine.id), scrolls: [0, 1])
         #expect(detail == header.union(["Machine a", "someone@example.com", pace, t("quota.back"), t("quota.previous"), t("quota.next"), t("quota.group"), t("quota.refreshNow")]))
         let alone = AppState.isolated(try #require(UserDefaults(suiteName: machine.suite))) // 没有同步，用量不会中途重算

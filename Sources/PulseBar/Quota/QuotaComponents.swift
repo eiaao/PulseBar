@@ -44,17 +44,13 @@ enum QuotaStatus {
 
 struct StatusChip: View {
     let status: QuotaStatus
-    var compact = false
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: status.symbol).font(.system(size: compact ? 7.5 : 8.5, weight: .bold))
-            Text(status.label).font(.system(size: compact ? 9 : 10, weight: .semibold))
+            Image(systemName: status.symbol).font(.system(size: 7.5, weight: .bold))
+            Text(status.label).font(.system(size: 9, weight: .semibold))
         }
         .foregroundStyle(status.color)
-        .padding(.horizontal, compact ? 0 : 6)
-        .padding(.vertical, compact ? 0 : 1.5)
-        .background(compact ? Color.clear : status.color.opacity(0.13), in: Capsule())
     }
 }
 
@@ -75,30 +71,33 @@ extension LocalizedMessage {
 @MainActor
 enum QuotaFormat {
     /// “2小时14分” / “3天6小时” / “12分钟”；没有时间或已经过了为 nil。
-    static func until(_ date: Date?, now: Date = Date()) -> String? { countdown(date, now: now, style: "long") }
+    static func until(_ date: Date?, now: Date = Date()) -> String? { countdown(date, now: now, style: .long) }
 
-    private static func countdown(_ date: Date?, now: Date, style: String) -> String? {
+    /// `compact` 是 `2h14m` 这样的短写法，窄的地方用。
+    enum Style: String { case long, compact }
+
+    private static func countdown(_ date: Date?, now: Date, style: Style) -> String? {
         guard let seconds = date?.timeIntervalSince(now), seconds > 0 else { return nil }
         let minutes = Int(seconds / 60)
         let d = minutes / 1440, h = minutes % 1440 / 60, m = minutes % 60
-        if d > 0 { return t("duration.\(style).daysHours", ["days": d, "hours": h]) }
-        if h > 0 { return t("duration.\(style).hoursMinutes", ["hours": h, "minutes": m]) }
-        return t("duration.\(style).minutes", ["minutes": max(1, m)])
+        if d > 0 { return t("duration.\(style.rawValue).daysHours", ["days": d, "hours": h]) }
+        if h > 0 { return t("duration.\(style.rawValue).hoursMinutes", ["hours": h, "minutes": m]) }
+        return t("duration.\(style.rawValue).minutes", ["minutes": max(1, m)])
     }
 
     /// 不重置、只会到期的额度写到期时间。
-    static func resetText(_ window: QuotaWindow, now: Date = Date()) -> String {
+    static func resetText(_ window: QuotaWindow, now: Date = Date(), style: Style = .long) -> String {
         if window.resetsAt != nil {
-            return until(window.resetsAt, now: now).map { t("quota.reset.in", ["duration": $0]) } ?? t("quota.reset.soon")
+            return countdown(window.resetsAt, now: now, style: style).map { t("quota.reset.in", ["duration": $0]) } ?? t("quota.reset.soon")
         }
         guard window.expiresAt != nil else { return t("quota.reset.unknown") }
-        return until(window.expiresAt, now: now).map { t("quota.credit.expiresIn", ["duration": $0]) } ?? t("quota.credit.expired")
+        return countdown(window.expiresAt, now: now, style: style).map { t("quota.credit.expiresIn", ["duration": $0]) } ?? t("quota.credit.expired")
     }
 
     /// 磁贴双行并排用的短倒计时：`"2h14m"` / `"3d6h"` / `"12m"` / `"即将"`。
     static func shortReset(_ date: Date?, now: Date = Date()) -> String? {
         guard date != nil else { return nil }
-        return countdown(date, now: now, style: "compact") ?? t("duration.compact.soon")
+        return countdown(date, now: now, style: .compact) ?? t("duration.compact.soon")
     }
 
     static func ago(_ date: Date?, now: Date = Date()) -> String {
@@ -171,73 +170,106 @@ struct ConcentricRings: View {
     }
 }
 
-// MARK: - 横向进度条：显示剩余，竖线 = 按时间应剩多少
+// MARK: - 详情页里的一个额度：名称、重置时间、剩余百分比，下面是进度条，竖线 = 按时间应剩多少
 
 struct WindowBar: View {
     let window: QuotaWindow
     let now: Date
     @State private var appeared = false
 
+    private var status: QuotaStatus { QuotaStatus(remaining: window.remainingPercent) }
+
     var body: some View {
-        let status = QuotaStatus(remaining: window.remainingPercent)
         let pace = window.pace(now: now)
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(window.label.text)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Theme.textSecondary)
-                if let pace, pace.deltaPercent > 8 {
-                    HStack(spacing: 2) {
-                        Image(systemName: "hare.fill").font(.system(size: 8))
-                        RollingText(t("quota.pace.over", ["points": Int(pace.deltaPercent.rounded())]), value: pace.deltaPercent).font(.system(size: 9.5, weight: .semibold)).lineLimit(1).fixedSize()
-                    }
-                    .foregroundStyle(Theme.amber)
-                    .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(Theme.amber.opacity(0.13), in: Capsule())
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                // 放不下时先缩短重置时间，再把它换到下一行；百分比总是完整的。
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) { name; reset(.long) }.lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) { name; reset(.compact) }.lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) { name; reset(.long) }
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent)
-                    .font(.system(size: 12.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Theme.textPrimary)
-                Text(t("quota.remaining")).font(.system(size: 9.5)).foregroundStyle(Theme.textMuted)
+                    .font(.system(size: 15, weight: .bold, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(status == .good ? Theme.textPrimary : status.color)
+                    .fixedSize()
+                    // 状态在界面上只用颜色表示，旁白要念出来。
+                    .accessibilityLabel([QuotaFormat.percent(window.remainingPercent) + " " + t("quota.remaining"), status.label].joined(separator: t("common.listSeparator")))
             }
-            GeometryReader { geo in
-                let w = geo.size.width
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.ink(0.07))
+            bar(pace)
+            if let pace, pace.deltaPercent > 0 {
+                let exhaust = exhaustText, over = pace.deltaPercent > 8 ? pace.deltaPercent : nil
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        exhaust.lineLimit(1)
+                        over.map(overBadge)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        exhaust.fixedSize(horizontal: false, vertical: true)
+                        over.map(overBadge)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .onAppear { appeared = true }
+    }
+
+    private var name: some View {
+        Text(window.label.text).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+    }
+
+    private func reset(_ style: QuotaFormat.Style) -> some View {
+        Text(QuotaFormat.resetText(window, now: now, style: style)).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
+    }
+
+    private func bar(_ pace: PaceInfo?) -> some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            // 刻度线比进度条高，要用 overlay：放进 ZStack 会把进度条一起撑高。
+            Capsule().fill(Theme.ink(0.07))
+                .overlay(alignment: .leading) {
                     Capsule()
                         .fill(LinearGradient(colors: [status.color.opacity(0.75), status.color], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: appeared ? max(window.remainingPercent > 0 ? 4 : 0, w * window.remainingPercent / 100) : 0)
+                        .frame(width: appeared ? max(window.remainingPercent > 0 ? 5 : 0, w * window.remainingPercent / 100) : 0)
                         .shadow(color: status.color.opacity(0.4), radius: 3)
                         .animation(.easeOut(duration: 1.0), value: appeared)
                         .dataAnimation(value: window.remainingPercent)
+                }
+                .overlay(alignment: .leading) {
                     if let pace {
                         let x = w * (100 - pace.expectedUsedPercent) / 100
                         RoundedRectangle(cornerRadius: 1).fill(Theme.ink())
-                            .frame(width: 2, height: 12)
+                            .frame(width: 2, height: 11)
                             .shadow(color: Theme.shadow(0.6), radius: 1.5)
                             // 要在 offset 之前：气泡跟着画出来的位置走。
-                            .hoverTip(t("quota.pace.expected", ["percent": Int((100 - pace.expectedUsedPercent).rounded())]))
+                            .hoverTip(t("quota.pace.expected", ["percent": Int((100 - pace.expectedUsedPercent).rounded())]) + "\n" + t("quota.paceLegend"))
                             .offset(x: max(0, min(w - 2, x - 1)))
                     }
                 }
-            }
-            .frame(height: 7)
-            HStack {
-                if let pace, pace.deltaPercent > 0, let reset = window.resetsAt {
-                    let rate = window.usedPercent / max(1, (window.duration ?? 1) - reset.timeIntervalSince(now))
-                    let exhaust = rate > 0 ? window.remainingPercent / rate : .infinity
-                    if now.addingTimeInterval(exhaust) < reset, let left = QuotaFormat.until(now.addingTimeInterval(exhaust), now: now) {
-                        Text(t("quota.pace.exhaustIn", ["duration": left]))
-                            .foregroundStyle(status == .good ? Theme.textMuted : status.color)
-                    }
-                }
-                Spacer()
-                Text(QuotaFormat.resetText(window, now: now)).foregroundStyle(Theme.textMuted)
-            }
-            .font(.system(size: 10))
         }
-        .onAppear { appeared = true }
+        .frame(height: 5)
+    }
+
+    /// 按当前速度会在重置之前用完时，写多久后用完；已经用完就没有。
+    private var exhaustText: Text? {
+        guard let reset = window.resetsAt, let duration = window.duration else { return nil }
+        let rate = window.usedPercent / max(1, duration - reset.timeIntervalSince(now))
+        let end = now.addingTimeInterval(window.remainingPercent / rate)
+        guard end < reset, let left = QuotaFormat.until(end, now: now) else { return nil }
+        return Text(t("quota.pace.exhaustIn", ["duration": left])).font(.system(size: 10)).foregroundStyle(status == .good ? Theme.textMuted : status.color)
+    }
+
+    private func overBadge(_ points: Double) -> some View {
+        HStack(spacing: 2) {
+            Image(systemName: "hare.fill").font(.system(size: 8)).accessibilityHidden(true)
+            RollingText(t("quota.pace.over", ["points": Int(points.rounded())]), value: points).font(.system(size: 9.5, weight: .semibold))
+        }
+        .lineLimit(1).fixedSize()
+        .foregroundStyle(Theme.amber)
+        .padding(.horizontal, 5).padding(.vertical, 1)
+        .background(Theme.amber.opacity(0.13), in: Capsule())
     }
 }
 
@@ -392,7 +424,7 @@ struct QuotaTile: View {
                 if let staleAt = entry.staleAt {
                     StaleAge(at: staleAt, now: now)
                 } else if entry.state.error == nil, let status {
-                    StatusChip(status: status, compact: true)
+                    StatusChip(status: status)
                 }
             }
         }
