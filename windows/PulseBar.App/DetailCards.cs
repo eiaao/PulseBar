@@ -6,7 +6,7 @@ using static PulseBar.I18n;
 
 namespace PulseBar;
 
-/// 详情页里两张卡片的选择。换来源时重置，数据刷新重搭界面时保留。
+/// 详情页里几张卡片的选择。换来源时重置，数据刷新重搭界面时保留。
 sealed class DetailChoices
 {
     /// 每日变化：天数、指标、窗口或币种。
@@ -17,6 +17,8 @@ sealed class DetailChoices
     /// 消耗记录：5 小时还是周/月、哪个窗口。
     public bool? Short;
     public string? Window;
+    /// 用量：模型全部列出来。
+    public bool AllModels;
 }
 
 /// 详情页“每日变化”：上图是额度或余额的连续曲线，下图是同一时间轴上的每日柱。
@@ -28,8 +30,8 @@ static class TrendCard
     static string Money(double v, string currency) => PulseBar.Metric.Money(v, currency);
     static string AxisMoney(double v, string currency) => (currency switch { "CNY" => "¥", "USD" => "$", _ => "" }) + Metric.AxisTokens(v);
 
-    /// 没有可画的窗口，也不能关联本机用量时为空：等多久都不会有数据，整张卡片不显示。
-    public static FrameworkElement? Build(AppState state, PopoverView view, QuotaEntry entry, QuotaDetails data)
+    /// 没有可画的窗口，也没有用量时为空，整张卡片不显示。
+    public static FrameworkElement? Build(PopoverView view, QuotaEntry entry, QuotaDetails data)
     {
         var (source, choices) = (entry.Source, view.Choices);
         var balance = entry.IsBalance;
@@ -46,18 +48,18 @@ static class TrendCard
         else
         {
             var windows = data.TrendWindows(entry.HistoryWindows, source.Provider);
-            if (windows.Count == 0 && !UsageLink.Supported(source.Provider)) return null;
+            if (windows.Count == 0 && data.Usage.Count == 0 && (data.Error is null || !UsageLink.Supported(source.Provider))) return null;
             series = [.. windows.Select(w => (w.Id, w.Label.Text))];
             // 默认看主周额度；没有就看第一个长周期窗口。
             window = windows.FirstOrDefault(w => w.Id == choices.Series) ?? windows.FirstOrDefault(w => !w.Id.StartsWith("model:") && w.DurationSeconds is >= 6 * 86400 and <= 8 * 86400) ?? windows.FirstOrDefault();
             (selected, trend) = (window?.Id, window is null ? null : data.Windows.GetValueOrDefault(window.Id));
         }
-        var usage = data.Usage.GetValueOrDefault(window?.Id ?? "") ?? [];
+        // 余额类只画余额，用量在上面的卡片里。
+        var usage = balance ? [] : data.Usage.GetValueOrDefault(window?.Id ?? "") ?? [];
         var hasUsage = usage.Count > 0;
         Bar[] bars = [.. data.Days.TakeLast(choices.Days).Select(d => new Bar(d, trend?.Days.FirstOrDefault(x => x.Date == d), usage.GetValueOrDefault(d)))];
         var total = bars.Aggregate(new UsageTotals(), (sum, b) => sum + b.Usage);
         string[] metrics = currency is not null ? trend is null ? [] : ["spend"] : [.. trend is null ? Array.Empty<string>() : ["quota"], .. hasUsage ? new[] { "tokens", "cost" } : []];
-        var canLink = !entry.IsRemote && UsageLink.Supported(source.Provider) && state.LinkedUsage(entry).Count == 0;
         var accent = Theme.Brand(source.BrandId);
 
         var range = UI.Segmented([(t("usage.range.sevenDays"), null), (t("usage.range.thirtyDays"), null)], choices.Days == 7 ? 0 : 1, i => { choices.Days = i == 0 ? 7 : 30; view.Render(); }, 10);
@@ -123,10 +125,7 @@ static class TrendCard
             if (window is not null && data.PerPoint.ContainsKey(window.Id)) notes.Add(Note(EstimateNote(estimate, data.Shares.Count > 0).Text));
             if (notes.Count > 0) parts.Add(UI.V(3, [.. notes]));
         }
-        // 没有额度可记、又没关联用量来源时，等多久都不会有数据，只显示关联提示。
         else if (window is not null || balance) parts.Add(Note(t("trend.empty")));
-        else if (!canLink) parts.Add(Note(t("trend.noUsage")));
-        if (canLink) parts.Add(UI.Button(UI.H(5, UI.Icon(Icons.Link, 10, Theme.TextSecondary), UI.Text(t("trend.linkHint"), 9.5, Theme.TextSecondary, FontWeights.Medium)), () => view.OpenSettings(SettingsTarget.EditSubscription(source.Id)), t("trend.linkHint")));
         return UI.Card(UI.V(10, [.. parts]));
     }
 

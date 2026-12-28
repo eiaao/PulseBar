@@ -207,7 +207,7 @@ public sealed class PointEstimateTests : ChineseTests
             PopoverView view = new(state);
             FrameworkElement card = null!;
             void Layout() { card.Measure(new(380, double.PositiveInfinity)); card.Arrange(new(card.DesiredSize)); card.UpdateLayout(); }
-            void Build() { card = TrendCard.Build(state, view, entry, details)!; Layout(); }
+            void Build() { card = TrendCard.Build(view, entry, details)!; Layout(); }
             Build();
             var closed = card.ActualHeight;
             Assert.Contains(Find<TextBlock>(card), x => x.Text == "9.5M");

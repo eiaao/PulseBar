@@ -241,13 +241,15 @@ static class QuotasView
             parts.Add(Hero(snapshot, source, view.Animate, now, entry));
             parts.Add(UI.Card(Origin.Dim(UI.V(12, [.. snapshot.Windows.Select(w => Bar(w, now))]), entry)));
         }
+        else if (snapshot is { Balances.Count: > 0 }) parts.Add(Balances(snapshot)); // 没有额度条时，余额最重要
         var details = state.Details(entry);
+        if (details is not null) parts.Add(LinkedUsageCard.Build(state, view, entry, details));
         var history = details is null ? null : HistoryCard.Build(view, entry, details);
         if (snapshot is null && s.Error is null && history is null) parts.Add(UI.Text(t("quota.waitingFirstRefreshDetail"), 11, Theme.TextMuted));
-        var trend = details is null || snapshot is null ? null : TrendCard.Build(state, view, entry, details);
+        var trend = details is null || snapshot is null ? null : TrendCard.Build(view, entry, details);
         if (!entry.IsBalance) parts.Add(trend);
         parts.Add(history);
-        if (details is { Shares.Count: > 1 } or { WaitingFor.Count: > 0 }) parts.Add(Shares(entry, details));
+        if (details is { Shares.Count: > 1 }) parts.Add(Shares(entry, details));
         if (snapshot is { Resets.Count: > 0 })
         {
             var cards = new WrapPanel { Margin = new(0, 0, -14, 0) };
@@ -255,14 +257,15 @@ static class QuotasView
             foreach (var credit in snapshot.Resets) cards.Children.Add(ResetCard(credit, source.BrandId, new[] { 0.58, 0.78, 0.08, 0.45 }[hue++ % 4], now, view));
             parts.Add(UI.V(7, UI.Text(t("quota.resetCredits"), 11, Theme.TextSecondary, FontWeights.SemiBold), cards));
         }
-        if (snapshot is { Balances.Count: > 0 })
-            parts.Add(UI.Card(UI.V(8, [.. snapshot.Balances.Select(b => UI.Between(
-                UI.V(1, UI.Text(b.Label.Text, 11, Theme.TextSecondary), b.Detail is null ? null : UI.Text(b.Detail.Text, 9.5, Theme.TextMuted)),
-                UI.Text(b.Value.Text, 14, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number)))])));
+        if (snapshot is { Windows.Count: > 0, Balances.Count: > 0 }) parts.Add(Balances(snapshot));
         if (entry.IsBalance && (snapshot is { Amounts.Count: > 0 } || details?.Money.Count > 0)) parts.Add(trend); // key 限额没有余额可记
         foreach (var note in snapshot?.Notes ?? []) parts.Add(UI.H(5, UI.Icon(Icons.Info, 10, Theme.TextMuted), new Border { MaxWidth = 340, Child = Sheets.Wrap(note.Text, 10, Theme.TextMuted) }));
         return UI.V(12, [.. parts]);
     }
+
+    static Border Balances(ProviderSnapshot snapshot) => UI.Card(UI.V(8, [.. snapshot.Balances.Select(b => UI.Between(
+        UI.V(1, UI.Text(b.Label.Text, 11, Theme.TextSecondary), b.Detail is null ? null : UI.Text(b.Detail.Text, 9.5, Theme.TextMuted)),
+        UI.Text(b.Value.Text, 14, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number)))]));
 
     /// 近 30 天这个订阅的 token，各台电脑各占多少。
     static Border Shares(QuotaEntry entry, QuotaDetails details)
@@ -280,7 +283,6 @@ static class QuotasView
             parts.Add(UI.V(3, UI.Between(UI.Lead(5, UI.Icon(Origin.Icon(d.Os), 10.5, Theme.TextMuted), UI.Text(d.Title, 10.5, Theme.TextSecondary)),
                 UI.Text($"{Metric.Tokens(tokens)} · {Metric.Percent(share * 100)}", 10.5, Theme.TextPrimary, FontWeights.SemiBold, font: Theme.Number)), bar));
         }
-        if (details.WaitingFor.Count > 0) parts.Add(Sheets.Wrap(t("quota.waitingFor", ("devices", string.Join(t("common.listSeparator"), details.WaitingFor))), 9.5, Theme.Amber));
         return UI.Card(UI.V(8, [.. parts]));
     }
 

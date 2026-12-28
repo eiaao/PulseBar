@@ -37,6 +37,8 @@ sealed class PopoverView : Border
     public Action<int> ExportRequested { get; set; } = _ => { };
     /// 详情页卡片里的选择，换来源时重置。
     public DetailChoices Choices { get; private set; } = new();
+    /// 详情页的用量看多久，换来源时不变。
+    public LinkedUsage.Range UsageRange { get; set; } = LinkedUsage.Range.SevenDays;
     DateTime shownAt;
     /// 打开这一页多久了，流光据此接着放或停下。
     public TimeSpan Elapsed => DateTime.UtcNow - shownAt;

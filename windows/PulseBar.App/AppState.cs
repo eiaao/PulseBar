@@ -786,7 +786,13 @@ sealed class AppState : ISyncHost, IDisposable
                     d.Shares = usageReader.Shares(fleet, scope, UsageSummary.StartUtc(d.Days[0], zone), m => UsageLink.Includes(m, source.Provider, null));
                     d.WaitingFor = waiting;
                 }
-                if (usage.Context == DayContext.Of(now, zone)) AddUsage(d, source.Provider, windows, fleet, scope, shared ? null : [.. linked.Select(m => fleet.Sources[m].Display.Id)], usage);
+                // 期间又换了时区或移除了电脑时，手上的汇总对不上，后面那次更新会再来一遍。
+                if (usage.Context == DayContext.Of(now, zone))
+                {
+                    HashSet<string>? shown = shared ? null : [.. linked.Select(m => fleet.Sources[m].Display.Id)];
+                    d.Linked = usageReader.Linked(fleet, scope, usage, shown, zone, m => UsageLink.Includes(m, source.Provider, null));
+                    AddUsage(d, source.Provider, windows, fleet, scope, shown, usage);
+                }
                 return d;
             });
         }

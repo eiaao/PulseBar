@@ -135,9 +135,12 @@ sealed class UsageView(AppState state, PopoverView view)
         return panel;
     }
 
-    static Border Tile(string label, long tokens, string? sub = null, Color accent = default)
+    public static Border Tile(string label, long tokens, string? sub = null, Color accent = default)
     {
-        var left = UI.V(1, UI.Text(label, 8.5, Theme.TextMuted, FontWeights.Bold, mono: true), UI.Text(Metric.Tokens(tokens), 14.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number));
+        // 名称放不下时缩小，仍和旁边几格一样高。
+        var name = UI.Text(label, 8.5, Theme.TextMuted, FontWeights.Bold, mono: true);
+        name.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+        var left = UI.V(1, new Viewbox { Child = name, Height = name.DesiredSize.Height, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left }, UI.Text(Metric.Tokens(tokens), 14.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number));
         var card = UI.Card(sub is null ? left : UI.Between(left, UI.Text(sub, 9, accent, FontWeights.Medium), 2), 10);
         (card.Padding, card.CornerRadius) = (new(10, 6, 9, 6), new(10));
         return card;
@@ -270,13 +273,19 @@ sealed class UsageView(AppState state, PopoverView view)
 
     static FrameworkElement ModelRow(UsageModelRow row, double max, bool showSource)
     {
-        var ratio = Math.Clamp(row.Totals.Cost / max, 0.02, 1);
-        var fill = new Grid { ColumnDefinitions = { new() { Width = new(ratio, GridUnitType.Star) }, new() { Width = new(1 - ratio, GridUnitType.Star) } } };
-        fill.Children.Add(new Border { CornerRadius = new(6), Background = Theme.Fade(Theme.Brand(row.Source.BrandId), 0.13).Brush() });
         // 不在来源分组里时，内置来源看图标就知道，自定义的和 WSL 里的要带上名称。
         var note = !showSource ? null : row.Source.Custom ? row.Source.Name : row.Source.Distro is not null ? "WSL" : null;
         var title = UI.Text(note is null ? row.Title : $"{row.Title} · {note}", 10.5, Theme.TextPrimary, FontWeights.SemiBold, mono: true);
-        var content = UI.Between(showSource ? UI.Lead(8, UI.Badge(row.Source.BrandId, 18), title) : title, Amounts(row.Totals));
+        return RankRow(showSource ? UI.Lead(8, UI.Badge(row.Source.BrandId, 18), title) : title, row.Totals, row.Totals.Cost / max, Theme.Brand(row.Source.BrandId));
+    }
+
+    /// 名字、token 和费用，底色的长短表示占多少。
+    public static FrameworkElement RankRow(FrameworkElement title, UsageTotals totals, double ratio, Color accent)
+    {
+        ratio = Math.Clamp(ratio, 0.02, 1);
+        var fill = new Grid { ColumnDefinitions = { new() { Width = new(ratio, GridUnitType.Star) }, new() { Width = new(1 - ratio, GridUnitType.Star) } } };
+        fill.Children.Add(new Border { CornerRadius = new(6), Background = Theme.Fade(accent, 0.13).Brush() });
+        var content = UI.Between(title, Amounts(totals));
         content.Margin = new(8, 5, 8, 5);
         return new Grid { Children = { new Border { CornerRadius = new(6), Background = Theme.Ink(0.025).Brush() }, fill, content } };
     }

@@ -385,6 +385,28 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
         return new(days, cells.Where(c => c.Value.Tokens != 0).ToDictionary(), projectCells.Where(c => c.Value.Tokens != 0).ToDictionary(), rates, DayContext.Of(now, zone));
     }
 
+    /// 详情页的用量卡片。`summary` 是“每日变化”用的那一份，只有近 18 周；更早的在这里从合计里补上，“全部”才是全部。
+    /// `sources` 为空时算 `summary` 里的全部来源。
+    public LinkedUsage Linked(UsageFleet fleet, UsageMerge.Scope scope, UsageSummary summary, IReadOnlySet<string>? sources, TimeZoneInfo zone, Func<string?, bool> includes)
+    {
+        Dictionary<UsageSummary.CellKey, UsageTotals> earlier = [];
+        Dictionary<long, long> tokens = [];
+        Reading<object?>(() =>
+        {
+            ForEachPart(fleet, scope, 0, UsageSummary.StartUtc(summary.AllDays[0], zone), [], part =>
+            {
+                if (!includes(part.Model)) return;
+                var cell = new UsageSummary.CellKey(-1, fleet.Sources[part.Member].Display, part.Model);
+                earlier[cell] = earlier.GetValueOrDefault(cell) + part.Totals;
+                tokens[part.Ts] = tokens.GetValueOrDefault(part.Ts) + part.Totals.Tokens; // 几台都有的请求会先加后扣，扣完才知道这一刻钟有没有
+            });
+            return null;
+        });
+        long[] kept = [.. tokens.Where(p => p.Value != 0).Select(p => p.Key)];
+        return new(summary.AllDays, summary.AllCells.Where(c => sources?.Contains(c.Key.Source.Id) != false && includes(c.Key.Model)).ToDictionary(), earlier.Where(c => c.Value.Tokens != 0).ToDictionary(),
+            kept.Length == 0 ? null : TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(kept.Min()), zone).Date);
+    }
+
     /// `days` 里最后 `last` 天，每天、每台电脑、每个来源、每种模型、每个项目一行，分天和去重与 `Summary` 相同。
     /// `days` 给界面上起项目短名用的那 30 天；`names`：设备 ID → 名字。
     public List<UsageExportRow> Export(UsageFleet fleet, UsageMerge.Scope scope, UsageProject? project, DateTime[] days, int last, TimeZoneInfo zone, IReadOnlyDictionary<string, string> names)

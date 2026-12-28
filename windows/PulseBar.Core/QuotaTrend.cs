@@ -318,6 +318,8 @@ public sealed class QuotaDetails
     public List<ShortHistory> Short { get; init; } = [];
     /// 近 30 天各台机器的 token 数，键是设备 ID；只有本机时为空。
     public Dictionary<string, long> Shares { get; set; } = [];
+    /// 今天、7 天、30 天、全部各用了多少；没有关联用量来源时为空。
+    public LinkedUsage? Linked { get; set; }
     /// 用量比本机旧 30 分钟以上的机器。
     public List<string> WaitingFor { get; set; } = [];
     public Msg? Error { get; set; }

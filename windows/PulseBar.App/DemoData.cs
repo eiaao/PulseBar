@@ -13,7 +13,7 @@ static class DemoData
         var now = DateTimeOffset.Now;
         QuotaWindow W(string id, string? name, double remaining, double hoursLeft, double hours) => new(id, QuotaWindow.LabelFor(hours * 3600, name is null ? null : Msg.Quoted(name)), 100 - remaining, now.AddHours(hoursLeft + 0.01), hours * 3600);
         QuotaEntry E(string id, string? plan, List<QuotaWindow> windows, List<ResetCredit>? resets = null, List<Balance>? balances = null) =>
-            new(new() { Id = id, Provider = id, UsageSources = id is "claude" or "codex" ? [id] : [] }, new() { Snapshot = new(plan, now) { AccountKey = id,  Windows = windows, Resets = resets ?? [], Balances = balances ?? [] } });
+            new(new() { Id = id, Provider = id, UsageSources = id is "claude" or "codex" ? [id] : null }, new() { Snapshot = new(plan, now) { AccountKey = id,  Windows = windows, Resets = resets ?? [], Balances = balances ?? [] } });
         // 阶跃的额度桶：不重置，只会到期。
         QuotaWindow Bucket(string id, Msg label, double remaining, int days) => new(id, label, 100 - remaining, null, null) { ExpiresAt = now.AddDays(days).AddHours(3) };
         Balance Credits(Msg label, string left, string total, int days) => new(label, left, Msg.Of("provider.stepfun.totalAndExpiry", ("total", total), ("date", now.AddDays(days).AddHours(3).ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm"))));
@@ -102,11 +102,20 @@ static class DemoData
             d.Fill(history.Load(source.Id, now), now, Clock.Zone, now);
         }
         foreach (var suffix in new[] { "", "-wal", "-shm" }) System.IO.File.Delete(path + suffix);
-        if (source.UsageSources is [var link])
+        if (!entry.IsRemote && UsageLink.Resolve([source], Sources()).GetValueOrDefault(source.Id) is { Count: > 0 } links)
         {
             var usage = Usage(false);
+            // 用量页里没有这两家的模型，用 GLM 的记录换个名字。
+            if (source.Provider switch { "kimi" => "k3.1-pro", "deepseek" => "deepseek-v4.1-pro", _ => null } is { } model)
+                usage = new(usage.AllDays, usage.AllCells.Where(c => c.Key.Model == "glm-5.4").ToDictionary(c => c.Key with { Model = model }, c => c.Value), []);
             foreach (var id in windows.Select(w => (string?)w.Id).Append(null))
-                if (usage.Daily(new HashSet<string> { link }, m => UsageLink.Includes(m, source.Provider, id)) is { Count: > 0 } daily) d.Usage[id ?? ""] = daily;
+                if (usage.Daily(links.ToHashSet(), m => UsageLink.Includes(m, source.Provider, id)) is { Count: > 0 } daily) d.Usage[id ?? ""] = daily;
+            var recent = usage.AllCells.Where(c => links.Contains(c.Key.Source.Id) && UsageLink.Includes(c.Key.Model, source.Provider, null)).ToDictionary();
+            // 18 周以前的：同样的来源，另加几个已经不用的老型号。
+            string[] old = source.Provider == "claude" ? ["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-2", "claude-haiku-4-5"] : [];
+            var earlier = recent.Where(c => c.Key.Day < 30).ToDictionary(c => c.Key with { Day = c.Key.Day - 200 }, c => c.Value);
+            foreach (var (name, i) in old.Select((name, i) => (name, i))) earlier[new(-200, claude, name)] = recent.Values.First().DividedBy(0.05 * (i + 1));
+            d.Linked = new(usage.AllDays, recent, earlier, recent.Count == 0 ? null : usage.Today!.Value.AddDays(-208));
             foreach (var (id, trend) in d.Windows)
                 if (trend.Span is not { Gain: > 5 }) continue;
                 // 之前每 1% 是 $5，最近是 $4.1，少了 18%。

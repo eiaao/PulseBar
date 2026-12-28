@@ -137,9 +137,9 @@ static class Program
             using var file = File.Create(Path.Combine(output, name + ".png"));
             new PngBitmapEncoder { Frames = { BitmapFrame.Create(bitmap) } }.Save(file);
         }
-        void Save(string name, PopoverView.Page page, string? detail, bool full)
+        void Save(string name, PopoverView.Page page, string? detail, bool full, LinkedUsage.Range range = LinkedUsage.Range.SevenDays)
         {
-            var view = new PopoverView(state) { FullHeight = full };
+            var view = new PopoverView(state) { FullHeight = full, UsageRange = range };
             view.SetZoom(DockLayout.Zoom(size), dpi);
             view.Show(page, detail);
             if (!full) view.Height = DockLayout.PanelHeight;
@@ -168,6 +168,8 @@ static class Program
         Save("quotas", PopoverView.Page.Quotas, null, false);
         Save("quotas-all", PopoverView.Page.Quotas, null, true);
         Save("quota-detail", PopoverView.Page.Quotas, "claude", true);
+        foreach (var range in Enum.GetValues<LinkedUsage.Range>()) Save($"quota-detail-usage-{range.ToString().ToLowerInvariant()}", PopoverView.Page.Quotas, "claude", true, range);
+        Save("quota-detail-glm", PopoverView.Page.Quotas, "glm", true);
         Save("quota-detail-pools", PopoverView.Page.Quotas, "antigravity", true);
         Save("quota-detail-balance", PopoverView.Page.Quotas, "deepseek", true);
         foreach (var id in new[] { "ollama", "copilot", "factory", "stepfun", "moonshot", "bailian", "grokcli", "qoder", "muse", "xai", "openaiapi" }) Save("quota-detail-" + id, PopoverView.Page.Quotas, id, true);

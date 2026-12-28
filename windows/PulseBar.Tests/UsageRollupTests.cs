@@ -104,6 +104,17 @@ public sealed class UsageRollupTests : ChineseTests
             Assert.True(axis.Count is >= 3 and <= 4 && axis.Values.All(v => v.Contains(':') || v.Contains('/')), $"{note} 速率刻度 {axis.Count}");
         }
 
+        // 详情页的四个范围：几台机器上的同一请求只算一次，“全部”从最早的一条算起。
+        var linked = box.Reader.Linked(fleet, scope, summary, null, zone, m => m != "b");
+        var mine = all.Where(x => x.Event.Model != "b" && x.Event.Tokens > 0).ToList();
+        foreach (var (range, start) in new[] { (LinkedUsage.Range.Today, starts[^1]), (LinkedUsage.Range.SevenDays, starts[^7]), (LinkedUsage.Range.ThirtyDays, starts[^30]), (LinkedUsage.Range.All, 0) })
+        {
+            var want = mine.Where(x => x.Event.Ts >= start).Aggregate(new UsageTotals(), (sum, x) => sum + UsagePricing.Totals(x.Event));
+            Same($"{note} 详情 {range}", linked.Periods[range].Totals, want);
+            Same($"{note} 详情各模型 {range}", linked.Periods[range].Models.Aggregate(new UsageTotals(), (sum, m) => sum + m.Totals), want);
+        }
+        Eq($"{note} 最早", linked.Since, mine.Count == 0 ? null : TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(mine.Min(x => x.Event.Ts)), zone).Date);
+
         // 各项目加起来等于总计，token 多的在前。
         var projects = LocalProjects(box);
         // 留下的是本机的就按它自己写的；是别的机器的，找本机同一种工具里第一个也有它的。
@@ -498,6 +509,36 @@ public sealed class UsageRollupTests : ChineseTests
         }
         var days = box.Reader.Summary(box.Fleet(syncing: false), UsageMerge.Scope.All, null, DateTimeOffset.FromUnixTimeMilliseconds(UsageSummary.StartUtc(end, zone)).AddHours(1), zone).Daily(2);
         Eq($"{id} {date}", (days[0].Date == start, days[0].Totals.Output), (true, requests));
+    }
+
+    /// 边界正好在零点：前一毫秒算前一天。四个范围和“每日变化”同几天加起来一样，“全部”连 18 周以前的也算，别家的模型都不算。
+    [Fact]
+    public void DetailRangesMatchTheDailyBars()
+    {
+        using var box = new Box(sync: false);
+        var midnight = DateTimeOffset.Parse("2026-12-21T00:00:00Z");
+        // 每条的输出各不相同，合计对得上就说明算进去的正是这几条。
+        (int Days, int Offset)[] moments = [(0, 0), (0, -1), (6, 0), (6, -1), (29, 0), (29, -1), (125, 0), (125, -1), (400, 0)];
+        using (var db = Sql.Open(box.Database))
+        {
+            void Add(string id, string model, long output, DateTimeOffset at) => db.Run("INSERT INTO usage_events VALUES ('claude','l',?1,?2,'s','/p',?3,NULL,0,?4,NULL,0,0,0)", id, at.Ms(), model, output);
+            foreach (var (m, i) in moments.Select((m, i) => (m, i))) Add($"r{i}", "claude-opus-5-5", 1 << i, midnight.AddDays(-m.Days).AddMilliseconds(m.Offset));
+            Add("glm", "glm-5.3", 1 << 20, midnight.AddDays(-500));
+        }
+        var (fleet, zone) = (box.Fleet(syncing: false), TimeZoneInfo.Utc);
+        static bool Mine(string? model) => UsageLink.Includes(model, "claude", null);
+        var summary = box.Reader.Summary(fleet, UsageMerge.Scope.All, null, midnight.AddHours(3), zone);
+        var linked = box.Reader.Linked(fleet, UsageMerge.Scope.All, summary, new HashSet<string> { "claude" }, zone, Mine);
+        var daily = summary.Daily(new HashSet<string> { "claude" }, Mine);
+        foreach (var (range, days, count) in new[] { (LinkedUsage.Range.Today, 1, 1), (LinkedUsage.Range.SevenDays, 7, 3), (LinkedUsage.Range.ThirtyDays, 30, 5) })
+        {
+            Eq($"{range}", linked.Periods[range].Totals.Output, (1L << count) - 1);
+            Same($"{range} 每日", linked.Periods[range].Totals, summary.AllDays[^days..].Aggregate(new UsageTotals(), (sum, d) => sum + daily.GetValueOrDefault(d)));
+        }
+        var all = linked.Periods[LinkedUsage.Range.All];
+        Eq("全部", all.Totals.Output, (1L << 9) - 1);
+        Eq("模型和来源", $"{string.Join(",", all.Models.Select(m => m.Name))} {string.Join(",", all.Sources)}", "claude-opus-5-5 Claude Code");
+        Eq("最早", linked.Since, midnight.AddDays(-400).DateTime);
     }
 
     /// +5:45 的零点是 UTC 18:15：前一毫秒算昨天。
