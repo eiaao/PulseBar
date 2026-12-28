@@ -30,10 +30,11 @@ struct LinkedUsageCard: View {
                 }
             }
             .instrumentCard(padding: 12, cornerRadius: 12)
-        } else if canLink {
+        } else if canLink || !data.waitingFor.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 title
-                linkHint
+                // 一条都没有，但还有电脑的没收到：不写 0，只说明原因。
+                if canLink { linkHint } else { waitingNote.modifier(Footnote()) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .instrumentCard(padding: 12, cornerRadius: 12)
@@ -70,11 +71,13 @@ struct LinkedUsageCard: View {
         VStack(alignment: .leading, spacing: 3) {
             if !period.sources.isEmpty { Text(t("usage.linked.from", ["sources": period.sources.joined(separator: t("common.listSeparator"))])) }
             if state.detailRange == .all { Text(t("usage.linked.since", ["date": DateText.localized(since, .dateTime.year().month(.abbreviated).day(), state.calendar)])) }
-            if !data.waitingFor.isEmpty {
-                Text(t("quota.waitingFor", ["devices": data.waitingFor.joined(separator: t("common.listSeparator"))])).foregroundStyle(Theme.amber)
-            }
+            if !data.waitingFor.isEmpty { waitingNote }
         }
         .modifier(Footnote())
+    }
+
+    private var waitingNote: some View {
+        Text(t("quota.waitingFor", ["devices": data.waitingFor.joined(separator: t("common.listSeparator"))])).foregroundStyle(Theme.amber)
     }
 
     private func headline(_ title: String, _ text: String, value: Double, tint: Color) -> some View {
