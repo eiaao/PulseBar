@@ -24,7 +24,7 @@ struct QuotaSourceEditor: View {
     @State private var useCustomInterval = false
     @State private var customRefreshMinutes = 2
     @State private var usageSourceIDs: Set<String> = []
-    /// 用户自己勾选过关联后，换目录不再改动它。
+    /// 用户自己勾选过关联（包括以前）：换目录不再改动它，保存的就是界面上勾的。没勾选过就不存，以后新加的用量来源也按默认关联。
     @State private var pickedUsage = false
     @State private var phase = Phase.editing
     @State private var verification: Task<Void, Never>?
@@ -336,6 +336,7 @@ struct QuotaSourceEditor: View {
         customRefreshMinutes = QuotaSource.clampMinutes(minutes ?? store.defaultRefreshMinutes)
         if let existing {
             usageSourceIDs = Set(store.usageLinks(usage)[existing.id] ?? [])
+            pickedUsage = existing.usageSourceIDs != nil
         } else {
             usageSourceIDs = defaultUsage()
         }
@@ -354,7 +355,7 @@ struct QuotaSourceEditor: View {
             toolPath: path.isEmpty ? nil : path,
             root: customRoot,
             refreshMinutes: useCustomInterval ? QuotaSource.clampMinutes(customRefreshMinutes) : nil,
-            usageSourceIDs: pickedUsage ? usageSourceIDs.sorted() : existing?.usageSourceIDs, // 没动过就不存，以后新加的用量来源也按默认关联
+            usageSourceIDs: pickedUsage ? usageSourceIDs.sorted() : nil,
             addedAt: existing?.addedAt ?? Date(),
             // 换了目录就是同意读另一个地方，重新记时间。
             consentedAt: isAPIKey ? nil : (existing?.root == customRoot ? existing?.consentedAt : nil) ?? Date()
