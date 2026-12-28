@@ -107,7 +107,6 @@
   "quota.previous": "前へ（←）",
   "quota.next": "次へ（→）",
   "quota.paceLegend": "目盛り = 均等に使った場合の残量",
-  "quota.tightestReset": "最少：{window} · {reset}",
   "quota.windowReset": "{window} · {reset}",
   "quota.windowRemaining": "{window}の残り",
   "quota.remaining": "残り",

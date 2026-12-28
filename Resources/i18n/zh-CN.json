@@ -107,7 +107,6 @@
   "quota.previous": "上一个（←）",
   "quota.next": "下一个（→）",
   "quota.paceLegend": "刻度线 = 按时间进度应剩多少",
-  "quota.tightestReset": "最紧 {window} · {reset}",
   "quota.windowReset": "{window} · {reset}",
   "quota.windowRemaining": "{window}剩余",
   "quota.remaining": "剩余",

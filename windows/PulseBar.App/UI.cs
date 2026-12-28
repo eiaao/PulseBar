@@ -228,8 +228,8 @@ static class UI
     }
 
     /// 不重置、只会到期的额度写到期时间。
-    public static string Reset(QuotaWindow w, DateTimeOffset now) => w.ResetsAt is not null ? Until(w.ResetsAt, now) is { } left ? I18n.t("quota.reset.in", ("duration", left)) : I18n.t("quota.reset.soon")
-        : w.ExpiresAt is null ? I18n.t("quota.reset.unknown") : Until(w.ExpiresAt, now) is { } rest ? I18n.t("quota.credit.expiresIn", ("duration", rest)) : I18n.t("quota.credit.expired");
+    public static string Reset(QuotaWindow w, DateTimeOffset now, string style = "long") => w.ResetsAt is not null ? Until(w.ResetsAt, now, style) is { } left ? I18n.t("quota.reset.in", ("duration", left)) : I18n.t("quota.reset.soon")
+        : w.ExpiresAt is null ? I18n.t("quota.reset.unknown") : Until(w.ExpiresAt, now, style) is { } rest ? I18n.t("quota.credit.expiresIn", ("duration", rest)) : I18n.t("quota.credit.expired");
 
     /// 离线卡片右上角用的短写法。
     public static string ShortAgo(DateTimeOffset date, DateTimeOffset now)
@@ -244,5 +244,20 @@ static class UI
         var s = (int)(now - d).TotalSeconds;
         return s < 60 ? I18n.t("quota.updated.now") : s < 3600 ? I18n.t("quota.updated.minutes", ("minutes", s / 60))
             : s < 86400 ? I18n.t("quota.updated.hours", ("hours", s / 3600)) : I18n.t("quota.updated.days", ("days", s / 86400));
+    }
+}
+
+/// 同样的内容几种排法，用第一种横向放得下的；都放不下用最后一种。
+sealed class FirstThatFits(params UIElement[] options) : Decorator
+{
+    protected override Size MeasureOverride(Size available)
+    {
+        foreach (var option in options)
+        {
+            Child = option;
+            option.Measure(new(double.PositiveInfinity, available.Height));
+            if (option.DesiredSize.Width <= available.Width) break;
+        }
+        return base.MeasureOverride(available);
     }
 }

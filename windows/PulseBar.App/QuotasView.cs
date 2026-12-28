@@ -1,5 +1,7 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using static PulseBar.I18n;
 
@@ -236,11 +238,7 @@ static class QuotasView
             if (merged.LocalProblem is { } problem) parts.Add(Notice(t("quota.localProblem", ("reason", problem), ("device", merged.ResultDevice!.Title)), Icons.Warning, Theme.Amber));
             if (merged.Expired.Count > 0) parts.Add(Notice(t("quota.expired", ("device", merged.ResultDevice!.Title)), Icons.Clock, Theme.TextSecondary));
         }
-        if (snapshot is { Windows.Count: > 0 })
-        {
-            parts.Add(Hero(snapshot, source, view.Animate, now, entry));
-            parts.Add(UI.Card(Origin.Dim(UI.V(12, [.. snapshot.Windows.Select(w => Bar(w, now))]), entry)));
-        }
+        if (snapshot is { Windows.Count: > 0 }) parts.Add(Hero(snapshot, source, view.Animate, now, entry));
         else if (snapshot is { Balances.Count: > 0 }) parts.Add(Balances(snapshot)); // 没有额度条时，余额最重要
         var details = state.Details(entry);
         if (details is not null) parts.Add(LinkedUsageCard.Build(state, view, entry, details));
@@ -286,60 +284,56 @@ static class QuotasView
         return UI.Card(UI.V(8, [.. parts]));
     }
 
+    /// 左边是圆环，右边每个额度一行。
     static Border Hero(ProviderSnapshot snapshot, QuotaSource source, bool animate, DateTimeOffset now, QuotaEntry entry)
     {
-        var layout = QuotaLayout.Build(snapshot.Windows);
-        var tight = snapshot.Tightest!;
-        var status = tight.Status();
-        var chip = UI.Box(UI.H(3, UI.Icon(status.Icon(), status == QuotaStatus.Warn ? 7 : 9.5, status.Color()), UI.Text(status.Label(), 10, status.Color(), FontWeights.SemiBold)), Theme.Fade(status.Color(), 0.13), new(6, 1.5, 6, 1.5), 9);
-        chip.HorizontalAlignment = HorizontalAlignment.Left;
-        FrameworkElement Column(QuotaWindow w) => UI.V(1, UI.Lead(4, UI.Dot(w.Status().Color()), UI.Text(w.Label.Text, 10.5, Theme.TextSecondary, FontWeights.SemiBold)),
-            UI.H(2, UI.Text(Metric.Percent(w.Remaining).TrimEnd('%'), 27, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), Percent()), UI.Text(UI.Reset(w, now), 9.5, Theme.TextMuted));
-        FrameworkElement body;
-        if (layout.Pairs.Count >= 2)
+        var rings = QuotaLayout.Build(snapshot.Windows).Rings;
+        var rows = UI.V(9, [.. snapshot.Windows.Select(w => Bar(w, animate, now))]);
+        rows.VerticalAlignment = VerticalAlignment.Center;
+        return UI.Card(Origin.Dim(UI.Lead(14, new Rings(rings, source.BrandId, rings.Count > 2 ? 84 : 74, true, animate), rows), entry));
+    }
+
+    /// 一个额度：名称、重置时间、剩余百分比，下面是进度条，竖线 = 按时间应剩多少。
+    static StackPanel Bar(QuotaWindow w, bool animate, DateTimeOffset now)
+    {
+        var status = w.Status();
+        TextBlock Name() => UI.Text(w.Label.Text, 12, Theme.TextPrimary, FontWeights.SemiBold);
+        TextBlock OneLine(string style)
         {
-            Grid Row(string name, params UIElement[] cells)
-            {
-                var g = new Grid { ColumnDefinitions = { new(), new() { Width = new(52) }, new() { Width = new(52) } } };
-                g.Children.Add(UI.Text(name, 11, Theme.TextSecondary, FontWeights.SemiBold));
-                for (var i = 0; i < 2; i++) { ((FrameworkElement)cells[i]).HorizontalAlignment = HorizontalAlignment.Right; Grid.SetColumn(cells[i], i + 1); g.Children.Add(cells[i]); }
-                return g;
-            }
-            UIElement Cell(QuotaWindow w) => UI.H(3, UI.Dot(w.Status().Color(), 4.5), UI.Text(Metric.Percent(w.Remaining), 13.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number));
-            body = UI.V(4, [Row("", UI.Text(t("window.fiveHour"), 9, Theme.TextMuted, FontWeights.Bold), UI.Text(t("window.weekly"), 9, Theme.TextMuted, FontWeights.Bold)),
-                .. layout.Pairs.Take(3).Select(p => Row(p.Name?.Text ?? t("quota.mainPool"), Cell(p.Five), Cell(p.Week))),
-                UI.Text(t("quota.tightestReset", ("window", tight.Label.Short), ("reset", UI.Reset(tight, now))), 9.5, Theme.TextMuted)]);
+            var line = Name();
+            line.Inlines.Add(new Run("  " + UI.Reset(w, now, style)) { FontSize = UI.Snap(10), FontWeight = FontWeights.Normal, Foreground = Theme.TextMuted.Brush() });
+            return line;
         }
-        else body = UI.Columns(10, [.. layout.Primary.Select(Column)]);
-        var legendText = UI.Text(t("quota.paceLegend"), 9, Theme.TextMuted);
-        legendText.TextWrapping = TextWrapping.Wrap;
-        var legend = UI.Lead(4, new Border { Width = 2, Height = 9, CornerRadius = new(1), Background = Theme.Ink().Brush(), VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 2, 0, 0) }, legendText);
-        var pool = layout.Pairs is [var pair] ? pair.Name : null;
-        var info = UI.V(6, UI.H(6, chip, pool is null ? null : UI.Text(pool.Text, 9.5, Theme.TextMuted, FontWeights.SemiBold)), body, legend);
-        info.VerticalAlignment = VerticalAlignment.Center;
-        var grid = new Grid { ColumnDefinitions = { new() { Width = new(126) }, new() } };
-        Grid.SetColumn(info, 1);
-        grid.Children.Add(new Rings(layout.Rings, source.BrandId, 112, true, animate) { HorizontalAlignment = HorizontalAlignment.Left });
-        grid.Children.Add(info);
-        return UI.Card(Origin.Dim(grid, entry), 14);
-    }
+        TextBlock Wrapping(TextBlock text) { text.TextWrapping = TextWrapping.Wrap; return text; }
+        var percent = UI.Text(Metric.Percent(w.Remaining), 15, status == QuotaStatus.Good ? Theme.TextPrimary : status.Color(), FontWeights.Bold, font: Theme.Number);
+        percent.VerticalAlignment = VerticalAlignment.Top;
+        // 状态在界面上只用颜色表示，读屏软件要念出来。
+        AutomationProperties.SetName(percent, string.Join(t("common.listSeparator"), $"{percent.Text} {t("quota.remaining")}", status.Label()));
+        // 放不下时先缩短重置时间，再把它换到下一行；百分比总是完整的。
+        var title = new FirstThatFits(OneLine("long"), OneLine("compact"), UI.V(1, Wrapping(Name()), UI.Text(UI.Reset(w, now), 10, Theme.TextMuted)));
 
-    static TextBlock Percent()
-    {
-        var p = UI.Text("%", 12, Theme.TextSecondary, FontWeights.SemiBold, font: Theme.Number);
-        (p.VerticalAlignment, p.Margin) = (VerticalAlignment.Bottom, new(0, 0, 0, 5));
-        return p;
-    }
+        title.Margin = new(0, 3, 0, 0); // 和大一号的百分比对齐基线
 
-    static FrameworkElement Bar(QuotaWindow w, DateTimeOffset now)
-    {
-        var over = w.ExpectedUsed(now) is { } expected ? w.UsedPercent - expected : 0;
-        var name = UI.H(6, UI.Text(w.Label.Text, 11.5, Theme.TextSecondary, FontWeights.Medium),
-            over > 8 ? UI.Box(UI.Text(t("quota.pace.over", ("points", Math.Round(over))), 9.5, Theme.Amber, FontWeights.SemiBold), Theme.Fade(Theme.Amber, 0.13), new(5, 0, 5, 1), 8) : null);
-        var exhaust = w.RunsOutIn(now) is { } left && UI.Until(now + left, now) is { } text
-            ? UI.Text(t("quota.pace.exhaustIn", ("duration", text)), 10, w.Status() == QuotaStatus.Good ? Theme.TextMuted : w.Status().Color()) : UI.Text("", 10, Theme.TextMuted);
-        return UI.V(3, UI.Between(name, UI.H(6, UI.Text(Metric.Percent(w.Remaining), 12.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), UI.Text(t("quota.remaining"), 9.5, Theme.TextMuted))),
-            new RemainingBar(w), UI.Between(exhaust, UI.Text(UI.Reset(w, now), 10, Theme.TextMuted)));
+        var track = new Grid { Children = { new RemainingBar(w, animate) } };
+        if (w.ExpectedUsed(now) is not { } expected) return UI.V(5, UI.Between(title, percent), track);
+        var tick = HoverTips.Around(new Border { Width = 2, Height = 11, CornerRadius = new(1), Background = Theme.Ink().Brush() },
+            t("quota.pace.expected", ("percent", Math.Round(100 - expected))) + "\n" + t("quota.paceLegend"));
+        tick.Margin = new(-4, -7, -4, -7); // 上下各伸出进度条 3，不把它撑高
+        Grid.SetColumn(tick, 1);
+        track.Children.Add(new Grid { ColumnDefinitions = { new() { Width = new(100 - expected, GridUnitType.Star) }, new() { Width = GridLength.Auto }, new() { Width = new(expected, GridUnitType.Star) } }, Children = { tick } });
+
+        var over = w.UsedPercent - expected;
+        TextBlock? Exhaust() => w.RunsOutIn(now) is { } left && UI.Until(now + left, now) is { } text
+            ? UI.Text(t("quota.pace.exhaustIn", ("duration", text)), 10, status == QuotaStatus.Good ? Theme.TextMuted : status.Color()) : null;
+        Border? Over()
+        {
+            if (over <= 8) return null;
+            var badge = UI.Box(UI.Text(t("quota.pace.over", ("points", Math.Round(over))), 9.5, Theme.Amber, FontWeights.SemiBold), Theme.Fade(Theme.Amber, 0.13), new(5, 0, 5, 1), 8);
+            badge.HorizontalAlignment = HorizontalAlignment.Left;
+            return badge;
+        }
+        var warns = Exhaust() is not null || over > 8;
+        return UI.V(5, UI.Between(title, percent), track, warns ? new FirstThatFits(UI.H(6, Exhaust(), Over()), UI.V(3, Exhaust() is { } text ? Wrapping(text) : null, Over())) : null);
     }
 
     static Border ResetCard(ResetCredit credit, string brand, double hue, DateTimeOffset now, PopoverView view)

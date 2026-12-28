@@ -107,7 +107,6 @@
   "quota.previous": "Zurück (←)",
   "quota.next": "Weiter (→)",
   "quota.paceLegend": "Strich = erwarteter Rest bei gleichmäßigem Tempo",
-  "quota.tightestReset": "Minimum: {window} · {reset}",
   "quota.windowReset": "{window} · {reset}",
   "quota.windowRemaining": "{window} übrig",
   "quota.remaining": "übrig",

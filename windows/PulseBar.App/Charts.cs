@@ -40,13 +40,23 @@ abstract class Drawn : FrameworkElement
     }
 }
 
-/// 同心环：一个窗口一个环，中间放 logo。`pace` 画出按时间进度应剩多少的刻度。
-sealed class Rings : Drawn
+/// 打开时从零长到位的图形。
+abstract class Growing : Drawn
 {
-    public static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(nameof(Progress), typeof(double), typeof(Rings),
+    public static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(nameof(Progress), typeof(double), typeof(Growing),
         new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.AffectsRender));
     public double Progress { get => (double)GetValue(ProgressProperty); set => SetValue(ProgressProperty, value); }
 
+    protected void Grow(double seconds)
+    {
+        if (SystemParameters.ClientAreaAnimation)
+            BeginAnimation(ProgressProperty, new DoubleAnimation(0, 1, TimeSpan.FromSeconds(seconds)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+    }
+}
+
+/// 同心环：一个窗口一个环，中间放 logo。`pace` 画出按时间进度应剩多少的刻度。
+sealed class Rings : Growing
+{
     readonly List<QuotaWindow> windows;
     readonly string brand;
     readonly bool pace;
@@ -56,8 +66,7 @@ sealed class Rings : Drawn
         (this.windows, this.brand, this.pace) = (windows, brand, pace);
         Width = Height = size;
         VerticalAlignment = VerticalAlignment.Center;
-        if (animate && SystemParameters.ClientAreaAnimation)
-            BeginAnimation(ProgressProperty, new DoubleAnimation(0, 1, TimeSpan.FromSeconds(0.8)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        if (animate) Grow(0.8);
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -89,24 +98,30 @@ sealed class Rings : Drawn
     }
 }
 
-/// 横条：剩余多少，竖线是按时间应剩多少。
-sealed class RemainingBar(QuotaWindow window) : Drawn
+/// 横条：剩余多少。
+sealed class RemainingBar : Growing
 {
-    /// 细的一条，不画光晕和进度刻度。
+    readonly QuotaWindow window;
+
+    public RemainingBar(QuotaWindow window, bool animate = false)
+    {
+        this.window = window;
+        if (animate) Grow(1);
+    }
+
+    /// 细的一条，不画光晕。
     public bool Thin { get; init; }
 
-    protected override Size MeasureOverride(Size available) => new(0, Thin ? 3 : 12);
+    protected override Size MeasureOverride(Size available) => new(0, Thin ? 3 : 5);
 
     protected override void OnRender(DrawingContext dc)
     {
-        double w = ActualWidth, y = Thin ? 0 : 2.5, h = Thin ? 3 : 7;
+        double w = ActualWidth, h = ActualHeight;
         var color = window.Status().Color();
-        dc.DrawRoundedRectangle(Theme.Ink(0.07).Brush(), null, new(0, y, w, h), h / 2, h / 2);
-        var filled = window.Remaining > 0 ? Math.Max(4, w * window.Remaining / 100) : 0;
-        if (Theme.Dark && filled > 0 && !Thin) dc.DrawRoundedRectangle(Theme.Fade(color, 0.16).Brush(), null, new(-1.5, y - 1.5, filled + 3, h + 3), h / 2 + 1.5, h / 2 + 1.5);
-        dc.DrawRoundedRectangle(Theme.Gradient(Theme.Fade(color, 0.75), color, new(0, 0), new(1, 0)), null, new(0, y, filled, h), h / 2, h / 2);
-        if (!Thin && window.ExpectedUsed(DateTimeOffset.Now) is { } expected)
-            dc.DrawRoundedRectangle(Theme.Ink().Brush(), null, new(Math.Clamp(w * (100 - expected) / 100 - 1, 0, w - 2), 0, 2, 12), 1, 1);
+        dc.DrawRoundedRectangle(Theme.Ink(0.07).Brush(), null, new(0, 0, w, h), h / 2, h / 2);
+        var filled = window.Remaining > 0 ? Math.Max(Thin ? 4 : 5, w * window.Remaining / 100) * Progress : 0;
+        if (Theme.Dark && filled > 0 && !Thin) dc.DrawRoundedRectangle(Theme.Fade(color, 0.16).Brush(), null, new(-1.5, -1.5, filled + 3, h + 3), h / 2 + 1.5, h / 2 + 1.5);
+        dc.DrawRoundedRectangle(Theme.Gradient(Theme.Fade(color, 0.75), color, new(0, 0), new(1, 0)), null, new(0, 0, filled, h), h / 2, h / 2);
     }
 }
 

@@ -107,7 +107,6 @@
   "quota.previous": "Назад (←)",
   "quota.next": "Вперед (→)",
   "quota.paceLegend": "Метка — ожидаемый остаток при ровном темпе",
-  "quota.tightestReset": "Минимум: {window} · {reset}",
   "quota.windowReset": "{window} · {reset}",
   "quota.windowRemaining": "{window}: остаток",
   "quota.remaining": "осталось",

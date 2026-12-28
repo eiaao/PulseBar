@@ -147,7 +147,7 @@ static class Program
             view.Arrange(new(view.DesiredSize));
             view.UpdateLayout();
             // 圆环动画的终点。
-            void Finish(DependencyObject o) { if (o is Rings r) r.BeginAnimation(Rings.ProgressProperty, null); for (var i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) Finish(VisualTreeHelper.GetChild(o, i)); }
+            void Finish(DependencyObject o) { if (o is Growing g) g.BeginAnimation(Growing.ProgressProperty, null); for (var i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++) Finish(VisualTreeHelper.GetChild(o, i)); }
             Finish(view);
             view.UpdateLayout();
             view.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);

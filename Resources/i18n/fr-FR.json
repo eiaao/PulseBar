@@ -107,7 +107,6 @@
   "quota.previous": "Précédent (←)",
   "quota.next": "Suivant (→)",
   "quota.paceLegend": "Repère = reste attendu à un rythme régulier",
-  "quota.tightestReset": "Le plus bas : {window} · {reset}",
   "quota.windowReset": "{window} · {reset}",
   "quota.windowRemaining": "{window} : restant",
   "quota.remaining": "restants",

@@ -107,7 +107,6 @@
   "quota.previous": "Previous (←)",
   "quota.next": "Next (→)",
   "quota.paceLegend": "Tick = expected remaining at an even pace",
-  "quota.tightestReset": "Lowest: {window} · {reset}",
   "quota.windowReset": "{window} · {reset}",
   "quota.windowRemaining": "{window} remaining",
   "quota.remaining": "left",

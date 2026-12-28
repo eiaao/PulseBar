@@ -107,7 +107,6 @@
   "quota.previous": "Anterior (←)",
   "quota.next": "Próxima (→)",
   "quota.paceLegend": "Marca = quanto restaria em ritmo constante",
-  "quota.tightestReset": "Mais baixa: {window} · {reset}",
   "quota.windowReset": "{window} · {reset}",
   "quota.windowRemaining": "{window}: restante",
   "quota.remaining": "restante",

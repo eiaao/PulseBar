@@ -107,7 +107,6 @@
   "quota.previous": "Precedente (←)",
   "quota.next": "Successiva (→)",
   "quota.paceLegend": "Tacca = residuo previsto a ritmo costante",
-  "quota.tightestReset": "Più bassa: {window} · {reset}",
   "quota.windowReset": "{window} · {reset}",
   "quota.windowRemaining": "{window}: residuo",
   "quota.remaining": "residuo",

@@ -107,7 +107,6 @@
   "quota.previous": "이전(←)",
   "quota.next": "다음(→)",
   "quota.paceLegend": "눈금 = 일정하게 썼을 때 남아야 할 양",
-  "quota.tightestReset": "최저: {window} · {reset}",
   "quota.windowReset": "{window} · {reset}",
   "quota.windowRemaining": "{window} 남음",
   "quota.remaining": "남음",
