@@ -60,8 +60,9 @@ enum UsageLink {
         windows.filter { !QuotaHistoryStore.isShortWindow($0) && !(providerID == "glm" && $0.id == "mcp") }
     }
 
-    /// 转发工具会在型号前面加名字：`anthropic/claude-opus-4.6`、`ccs-claude-zhipu--glm-5.3[1M]`。后缀不影响，各家都只看开头。
-    private static func baseName(_ model: String) -> Substring {
+    /// 去掉转发工具在型号前面加的名字，转成小写：`anthropic/claude-opus-4.6`、`ccs-claude-zhipu--glm-5.3[1M]`。
+    /// 归属和查价格都用它。归属只看开头，不用管后缀。
+    static func baseName(_ model: String) -> Substring {
         let name = model.lowercased(), start = name.range(of: "--", options: .backwards)?.upperBound ?? name.startIndex
         return name[(name.lastIndex(of: "/").map { max(start, name.index(after: $0)) } ?? start)...]
     }

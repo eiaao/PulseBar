@@ -764,6 +764,10 @@ struct UsageTests {
         #expect(UsagePricing.price(for: "gemini-4-hydrogen-tiered-high") != nil)
         #expect(UsagePricing.price(for: "claude-haiku-4-5-20251001") != nil)
         #expect(UsagePricing.price(for: "codex-auto-review") == nil)
+        // 转发工具加的前缀不影响查价；渠道和日期后缀不在规则里，不猜。
+        #expect(try cost("ccs-claude-zhipu--glm-5.3[1M]", input: 1_000_000, output: 0) == cost("glm-5.3", input: 1_000_000, output: 0))
+        #expect(try cost("relay/x--claude-opus-4.6-1m", input: 1_000_000, output: 0) == cost("claude-opus-4-6", input: 1_000_000, output: 0))
+        #expect(UsagePricing.price(for: "ccs-claude-agw-dsv4--deepseek-v4.1-flash-1017-aliyun[1M]") == nil)
         // OpenCode、转发平台里的写法
         #expect(try cost("anthropic/claude-opus-5.6", input: 1_000_000, output: 0) == 4)
         #expect(try abs(cost("x-ai/grok-4.3", input: 200_001, output: 1_000_000) - 2 * (0.25000125 + 2.5)) < 1e-9)

@@ -199,11 +199,10 @@ enum UsagePricing {
     /// 没有价格时返回 nil，界面显示“未定价”。
     static func price(for model: String) -> Price? { prices[baseName(model)] }
 
-    /// 不分大小写（官方写 `MiniMax-M4`），去掉 Claude Code 的 `[1m]`、日期后缀和 agy 的推理强度后缀：`claude-haiku-4-5-20251001`、`gemini-4-neon-h`。
+    /// 不分大小写（官方写 `MiniMax-M4`），去掉转发工具加的前缀、Claude Code 的 `[1m]`、日期后缀和 agy 的推理强度后缀：`claude-haiku-4-5-20251001`、`gemini-4-neon-h`。
     /// Copilot 把 Claude 的版本号写成小数，长上下文版带 `-1m`：`claude-opus-4.6-1m`。
-    /// 转发平台在前面加厂商名：`anthropic/claude-opus-4.6`。
     private static func baseName(_ model: String) -> String {
-        let name = model.lowercased().replacing(#/^.*\//#, with: "").replacing("[1m]", with: "").replacing(#/-(1m(-internal)?|20\d{6}|(tiered-)?(low|medium|high|l|m|h))$/#, with: "")
+        let name = String(UsageLink.baseName(model)).replacing("[1m]", with: "").replacing(#/-(1m(-internal)?|20\d{6}|(tiered-)?(low|medium|high|l|m|h))$/#, with: "")
         return name.hasPrefix("claude-") ? name.replacing(".", with: "-") : name
     }
 
