@@ -836,8 +836,8 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         let first = source("claude"), second = source("claude"), glm = source("glm", ["claude"]), other = source("openrouter")
         #expect(UsageLink.resolve([first, second, glm, other], usage: builtIn) == [first.id: ["claude"], second.id: [], glm.id: ["claude"]])
         // 用户选过的优先于默认值，和添加顺序无关。
-        let picked = source("claude", ["claude", "custom"])
-        #expect(UsageLink.resolve([first, picked], usage: builtIn) == [first.id: [], picked.id: ["claude", "custom"]])
+        let picked = source("claude", ["claude", "custom"]), usage = builtIn + [UsageSource(id: "custom", kind: .claude, name: "Work", brandID: "claude", root: "/work/.claude")]
+        #expect(UsageLink.resolve([first, picked], usage: usage) == [first.id: [], picked.id: ["claude", "custom"]])
     }
 
     /// 填 key 的没有自己的目录：默认看全部工具，但不看花自己额度的 Copilot CLI、Antigravity。同一系列的两个订阅仍然只归一个。
@@ -850,6 +850,17 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         // 用户给第二个 GLM 选了 OpenCode，第一个的默认值让出来。
         let work = source("glm", ["opencode"])
         #expect(UsageLink.resolve([glm, work], usage: builtIn) == [glm.id: ["claude", "codex", "kimi"], work.id: ["opencode"]])
+    }
+
+    /// 花自己额度的工具，日志不能选给别家，它们的订阅也不能选别的工具；所以别的订阅添加、移除都不影响归属。
+    @Test func toolsKeepTheirOwnLogs() {
+        let everything = builtIn.map(\.id), others = ["claude", "codex", "kimi", "opencode"]
+        let glm = source("glm"), codex = source("codex", ["opencode"]), copilot = source("copilot", ["copilot", "opencode"])
+        #expect(UsageLink.resolve([glm, codex, copilot], usage: builtIn) == [glm.id: others, codex.id: ["opencode"], copilot.id: ["copilot"]])
+        #expect(UsageLink.resolve([glm, copilot], usage: builtIn) == [glm.id: others, copilot.id: ["copilot"]])
+        let all = source("codex", everything), agy = source("antigravity", everything)
+        #expect(UsageLink.resolve([all, copilot, agy], usage: builtIn) == [all.id: others, copilot.id: ["copilot"], agy.id: ["agy"]])
+        #expect(UsageLink.resolve([all], usage: builtIn) == [all.id: others])
     }
 
     /// 不管怎么选，任何一条用量最多算进一个订阅。

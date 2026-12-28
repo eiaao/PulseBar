@@ -3,55 +3,44 @@ import Foundation
 /// 本机用量怎么归到额度来源：关联的用量来源 ∩ 属于这家（或这个额度池）的模型。各家的认法和依据见 docs/local-usage.md 第十八节。
 enum UsageLink {
     /// 能从日志里认出用量的厂商。其余的只看额度或余额。
-    static func isSupported(_ providerID: String) -> Bool { tools[providerID] != nil || family(providerID) != nil }
+    static func isSupported(_ providerID: String) -> Bool { family(providerID) != nil }
 
-    /// 花的是工具自己的额度：在里面用哪家的模型都算这个订阅的，别的订阅不能再算。
+    /// 花的是自己额度的工具：在里面用哪家的模型都算它自己的。
     private static let tools: [String: UsageSource.Kind] = ["antigravity": .agy, "copilot": .copilot]
 
-    /// 这家的模型属于哪个系列。Kimi Code 套餐和 Kimi 开放平台卖的是同一批模型，从日志分不出花的是哪个。
-    private static func family(_ providerID: String) -> String? {
+    /// 算用量时属于哪个系列；同一系列的两个订阅关联同一个来源，同一批 token 会算两次。
+    /// Kimi Code 套餐和 Kimi 开放平台卖的是同一批模型，从日志分不出花的是哪个。
+    static func family(_ providerID: String) -> String? {
         switch providerID {
-        case "claude", "codex", "glm", "kimi", "minimax", "deepseek", "xai", "mistral", "stepfun", "mimo", "sakana": providerID
+        case "claude", "codex", "antigravity", "copilot", "glm", "kimi", "minimax", "deepseek", "xai", "mistral", "stepfun", "mimo", "sakana": providerID
         case "moonshot": "kimi"
         default: nil
         }
     }
 
-    /// 两个订阅关联同一个用量来源时，会不会把同一批 token 算两次。
-    static func overlaps(_ a: String, _ b: String) -> Bool { tools[a] != nil || tools[b] != nil || family(a) == family(b) }
-
-    /// 没选过时的默认关联。读自家工具登录的，只算同一个目录里的日志；填 key 的没有自己的目录，哪个工具里都可能用到，
-    /// 所以关联全部，再按模型挑，只除开花自己额度的工具。Kimi Code 登录的是套餐，不算开放平台的。
-    private static func defaults(_ source: QuotaSource, _ usage: [UsageSource]) -> [String] {
-        let own: UsageSource.Kind? = switch source.providerID {
-        case "claude": .claude
-        case "codex": .codex
-        default: tools[source.providerID]
-        }
-        guard let own else {
-            return usage.filter { !tools.values.contains($0.kind) && !($0.kind == .kimi && source.providerID == "moonshot") }.map(\.id)
-        }
-        let root = source.root ?? ProviderRegistry.provider(source.providerID)?.descriptor.defaultRoot
-        return usage.filter { $0.kind == own && (root == nil || $0.root == root) }.map(\.id)
+    /// 这家的订阅能关联哪些用量来源：花自己额度的工具只能关联自己的日志，别家都不能关联它们的。
+    static func linkable(_ providerID: String, _ usage: [UsageSource]) -> [UsageSource] {
+        usage.filter { source in tools[providerID].map { $0 == source.kind } ?? !tools.values.contains(source.kind) }
     }
 
-    /// `source` 关联着 `usage`，别的订阅还能不能改选它：默认关联的可以让出来，用户选过的、工具自己的日志不行。
-    static func isFixed(_ source: QuotaSource, _ usage: UsageSource) -> Bool { source.usageSourceIDs != nil || tools[source.providerID] == usage.kind }
-
-    /// 每个额度来源实际关联的用量来源。会重复计算的两个订阅不能关联同一个，先到先得：
-    /// 花自己额度的工具最先拿走自己的日志，然后是用户选过的，最后按添加顺序给默认值。
-    static func resolve(_ sources: [QuotaSource], usage: [UsageSource]) -> [UUID: [String]] {
-        let sources = sources.filter { isSupported($0.providerID) }, kinds = Dictionary(uniqueKeysWithValues: usage.map { ($0.id, $0.kind) })
-        var result = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, [String]()) }), owners: [String: [String]] = [:]
-        func link(_ source: QuotaSource, _ ids: [String]) {
-            for id in ids where !owners[id, default: []].contains(where: { overlaps($0, source.providerID) }) {
-                owners[id, default: []].append(source.providerID)
-                result[source.id]!.append(id)
-            }
+    /// 没选过时的默认关联。读自家工具登录的，只算同一个目录里的日志；其余的关联全部能关联的，再按模型挑：
+    /// 填 key 的没有自己的目录，哪个工具里都可能用到。Kimi Code 登录的是套餐，不算开放平台的。
+    private static func defaults(_ source: QuotaSource, _ linkable: [UsageSource]) -> [UsageSource] {
+        if let root = source.root ?? ProviderRegistry.provider(source.providerID)?.descriptor.defaultRoot {
+            return linkable.filter { $0.kind.rawValue == source.providerID && $0.root == root }
         }
-        for source in sources { if let own = tools[source.providerID] { link(source, (source.usageSourceIDs ?? defaults(source, usage)).filter { kinds[$0] == own }) } }
-        for source in sources { if let picked = source.usageSourceIDs { link(source, picked) } }
-        for source in sources where source.usageSourceIDs == nil { link(source, defaults(source, usage)) }
+        return linkable.filter { $0.kind != .kimi || source.providerID != "moonshot" }
+    }
+
+    /// 每个额度来源实际关联的用量来源。一个用量来源在同一系列里只归一个订阅：用户选过的优先，其次按添加顺序给默认值。
+    static func resolve(_ sources: [QuotaSource], usage: [UsageSource]) -> [UUID: [String]] {
+        var taken: [String: Set<String>] = [:], result: [UUID: [String]] = [:]
+        for source in sources.filter({ $0.usageSourceIDs != nil }) + sources.filter({ $0.usageSourceIDs == nil }) {
+            guard let family = family(source.providerID) else { continue }
+            let linkable = linkable(source.providerID, usage)
+            let wanted = source.usageSourceIDs.map { ids in linkable.filter { ids.contains($0.id) } } ?? defaults(source, linkable)
+            result[source.id] = wanted.map(\.id).filter { taken[family, default: []].insert($0).inserted }
+        }
         return result
     }
 

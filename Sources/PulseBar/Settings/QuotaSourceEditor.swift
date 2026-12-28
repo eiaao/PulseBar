@@ -252,7 +252,7 @@ struct QuotaSourceEditor: View {
 
     private var usageLinkField: some View {
         field(t("quotaSources.editor.usage")) {
-            ForEach(usage.all()) { source in
+            ForEach(UsageLink.linkable(descriptor.id, usage.all())) { source in
                 let owner = owner(of: source)
                 Toggle(isOn: Binding(
                     get: { usageSourceIDs.contains(source.id) },
@@ -272,18 +272,18 @@ struct QuotaSourceEditor: View {
                     }
                 }
                 .toggleStyle(.checkbox)
-                .disabled(owner.map { UsageLink.isFixed($0.source, source) } ?? false)
+                .disabled(owner?.source.usageSourceIDs != nil) // 默认关联的可以改选过来，选过的要先在那边取消
             }
             Text(t("quotaSources.editor.usageHint", ["provider": descriptor.name]))
                 .font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    /// 已经关联了这个用量来源、再关联就会重复计算的另一个订阅。
+    /// 同一系列里已经关联了这个用量来源的另一个订阅。
     private func owner(of usageSource: UsageSource) -> QuotaStore.Entry? {
         let links = store.usageLinks(usage)
         return store.entries.first {
-            $0.id != existing?.id && links[$0.id]?.contains(usageSource.id) == true && UsageLink.overlaps($0.source.providerID, descriptor.id)
+            $0.id != existing?.id && links[$0.id]?.contains(usageSource.id) == true && UsageLink.family($0.source.providerID) == UsageLink.family(descriptor.id)
         }
     }
 
