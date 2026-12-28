@@ -335,18 +335,73 @@ public sealed class UsageTests : ChineseTests
         UsageSource[] usage = [new("claude", LogKind.Claude, "C", "claude", ProviderInfo.DefaultRoot("claude")), new("custom", LogKind.Claude, "X", "claude", @"C:\x", Custom: true)];
         QuotaSource S(string id, string p, params string[] l) => new() { Id = id, Provider = p, UsageSources = l.Length > 0 ? [.. l] : null };
         string R(params QuotaSource[] q) => string.Join(" ", UsageLink.Resolve(q, usage).OrderBy(x => x.Key).Select(x => $"{x.Key}={string.Join("+", x.Value)}"));
-        Eq("归属", R(S("1", "claude"), S("2", "claude"), S("3", "glm", "claude"), S("4", "deepseek")), "1=claude 2= 3=claude");
+        Eq("归属", R(S("1", "claude"), S("2", "claude"), S("3", "glm", "claude"), S("4", "openrouter")), "1=claude 2= 3=claude");
         Eq("用户选的优先", R(S("1", "claude"), S("2", "claude", "claude", "custom")), "1= 2=claude+custom");
         foreach (var (p, w, yes, no) in new (string, string, string, string)[] {
             ("claude", "weekly", "claude-opus-5-5", "glm-5.3,gpt-6-sol"), ("claude", "model:opus", "claude-opus-5-5", "claude-sonnet-5-5"), ("codex", "secondary", "gpt-6-sol,codex-auto-review,o3", "glm-5.4,claude-opus-5-5"), ("codex", "Spark-s", "gpt-5.3-codex-spark", "gpt-5.3-codex"),
             ("antigravity", "gemini-weekly", "gemini-4-neon-h,Gemini 4 Neon", "claude-opus-5-5,gpt-oss-120b"), ("antigravity", "3p-weekly", "claude-opus-5-5,gpt-oss-120b", "gemini-4-neon"), ("antigravity", "gemini-argon-wtu-weekly", "gemini-4-argon", "gemini-4-neon"),
             ("glm", "weekly", "glm-5.4,GLM-4.6", "claude-opus-5-5"), ("kimi", "plan", "kimi-for-coding,k3.1-pro", "claude-opus-5-5,kling-1"), ("minimax", "MiniMax-M3-weekly", "MiniMax-M3,MiniMax-M3[1m]", "MiniMax-M3.1-Flash,MiniMax-M4"),
-            ("minimax", "MiniMax-M*-weekly", "MiniMax-M3,MiniMax-M4", "glm-5.4"), ("minimax", "general-weekly", "MiniMax-M4", "glm-5.4"), ("minimax", "speech-hd-weekly", "", "MiniMax-M4"), ("deepseek", "", "", "deepseek-chat"), ("glm", "mcp", "", "glm-5.3") })
+            ("minimax", "MiniMax-M*-weekly", "MiniMax-M3,MiniMax-M4", "glm-5.4"), ("minimax", "general-weekly", "MiniMax-M4", "glm-5.4"), ("minimax", "speech-hd-weekly", "", "MiniMax-M4"), ("deepseek", "", "deepseek-chat", "deep-thought"), ("glm", "mcp", "", "glm-5.3"),
+            ("copilot", "chat-P1M", "", "claude-opus-4.6"), ("mistral", "api-week", "", "mistral-large-4"), ("openrouter", "", "", "deepseek-chat") })
         {
             foreach (var x in yes.Split(',', StringSplitOptions.RemoveEmptyEntries)) Eq($"{p} {w} {x}", UsageLink.Includes(x, p, w), true);
             foreach (var x in no.Split(',', StringSplitOptions.RemoveEmptyEntries)) Eq($"{p} {w} 不含 {x}", UsageLink.Includes(x, p, w), false);
             Eq($"{p} {w} 未知", UsageLink.Includes(null, p, w), w == "secondary");
         }
+    }
+
+    static readonly UsageSource[] builtIn = [.. Enum.GetValues<LogKind>().Select(k => new UsageSource(k.ToString().ToLowerInvariant(), k, k.ToString(), "", k switch { LogKind.Claude => ProviderInfo.DefaultRoot("claude"), LogKind.Codex => ProviderInfo.DefaultRoot("codex"), _ => "" }))];
+    static QuotaSource Of(string provider, params string[]? picked) => new() { Id = provider, Provider = provider, UsageSources = picked is { Length: > 0 } ? [.. picked] : null };
+    static string Links(params QuotaSource[] sources) => string.Join(" ", UsageLink.Resolve(sources, builtIn).OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => $"{x.Key}={string.Join("+", x.Value)}"));
+
+    /// 填 key 的没有自己的目录：默认看全部工具，但不看花自己额度的 Copilot CLI、Antigravity。同一系列的两个订阅仍然只归一个。
+    [Fact] public void KeysFollowTheirModelsIntoEveryTool()
+    {
+        const string shared = "claude+codex+kimi+opencode";
+        Eq("默认", Links(Of("glm"), Of("deepseek"), Of("copilot"), Of("antigravity"), Of("kimi"), Of("moonshot")), $"antigravity=agy copilot=copilot deepseek={shared} glm={shared} kimi={shared} moonshot=");
+        Eq("Kimi Code 登录的是套餐", Links(Of("moonshot")), "moonshot=claude+codex+opencode");
+        Eq("手选的优先", Links(Of("glm"), Of("glm", "opencode") with { Id = "work" }), "glm=claude+codex+kimi work=opencode");
+    }
+
+    /// 花自己额度的工具，日志不能选给别家，它们的订阅也不能选别的工具；所以别的订阅添加、移除都不影响归属。
+    [Fact] public void ToolsKeepTheirOwnLogs()
+    {
+        string[] all = [.. builtIn.Select(u => u.Id)];
+        const string others = "claude+codex+kimi+opencode";
+        var (codex, copilot, agy) = (Of("codex", all), Of("copilot", "copilot", "opencode"), Of("antigravity", all));
+        Eq("都在", Links(codex, copilot, agy), $"antigravity=agy codex={others} copilot=copilot");
+        Eq("移除两个", Links(codex), $"codex={others}");
+        Eq("默认的也一样", Links(Of("glm"), copilot), $"copilot=copilot glm={others}");
+    }
+
+    /// 不管怎么选，任何一条用量最多算进一个订阅。
+    [Fact] public void NoUsageCountsTwice()
+    {
+        string[] providers = ["claude", "codex", "antigravity", "copilot", "glm", "kimi", "moonshot", "minimax", "deepseek", "xai", "mistral", "stepfun", "mimo", "sakana"], all = [.. builtIn.Select(u => u.Id)];
+        string?[] models = ["claude-opus-4.6-1m", "gpt-6-sol", "gemini-4-neon", "ccs-claude-zhipu--glm-5.3[1M]", "k3.1-pro", "moonshot-v1-8k", "MiniMax-M4", "deepseek/deepseek-v4-pro",
+            "grok-4.7", "devstral-2512", "step-3.5-flash", "mimo-v2.5-pro", "fugu-ultra", "qwen4-max", null];
+        foreach (var picks in new[] { [], ["claude"], ["glm", "claude", "antigravity"], providers })
+        {
+            QuotaSource[] sources = [.. providers.Concat(providers.Reverse()).Select((p, i) => Of(p, picks.Contains(p) ? all : null) with { Id = $"{i}" })];
+            var links = UsageLink.Resolve(sources, builtIn);
+            foreach (var usage in all)
+                foreach (var model in models)
+                {
+                    string[] owners = [.. sources.Where(s => links[s.Id].Contains(usage) && UsageLink.Includes(model, s.Provider, null)).Select(s => s.Provider)];
+                    Assert.True(owners.Length <= 1, $"{usage} {model} {string.Join(",", owners)}");
+                }
+        }
+    }
+
+    /// 转发工具在型号前后加的名字不影响归属，前面那段里的别家名字也不算数。
+    [Theory]
+    [InlineData("glm", "ccs-claude-zhipu--glm-5.3[1M]")] [InlineData("deepseek", "ccs-claude-agw-dsv4--deepseek-v4.1-flash-1017-aliyun[1M]")] [InlineData("glm", "z-ai/glm-5.4")]
+    [InlineData("kimi", "Kimi-K3.1-Pro-hs")] [InlineData("kimi", "moonshotai/kimi-k3.1-pro-aliyun")] [InlineData("claude", "anthropic/claude-opus-4.6")] [InlineData("xai", "x-ai/grok-4.7")]
+    [InlineData("mistral", "labs-devstral-small-2512")] [InlineData("mistral", "mistral-large-4")] [InlineData("stepfun", "step-3.5-flash")] [InlineData("mimo", "xiaomi/mimo-v2.5-pro")] [InlineData("sakana", "fugu-ultra-v2.0")]
+    public void PrefixesAndSuffixesDoNotMatter(string owner, string model)
+    {
+        foreach (var provider in new[] { "claude", "codex", "glm", "kimi", "minimax", "deepseek", "xai", "mistral", "stepfun", "mimo", "sakana" })
+            Eq($"{model} {provider}", UsageLink.Includes(model, provider, null), provider == owner);
     }
 
     /// 期望值照官方价格页（2026-12-25）手算，每次各 100 万：输入、输出、缓存读、5 分钟写、1 小时写。和 macOS 版的 kimiMiniMaxDeepSeekPrices 相同。

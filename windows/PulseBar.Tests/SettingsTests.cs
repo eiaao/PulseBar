@@ -123,18 +123,32 @@ public sealed class SettingsWindowTests : ChineseTests
         return Task.CompletedTask;
     });
 
-    /// 编辑时换目录和 macOS 版一样：这次没手动勾过就按新目录重算，保存的就是显示的，不抢别的订阅的。
-    [Theory, InlineData(true), InlineData(false)] public void MovingADirectoryRecountsTheLinks(bool shared) => WithCodex(home =>
+    /// 换目录：从没勾过的按新目录重算，不存成手选，显示的就是保存后的；以前勾过的不动。
+    [Theory, InlineData(false), InlineData(true)] public void MovingADirectoryKeepsPickedLinks(bool picked) => WithCodex(home =>
     [
-        new() { Id = "a", Provider = "codex", Root = home + "-old", UsageSources = shared ? null : ["opencode"] }, .. shared ? [new QuotaSource { Id = "b", Provider = "codex" }] : Array.Empty<QuotaSource>(),
+        new() { Id = "a", Provider = "codex", Root = home + "-old", UsageSources = picked ? ["opencode"] : null }, new() { Id = "b", Provider = "codex" },
     ], (state, window, home) =>
     {
         Edit(state, window, "a");
         Press(window, home);
-        Assert.Equal(shared ? "" : "✓", System.Windows.Automation.AutomationProperties.GetItemStatus(Named(window, "Codex")));
+        Assert.Equal(picked ? "" : "✓", System.Windows.Automation.AutomationProperties.GetItemStatus(Named(window, "Codex")));
         Press(window, I18n.t("common.save"));
-        Assert.Equal(shared ? [] : ["codex"], state.Links()["a"]);
-        if (shared) Assert.Equal(["codex"], state.Links()["b"]);
+        Assert.Equal(picked ? ["opencode"] : null, state.Original("a")!.UsageSources);
+        Assert.Equal([picked ? "opencode" : "codex"], state.Links()["a"]);
+        Assert.Equal(picked ? ["codex"] : [], state.Links()["b"]);
+        return Task.CompletedTask;
+    });
+
+    /// 别的订阅默认占着的可以改选过来，手选的才不能动；花自己额度的工具不列出来。
+    [Fact] public void DefaultLinksCanBeTakenOver() => WithCodex(_ => [new() { Id = "a", Provider = "glm" }, new() { Id = "b", Provider = "glm", UsageSources = ["opencode"] }, new() { Id = "c", Provider = "glm" }], (state, window, _) =>
+    {
+        Edit(state, window, "c");
+        Assert.False(Named(window, "OpenCode").IsEnabled);
+        Assert.DoesNotContain(Find<Button>(window), b => System.Windows.Automation.AutomationProperties.GetName(b) is "Copilot CLI" or "Antigravity CLI");
+        Press(window, "Codex");
+        Press(window, I18n.t("common.save"));
+        Assert.Equal(["codex"], state.Links()["c"]);
+        Assert.DoesNotContain("codex", state.Links()["a"]);
         return Task.CompletedTask;
     });
 

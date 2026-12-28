@@ -144,8 +144,8 @@ public sealed record QuotaEntry(QuotaSource Source, QuotaState State)
     /// 只在别的机器上有：本机不能刷新、不能改。
     public bool IsRemote => Merged?.IsRemote == true;
     /// 按余额显示，不画环。有的厂商同一个来源可能是套餐，也可能是按量付费（MiMo）：只读到余额时按余额类。
-    /// 能关联本机用量的不算，它们没有窗口时还要看用量。
-    public bool IsBalance => !IsSpending && (State.Snapshot is { Windows.Count: 0, Balances.Count: > 0 } && !UsageLink.Supported(Source.Provider) || Source.Info.IsBalance);
+    /// Claude 和 Codex 不算：企业账号只有额外用量或 Credits，仍是订阅，还要看每日用量。
+    public bool IsBalance => !IsSpending && (State.Snapshot is { Windows.Count: 0, Balances.Count: > 0 } && Source.Provider is not ("claude" or "codex") || Source.Info.IsBalance);
     /// 只有某个月已花多少，不能当成余额。
     public bool IsSpending => Source.Info.IsSpending;
     /// 余额和花费：各占一行，排在有窗口的后面。

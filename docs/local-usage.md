@@ -363,7 +363,7 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 
 ## 十八、哪些用量算进哪个订阅
 
-2026-12-28 改。同一家的模型可以接进不同的工具里用，所以按“用了谁的模型”归属，不按“用了哪个工具”。代码在 `UsageLink.swift`，详情页的用量卡片、每日变化、“1% ≈ Token”和各台电脑的占比都用它。
+2026-12-28 改。同一家的模型可以接进不同的工具里用，所以按“用了谁的模型”归属，不按“用了哪个工具”。代码在 `UsageLink.swift`（Windows 版在 `QuotaTrend.cs` 的 `UsageLink`，规则相同），详情页的用量卡片、每日变化、“1% ≈ Token”和各台电脑的占比都用它。
 
 一条用量算进某个订阅，要同时满足：它所在的用量来源关联到了这个订阅，而且它的模型属于这家。
 
@@ -374,7 +374,7 @@ Antigravity CLI、Copilot CLI 花的是自己的额度，它们的日志只能�
 | 订阅 | 默认关联 |
 | --- | --- |
 | Claude、Codex | 自己登录目录里的日志 |
-| Antigravity、GitHub Copilot | Antigravity CLI、Copilot CLI 的日志，里面哪家的模型都算，因为花的都是它自己的额度 |
+| Antigravity、GitHub Copilot | Antigravity CLI、Copilot CLI 的日志（Windows 版包括 WSL 里的），里面哪家的模型都算，因为花的都是它自己的额度 |
 | 填 key 的：GLM、Kimi、MiniMax、DeepSeek、xAI、Mistral、阶跃、小米 MiMo、Sakana | 除 Antigravity CLI、Copilot CLI 以外的全部来源，再按模型挑 |
 | Kimi 开放平台 | 同上，另外不含 Kimi Code：它登录的是套餐 |
 

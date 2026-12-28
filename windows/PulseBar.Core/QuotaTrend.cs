@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace PulseBar;
 
 /// 一个周期的累计。周期和重置卡怎么判断只写在这里，周期记录和每日变化共用。
@@ -340,53 +342,99 @@ public sealed class QuotaDetails
     }
 }
 
-/// 本机用量怎么归到额度来源：关联的用量来源里，属于这家（或这个额度池）的模型。
-public static class UsageLink
+/// 本机用量怎么归到额度来源：关联的用量来源里，属于这家（或这个额度池）的模型。各家的认法和依据见 docs/local-usage.md 第十八节。
+public static partial class UsageLink
 {
-    /// 能从本机日志里认出模型的厂商。其余的只看额度或余额。
-    public static bool Supported(string provider) => provider is "claude" or "codex" or "antigravity" or "glm" or "kimi" or "minimax";
+    /// 能从日志里认出用量的厂商。其余的只看额度或余额。
+    public static bool Supported(string provider) => Family(provider) is not null;
 
-    /// 每个额度来源实际关联的用量来源。同一厂商下一个用量来源只归一个订阅，否则同一批 token 会算两次：
-    /// 用户选过的优先，其次按添加顺序给默认值（同一个目录里的日志）。
+    /// 花的是自己额度的工具：在里面用哪家的模型都算它自己的。
+    static LogKind? Tool(string provider) => provider switch { "antigravity" => LogKind.Agy, "copilot" => LogKind.Copilot, _ => null };
+
+    /// 算用量时属于哪个系列；同一系列的两个订阅关联同一个来源，同一批 token 会算两次。
+    /// Kimi Code 套餐和 Kimi 开放平台卖的是同一批模型，从日志分不出花的是哪个。
+    public static string? Family(string provider) => provider switch
+    {
+        "claude" or "codex" or "antigravity" or "copilot" or "glm" or "kimi" or "minimax" or "deepseek" or "xai" or "mistral" or "stepfun" or "mimo" or "sakana" => provider,
+        "moonshot" => "kimi",
+        _ => null,
+    };
+
+    /// 这家的订阅能关联哪些用量来源：花自己额度的工具只能关联自己的日志，别家都不能关联它们的。
+    public static List<UsageSource> Linkable(string provider, IEnumerable<UsageSource> usage) =>
+        [.. usage.Where(u => Tool(provider) is { } own ? u.Kind == own : u.Kind is not (LogKind.Agy or LogKind.Copilot))];
+
+    /// 没选过时的默认关联。读自家工具登录的，只算同一个目录里的日志；其余的关联全部能关联的，再按模型挑：
+    /// 填 key 的没有自己的目录，哪个工具里都可能用到。Kimi Code 登录的是套餐，不算开放平台的。
+    static IEnumerable<UsageSource> Defaults(QuotaSource s, List<UsageSource> linkable) => s.Info.HasRoot
+        ? linkable.Where(u => u.Kind == (s.Provider == "claude" ? LogKind.Claude : LogKind.Codex) && string.Equals(u.Root, s.Directory, StringComparison.OrdinalIgnoreCase))
+        : linkable.Where(u => u.Kind != LogKind.Kimi || s.Provider != "moonshot");
+
+    /// 每个额度来源实际关联的用量来源。一个用量来源在同一系列里只归一个订阅：用户选过的优先，其次按添加顺序给默认值。
     public static Dictionary<string, List<string>> Resolve(IReadOnlyList<QuotaSource> sources, IReadOnlyList<UsageSource> usage)
     {
         HashSet<(string, string)> taken = [];
         Dictionary<string, List<string>> result = [];
-        foreach (var s in sources.Where(s => Supported(s.Provider)).OrderBy(s => s.UsageSources is null))
-            result[s.Id] = [.. (s.UsageSources ?? Defaults(s, usage)).Where(id => taken.Add((s.Provider, id)))];
+        foreach (var s in sources.OrderBy(s => s.UsageSources is null))
+        {
+            if (Family(s.Provider) is not { } family) continue;
+            var linkable = Linkable(s.Provider, usage);
+            var wanted = s.UsageSources is { } picked ? linkable.Where(u => picked.Contains(u.Id)) : Defaults(s, linkable);
+            result[s.Id] = [.. wanted.Select(u => u.Id).Where(id => taken.Add((family, id)))];
+        }
         return result;
     }
 
-    static IEnumerable<string> Defaults(QuotaSource s, IReadOnlyList<UsageSource> usage) => s.Provider == "antigravity" ? ["agy"]
-        : s.Info.HasRoot ? usage.Where(u => u.Kind == (s.Provider == "claude" ? LogKind.Claude : LogKind.Codex) && string.Equals(u.Root, s.Directory, StringComparison.OrdinalIgnoreCase)).Select(u => u.Id) : [];
+    /// 去掉转发工具在型号前面加的名字，转成小写：`anthropic/claude-opus-4.6`、`ccs-claude-zhipu--glm-5.3[1M]`。
+    /// 归属和查价格都用它。归属只看开头，不用管后缀。
+    public static string BaseName(string model)
+    {
+        var dashes = model.LastIndexOf("--", StringComparison.Ordinal);
+        return model[Math.Max(dashes < 0 ? 0 : dashes + 2, model.LastIndexOf('/') + 1)..].ToLowerInvariant();
+    }
 
-    /// `window` 为空时看整个订阅。模型名未知的只有 Codex 能确定归属。
+    /// `window` 为空时看整个订阅。模型名未知的只有 Codex 和 Copilot 能确定归属。
     public static bool Includes(string? model, string provider, string? window)
     {
         window = window?.ToLowerInvariant() ?? "";
-        model = model?.ToLowerInvariant();
+        // Copilot CLI 花的是高级请求（AI Credits）那份额度，不是聊天和代码补全的。
+        if (provider == "copilot") return window == "" || window.StartsWith("premium_interactions", StringComparison.Ordinal);
         // Codex 主额度的窗口是 primary、secondary；附加额度是“名字-p”“名字-s”，名字对应模型名的一部分。
-        var pool = window.EndsWith("-p") || window.EndsWith("-s") ? window[..^2].Replace(' ', '-') : null;
+        var pool = window.EndsWith("-p", StringComparison.Ordinal) || window.EndsWith("-s", StringComparison.Ordinal) ? window[..^2].Replace(' ', '-') : null;
         if (model is null) return provider == "codex" && pool is null;
+        var name = BaseName(model);
+        bool Is(string prefix) => name.StartsWith(prefix, StringComparison.Ordinal);
         switch (provider)
         {
-            case "claude": return model.StartsWith("claude-") && (!window.StartsWith("model:") || model.Contains(window[6..]));
-            case "codex":
-                if (pool is not null) return model.Contains(pool);
-                // OpenCode 一个库里有多家的模型，只算 OpenAI 的。
-                return model.StartsWith("gpt-") || model.StartsWith("codex") || model.Length > 1 && model[0] == 'o' && char.IsAsciiDigit(model[1]);
+            // `model:opus` 这类窗口只管一个模型。
+            case "claude": return Is("claude-") && (!window.StartsWith("model:", StringComparison.Ordinal) || name.Contains(window[6..]));
+            // OpenCode 这类工具的日志里有别家的模型，不能都算进来。Codex 自己的还有 codex-auto-review、o3 这样的名字。
+            case "codex": return pool is not null ? name.Contains(pool) : Is("gpt-") || Is("codex") || OpenAiO().IsMatch(name);
             case "antigravity":
                 // 日志里没有模型名时用的是展示名，例如“Gemini 4 Neon”，所以不带连字符。
-                if (window.StartsWith("3p")) return !model.StartsWith("gemini");
-                return window.StartsWith("gemini-argon") ? model.StartsWith("gemini") && model.Contains("argon") : window == "" || model.StartsWith("gemini");
-            case "glm": return model.StartsWith("glm-") && window != "mcp";
-            case "kimi": return model.StartsWith("kimi") || model.Length > 1 && model[0] == 'k' && char.IsAsciiDigit(model[1]);
+                if (window.StartsWith("3p", StringComparison.Ordinal)) return !Is("gemini");
+                return window.StartsWith("gemini-argon", StringComparison.Ordinal) ? Is("gemini") && name.Contains("argon") : window == "" || Is("gemini");
+            case "glm": return Is("glm-") && window != "mcp"; // MCP 额度按工具调用次数算，和 token 无关
+            // Kimi Code 的模型名有 kimi-for-coding，也有 k3.1-pro；moonshot-v1 是开放平台的旧型号。
+            case "kimi" or "moonshot": return Is("kimi") || Is("moonshot-") || KimiK().IsMatch(name);
+            case "deepseek": return Is("deepseek-");
+            case "xai": return Is("grok-");
+            // Vibe Code 和 API 各有一份额度，从日志分不出花的是哪份，所以只算整个订阅的。
+            case "mistral": return window == "" && Mistral().IsMatch(name);
+            case "stepfun": return Step().IsMatch(name);
+            case "mimo": return Is("mimo-");
+            case "sakana": return Is("fugu") || Is("sakana-");
             case "minimax":
-                if (!model.StartsWith("minimax-")) return false;
-                // 名字可能是具体模型、带星号的系列，或统称 general。
-                var name = window.EndsWith("-5h") ? window[..^3] : window.EndsWith("-weekly") ? window[..^7] : window;
-                return name is "" or "general" || (name.EndsWith('*') ? model.StartsWith(name[..^1]) : model == name || model.StartsWith(name + "-") || model.StartsWith(name + "["));
+                if (!Is("minimax-")) return false;
+                // 窗口 ID 是“接口给的名字-weekly”。名字可能是具体模型、带星号的系列，或统称 general。
+                var own = window.EndsWith("-5h", StringComparison.Ordinal) ? window[..^3] : window.EndsWith("-weekly", StringComparison.Ordinal) ? window[..^7] : window;
+                return own is "" or "general" || (own.EndsWith('*') ? Is(own[..^1]) : name == own || Is(own + "-") || Is(own + "["));
             default: return false;
         }
     }
+
+    [GeneratedRegex(@"^o[0-9]")] private static partial Regex OpenAiO();
+    [GeneratedRegex(@"^k[0-9]")] private static partial Regex KimiK();
+    [GeneratedRegex(@"^step-[0-9]")] private static partial Regex Step();
+    [GeneratedRegex(@"^(open-|labs-)?(mistral|mixtral|ministral|magistral|codestral|devstral|pixtral|voxtral)-")] private static partial Regex Mistral();
 }

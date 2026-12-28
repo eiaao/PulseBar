@@ -57,10 +57,8 @@ sealed class QuotaEditor
     readonly string id;
     string? region, root;
     bool resets, testing;
-    /// 这次手动勾过关联，换目录后不再改动它。
+    /// 手动勾过关联（包括以前）：换目录不再改动它，保存的就是界面上勾的。没勾过就不存，以后新加的用量来源也按默认关联。
     bool pickedLinks;
-    /// 保存明确的关联；否则存成空，用默认值。
-    bool savesLinks;
     int? minutes;
     List<string> links;
     Msg? failure;
@@ -80,7 +78,7 @@ sealed class QuotaEditor
             var free = state.Roots(info.Id).Where(r => !used.Contains(r)).ToList();
             root = existing?.Directory ?? free.FirstOrDefault(HasLogin) ?? free.FirstOrDefault() ?? ProviderInfo.DefaultRoot(info.Id);
         }
-        savesLinks = existing?.UsageSources is not null;
+        pickedLinks = existing?.UsageSources is not null;
         links = existing is null ? DefaultLinks() : [.. state.Links().GetValueOrDefault(id) ?? []];
     }
 
@@ -109,12 +107,12 @@ sealed class QuotaEditor
         Id = id, Provider = info.Id, Nickname = name.Box?.Text.Trim() is { Length: > 0 } n ? n : null, Region = info.Regions.Length == 0 ? null : region,
         Root = CustomRoot,
         ReadResets = resets, ToolPath = tool.Box?.Text.Trim() is { Length: > 0 } p ? p : null, RefreshMinutes = minutes,
-        UsageSources = savesLinks ? [.. links] : null,
+        UsageSources = pickedLinks ? [.. links] : null,
         // 换了目录就是同意读另一个地方，重新记时间。
         ConsentedAt = info.Key is not null ? null : (existing?.Root == CustomRoot ? existing?.ConsentedAt : null) ?? DateTimeOffset.Now,
     };
 
-    /// 按“已经添加在最后”算一遍，得到不和别的订阅重复的默认值。
+    /// 现在保存会得到的默认值，不和别的订阅重复。
     List<string> DefaultLinks() => [.. state.Links(Make() with { UsageSources = null }).GetValueOrDefault(id) ?? []];
 
     void Refresh() => window.UpdateSheet(Build);
@@ -168,9 +166,7 @@ sealed class QuotaEditor
             Change(() =>
             {
                 (root, failure) = (r, null);
-                if (pickedLinks) return;
-                links = DefaultLinks();
-                savesLinks = existing is not null; // 按“添加在最后”算的，和它实际的位置不同，要照显示的存
+                if (!pickedLinks) links = DefaultLinks();
             });
         }
     }
@@ -205,16 +201,16 @@ sealed class QuotaEditor
 
     FrameworkElement UsageLinks()
     {
-        var all = existing is null ? state.Links() : state.Links().Where(l => l.Key != existing.Id).ToDictionary();
+        var all = state.Links();
         List<UIElement?> rows = [];
-        foreach (var u in state.AllUsage())
+        foreach (var u in UsageLink.Linkable(info.Id, state.AllUsage()))
         {
-            // 同一厂商下已经关联到别的订阅的，不能再选。
-            var owner = state.Added.FirstOrDefault(e => e.Source.Id != id && e.Source.Provider == info.Id && all.GetValueOrDefault(e.Source.Id)?.Contains(u.Id) == true)?.Source.Title;
-            var note = owner is not null ? t("quotaSources.editor.usageTaken", ("source", owner)) : !state.IsOn(u) ? t("quotaSources.editor.usageDisabled") : null;
-            var row = Controls.Choice(UI.H(6, UI.Badge(u.BrandId, 16), UI.Text(u.Name, 11.5, Theme.TextPrimary), note is null ? null : UI.Text(note, 10, Theme.TextMuted)), owner is null && links.Contains(u.Id), false,
-                () => Change(() => { pickedLinks = savesLinks = true; if (!links.Remove(u.Id)) links.Add(u.Id); }), u.Name);
-            if (owner is not null) (row.IsEnabled, row.Opacity) = (false, 0.5);
+            // 同一系列里已经关联了它的另一个订阅。默认关联的可以改选过来，选过的要先在那边取消。
+            var owner = state.Added.FirstOrDefault(e => e.Source.Id != id && UsageLink.Family(e.Source.Provider) == UsageLink.Family(info.Id) && all.GetValueOrDefault(e.Source.Id)?.Contains(u.Id) == true)?.Source;
+            var note = owner is not null ? t("quotaSources.editor.usageTaken", ("source", owner.Title)) : !state.IsOn(u) ? t("quotaSources.editor.usageDisabled") : null;
+            var row = Controls.Choice(UI.H(6, UI.Badge(u.BrandId, 16), UI.Text(u.Name, 11.5, Theme.TextPrimary), note is null ? null : UI.Text(note, 10, Theme.TextMuted)), links.Contains(u.Id), false,
+                () => Change(() => { pickedLinks = true; if (!links.Remove(u.Id)) links.Add(u.Id); }), u.Name);
+            if (owner?.UsageSources is not null) (row.IsEnabled, row.Opacity) = (false, 0.5);
             rows.Add(row);
         }
         return Sheets.Field(t("quotaSources.editor.usage"), [.. rows, Sheets.Hint(t("quotaSources.editor.usageHint", ("provider", info.Name)))]);

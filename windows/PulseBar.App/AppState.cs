@@ -699,7 +699,13 @@ sealed class AppState : ISyncHost, IDisposable
         [.. (entry.Merged?.Links ?? (Links().GetValueOrDefault(entry.Id) ?? []).Select(id => new SyncMember(Sync.Me, SyncId.Source(Sync.Me, id)))).Where(fleet.Sources.ContainsKey)];
 
     Dictionary<string, List<string>> Links(IReadOnlyList<UsageSource> usage) => UsageLink.Resolve([.. Added.Select(e => e.Source)], usage);
-    public Dictionary<string, List<string>> Links(QuotaSource? adding = null) => UsageLink.Resolve([.. Added.Select(e => e.Source).Where(s => s.Id != adding?.Id), .. adding is null ? Array.Empty<QuotaSource>() : [adding]], AllUsage());
+    /// `editing`：按编辑窗口里还没保存的样子算。已经添加的留在原来的位置，新的排在最后。
+    public Dictionary<string, List<string>> Links(QuotaSource? editing = null)
+    {
+        List<QuotaSource> sources = [.. Added.Select(e => e.Source.Id == editing?.Id ? editing : e.Source)];
+        if (editing is not null && !sources.Contains(editing)) sources.Add(editing);
+        return UsageLink.Resolve(sources, AllUsage());
+    }
 
     readonly Dictionary<string, (string Key, QuotaDetails? Data)> details = [];
     /// 正在看的详情页；它的记录变了才需要重画。
