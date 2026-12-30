@@ -1,4 +1,8 @@
 using Microsoft.Data.Sqlite;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using static PulseBar.TestTools;
 
 namespace PulseBar;
@@ -128,13 +132,13 @@ public sealed class HistoryTests : ChineseTests
         using (var b = new Box())
         {
             b.See(50, r.AddMinutes(-20), r); b.See(60, r.AddMinutes(-10), r); b.See(55, r.AddMinutes(10), r.AddDays(7)); var t = QuotaTrend.Quota(b.Rows(r), r.AddSeconds(700), TimeZoneInfo.Local, null)!;
-            Eq("新周期从零", $"{Amounts(t)} {t.Resets.Single() == r} {t.Points.Select(p => p.Segment).Distinct().Count()}", "12-16:65 True 2");
+            Eq("新周期从零", $"{Amounts(t)} {t.Resets.Single().At == r} {t.Points.Select(p => p.Segment).Distinct().Count()}", "12-16:65 True 2");
         }
         var s0 = L("2026-12-16 00:00");
         using (var b = new Box())
         {
             double[] u = [10, 80, 5, 25]; for (var i = 0; i < 4; i++) b.See(u[i], s0.AddMinutes(10 * i), s0.AddDays(7)); var t = QuotaTrend.Quota(b.Rows(s0), s0.AddMinutes(50), TimeZoneInfo.Local, null)!;
-            Eq("重置卡保留", $"{Amounts(t)} {t.Resets.Single() == s0.AddMinutes(20)}", "12-16:95 True");
+            Eq("重置卡保留", $"{Amounts(t)} {t.Resets.Single().At == s0.AddMinutes(20)}", "12-16:95 True");
         }
         using (var b = new Box())
         {
@@ -167,15 +171,145 @@ public sealed class HistoryTests : ChineseTests
         {
             DateTimeOffset f = L("2026-11-25 12:00"), s = f.AddDays(21), seen = s.AddDays(1), at = seen.AddSeconds(700); b.See(50, f.AddDays(-1), f); b.See(20, seen, s.AddDays(7)); b.See(26, seen.AddMinutes(10), s.AddDays(7));
             var t = QuotaTrend.Quota(b.Rows(seen), at, TimeZoneInfo.Local, at)!;
-            Eq("跳过几周", $"{t.Resets.Single() == s} {t.Span == new QuotaTrend.Range(s, seen.AddMinutes(10), 26)} {Amounts(t)} {t.Days.Any(d => d.Offline)}", "True True 12-17:26 True");
+            Eq("跳过几周", $"{t.Resets.Single().At == s} {t.Span == new QuotaTrend.Range(s, seen.AddMinutes(10), 26)} {Amounts(t)} {t.Days.Any(d => d.Offline)}", "True True 12-17:26 True");
         }
         using (var b = new Box())
         {
             DateTimeOffset f = L("2026-11-25 12:00"), seen = f.AddDays(14), at = seen.AddSeconds(700); b.See(50, f.AddMinutes(-10), f, dur: null); b.See(20, seen, seen.AddDays(7), dur: null); b.See(26, seen.AddMinutes(10), seen.AddDays(7), dur: null);
             var t = QuotaTrend.Quota(b.Rows(at), at, TimeZoneInfo.Local, at)!;
-            Eq("未知起点", $"{t.Resets.Single() == seen} {t.Span == new QuotaTrend.Range(seen, seen.AddMinutes(10), 6)}", "True True");
+            Eq("未知起点", $"{t.Resets.Single().At == seen} {t.Span == new QuotaTrend.Range(seen, seen.AddMinutes(10), 6)}", "True True");
         }
     }
+
+    /// 知道时刻的写时刻，在线时发现的带 ~，只有离线期间的不写时刻。
+    [Fact] public void ResetTimes()
+    {
+        static string Texts(QuotaTrend t, string day) => string.Join(" · ", TrendCard.ResetTexts(t.Resets, DateTime.Parse(day)));
+        DateTimeOffset s = L("2026-12-25 19:00"), r = L("2026-12-27 09:00");
+        QuotaTrend Trend(Box b, DateTimeOffset at) => QuotaTrend.Quota(b.Rows(at), at, TimeZoneInfo.Local, null)!;
+        using (var b = new Box())
+        {
+            // 25 日 19:00 关机前 60%，26 日开机只剩 6%：用了重置卡，不知道是哪天几点。
+            b.See(60, s, r); b.See(6, s.AddHours(15), r); b.See(15, s.AddHours(16), r);
+            // 27 日重置时也没开机，但厂商给了重置时间；同一天晚上在线用了重置卡。
+            b.See(3, r.AddHours(2), r.AddDays(7)); b.See(40, r.AddHours(12), r.AddDays(7)); b.See(41, r.AddHours(12).AddMinutes(10), r.AddDays(7)); b.See(1, r.AddHours(12).AddMinutes(20), r.AddDays(7));
+            // 第二天只是关机，没有重置。
+            b.See(5, r.AddDays(1), r.AddDays(7));
+            var t = Trend(b, r.AddDays(1));
+            Eq("每天的重置", new[] { 24, 25, 26, 27, 28 }.Select(d => Texts(t, $"2026-12-{d}")), new[] { "", "离线期间重置", "离线期间重置", "09:00 / ~21:20 重置", "" });
+        }
+        using (var b = new Box())
+        {
+            // 厂商没给周期长度，在线时换了周期：不是离线。
+            b.See(50, r.AddMinutes(-5), r, dur: null); b.See(2, r.AddMinutes(5), r.AddDays(30), dur: null);
+            Eq("不是离线", Texts(Trend(b, r.AddMinutes(5)), "2026-12-27"), "~09:05 重置");
+        }
+    }
+
+    /// 留空隙不能吞掉短周期。1 个单位是 1 小时。
+    [Fact] public void PlatesKeepShortCycles()
+    {
+        var s = L("2026-12-01 00:00");
+        List<LevelChart.Plate> Plates(double right, params (double At, double? From)[] resets) => LevelChart.Plates(resets.Select(r => new QuotaTrend.Reset(s.AddHours(r.At), true, r.From is { } f ? s.AddHours(f) : null)), at => (at - s).TotalHours, 0, right, 4);
+        static string Show(List<LevelChart.Plate> p) => string.Join(" ", p.Select(x => $"{x.Start:0.##}-{x.End:0.##}"));
+        Eq("没有重置", Show(Plates(100)), "0-100");
+        Eq("普通", Show(Plates(100, (40, null))), "0-36 40-100");
+        Eq("短周期", Show(Plates(100, (40, null), (45, null), (46, null))), "0-36 40-42 45-45.5 46-100");
+        Eq("刚重置", Show(Plates(100, (99.5, null))), "0-95.5 99.5-100");
+        Eq("离线", Show(Plates(100, (40, 20), (60, 59.5))), "0-20 40-56 60-100");
+        Eq("离线从图外开始", Show(Plates(100, (40, -10))), "0-0 40-100");
+    }
+
+    /// 留空隙时曲线不能挪位：重置那天凌晨的读数不能画到前一天，要和悬停的底色、下面的柱子对齐。
+    [Theory, InlineData(7), InlineData(30)] public void CurveStaysOnItsDay(int count)
+    {
+        DateTimeOffset r = L("2026-12-27 09:00"), early = L("2026-12-27 02:00"), late = L("2026-12-27 06:00");
+        using var b = new Box();
+        b.See(20, r.AddDays(-7).AddHours(-1), r.AddDays(-7)); b.See(5, r.AddDays(-7).AddHours(1), r);
+        // 前后都断开的读数画成单独的点。
+        b.See(50, early, r); b.See(60, late, r); b.See(3, r.AddHours(3), r.AddDays(7));
+        var now = L("2026-12-30 16:00");
+        var first = QuotaTrend.DayStarts(now, TimeZoneInfo.Local)[^count];
+        List<double> dots = [];
+        OnUiThread(() =>
+        {
+            using var state = new AppState(Temp());
+            var chart = Find<LevelChart>(Card(state, b.Rows(now), now, count)).Single();
+            Assert.Equal(320, chart.ActualWidth - BarChart.Left, 6);
+            void Walk(DrawingGroup g) { foreach (var d in g.Children) if (d is DrawingGroup inner) Walk(inner); else if (d is GeometryDrawing { Geometry: EllipseGeometry dot }) dots.Add((dot.Center.X - BarChart.Left) / 320 * count); }
+            Walk(VisualTreeHelper.GetDrawing(chart));
+        });
+        Eq("读数画在哪天哪时", dots.TakeLast(3).Select(x => first.AddDays(x).AddSeconds(30).ToString("MM-dd HH:mm")), new[] { "12-27 02:00", "12-27 06:00", "12-27 12:00" });
+    }
+
+    static void OnUiThread(Action action) => SettingsWindowTests.OnWindowThread(() => { action(); return Task.CompletedTask; });
+
+    static IEnumerable<T> Find<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T found) yield return found;
+            foreach (var inner in Find<T>(child)) yield return inner;
+        }
+    }
+
+    /// 408 宽的面板里的“每日变化”，有两个窗口可选。
+    static FrameworkElement Card(AppState state, List<QuotaSample> rows, DateTimeOffset now, int days)
+    {
+        QuotaWindow Window(string id, Msg label) => new(id, label, 30, now.AddDays(3), Week);
+        QuotaEntry entry = new(new() { Id = "a", Provider = "claude", UsageSources = [] }, new() { Snapshot = new(null, now) { Windows = [Window("weekly", Msg.Of("window.weekly")), Window("model:opus", Msg.Of("window.weekly"))] } });
+        QuotaDetails details = new() { Days = QuotaTrend.DayStarts(now, Clock.Zone) };
+        details.Fill(new() { ["weekly"] = rows }, now, Clock.Zone, null);
+        details.Usage["weekly"] = details.Days.ToDictionary(d => d, _ => new UsageTotals(8_000_000, 0, 0, 0, 61.36, 0));
+        PopoverView view = new(state);
+        view.Choices.Days = days;
+        var card = TrendCard.Build(view, entry, details)!;
+        Layout(card);
+        return card;
+    }
+    static void Layout(FrameworkElement card) { card.Measure(new(380, double.PositiveInfinity)); card.Arrange(new(new Size(380, card.DesiredSize.Height))); card.UpdateLayout(); }
+
+    /// 系统时间往回调过午夜以后，历史里会有“明天”的重置：不能画到今天，也不能让详情页打不开。
+    [Theory, InlineData(7), InlineData(30)] public void ResetAfterTodayIsNotDrawn(int days) => OnUiThread(() =>
+    {
+        using var b = new Box();
+        using var state = new AppState(Temp());
+        I18n.Use("zh-CN");
+        DateTimeOffset r = L("2026-12-29 00:01"), now = L("2026-12-28 23:59");
+        b.See(50, r.AddHours(-3), r); b.See(60, r.AddMinutes(-5), r); b.See(1, r.AddMinutes(1), r.AddDays(7));
+        FrameworkElement At(DateTimeOffset at) => Card(state, b.Rows(at), at, days);
+        Eq("重置在明天", Find<CycleKey>(At(now)).Count(), 0);
+        Eq("到了明天", Find<CycleKey>(At(r.AddMinutes(5))).Count(), 1);
+    });
+
+    /// 一天重置几次、文字放不下时，重置和用量都要看得全，图不能跳动。
+    [Theory, InlineData("ru-RU", false), InlineData("ru-RU", true), InlineData("zh-CN", true), InlineData("zh-TW", true), InlineData("en-US", true), InlineData("ja-JP", true),
+     InlineData("ko-KR", true), InlineData("es-ES", true), InlineData("fr-FR", true), InlineData("de-DE", true), InlineData("it-IT", true), InlineData("pt-BR", true)]
+    public void ResetsDoNotHideUsage(string language, bool offline) => OnUiThread(() =>
+    {
+        using var b = new Box();
+        using var state = new AppState(Temp());
+        I18n.Use(language);
+        DateTimeOffset r = L("2026-12-28 12:30"), now = L("2026-12-30 16:00");
+        void See(double used, double hours) => b.See(used, r.AddHours(hours), hours < 0 ? r : r.AddDays(7));
+        See(40, -12);
+        if (!offline) See(40, -5.4);
+        See(2, -5.25); See(33, -0.1); See(5, 0.1); See(35, 5.1); See(1, 5.25);
+        var card = Card(state, b.Rows(now), now, 7);
+        var chart = Find<LevelChart>(card).Single();
+        var before = (chart.TranslatePoint(default, card), card.ActualHeight);
+        // 图上收到鼠标时调用的就是它；测试里移不了真的鼠标。
+        var hover = (Action<int?>)typeof(LevelChart).GetFields(BindingFlags.Instance | BindingFlags.NonPublic).Single(f => f.FieldType == typeof(Action<int?>)).GetValue(chart)!;
+        hover(4);
+        Layout(card);
+        var caption = Find<TextBlock>(card).Single(x => x.Text.StartsWith("12/28"));
+        TextBlock whole = new() { Text = caption.Text, FontFamily = caption.FontFamily, FontSize = caption.FontSize, FontWeight = caption.FontWeight };
+        whole.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+        Assert.True(whole.DesiredSize.Width <= caption.ActualWidth + 0.5, $"{caption.Text}\n  要 {whole.DesiredSize.Width}，只有 {caption.ActualWidth}");
+        Assert.All(["12:30 / ~17:45", "%", "8.0M", "$61.36"], x => Assert.Contains(x, caption.Text));
+        Assert.Equal(before, (chart.TranslatePoint(default, card), card.ActualHeight));
+    });
 
     [Fact] public void Randomised()
     {
@@ -189,7 +323,7 @@ public sealed class HistoryTests : ChineseTests
                 DateTimeOffset? a = g.Next(10) == 0 ? null : reset; b.See(used, t, a); raw.Add(new("weekly", "percent", t, t, used, a, Week));
             }
             var m = b.Rows(t); QuotaTrend x = QuotaTrend.Quota(raw, t, TimeZoneInfo.Local, t)!, y = QuotaTrend.Quota(m, t, TimeZoneInfo.Local, t)!;
-            Eq($"合并等价 {seed}", $"{m.Count < raw.Count} {Amounts(y)} {string.Join(",", y.Resets.Select(q => q.ToUnixTimeMilliseconds()))} {y.Span?.Start.ToUnixTimeMilliseconds()} {y.Span?.End.ToUnixTimeMilliseconds()} {y.Span?.Gain} {y.Forecast.Kind}", $"True {Amounts(x)} {string.Join(",", x.Resets.Select(q => q.ToUnixTimeMilliseconds()))} {x.Span?.Start.ToUnixTimeMilliseconds()} {x.Span?.End.ToUnixTimeMilliseconds()} {x.Span?.Gain} {x.Forecast.Kind}");
+            Eq($"合并等价 {seed}", $"{m.Count < raw.Count} {Amounts(y)} {string.Join(",", y.Resets.Select(q => $"{q.At.ToUnixTimeMilliseconds()} {q.IsExact} {q.OfflineFrom?.ToUnixTimeMilliseconds()}"))} {y.Span?.Start.ToUnixTimeMilliseconds()} {y.Span?.End.ToUnixTimeMilliseconds()} {y.Span?.Gain} {y.Forecast.Kind}", $"True {Amounts(x)} {string.Join(",", x.Resets.Select(q => $"{q.At.ToUnixTimeMilliseconds()} {q.IsExact} {q.OfflineFrom?.ToUnixTimeMilliseconds()}"))} {x.Span?.Start.ToUnixTimeMilliseconds()} {x.Span?.End.ToUnixTimeMilliseconds()} {x.Span?.Gain} {x.Forecast.Kind}");
         }
     }
 
