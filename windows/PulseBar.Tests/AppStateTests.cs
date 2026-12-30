@@ -14,12 +14,9 @@ public sealed class AppStateTests : ChineseTests
     AppState Open(params string[] on)
     {
         List<string> off = ["claude", "codex", "agy", "copilot", "kimi", "opencode"];
-        foreach (var distro in Wsl.Running())
-            foreach (var home in Wsl.Homes(distro))
-                off.AddRange(off[..6].Select(kind => $"{kind}@{distro}/{Path.GetFileName(home)}"));
         var settings = new Settings { CustomUsage = [new("mine", LogKind.Claude, "Mine", "claude", logs, Custom: true)], DisabledUsage = [.. off.Except(on)] };
         File.WriteAllText(Path.Combine(data, "settings.json"), JsonSerializer.Serialize(settings));
-        return new(data);
+        return new(data) { RunningWslForUsage = () => new HashSet<string>() };
     }
 
     void Log(string name, string cwd, int output)

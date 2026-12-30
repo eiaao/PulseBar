@@ -828,6 +828,8 @@ sealed class AppState : ISyncHost, IDisposable
 
     // MARK: 刷新用量
 
+    internal Func<IReadOnlySet<string>> RunningWslForUsage { get; init; } = Wsl.Running;
+
     /// `reread`：手动“重新扫描”，把现存日志全部重读一遍。
     public async Task RefreshUsage(bool reread = false)
     {
@@ -846,7 +848,7 @@ sealed class AppState : ISyncHost, IDisposable
                 var all = rereadAll;
                 rereadAll = false;
                 var deletions = usageDeletions.ToList();
-                var running = await Task.Run(Wsl.Running);
+                var running = await Task.Run(RunningWslForUsage);
                 var homes = await Task.Run(() => running.SelectMany(d => Wsl.Homes(d).Select(h => new Settings.WslHome(d, Path.GetFileName(h)))).ToList());
                 var fresh = homes.Except(settings.WslHomes).ToList();
                 if (fresh.Count > 0) { settings.WslHomes.AddRange(fresh); Save(); }

@@ -117,8 +117,7 @@ public sealed class PointEstimateTests : ChineseTests
         string data = Temp(), logs = Temp();
         var start = new DateTimeOffset(DateTimeOffset.UtcNow.UtcDateTime.Date.AddDays(-2), TimeSpan.Zero);
         var reset = start.AddMinutes(200);
-        List<string> log = [], off = [.. new[] { "claude", "codex", "agy", "copilot", "kimi", "opencode" }];
-        foreach (var distro in Wsl.Running()) foreach (var home in Wsl.Homes(distro)) off.AddRange(off[..6].Select(kind => $"{kind}@{distro}/{Path.GetFileName(home)}"));
+        List<string> log = [];
         ProviderSnapshot last = null!;
         using (var history = new QuotaHistory(Path.Combine(data, "quota-history.sqlite")))
             // 第一个周期 60…79，第二个 0…23；每个周期第一次涨只是起点，得 18 + 22 = 40 个点。
@@ -137,11 +136,12 @@ public sealed class PointEstimateTests : ChineseTests
         File.WriteAllLines(Path.Combine(logs, "projects", "p", "a.jsonl"), log);
         File.WriteAllText(Path.Combine(data, "settings.json"), JsonSerializer.Serialize(new Settings
         {
-            CustomUsage = [new("mine", LogKind.Claude, "Mine", "claude", logs, Custom: true)], DisabledUsage = off,
+            CustomUsage = [new("mine", LogKind.Claude, "Mine", "claude", logs, Custom: true)],
+            DisabledUsage = ["claude", "codex", "agy", "copilot", "kimi", "opencode"],
             Quotas = [new() { Id = "q", Provider = provider, UsageSources = ["mine"] }],
         }));
 
-        using var state = new AppState(data);
+        using var state = new AppState(data) { RunningWslForUsage = () => new HashSet<string>() };
         await state.RefreshUsage();
         Assert.Null(state.Error);
         var entry = state.Entries.Single();

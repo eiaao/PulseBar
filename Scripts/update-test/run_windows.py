@@ -19,10 +19,15 @@ EXE = ROOT / "current" / "PulseBar.exe"
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 OLD, NEW, PORT = "9.0.0", "9.0.1", 18473
 PACKAGE = f"top.pulsebar.{NAME}-{NEW}-full.nupkg"
+# 旧脚本也生成同名同版本的本地包，但它们会扫描真实用量。每次 build 都会重建 WORK。
+ISOLATED_BUILD = WORK / "usage-isolated"
 
 
 def build():
-    shutil.rmtree(WORK, ignore_errors=True)
+    if WORK.exists():
+        # 先撤下完成标记，清理中断时也不会把残缺的目录当作一次成功的构建。
+        ISOLATED_BUILD.unlink(missing_ok=True)
+        shutil.rmtree(WORK)
     WORK.mkdir(parents=True)
     # 和 docs/release.md 里生成更新密钥的命令得到的格式相同。
     keys = "foreach ($n in 'key', 'other') { $k = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256); Set-Content \"$n.pem\" $k.ExportECPrivateKeyPem(); Set-Content \"$n.pub\" $k.ExportSubjectPublicKeyInfoPem() }"
@@ -35,6 +40,7 @@ def build():
         print(f"{version}：{time.time() - t:.0f} 秒")
     sign = "$k = [Security.Cryptography.ECDsa]::Create(); $k.ImportFromPem((Get-Content other.pem -Raw)); Set-Content other.sig ([Convert]::ToBase64String($k.SignData([IO.File]::ReadAllBytes(\"$PWD/" + f"{NEW}/release/releases.win.json" + "\"), 'SHA256'))) -NoNewline"
     subprocess.run(["pwsh", "-NoProfile", "-Command", sign], cwd=WORK, check=True)
+    ISOLATED_BUILD.touch()
 
 
 fault, requests = None, []
@@ -265,6 +271,8 @@ def clean():
 sys.stdout.reconfigure(encoding="utf-8")
 if sys.argv[1:] == ["build"]: build()
 elif sys.argv[1:2] == ["clean"]: clean()
+elif not REHEARSAL and not ISOLATED_BUILD.is_file():
+    sys.exit("请先运行 python Scripts/update-test/run_windows.py build，重新生成不读取本机和 WSL 用量的测试包。")
 else:
     ui = UI()
     try: run()
