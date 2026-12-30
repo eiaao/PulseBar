@@ -6,7 +6,7 @@
 更新源先从 localhost 跳转到 127.0.0.1，模拟 pulsebar.top 跳转到 GitHub。
 终端要有“辅助功能”授权。数据在工作目录里，偏好和登录项用测试标识；结束后自动清理；click 中途失败会留下登录项，再跑成功一次就清掉。
 """
-import http.server, os, plistlib, re, shutil, subprocess, sys, threading, time
+import http.server, json, os, plistlib, re, shutil, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -58,9 +58,16 @@ def wait(what, condition, seconds=60):
         time.sleep(0.3)
     raise RuntimeError(f"timed out: {what}")
 
+def no_usage(data):
+    """关掉全部内置用量来源，不读这台电脑的日志。名单从源码取，以后加了来源也跟着关。"""
+    ids = re.findall(r'UsageSource\(id: "(\w+)"', (root / "Sources/PulseBar/Usage/UsageSources.swift").read_text())
+    data.mkdir(); (data / "usage-sources.json").write_text(json.dumps({"disabled": ids, "custom": []}))
+
 def launch(app):
+    # open 会把终端的环境变量带给应用，COPILOT_HOME、PULSEBAR_SUPPORT_DIR 这些会指到真实数据，只留必要的。
+    env = {"HOME": str(Path.home()), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
     # 刚挂载好的磁盘映像，头几次 open 可能说找不到程序
-    wait("launch", lambda: pid(app) or (run("open", "-g", app, ok=False), time.sleep(1), pid(app))[2], 15); time.sleep(2)
+    wait("launch", lambda: pid(app) or (run("open", "-g", app, ok=False, env=env), time.sleep(1), pid(app))[2], 15); time.sleep(2)
 
 def popover(app, button):
     with ui_lock: return ui(app, "popover", button).splitlines()
@@ -85,7 +92,7 @@ def rehearsal(address="https://github.com/eiaao/PulseBar/releases/download/rehea
         run("hdiutil", "attach", "-quiet", "-readonly", "-nobrowse", "-mountpoint", work / "mount", dmg)
         run("ditto", work / "mount/PulseBarRehearsal.app", app)
         gatekeeper("old version", "--type", "execute", app)
-        data.mkdir(); (data / "usage-sources.json").write_text('{"disabled": ["claude", "codex", "agy"], "custom": []}')  # 不扫描这台电脑的日志
+        no_usage(data)
         for k, *v in [("pb.language", "en-US"), ("pb.hotKey", "-data", "6e756c6c")]: run("defaults", "write", ident("rehearsal"), k, *v)
         launch(app); first = pid(app)
         wait("the daily check", lambda: run("defaults", "read", ident("rehearsal"), "pb.updateLatest", ok=False) == "9.0.1", 60)
@@ -105,7 +112,7 @@ def rehearsal(address="https://github.com/eiaao/PulseBar/releases/download/rehea
 
 def scenario(name):
     log = []; say = lambda text: log.append(f"  {text}")
-    folder = work / name; (folder / "stage").mkdir(parents=True); (folder / "home").mkdir(); www = work / "www" / name; www.mkdir(parents=True)
+    folder = work / name; (folder / "stage").mkdir(parents=True); (folder / "home").mkdir(); no_usage(folder / "data"); www = work / "www" / name; www.mkdir(parents=True)
     app = Path(f"/Applications/PulseBarLab-{name}.app")
     try:
         make(app, source, name, "0.9.0")

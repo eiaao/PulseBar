@@ -664,6 +664,18 @@ struct UsageTests {
         #expect(try await box.summary().totals(last: 7).tokens == 274)
     }
 
+    /// 演练版手动打开时也不读这台电脑的日志；用户在设置里打开的照常读。
+    @Test(arguments: [("PulseBar", 6), ("PulseBarRehearsal", 0)])
+    func onlyTheRealAppReadsBuiltInSourcesByDefault(dataName: String, count: Int) throws {
+        let box = try Sandbox()
+        let file = try box.url("config/usage-sources.json")
+        #expect(UsageSourceConfig.load(from: file, dataName: dataName).enabled(home: box.home).count == count)
+        try box.write("config/usage-sources.json", "{")
+        #expect(UsageSourceConfig.load(from: file, dataName: dataName).enabled(home: box.home).count == count)
+        try box.config.save(to: file)
+        #expect(UsageSourceConfig.load(from: file, dataName: dataName) == box.config)
+    }
+
     @Test func removingSourceDeletesOnlyItsOwnResults() async throws {
         let box = try Sandbox()
         try box.write(Self.claudeLog, Self.claude("m1"))
