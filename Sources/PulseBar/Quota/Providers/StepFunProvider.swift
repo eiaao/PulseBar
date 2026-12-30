@@ -103,7 +103,7 @@ struct StepFunProvider: QuotaProvider {
         (value / 1_000_000).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US"))) + "M"
     }
 
-    /// 只有国内站，和控制台一样按北京时间写。
+    /// 只有中国站，和控制台一样按北京时间写。
     private static let beijing: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")

@@ -89,9 +89,10 @@ struct UsageSourceConfig: Codable, Equatable, Sendable {
 
     // MARK: - 存取
 
-    /// 没有文件表示从未改过配置。
-    static func load(from url: URL = defaultURL) -> UsageSourceConfig {
-        guard FileManager.default.fileExists(atPath: url.path) else { return UsageSourceConfig() }
+    /// 没有文件表示从未改过配置：正式版读全部内置来源；发布演练版默认全关，手动打开也不读这台电脑的日志。
+    static func load(from url: URL = defaultURL, dataName: String = QuotaPaths.dataName) -> UsageSourceConfig {
+        let initial = UsageSourceConfig(disabled: dataName == "PulseBar" ? [] : Set(UsageSource.builtIn().map(\.id)))
+        guard FileManager.default.fileExists(atPath: url.path) else { return initial }
         do {
             return try JSONDecoder().decode(UsageSourceConfig.self, from: Data(contentsOf: url))
         } catch {
@@ -99,7 +100,7 @@ struct UsageSourceConfig: Codable, Equatable, Sendable {
             let backup = url.deletingPathExtension().appendingPathExtension("broken-\(Int(Date().timeIntervalSince1970)).json")
             try? FileManager.default.moveItem(at: url, to: backup)
             NSLog("PulseBar: cannot read usage-sources.json (\(error)), renamed it to \(backup.lastPathComponent)")
-            return UsageSourceConfig()
+            return initial
         }
     }
 

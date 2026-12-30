@@ -342,7 +342,7 @@ enum ProviderError: LocalizedMessageError, Equatable {
 
 // MARK: - 用户添加的一个“额度来源”
 
-/// 管理页里的一行。同一家可以添加多次（比如两个 GLM key、国内站和国际站各一个）。
+/// 管理页里的一行。同一家可以添加多次（比如两个 GLM key，中国站和国际站各一个）。
 struct QuotaSource: Codable, Equatable, Identifiable, Sendable {
     static let refreshMinutesRange = 1...15
 

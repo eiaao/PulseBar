@@ -30,7 +30,7 @@ struct GLMProvider: QuotaProvider {
         let data = try HTTP.requireOK(result, authHint: LocalizedMessage("provider.keyRejectedCheckRegion", ["provider": "GLM"]))
         var snapshot = try parse(data, now: Date())
         snapshot.accountKey = context.accountKey(key, site: region.id)
-        // 重置卡接口只在国际站验证过；国内站是否有同样的接口未实测，不去猜。
+        // 重置卡接口只确认国际站有，中国站不查。
         if host == Self.zaiHost {
             do {
                 snapshot.resetCredits = try await resets(headers: headers, now: context.now)
