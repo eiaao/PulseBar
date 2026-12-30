@@ -23,7 +23,7 @@
 - **菜单栏常驻**：显示 1–5 个来源的剩余额度（来源更多时可自动轮换），以及今日 token、TPM、RPM。每项可单独开关、拖动排序。
 - **额度总览**：一页看完各家额度，默认剩余最少的排在最前；也可以在“配置 → 订阅”里拖动，改成自己的顺序。
 - **额度详情**：今天、7 天、30 天和全部的 token 与折算费用，按模型列出，这家的模型不管用在哪个工具里都算；时间进度刻度、预计用完时间、各周期的消耗记录，以及重置卡和到期时间。
-- **每日变化**：每个订阅的额度曲线和每日柱图，还能看本机日志里的每日 token 和折算费用；按量付费的账户看余额和每日花费。额度从装上这个版本开始记录。
+- **每日变化**：每个订阅的额度曲线和每日柱图，还能看本机日志里的每日 token 和折算费用；按量付费的账户看余额和每日花费。额度从第一次打开 PulseBar 开始记录。
 - **本机用量**：今天、7 天、30 天的 token 和折算费用，按来源、模型和项目细分，另有速率曲线和近 18 周热力图；点一个项目就只看它的用量。
 - **多台电脑一起看**：同一局域网里的电脑输入同一个同步码，每台都能看到全部订阅和合并后的用量；同一个账号只显示一张卡片。macOS 和 Windows 之间也能同步。默认关闭。
 - **额度提醒**：周额度用得太快或只剩 10%、5 小时额度只剩 10% 且离重置至少还有 1 小时，发系统通知。两个开关，默认都关闭。
@@ -64,33 +64,29 @@
 | Antigravity | Gemini 池与 Claude 池的 5 小时、每周额度 | 本机 `agy` CLI |
 | Grok Build（原 Cursor）/ Grok Bot | 每周与本月额度；The X Subscription 是共用的每周额度 | 本机桌面版登录 |
 | Kimi | Kimi Code 的 5 小时与套餐额度 | API key |
-| Kimi 开放平台\* | 按量付费余额，不含 Kimi Code 套餐 | API key |
+| Kimi 开放平台 | 按量付费余额，不含 Kimi Code 套餐 | API key |
 | GLM | 5 小时、每周、每月、MCP 额度；国际站含重置卡 | API key |
 | MiniMax | 每个模型的短时段与每周额度 | API key |
 | DeepSeek | 账户余额 | API key |
-| OpenCode Go\* | 5 小时、每周、每月额度 | API key |
-| OpenRouter\* | 管理 key 显示账户余额；普通 key 只能显示这个 key 的限额 | API key |
-| 小米 MiMo\* | Token Plan 套餐额度；按量付费的 key 显示账户余额 | API key |
-| Ollama Cloud\* | 每月套餐额度，旧套餐是 5 小时与每周额度；另购的额度 | API key |
-| 火山方舟\* | 个人版 Agent Plan、Coding Plan 的 5 小时、每周、每月额度 | 本机 `arkcli` CLI |
-| Factory Droid\* | 标准模型和 Droid Core 的 5 小时、每周、每月额度；额外用量余额 | API key |
-| 阶跃 Step Plan\* | 套餐额度和加油包的剩余、到期时间（中国站） | API key |
-| GitHub Copilot\* | AI Credits 或高级请求、聊天、代码补全额度；要 Copilot CLI 1.0.130 或更新，用的是实验性接口 | 本机 `copilot` CLI |
-| Mistral\* | Vibe Code 和 API 的套餐额度；5 小时、每周、每月窗口，看套餐 | API key |
-| xAI API\* | 预付余额，已扣掉本月花费 | 管理 key |
-| Sakana AI\* † | 5 小时与每周额度；按量付费余额 | API key |
-| Command Code\* † | 5 小时、每周、每月额度；另购 Credits | API key |
-| 阿里云百炼\* | Coding Plan 与 Token Plan 个人版的 5 小时、每周、每月额度 | 本机 `bl` CLI |
-| Qwen Cloud\* | Token Plan 个人版的每周或每月额度 | 本机 `qwencloud` CLI |
-| Grok CLI\* † | SuperGrok 等订阅的每周或每月额度；预付余额 | 本机 `grok` CLI |
-| Qoder\* | 套餐、加量包和团队的 Credits 额度 | 本机 `qodercli` CLI |
-| Muse Code\* | 5 小时与每周额度；要 Muse Code 1.4.13 或更新，JSON 输出格式没写进官方文档 | 本机 `muse` CLI |
-| OpenAI API\* | 整个组织本月的花费（按 UTC 月份，没有余额和上限） | 组织的管理员 key |
-| Claude API\* | 整个组织本月的花费（按 UTC 月份，没有余额和上限），最多延迟 24 小时；官方接口还在测试期 | 组织的管理员 key |
-
-\* 按厂商的官方文档和样例实现，还没有用真实账号验证过。
-
-† 接口没写进厂商的公开文档，格式取自它的官方客户端。
+| OpenCode Go | 5 小时、每周、每月额度 | API key |
+| OpenRouter | 管理 key 显示账户余额；普通 key 只能显示这个 key 的限额 | API key |
+| 小米 MiMo | Token Plan 套餐额度；按量付费的 key 显示账户余额 | API key |
+| Ollama Cloud | 每月套餐额度，旧套餐是 5 小时与每周额度；另购的额度 | API key |
+| 火山方舟 | 个人版 Agent Plan、Coding Plan 的 5 小时、每周、每月额度 | 本机 `arkcli` CLI |
+| Factory Droid | 标准模型和 Droid Core 的 5 小时、每周、每月额度；额外用量余额 | API key |
+| 阶跃 Step Plan | 套餐额度和加油包的剩余、到期时间（中国站） | API key |
+| GitHub Copilot | AI Credits 或高级请求、聊天、代码补全额度；要 Copilot CLI 1.0.130 或更新 | 本机 `copilot` CLI |
+| Mistral | Vibe Code 和 API 的套餐额度；5 小时、每周、每月窗口，看套餐 | API key |
+| xAI API | 预付余额，已扣掉本月花费 | 管理 key |
+| Sakana AI | 5 小时与每周额度；按量付费余额 | API key |
+| Command Code | 5 小时、每周、每月额度；另购 Credits | API key |
+| 阿里云百炼 | Coding Plan 与 Token Plan 个人版的 5 小时、每周、每月额度 | 本机 `bl` CLI |
+| Qwen Cloud | Token Plan 个人版的每周或每月额度 | 本机 `qwencloud` CLI |
+| Grok CLI | SuperGrok 等订阅的每周或每月额度；预付余额 | 本机 `grok` CLI |
+| Qoder | 套餐、加量包和团队的 Credits 额度 | 本机 `qodercli` CLI |
+| Muse Code | 5 小时与每周额度；要 Muse Code 1.4.13 或更新 | 本机 `muse` CLI |
+| OpenAI API | 整个组织本月的花费（按 UTC 月份，没有余额和上限） | 组织的管理员 key |
+| Claude API | 整个组织本月的花费（按 UTC 月份，没有余额和上限），最多延迟 24 小时 | 组织的管理员 key |
 
 同一家可以添加多次，每个来源可单独设置刷新间隔。Claude、Codex 有多个账号时，可以为每个来源选择登录所在目录，例如用 `CLAUDE_CONFIG_DIR` 另设的目录。
 
@@ -101,11 +97,11 @@
 - **额度请求只发给对应厂商。** 本机日志和用量统计不会上传到任何服务器。
 - **检查更新**每天向 pulsebar.top 查一次最新版本号（会跳转到 GitHub），请求里不带你和电脑的信息，可在“配置 → 关于与更新”里关掉。
 - **多机同步默认关闭。** 在“配置 → 设备”里打开后，额度、用量统计和来源名称直接加密传给同一局域网里输入了同一个同步码的电脑，不经过服务器。API key、登录凭据、账号邮箱、对话内容和项目路径不会传。知道同步码的人能看到这些数据，不要公开它。传输格式见 [docs/sync-protocol.md](docs/sync-protocol.md)。
-- **接口可能变化。** DeepSeek 和带 \* 而不带 † 的来源用的是有文档的公开接口或命令，Antigravity 用 `agy usage`，其余是官方客户端自用的接口。整个来源刷新失败时，保留上一次快照并显示原因；组合来源（如 Grok Build / Grok Bot）仅一项失败时，以成功的部分更新，并加上备注。
+- **接口可能变化。** Claude、Codex 等部分额度来自官方客户端自用的接口，可能随时变化。整个来源刷新失败时，保留上一次快照并显示原因；组合来源（如 Grok Build / Grok Bot）仅一项失败时，以成功的部分更新，并加上备注。
 
 ## 本机用量
 
-读取 **Claude Code**、**Codex**、**Antigravity CLI（`agy`）**、**Copilot CLI**、**Kimi Code**、**OpenCode** 的本机记录，读取和统计都不联网。Copilot CLI 和 Kimi Code 按官方公开的资料实现，还没有用真实会话核对过；Copilot CLI 只有累计值的旧会话不统计。OpenCode 里用 Claude Agent 的对话由 Claude Code 完成，算在 Claude Code 里。
+读取 **Claude Code**、**Codex**、**Antigravity CLI（`agy`）**、**Copilot CLI**、**Kimi Code**、**OpenCode** 的本机记录，读取和统计都不联网。Copilot CLI 只有累计值的旧会话不统计。OpenCode 里用 Claude Agent 的对话由 Claude Code 完成，算在 Claude Code 里。
 
 - **增量读取**：首次启动在后台读完现存的全部日志，后续尽量跳过未变的日志，对可续读的 JSONL 增量读取。结果存在 `~/Library/Application Support/PulseBar/usage.sqlite`，原日志被清理后统计仍然保留。
 - **不重复计算**：同一来源内按厂商的请求 ID 去重，继续、分叉、压缩或归档的会话只算一次。
@@ -129,7 +125,8 @@ Windows 版还是试用版。同样支持上面的 28 家厂商、额度历史�
 - `status.json` 写在 `%LOCALAPPDATA%\PulseBar\status.json`，Windows 和 WSL 里的 Claude Code 各有状态栏示例。
 - API key 存在 Windows 凭据管理器里。全局快捷键是 Ctrl+Alt+P。
 - Windows 防火墙没放行时，别的电脑看不到这台的数据。“配置 → 设备”里会提示，点“允许局域网连接”放行，需要管理员权限。
-- 配置窗口的分页和 macOS 版一样，只是“状态栏”那一页叫“贴边”。Antigravity 和 Grok Build 还没有在 Windows 上用真实账号核对过；命令行工具要装在 Windows 上，不支持 WSL 里的；`arkcli`、`bl`、`qodercli`、`grok` 用 npm 或官方脚本安装都能找到。
+- 配置窗口的分页和 macOS 版一样，只是“状态栏”那一页叫“贴边”。
+- 通过命令行工具查额度时，要在 Windows 里安装对应的工具，只装在 WSL 里的查不了。`arkcli`、`bl`、`qodercli`、`grok` 用 npm 或官方脚本安装都能找到。
 
 构建需要 .NET 10 SDK，使用的电脑不用装 .NET：
 
@@ -152,7 +149,7 @@ dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:De
 
 ## 安装
 
-每个版本的安装文件都放在 [Releases](https://github.com/eiaao/PulseBar/releases) 页面：macOS 用 `.dmg`，Windows 用名字里带 `setup` 的 `.exe`。macOS 版已经签名并公证。Windows 安装程序还没有签名，所以文件名带 `unsigned`，运行时 Windows 会提醒。
+每个版本的安装文件都放在 [Releases](https://github.com/eiaao/PulseBar/releases) 页面：macOS 用 `.dmg`，Windows 用名字里带 `setup` 的 `.exe`。macOS 版已经签名并公证。Windows 安装程序还没有签名。
 
 应用里的检查更新只看正式版；有没有新的预发布版，要自己到 Releases 页面看。
 
@@ -168,14 +165,12 @@ dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:De
 
 - **手动安装**：打开 `.dmg`，把 PulseBar 拖进“应用程序”。不要直接在磁盘映像里打开。
 
-然后从“应用程序”里打开 PulseBar。系统会问一次要不要打开从互联网下载的应用，点“打开”。
-
-以前用 0.2.0 的，系统会再问一次能不能读以前存的 API key 和同步码，选“始终允许”。
+然后从“应用程序”里打开 PulseBar。如果系统问要不要打开，点“打开”。
 
 ### Windows
 
 1. 运行安装程序。不要管理员权限，也不用另装 .NET。
-2. Windows 提示已保护你的电脑时，点“更多信息”，再点“仍要运行”。
+2. 如果 Windows 提示已保护你的电脑，点“更多信息”，再点“仍要运行”。
 
 Windows 11 开着“智能应用控制”时，可能直接不让装，而且不能单独放行某一个应用。
 
@@ -273,8 +268,6 @@ PulseBar/
 - [codeburn](https://github.com/getagentseal/codeburn)（MIT）
 
 模型价格以各家官方国际站的美元价格页为准，官方已不列的旧型号取自 [LiteLLM](https://github.com/BerriAI/litellm)。解压 Codex 日志使用 [zstd](https://github.com/facebook/zstd)。
-
-各家的名称和 logo 归其所有者所有，这里只用来标识对应的服务。PulseBar 与这些公司没有关联。
 
 ## 许可
 

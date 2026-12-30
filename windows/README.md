@@ -33,7 +33,7 @@ dotnet test windows/PulseBar.Tests
 pwsh -File Scripts/build_windows.ps1
 ```
 
-安装程序和更新包在 `windows/dist/release`，没打包的程序在 `windows/dist/PulseBar`，可以直接运行，但不能自己更新。签名和更新见 [docs/release.md](../docs/release.md)。
+安装程序和更新包在 `windows/dist/release`，没打包的程序在 `windows/dist/PulseBar`，可以直接运行，但不能自己更新。安装程序还没有签名；签名和更新见 [docs/release.md](../docs/release.md)。
 
 不要用单文件打包：实测多占约 6 MB 内存，启动也更慢。
 
@@ -91,12 +91,3 @@ pwsh -File Scripts/build_windows.ps1
 - 大小照 macOS 版，“配置 → 通用”里可选小、标准、大。字号取整到像素，最小 11 个实际像素（套餐标签 10），否则小字会糊。
 - 面板和配置窗口的外观默认跟随系统；贴边的信息条始终是深色。
 - 固定用 CPU 渲染：实测用显卡渲染，私有内存从约 52 MB 涨到约 130 MB。
-
-## 没用真实账号验证过的
-
-- Antigravity 的额度只用样例数据验证过，请求方式和字段照 macOS 版。
-- Copilot CLI、Kimi Code 的本机用量只用按格式构造的日志验证过。OpenCode 用官方程序接本机假模型服务写出的库验证过。
-
-## 还没做
-
-代码签名。

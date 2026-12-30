@@ -23,7 +23,7 @@ Shows how much quota you have left across your AI coding tools, and how many tok
 - **Menu bar at a glance**: remaining quota for 1–5 sources, with optional rotation if you have more, plus today's tokens, TPM and RPM. Turn each item on or off and drag to reorder.
 - **Quota overview**: every provider on one page, with the lowest remaining first. Drag them under **Settings → Subscriptions** to use your own order instead.
 - **Quota details**: tokens and estimated value for today, 7 days, 30 days or all time, by model, wherever you use that provider’s models; pace markers, estimated run-out time, history by cycle, and reset credits with their expiry dates.
-- **Daily trend**: a continuous quota curve and daily bars for each subscription, with tokens and estimated value from your local logs; pay-as-you-go accounts show balance and daily spend. Quota is recorded from the first launch of this version onward.
+- **Daily trend**: a continuous quota curve and daily bars for each subscription, with tokens and estimated value from your local logs; pay-as-you-go accounts show balance and daily spend. Quota is recorded from the first time you open PulseBar.
 - **Local usage**: tokens and estimated API value for today, 7 days or 30 days, by source, model and project, with request rates and an 18-week heatmap. Pick a project to see only its usage.
 - **Several computers together**: enter the same sync code on computers in one local network, and each shows every subscription and the combined usage. An account you use on more than one computer appears as one card. Works between macOS and Windows. Off by default.
 - **Quota alerts**: a notification when a weekly quota is being used too fast or is down to 10%, or when a 5-hour quota is down to 10% with at least 1 hour until it resets. Two switches, both off by default.
@@ -64,33 +64,29 @@ Add them under **Settings → Subscriptions → Add subscription**. PulseBar onl
 | Antigravity | 5-hour and weekly quotas for the Gemini and Claude pools | Local `agy` CLI |
 | Grok Build (formerly Cursor) / Grok Bot | Weekly and monthly quotas, or the shared weekly pool on The X Subscription | Local desktop app sign-in |
 | Kimi | 5-hour and plan quotas for Kimi Code | API key |
-| Kimi Open Platform\* | Pay-as-you-go balance, separate from Kimi Code | API key |
+| Kimi Open Platform | Pay-as-you-go balance, separate from Kimi Code | API key |
 | GLM | 5-hour, weekly, monthly and MCP quotas; reset credits on the international site | API key |
 | MiniMax | Short-window and weekly quotas for each model | API key |
 | DeepSeek | Account balance | API key |
-| OpenCode Go\* | 5-hour, weekly and monthly quotas | API key |
-| OpenRouter\* | Account balance with a management key, or the key’s own limit with a regular key | API key |
-| Xiaomi MiMo\* | Token Plan quota, or account balance with a pay-as-you-go key | API key |
-| Ollama Cloud\* | Monthly included credits, or 5-hour and weekly quotas on legacy plans; purchased credits | API key |
-| Volcengine Ark\* | 5-hour, weekly and monthly quotas for the personal Agent Plan and Coding Plan | Local `arkcli` CLI |
-| Factory Droid\* | 5-hour, weekly and monthly quotas for standard models and Droid Core; extra usage balance | API key |
-| StepFun Step Plan\* | Plan credits and add-on packs, with expiry dates (China site) | API key |
-| GitHub Copilot\* | AI Credits or premium requests, chat and completions quotas; needs Copilot CLI 1.0.130 or later, through an experimental interface | Local `copilot` CLI |
-| Mistral\* | Plan allowances for Vibe Code and the API: 5-hour, weekly and monthly, depending on the plan | API key |
-| xAI API\* | Prepaid balance less this month’s usage | Management key |
-| Sakana AI\* † | 5-hour and weekly quotas; pay-as-you-go balance | API key |
-| Command Code\* † | 5-hour, weekly and monthly quotas; extra credits | API key |
-| Aliyun Bailian\* | 5-hour, weekly and monthly quotas for Coding Plan and the personal Token Plan | Local `bl` CLI |
-| Qwen Cloud\* | Weekly or monthly quota for the individual Token Plan | Local `qwencloud` CLI |
-| Grok CLI\* † | Weekly or monthly quota for SuperGrok and other plans; prepaid balance | Local `grok` CLI |
-| Qoder\* | Credits for your plan, add-ons and team | Local `qodercli` CLI |
-| Muse Code\* | 5-hour and weekly quotas; needs Muse Code 1.4.13 or later, and the JSON output isn’t officially documented | Local `muse` CLI |
-| OpenAI API\* | This month’s spending for the whole organization (UTC month; no balance or limit) | Organization admin key |
-| Claude API\* | This month’s spending for the whole organization (UTC month; no balance or limit); up to 24 hours behind; the endpoint is in beta | Organization admin key |
-
-\* Built from the provider’s official documentation and sample responses. Not yet checked with a real account.
-
-† The endpoint isn’t in the provider’s public documentation. The format comes from its official client.
+| OpenCode Go | 5-hour, weekly and monthly quotas | API key |
+| OpenRouter | Account balance with a management key, or the key’s own limit with a regular key | API key |
+| Xiaomi MiMo | Token Plan quota, or account balance with a pay-as-you-go key | API key |
+| Ollama Cloud | Monthly included credits, or 5-hour and weekly quotas on legacy plans; purchased credits | API key |
+| Volcengine Ark | 5-hour, weekly and monthly quotas for the personal Agent Plan and Coding Plan | Local `arkcli` CLI |
+| Factory Droid | 5-hour, weekly and monthly quotas for standard models and Droid Core; extra usage balance | API key |
+| StepFun Step Plan | Plan credits and add-on packs, with expiry dates (China site) | API key |
+| GitHub Copilot | AI Credits or premium requests, chat and completions quotas; needs Copilot CLI 1.0.130 or later | Local `copilot` CLI |
+| Mistral | Plan allowances for Vibe Code and the API: 5-hour, weekly and monthly, depending on the plan | API key |
+| xAI API | Prepaid balance less this month’s usage | Management key |
+| Sakana AI | 5-hour and weekly quotas; pay-as-you-go balance | API key |
+| Command Code | 5-hour, weekly and monthly quotas; extra credits | API key |
+| Aliyun Bailian | 5-hour, weekly and monthly quotas for Coding Plan and the personal Token Plan | Local `bl` CLI |
+| Qwen Cloud | Weekly or monthly quota for the individual Token Plan | Local `qwencloud` CLI |
+| Grok CLI | Weekly or monthly quota for SuperGrok and other plans; prepaid balance | Local `grok` CLI |
+| Qoder | Credits for your plan, add-ons and team | Local `qodercli` CLI |
+| Muse Code | 5-hour and weekly quotas; needs Muse Code 1.4.13 or later | Local `muse` CLI |
+| OpenAI API | This month’s spending for the whole organization (UTC month; no balance or limit) | Organization admin key |
+| Claude API | This month’s spending for the whole organization (UTC month; no balance or limit); up to 24 hours behind | Organization admin key |
 
 You can add the same provider more than once and give each source its own refresh interval. If you have several Claude or Codex accounts, choose the sign-in folder for each source, for example one you set with `CLAUDE_CONFIG_DIR`.
 
@@ -101,11 +97,11 @@ You can add the same provider more than once and give each source its own refres
 - **Quota requests go to the provider.** Local logs and usage statistics are never sent to a server.
 - **Update checks** ask for the latest version number once a day from pulsebar.top, which redirects to GitHub. The request says nothing about you or your computer, and you can turn it off under **Settings → About & updates**.
 - **Syncing between computers is off by default.** If you turn it on under **Settings → Devices**, quotas, usage statistics and source names go directly, encrypted, to computers in the same local network that use the same sync code. No server is involved. API keys, sign-in credentials, account emails, conversations and project paths are never sent. Anyone who knows the sync code can see this data, so keep it private. The format is described in [docs/sync-protocol.md](docs/sync-protocol.md) (in Chinese).
-- **Endpoints can change.** DeepSeek and the sources marked \* but not † use documented public APIs or CLIs, and Antigravity uses `agy usage`. The rest are endpoints the official clients use internally. If a source fails to refresh entirely, PulseBar keeps its last snapshot and shows the reason. If only one part of a combined source such as Grok Build / Grok Bot fails, the part that succeeded is updated and a note explains what is missing.
+- **Endpoints can change.** Some quotas, including Claude and Codex, come from endpoints the official clients use internally, so they can change without notice. If a source fails to refresh entirely, PulseBar keeps its last snapshot and shows the reason. If only one part of a combined source such as Grok Build / Grok Bot fails, the part that succeeded is updated and a note explains what is missing.
 
 ## Local usage
 
-PulseBar reads the local records of **Claude Code**, **Codex**, **Antigravity CLI (`agy`)**, **Copilot CLI**, **Kimi Code** and **OpenCode**. Reading and counting work entirely offline. Copilot CLI and Kimi Code follow officially published material and have not been checked with real sessions yet. Older Copilot CLI sessions that only hold running totals are not counted. OpenCode turns that use Claude Agent are run by Claude Code and count there.
+PulseBar reads the local records of **Claude Code**, **Codex**, **Antigravity CLI (`agy`)**, **Copilot CLI**, **Kimi Code** and **OpenCode**. Reading and counting work entirely offline. Older Copilot CLI sessions that only hold running totals are not counted. OpenCode turns that use Claude Agent are run by Claude Code and count there.
 
 - **Incremental**: the first launch reads all existing logs in the background. Later scans skip unchanged logs where possible and read resumable JSONL logs incrementally. Results are kept in `~/Library/Application Support/PulseBar/usage.sqlite`, even after the original logs are cleaned up.
 - **No double counting**: requests are deduplicated by provider request ID within each source, so resumed, forked, compressed and archived sessions count once.
@@ -129,7 +125,8 @@ The Windows version is a preview. It covers the same 28 providers, quota history
 - `status.json` is written to `%LOCALAPPDATA%\PulseBar\status.json`. There are status line examples for Claude Code on Windows and inside WSL.
 - API keys are stored in Windows Credential Manager. The global shortcut is Ctrl+Alt+P.
 - If Windows Firewall isn’t letting PulseBar through, other computers can’t see this one’s data. Settings → Devices tells you, and **Allow local network connections** fixes it with administrator permission.
-- The settings window has the same pages as on macOS, except that Menu bar is called Screen edge. Antigravity and Grok Build have not been checked with a real account on Windows. CLIs must be installed on Windows itself, not in WSL; for `arkcli`, `bl`, `qodercli` and `grok`, both npm and the official installer work.
+- The settings window has the same pages as on macOS, except that Menu bar is called Screen edge.
+- To check quotas through a CLI, install that CLI on Windows itself; one installed only in WSL can’t be used. For `arkcli`, `bl`, `qodercli` and `grok`, both npm and the official installer work.
 
 Building needs the .NET 10 SDK; the computer that runs it does not need .NET:
 
@@ -152,7 +149,7 @@ PulseBar follows the system language by default. Change it under **Settings → 
 
 ## Install
 
-Each release on the [Releases](https://github.com/eiaao/PulseBar/releases) page has a `.dmg` for macOS and a `setup` `.exe` for Windows. The macOS app is signed and notarized. The Windows installer is not signed yet, so its name contains `unsigned` and Windows warns you when you run it.
+Each release on the [Releases](https://github.com/eiaao/PulseBar/releases) page has a `.dmg` for macOS and a `setup` `.exe` for Windows. The macOS app is signed and notarized. The Windows installer is not signed yet.
 
 Update checks only look for regular releases. For a newer pre-release, check the Releases page yourself.
 
@@ -168,14 +165,12 @@ Choose one of these two ways:
 
 - **By hand**: open the `.dmg` and drag PulseBar to **Applications**. Do not open it from the disk image.
 
-Then open PulseBar from **Applications**. macOS asks once whether to open an app downloaded from the internet. Choose **Open**.
-
-If you used 0.2.0, macOS asks once more whether PulseBar may read the API keys and sync code you saved earlier; choose **Always Allow**.
+Then open PulseBar from **Applications**. If macOS asks whether to open it, choose **Open**.
 
 ### Windows
 
 1. Run the `setup` file. It needs no administrator rights and no separate .NET.
-2. When Windows says it protected your PC, choose **More info**, then **Run anyway**.
+2. If Windows says it protected your PC, choose **More info**, then **Run anyway**.
 
 If Smart App Control is on in Windows 11, it may refuse to install PulseBar, and there is no way to allow just one app.
 
@@ -273,8 +268,6 @@ Quota endpoint formats and handling rules were informed by these open source pro
 - [codeburn](https://github.com/getagentseal/codeburn) (MIT)
 
 Model prices come from each provider's official international pricing page, in US dollars. Prices for older models no longer listed there come from [LiteLLM](https://github.com/BerriAI/litellm). Codex logs are decompressed with [zstd](https://github.com/facebook/zstd).
-
-Provider names and logos belong to their respective owners and are used only to identify their services. PulseBar is not affiliated with these companies.
 
 ## License
 
