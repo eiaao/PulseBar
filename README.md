@@ -158,8 +158,17 @@ Update checks only look for regular releases. For a newer pre-release, check the
 
 ### macOS
 
-1. Open the `.dmg` and drag PulseBar to **Applications**. Do not open it from the disk image.
-2. Open PulseBar from **Applications**. macOS asks once whether to open an app downloaded from the internet. Choose **Open**.
+Choose one of these two ways:
+
+- **Homebrew**:
+
+  ```bash
+  brew install --cask eiaao/tap/pulsebar
+  ```
+
+- **By hand**: open the `.dmg` and drag PulseBar to **Applications**. Do not open it from the disk image.
+
+Then open PulseBar from **Applications**. macOS asks once whether to open an app downloaded from the internet. Choose **Open**.
 
 If you used 0.2.0, macOS asks once more whether PulseBar may read the API keys and sync code you saved earlier; choose **Always Allow**.
 

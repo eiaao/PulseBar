@@ -158,8 +158,17 @@ dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:De
 
 ### macOS
 
-1. 打开 `.dmg`，把 PulseBar 拖进“应用程序”。不要直接在磁盘映像里打开。
-2. 从“应用程序”里打开 PulseBar。系统会问一次要不要打开从互联网下载的应用，点“打开”。
+下面两种方式选一种：
+
+- **Homebrew**：
+
+  ```bash
+  brew install --cask eiaao/tap/pulsebar
+  ```
+
+- **手动安装**：打开 `.dmg`，把 PulseBar 拖进“应用程序”。不要直接在磁盘映像里打开。
+
+然后从“应用程序”里打开 PulseBar。系统会问一次要不要打开从互联网下载的应用，点“打开”。
 
 以前用 0.2.0 的，系统会再问一次能不能读以前存的 API key 和同步码，选“始终允许”。
 
