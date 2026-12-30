@@ -210,6 +210,8 @@
   "trend.level.quota": "Quota used",
   "trend.level.balance": "Balance",
   "trend.day.used": "{percent} used",
+  "trend.day.reset": "Reset {time}",
+  "trend.day.resetOffline": "Reset while offline",
   "trend.day.spent": "{amount} spent",
   "trend.toppedUp": "Topped up {amount}",
   "trend.includesOffline": "Incl. offline time",

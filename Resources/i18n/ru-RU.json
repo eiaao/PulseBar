@@ -210,6 +210,8 @@
   "trend.level.quota": "Использовано лимита",
   "trend.level.balance": "Баланс",
   "trend.day.used": "израсходовано {percent}",
+  "trend.day.reset": "Сброс {time}",
+  "trend.day.resetOffline": "Сброс в офлайне",
   "trend.day.spent": "потрачено {amount}",
   "trend.toppedUp": "Пополнено: {amount}",
   "trend.includesOffline": "Включая офлайн",

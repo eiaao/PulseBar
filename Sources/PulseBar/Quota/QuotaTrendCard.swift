@@ -54,6 +54,8 @@ struct QuotaTrendCard: View {
         var currency: String?
         var hasUsage = false
         var bars: [Bar] = []
+        /// 图上看得到的重置。系统时间往回调过，历史里就会有以后的，不算。
+        var resets: [QuotaTrend.Reset] = []
         /// 图上这几天的合计。
         var total: UsageTotals { bars.reduce(into: UsageTotals()) { $0 += $1.usage } }
 
@@ -98,6 +100,8 @@ struct QuotaTrendCard: View {
         content.bars = data.days.suffix(range.dayCount).map {
             Bar(date: $0, quota: quota[$0], usage: usage[$0] ?? UsageTotals())
         }
+        let shown = domain(content.bars)
+        content.resets = (content.trend?.resets ?? []).filter { shown.lowerBound <= $0.at && $0.at < shown.upperBound }
         return content
     }
 
@@ -172,12 +176,21 @@ struct QuotaTrendCard: View {
     /// 左边：悬停的那天，没悬停时说明曲线是什么；右边：有多个窗口或币种时的选择菜单。
     private func captionRow(_ content: Content, hovered: Bar?) -> some View {
         HStack(spacing: 6) {
-            Text(hovered.map { summary(of: $0, content: content) } ?? idleCaption(content))
-                .font(.system(size: 9.5, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(hovered == nil ? Theme.textMuted : Theme.cyan)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            Group {
+                if let hovered, content.resets.contains(where: { $0.mayBe(on: hovered.date, state.calendar) }) {
+                    // 重置和用量一行放不下时换行，两边都看得到。
+                    ViewThatFits(in: .horizontal) {
+                        Text(summary(of: hovered, content: content)).lineLimit(1)
+                        Text(summary(of: hovered, content: content, split: "\n")).lineLimit(2).minimumScaleFactor(0.7)
+                    }
+                    .padding(.vertical, -5) // 两行时伸进上下的间距，图不会跳动
+                } else {
+                    Text(hovered.map { summary(of: $0, content: content) } ?? idleCaption(content)).lineLimit(1).minimumScaleFactor(0.7)
+                }
+            }
+            .font(.system(size: 9.5, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(hovered == nil ? Theme.textMuted : Theme.cyan)
             Spacer(minLength: 4)
             if content.series.count > 1, let selected = content.selected {
                 WindowMenu(windows: content.series, selected: selected) {
@@ -194,8 +207,18 @@ struct QuotaTrendCard: View {
         return content.trend == nil ? t("trend.daily") : t("trend.level.quota")
     }
 
-    private func summary(of bar: Bar, content: Content) -> String {
-        var parts = [dayText(bar.date)]
+    /// 这一天的重置：知道时刻的写在一起，`~` 是读数时发现的；离线期间的不写时刻。
+    static func resetTexts(_ resets: [QuotaTrend.Reset], on day: Date, _ calendar: Calendar) -> [String] {
+        let today = resets.filter { $0.mayBe(on: day, calendar) }
+        let times = today.filter { $0.offlineFrom == nil }.map { ($0.isExact ? "" : "~") + DateText.time($0.at, calendar) }
+        return (times.isEmpty ? [] : [t("trend.day.reset", ["time": times.joined(separator: " / ")])])
+            + (times.count < today.count ? [t("trend.day.resetOffline")] : [])
+    }
+
+    /// `split` 隔开重置和用量。
+    private func summary(of bar: Bar, content: Content, split: String = " · ") -> String {
+        let head = [dayText(bar.date)] + Self.resetTexts(content.resets, on: bar.date, state.calendar)
+        var parts: [String] = []
         if let day = bar.quota {
             if let currency = content.currency {
                 parts.append(t("trend.day.spent", ["amount": Self.money(day.amount, currency)]))
@@ -205,8 +228,11 @@ struct QuotaTrendCard: View {
             }
         }
         if content.hasUsage { parts += [MetricFormat.tokens(bar.usage.tokens), MetricFormat.cost(bar.usage)] }
-        if bar.quota?.includesOffline == true { parts.append(t("trend.includesOffline")) }
-        return parts.joined(separator: " · ")
+        // 已经写了“离线期间重置”的不再重复。
+        if bar.quota?.includesOffline == true, !content.resets.contains(where: { $0.offlineFrom != nil && $0.mayBe(on: bar.date, state.calendar) }) {
+            parts.append(t("trend.includesOffline"))
+        }
+        return [head, parts].filter { !$0.isEmpty }.map { $0.joined(separator: " · ") }.joined(separator: split)
     }
 
     @ViewBuilder
@@ -278,14 +304,14 @@ struct QuotaTrendCard: View {
     private func notes(_ content: Content, metric: Metric) -> some View {
         let shown = content.bars.compactMap(\.quota)
         let hasOffline = (metric == .quota || metric == .spend) && shown.contains { $0.includesOffline }
-        let hasReset = content.trend?.resets.contains { $0 >= content.bars[0].date } == true
+        let hasReset = !content.resets.isEmpty
         let hasEstimate = content.window.map { data.perPoint[$0.id] != nil } == true
         VStack(alignment: .leading, spacing: 3) {
             if hasOffline || hasReset {
                 HStack(spacing: 12) {
                     if hasReset {
                         HStack(spacing: 4) {
-                            Rectangle().fill(Theme.ink(0.45)).frame(width: 1, height: 9)
+                            CycleKey(accent: accent)
                             Text(t("trend.reset"))
                         }
                     }
@@ -325,7 +351,7 @@ struct QuotaTrendCard: View {
 
     private func levelChart(_ trend: QuotaTrend, content: Content, hovered: Bar?) -> some View {
         let domain = domain(content.bars)
-        let points = trend.points.filter { $0.at >= domain.lowerBound }
+        let points = trend.points.filter { domain.lowerBound <= $0.at && $0.at < domain.upperBound }
         // 起点在图外的那一段：补上左边界处的值，曲线才从边上开始。
         let entering = trend.points.last { $0.at < domain.lowerBound }.flatMap { before in
             points.first.flatMap { first in
@@ -335,12 +361,10 @@ struct QuotaTrendCard: View {
         let shown = (entering.map { [$0] } ?? []) + points
         let highest = shown.map(\.value).max() ?? 0
         // 只有一个点的段画不出线，单独画点。
-        let lonely = Dictionary(grouping: shown, by: \.segment).values.filter { $0.count == 1 }.map { $0[0] }
+        let segments = Dictionary(grouping: shown, by: \.segment).values
+        let lonely = segments.filter { $0.count == 1 }.map { $0[0] }
         return Chart {
-            if let hovered { highlight(hovered) }
             ForEach(shown) { point in
-                AreaMark(x: .value(t("usage.chart.time"), point.at), y: .value(idleCaption(content), point.value), series: .value("", point.segment))
-                    .foregroundStyle(LinearGradient(colors: [accent.opacity(0.28), accent.opacity(0.03)], startPoint: .top, endPoint: .bottom))
                 LineMark(x: .value(t("usage.chart.time"), point.at), y: .value(idleCaption(content), point.value), series: .value("", point.segment))
                     .foregroundStyle(accent)
                     .lineStyle(StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
@@ -348,12 +372,18 @@ struct QuotaTrendCard: View {
             ForEach(lonely) { point in
                 PointMark(x: .value(t("usage.chart.time"), point.at), y: .value(idleCaption(content), point.value)).symbolSize(12).foregroundStyle(accent)
             }
-            ForEach(trend.resets.filter { $0 >= domain.lowerBound }, id: \.self) { reset in
-                RuleMark(x: .value(t("trend.reset"), reset)).foregroundStyle(Theme.ink(0.45)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 2]))
-            }
         }
         .chartXScale(domain: domain)
         .chartYScale(domain: 0...(content.currency == nil ? max(100, highest) : max(highest * 1.1, 0.01)))
+        .chartBackground { proxy in
+            GeometryReader { geometry in
+                if let frame = proxy.plotFrame {
+                    Canvas { context, size in drawCycles(in: context, size: size, proxy: proxy, content: content, segments: Array(segments), hovered: hovered) }
+                        .frame(width: geometry[frame].width, height: geometry[frame].height)
+                        .offset(x: geometry[frame].minX, y: geometry[frame].minY)
+                }
+            }
+        }
         .chartXSelection(value: $hoveredTime)
         .chartXAxis {
             AxisMarks(values: content.bars.map(\.date)) { _ in AxisGridLine().foregroundStyle(Theme.ink(range == .sevenDays ? 0.05 : 0)) }
@@ -362,6 +392,66 @@ struct QuotaTrendCard: View {
             yAxis { value in content.currency.map { Self.axisMoney(value, $0) } ?? "\(Int(value))%" }
         }
         .frame(height: 84)
+    }
+
+    /// 一个周期的底板。`opening` 是开始它的那次重置，图上最早的一块没有。
+    struct Plate: Equatable {
+        let start: CGFloat
+        let end: CGFloat
+        let opening: QuotaTrend.Reset?
+    }
+
+    /// 只有底板和填充在重置处断开，曲线仍按真实时间画，和下面的柱子对齐。
+    /// 空隙全部从前一个周期里让出来；周期很短时少让一些，至少给它留一半。离线期间的重置，空隙就是那段离线时间。
+    static func plates(_ resets: [QuotaTrend.Reset], width: CGFloat, gap: CGFloat, position: (Date) -> CGFloat) -> [Plate] {
+        var plates: [Plate] = [], start: CGFloat = 0, opening: QuotaTrend.Reset?
+        for reset in resets {
+            let at = max(start, position(reset.at))
+            let end = reset.offlineFrom.map { min(max(position($0), start), at) } ?? at
+            plates.append(Plate(start: start, end: min(end, at - min(gap, max(at - start - 2, (at - start) / 2))), opening: opening))
+            (start, opening) = (at, reset)
+        }
+        return plates + [Plate(start: start, end: width, opening: opening)]
+    }
+
+    /// 曲线下面的一层：每个周期一块底板、悬停那天的底色、曲线下的填充。没有重置就不画底板。
+    private func drawCycles(in context: GraphicsContext, size: CGSize, proxy: ChartProxy, content: Content, segments: [[QuotaTrend.Point]], hovered: Bar?) {
+        func x(_ date: Date) -> CGFloat { proxy.position(forX: date)! }
+        func box(_ start: CGFloat, _ end: CGFloat) -> CGRect { CGRect(x: start, y: 0, width: end - start, height: size.height) }
+        func rounded(_ plate: Plate) -> Path { Path(roundedRect: box(plate.start, plate.end), cornerRadius: min(5, (plate.end - plate.start) / 2)) }
+        let plates = Self.plates(content.resets, width: size.width, gap: range == .sevenDays ? 5 : 3.5, position: x), split = plates.count > 1
+        let shape = plates.reduce(into: Path()) { $0.addPath(rounded($1)) }
+        if split { context.fill(shape, with: .color(Theme.ink(0.06))) }
+
+        if let hovered {
+            var day = context
+            if split {
+                // 重置处的空隙不盖住；整天都离线的，底色仍要画出来。
+                var area = shape
+                for (before, plate) in zip(plates, plates.dropFirst()) where plate.opening?.offlineFrom != nil { area.addRect(box(before.end, plate.start)) }
+                day.clip(to: area)
+            }
+            day.fill(Path(box(x(hovered.date), x(state.calendar.date(byAdding: .day, value: 1, to: hovered.date)!))), with: .color(Theme.ink(0.07)))
+        }
+
+        var fill = context
+        if split { fill.clip(to: shape) }
+        for points in segments where points.count > 1 {
+            var area = Path()
+            area.addLines([CGPoint(x: x(points[0].at), y: size.height)] + points.map { CGPoint(x: x($0.at), y: proxy.position(forY: $0.value)!) }
+                + [CGPoint(x: x(points.last!.at), y: size.height)])
+            let top = area.boundingRect.minY
+            fill.fill(area, with: .linearGradient(Gradient(colors: [accent.opacity(0.28), accent.opacity(0.03)]),
+                                                  startPoint: CGPoint(x: 0, y: top), endPoint: CGPoint(x: 0, y: size.height)))
+        }
+
+        // 指着重置那天时，新底板的左边缘亮起来。
+        for plate in plates {
+            guard let hovered, let reset = plate.opening, reset.offlineFrom == nil, reset.mayBe(on: hovered.date, state.calendar) else { continue }
+            var edge = context
+            edge.clip(to: rounded(plate))
+            edge.fill(Path(box(plate.start, plate.start + 1.5)), with: .color(Theme.textSecondary))
+        }
     }
 
     private func dailyChart(_ content: Content, metric: Metric, hovered: Bar?) -> some View {
@@ -450,5 +540,20 @@ struct QuotaTrendCard: View {
     private static func axisMoney(_ value: Double, _ currency: String) -> String {
         let symbol = ["CNY": "¥", "USD": "$"][currency] ?? ""
         return symbol + (value >= 1000 ? String(format: "%gK", value / 1000) : String(format: "%g", value))
+    }
+}
+
+/// 图例：两块断开的底板，各有一段上升的线。
+private struct CycleKey: View {
+    let accent: Color
+
+    var body: some View {
+        Canvas { context, _ in
+            for x in [0.0, 10] { context.fill(Path(roundedRect: CGRect(x: x, y: 0.5, width: 8, height: 10), cornerRadius: 2), with: .color(accent.opacity(0.22))) }
+            for (from, to) in [(CGPoint(x: 1.8, y: 7.6), CGPoint(x: 6.2, y: 3.4)), (CGPoint(x: 11.8, y: 8.6), CGPoint(x: 16.2, y: 5.6))] {
+                context.stroke(Path { $0.move(to: from); $0.addLine(to: to) }, with: .color(accent), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+            }
+        }
+        .frame(width: 18, height: 11)
     }
 }

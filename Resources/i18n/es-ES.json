@@ -210,6 +210,8 @@
   "trend.level.quota": "Cuota usada",
   "trend.level.balance": "Saldo",
   "trend.day.used": "{percent} usado",
+  "trend.day.reset": "Reset {time}",
+  "trend.day.resetOffline": "Reset sin conexión",
   "trend.day.spent": "{amount} gastados",
   "trend.toppedUp": "Recargado: {amount}",
   "trend.includesOffline": "Incluye sin conexión",

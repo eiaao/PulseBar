@@ -196,7 +196,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         #expect(a.compactMap(\.resetAt) == b.compactMap(\.resetAt))
         #expect(a.compactMap(\.cycleStart) == b.compactMap(\.cycleStart))
         let whole = QuotaTrend.percent(raw, now: now, calendar: utc, usageAsOf: now)!, stored = QuotaTrend.percent(merged, now: now, calendar: utc, usageAsOf: now)!
-        #expect((whole.days, whole.span) == (stored.days, stored.span))
+        #expect((whole.days, whole.span, whole.resets) == (stored.days, stored.span, stored.resets))
         let cycles = box.store.records(sourceID: box.id, windowID: "weekly")
         #expect(cycles.count == a.filter { $0.kind == .newCycle }.count + 1)
         #expect(cycles.first { !$0.isClosed }?.totalUsedPercent == b.last?.progress.total)
@@ -287,7 +287,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         try await box.see(55, at: reset.addingTimeInterval(600), resetsAt: reset.addingTimeInterval(week)) // 只回落 5，靠重置时间认出来
         let trend = QuotaTrend.percent(try await box.rows(now: reset), now: reset.addingTimeInterval(700), calendar: utc)!
         #expect(amounts(trend) == ["2026-12-16": 10 + 55]) // 第一条记录的 50 不知道是哪天用的，不算
-        #expect(trend.resets == [reset]) // 画在真正的重置时间，不是看到的那一刻
+        #expect(trend.resets.map(\.at) == [reset]) // 画在真正的重置时间，不是看到的那一刻
         #expect(Set(trend.points.map(\.segment)).count == 2)
     }
 
@@ -296,7 +296,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         for (index, used) in [10.0, 80, 5, 25].enumerated() { try await box.see(used, at: start.addingTimeInterval(Double(index) * 600), resetsAt: reset) }
         let trend = QuotaTrend.percent(try await box.rows(now: start), now: start.addingTimeInterval(3000), calendar: utc)!
         #expect(amounts(trend) == ["2026-12-16": 70 + 5 + 20])
-        #expect(trend.resets == [start.addingTimeInterval(1200)])
+        #expect(trend.resets.map(\.at) == [start.addingTimeInterval(1200)])
     }
 
     /// 抖动跨过零点，最后又停在低值：两天都不能因此变多或变少。
@@ -385,7 +385,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         #expect(QuotaTrend.percent(rows, now: reset, calendar: utc)!.span == nil)
     }
 
-    /// 隔了好几周才恢复：重置线画在当前周期的起点，“1%”不能把中间几周的 token 算进来。
+    /// 隔了好几周才恢复：重置画在当前周期的起点，“1%”不能把中间几周的 token 算进来。
     @Test func skippedCyclesStayOutOfTheCurrentOne() async throws {
         let box = Box(), firstReset = date("2026-11-25T12:00:00Z"), start = firstReset.addingTimeInterval(3 * week), seen = start.addingTimeInterval(86400)
         try await box.see(50, at: firstReset.addingTimeInterval(-86400), resetsAt: firstReset)
@@ -393,7 +393,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         try await box.see(26, at: seen.addingTimeInterval(600), resetsAt: start.addingTimeInterval(week))
         let rows = try await box.rows(now: seen), now = seen.addingTimeInterval(700)
         let trend = QuotaTrend.percent(rows, now: now, calendar: utc, usageAsOf: now)!
-        #expect(trend.resets == [start])
+        #expect(trend.resets.map(\.at) == [start])
         #expect(trend.span == QuotaTrend.Span(start: start, end: seen.addingTimeInterval(600), gain: 26))
         #expect(amounts(trend) == ["2026-12-17": 26])
         #expect(trend.days.first { $0.amount > 0 }?.includesOffline == true)
@@ -407,7 +407,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         try await box.see(26, at: seen.addingTimeInterval(600), resetsAt: seen.addingTimeInterval(week), duration: nil)
         let now = seen.addingTimeInterval(700)
         let trend = QuotaTrend.percent(try await box.rows(now: now), now: now, calendar: utc, usageAsOf: now)!
-        #expect(trend.resets == [seen])
+        #expect(trend.resets.map(\.at) == [seen])
         #expect(trend.span == QuotaTrend.Span(start: seen, end: seen.addingTimeInterval(600), gain: 6))
     }
 
@@ -812,6 +812,139 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         #expect(mixed.priceCoverage == .partial)
         #expect(UsageTotals(input: 10, cost: 1).priceCoverage == .full)
         #expect(UsageTotals().priceCoverage == .full)
+    }
+}
+
+// MARK: - 重置的分段底板
+
+/// 语言是全局的：读完数据再切换，之后不能有 `await`，否则会和别的测试互相干扰。
+@MainActor @Suite struct QuotaResetTests {
+    private typealias Reset = QuotaTrend.Reset
+
+    private func trend(_ box: Box, _ now: Date, _ calendar: Calendar = utc) async throws -> QuotaTrend {
+        try #require(QuotaTrend.percent(try await box.rows(now: now), now: now, calendar: calendar))
+    }
+
+    /// 知道时刻的写时刻，在线时发现的带 ~，只有离线期间的不写时刻。
+    @Test func resetTimes() async throws {
+        let start = date("2026-12-25T19:00:00Z"), reset = date("2026-12-27T09:00:00Z"), box = Box()
+        // 25 日 19:00 关机前 60%，26 日开机只剩 6%：用了重置卡，不知道是哪天几点。
+        for (used, hours) in [(60.0, 0.0), (6, 15), (15, 16)] { try await box.see(used, at: start + hours * 3600, resetsAt: reset) }
+        // 27 日重置时也没开机，但厂商给了重置时间；同一天晚上在线用了重置卡。第二天只是关机，没有重置。
+        for (used, minutes) in [(3.0, 120.0), (40, 720), (41, 730), (1, 740), (5, 1440)] { try await box.see(used, at: reset + minutes * 60, resetsAt: reset + week) }
+        let trend = try await trend(box, reset + 86400)
+        defer { I18n.shared.preview(nil) }
+        I18n.shared.preview("zh-CN")
+        func texts(_ day: Int, _ calendar: Calendar = utc) -> String {
+            QuotaTrendCard.resetTexts(trend.resets, on: calendar.date(from: DateComponents(year: 2026, month: 12, day: day))!, calendar).joined(separator: " · ")
+        }
+        #expect((24...28).map { texts($0) } == ["", "离线期间重置", "离线期间重置", "09:00 / ~21:20 重置", ""])
+        // 换时区后日期和时刻一起变，晚上那次到了第二天。
+        #expect((25...28).map { texts($0, calendar("Asia/Shanghai")) } == ["", "离线期间重置", "17:00 重置", "~05:20 重置"])
+    }
+
+    /// 厂商没给周期长度，在线时换了周期：不是离线，但时刻是估的。
+    @Test func unknownCycleLengthIsAnEstimate() async throws {
+        let reset = date("2026-12-27T09:00:00Z"), box = Box()
+        try await box.see(50, at: reset - 300, resetsAt: reset, duration: nil)
+        try await box.see(2, at: reset + 300, resetsAt: reset + 30 * 86400, duration: nil)
+        #expect(try await trend(box, reset + 300).resets == [Reset(at: reset + 300, isExact: false, offlineFrom: nil)])
+    }
+
+    /// 离线正好到零点恢复：两天都可能；夏令时那天按当地日期算。
+    @Test func offlineResetCoversEveryDay() {
+        let berlin = calendar("Europe/Berlin")
+        func days(_ from: String, _ to: String) -> [Int] {
+            let reset = Reset(at: date(to), isExact: false, offlineFrom: date(from))
+            return (23...28).filter { reset.mayBe(on: berlin.date(from: DateComponents(year: 2026, month: 10, day: $0))!, berlin) }
+        }
+        #expect(days("2026-10-24T21:30:00Z", "2026-10-25T23:00:00Z") == [24, 25, 26])
+        #expect(days("2026-10-24T22:00:00Z", "2026-10-25T22:59:00Z") == [25])
+    }
+
+    /// 留空隙不能吞掉短周期。1 个单位是 1 秒。
+    @Test func platesKeepShortCycles() {
+        func show(_ resets: (Double, Double?)...) -> [[CGFloat]] {
+            let zero = Date(timeIntervalSince1970: 0)
+            let resets = resets.map { at, from in Reset(at: zero + at, isExact: true, offlineFrom: from.map { zero + $0 }) }
+            return QuotaTrendCard.plates(resets, width: 100, gap: 4, position: { CGFloat($0.timeIntervalSince1970) }).map { [$0.start, $0.end] }
+        }
+        #expect(show() == [[0, 100]])
+        #expect(show((40, nil)) == [[0, 36], [40, 100]])
+        #expect(show((40, nil), (45, nil), (46, nil)) == [[0, 36], [40, 42], [45, 45.5], [46, 100]])
+        #expect(show((99.5, nil)) == [[0, 95.5], [99.5, 100]])
+        #expect(show((40, 20), (60, 59.5)) == [[0, 20], [40, 56], [60, 100]])
+        #expect(show((40, -10)) == [[0, 0], [40, 100]])
+    }
+
+    // MARK: 画出来的样子
+
+    /// 订阅详情页里的宽度，有两个窗口可选。`tokens` 是每天的用量。
+    private func hosting(_ rows: [QuotaSample], now: Date, days: Int = 7, hovering: Date? = nil, tokens: Int = 8_000_000, cost: Double = 61.36) throws -> NSHostingView<AnyView> {
+        let state = AppState.isolated(try #require(UserDefaults(suiteName: "pb-test-\(UUID().uuidString)"))), calendar = state.calendar
+        var snapshot = ProviderSnapshot(fetchedAt: now)
+        snapshot.windows = ["weekly", "model:opus"].map { QuotaWindow(id: $0, label: LocalizedMessage("window.weekly"), usedPercent: 30, resetsAt: now + 3 * 86400, duration: week) }
+        let entry = QuotaStore.Entry(source: QuotaSource(id: UUID(), providerID: "claude", options: [:], addedAt: now), provider: try #require(ProviderRegistry.provider("claude")),
+                                     state: QuotaStore.SourceState(snapshot: snapshot), effectiveRefreshMinutes: 2)
+        var data = QuotaTrendData(samples: ["weekly": rows], now: now, calendar: calendar, usageAsOf: nil)
+        data.usage["weekly"] = Dictionary(uniqueKeysWithValues: data.days.map { ($0, UsageTotals(input: tokens, cost: cost)) })
+        let card = QuotaTrendCard(state: state, entry: entry, data: data, now: now, range: days == 7 ? .sevenDays : .thirtyDays, hoveredTime: hovering)
+        let view = NSHostingView(rootView: AnyView(card.frame(width: 380).fixedSize().usesInterfaceTypesetting()))
+        view.frame = NSRect(origin: .zero, size: view.fittingSize)
+        view.layoutSubtreeIfNeeded()
+        return view
+    }
+
+    private func bitmap(_ view: NSView) throws -> NSBitmapImageRep {
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep
+    }
+
+    /// 系统时间往回调过午夜以后，历史里会有“明天”的重置：不能画到今天，图例也不显示。
+    @Test(arguments: [7, 30]) func resetAfterTodayIsNotDrawn(days: Int) async throws {
+        let midnight = Calendar.current.startOfDay(for: date("2026-12-29T12:00:00Z")), box = Box(), reset = midnight + 60
+        try await box.see(50, at: reset - 3 * 3600, resetsAt: reset)
+        try await box.see(60, at: reset - 300, resetsAt: reset)
+        let before = try await box.rows(now: reset)
+        try await box.see(1, at: reset + 60, resetsAt: reset + week)
+        let after = try await box.rows(now: reset)
+        // 图例占一行，有没有它看高度就知道。
+        func height(_ rows: [QuotaSample], _ now: Date) throws -> CGFloat { try hosting(rows, now: now, days: days).fittingSize.height }
+        #expect(try height(after, midnight - 60) == height(before, midnight - 60))
+        #expect(try height(after, midnight + 300) > height(before, midnight + 300))
+    }
+
+    /// 一天重置几次、文字放不下时，重置和用量都要看得全，图不能跳动。
+    @Test(arguments: Catalog.languages) func resetsDoNotHideUsage(language: String) async throws {
+        let midnight = Calendar.current.startOfDay(for: date("2026-12-28T12:00:00Z")), now = midnight + 2 * 86400 + 16 * 3600
+        /// 12 月 28 日：早上离线时重置一次，12:3x 换周期，17:4x 用重置卡。
+        func rows(minute: Double) async throws -> [QuotaSample] {
+            let box = Box(), reset = midnight + 12.5 * 3600 + minute * 60
+            for (used, hours) in [(40.0, -12.0), (2, -5.25), (33, -0.1)] { try await box.see(used, at: reset + hours * 3600, resetsAt: reset) }
+            for (used, hours) in [(5.0, 0.1), (35, 5.1), (1, 5.25)] { try await box.see(used, at: reset + hours * 3600, resetsAt: reset + week) }
+            return try await box.rows(now: now)
+        }
+        let base = try await rows(minute: 0), later = try await rows(minute: 1), day = midnight + 3600
+        defer { I18n.shared.preview(nil) }
+        I18n.shared.preview(language)
+        let idle = try hosting(base, now: now), hovered = try hosting(base, now: now, hovering: day)
+        #expect(idle.fittingSize == hovered.fittingSize)
+        let a = try bitmap(idle), b = try bitmap(hovered), scale = Double(a.pixelsWide) / 380
+        /// 这几行像素里有没有不同的地方；`left` 以左只有刻度文字。
+        func differ(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, _ y: Range<Double>, width: Double) -> Bool {
+            (Int(y.lowerBound * scale)..<Int(y.upperBound * scale)).contains {
+                memcmp(a.bitmapData! + $0 * a.bytesPerRow, b.bitmapData! + $0 * b.bytesPerRow, Int(width * scale) * a.bitsPerPixel / 8) != 0
+            }
+        }
+        // 说明那行在图的上方，下面的刻度文字一点不动。
+        let caption = 104.0..<136.0, axis = 143.0..<Double(idle.fittingSize.height)
+        #expect(differ(a, b, caption, width: 290))
+        #expect(!differ(a, b, axis, width: 46))
+        // 改掉一个数字，画面不变就说明那个数字没显示出来。
+        #expect(try differ(b, bitmap(hosting(later, now: now, hovering: day)), caption, width: 290), "\(language) 看不到重置时刻")
+        #expect(try differ(b, bitmap(hosting(base, now: now, hovering: day, cost: 61.38)), caption, width: 290), "\(language) 看不到费用")
+        #expect(try differ(b, bitmap(hosting(base, now: now, hovering: day, tokens: 8_100_000)), caption, width: 290), "\(language) 看不到用量")
     }
 }
 

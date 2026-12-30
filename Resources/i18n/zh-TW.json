@@ -210,6 +210,8 @@
   "trend.level.quota": "已用額度",
   "trend.level.balance": "餘額",
   "trend.day.used": "用了 {percent}",
+  "trend.day.reset": "{time} 重置",
+  "trend.day.resetOffline": "離線期間重置",
   "trend.day.spent": "花費 {amount}",
   "trend.toppedUp": "儲值 {amount}",
   "trend.includesOffline": "含離線期間",
