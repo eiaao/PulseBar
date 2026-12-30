@@ -1,7 +1,9 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using static PulseBar.I18n;
 
 namespace PulseBar;
@@ -49,22 +51,85 @@ sealed partial class SettingsWindow
 
     // MARK: 关于与更新
 
-    /// 版本、更新、给脚本用的数据。
     Page AboutPane()
     {
         var updates = state.Updates;
+        var site = I18n.Language.StartsWith("zh", StringComparison.Ordinal) ? "https://pulsebar.top/zh/" : "https://pulsebar.top/";
+        const string repository = "https://github.com/eiaao/PulseBar";
+        var (notes, action) = updates.Available is { } version
+            ? (Controls.Push(t("settings.update.notes"), () => state.Open(AppUpdater.ReleasePage(version))), Controls.Update(updates))
+            : (AboutLink(t("settings.about.currentNotes"), AppUpdater.ReleasePage(updates.Current)), CheckButton(updates));
+        notes.HorizontalAlignment = HorizontalAlignment.Right;
+        var actions = UI.H(8, notes, action);
+        var versionRow = Row("PulseBar " + updates.Current.Text, UpdateDetail(updates), actions);
+        // 给版本号留 100 点，长译文的两个按钮放不下时上下排。
+        actions.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+        var inlineWidth = actions.DesiredSize.Width + 16 + 100;
+        versionRow.SizeChanged += (_, e) =>
+        {
+            var stack = e.NewSize.Width < inlineWidth;
+            actions.Orientation = stack ? Orientation.Vertical : Orientation.Horizontal;
+            action.Margin = stack ? new(0, 6, 0, 0) : new(8, 0, 0, 0);
+        };
+
+        var detail = Wrap(UI.Text(t("settings.about.feedbackDetail"), 11, Theme.TextSecondary));
+        var copy = Controls.Push(t("settings.about.copy"), () => CopyVersion(detail));
+        var star = t("settings.about.star");
+        var label = UI.Text($"★  {star}  ↗", 13, Color.FromRgb(48, 33, 8), FontWeights.SemiBold);
+        var support = UI.Button(UI.Box(label, Color.FromRgb(255, 230, 163), new(14, 8, 14, 8), 8), () => state.Open(repository), star, slow: true);
+
         return new(TitleOf(SettingsPane.About), null,
         [
             Group(null,
-                UI.Lead(12, UI.AppMark(36), Row("PulseBar " + updates.Current.Text, UpdateDetail(updates), updates.Available is not { } version ? CheckButton(updates) : UI.H(8, Controls.Push(t("settings.update.notes"), () => state.Open(AppUpdater.ReleasePage(version))), Controls.Update(updates)))),
+                UI.Lead(12, UI.AppMark(36), versionRow),
                 updates.CheckFailure is { } missed ? Warning(t("settings.update.failed", ("reason", missed.Text))) : null,
                 updates.InstallFailure is { } failure ? Warning(t("popover.updateFailed", ("reason", failure.Text))) : null,
                 Row(t("settings.update.automatic"), t("settings.update.automaticDetail"), UI.Switch(t("settings.update.automatic"), updates.IsAutomatic, () => _ = updates.SetAutomatic(!updates.IsAutomatic)))),
+            Group(t("settings.about.project"),
+                AboutLinks(AboutLink(t("settings.about.website"), site, Icons.Globe),
+                    AboutLink("X · @aming_ai", "https://x.com/aming_ai"),
+                    AboutLink(t("settings.about.source"), repository, Icons.Link)),
+                UI.Between(Wrap(UI.Text(t("settings.about.like"), 13, Theme.TextPrimary)), support, 16)),
+            Group(t("settings.about.help"),
+                AboutLinks(AboutLink(t("settings.about.guide"), site + "tools/#providers", Icons.File),
+                    AboutLink(t("settings.about.faq"), site + "faq/", Icons.Question),
+                    AboutLink(t("settings.about.privacy"), site + "privacy/", Icons.Key)),
+                UI.Between(UI.V(2, Wrap(UI.Text(t("settings.about.feedback"), 13, Theme.TextPrimary)), detail),
+                    UI.H(10, copy, AboutLink(t("settings.about.issues"), repository + "/issues")), 16)),
             Group(t("settings.statusFile.group"),
                 Row(t("settings.statusFile.title"), t("settings.statusFile.detail"), UI.H(8, state.WritesStatusFile ? Controls.Push(t("settings.statusFile.reveal"), state.RevealStatusFile) : null,
                     UI.Switch(t("settings.statusFile.title"), state.WritesStatusFile, () => state.WritesStatusFile = !state.WritesStatusFile))),
                 state.StatusFileError is { } unwritten ? Warning(t("settings.statusFile.failed", ("reason", unwritten.Text))) : null),
         ]);
+    }
+
+    Button AboutLink(string title, string url, string? icon = null)
+    {
+        FrameworkElement label = Wrap(UI.Text(title + " ↗", 12, Theme.Cyan, FontWeights.Medium));
+        if (icon is not null) label = UI.Lead(5, UI.Icon(icon, 12, Theme.Cyan), label);
+        var button = UI.Button(label, () => state.Open(url), title, slow: true);
+        button.VerticalAlignment = VerticalAlignment.Center;
+        return button;
+    }
+
+    static Grid AboutLinks(Button left, Button middle, Button right)
+    {
+        middle.HorizontalAlignment = HorizontalAlignment.Center;
+        var links = UI.Columns(10, left, middle, right);
+        links.ColumnDefinitions[0].Width = links.ColumnDefinitions[^1].Width = GridLength.Auto;
+        return links;
+    }
+
+    async void CopyVersion(TextBlock detail)
+    {
+        try
+        {
+            Clipboard.SetText($"PulseBar {state.Updates.Current.Text} · Windows {Environment.OSVersion.Version} · {RuntimeInformation.OSArchitecture}");
+            detail.Text = t("settings.about.copied");
+        }
+        catch (ExternalException) { detail.Text = t("settings.about.copyFailed"); }
+        await Task.Delay(2000);
+        detail.Text = t("settings.about.feedbackDetail");
     }
 
     /// 要到系统设置里才能改的问题，给一个直接过去的按钮。

@@ -221,8 +221,10 @@ sealed partial class SettingsWindow : Window
         };
         var icon = UI.Icon(glyph, 13, on ? Theme.Cyan : Theme.TextSecondary);
         var problems = Problems(state, p);
-        UIElement badge = problems == 0 ? new Border() : UI.Box(UI.Text($"{problems}", 10, Colors.Black, FontWeights.Bold), Theme.Amber, new(5, 0, 5, 1), 8);
-        var row = UI.Between(UI.H(9, icon, UI.Text(TitleOf(p), 13, on ? Theme.TextPrimary : Theme.TextSecondary, on ? FontWeights.SemiBold : null)), badge);
+        var badge = problems == 0 ? new Border() : UI.Box(UI.Text($"{problems}", 10, Colors.Black, FontWeights.Bold), Theme.Amber, new(5, 0, 5, 1), 8);
+        var title = UI.Text(TitleOf(p), 13, on ? Theme.TextPrimary : Theme.TextSecondary, on ? FontWeights.SemiBold : null);
+        if (p == SettingsPane.About) badge.VerticalAlignment = VerticalAlignment.Center;
+        var row = UI.Between(p == SettingsPane.About ? UI.Lead(9, icon, Wrap(title)) : UI.H(9, icon, title), badge);
         return UI.Button(UI.Box(row, on ? Theme.CardElevated : Colors.Transparent, new(10, 7, 9, 7), 7), () => Go(SettingsTarget.Of(p)), TitleOf(p), slow: true);
     }
 

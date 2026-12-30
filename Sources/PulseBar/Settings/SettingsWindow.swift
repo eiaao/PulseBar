@@ -165,7 +165,7 @@ struct SettingsView: View {
                 Text(pane.title)
                     .font(.system(size: 13, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
-                    .lineLimit(1)
+                    .lineLimit(pane == .about ? 2 : 1)
                     .minimumScaleFactor(0.7)
                 Spacer(minLength: 0)
                 if problems > 0 {
