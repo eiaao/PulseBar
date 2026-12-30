@@ -248,7 +248,7 @@ static partial class KeyProviders
         var hasWindows = quota.Items("windows").Any();
         if (buckets.Count == 0) throw new ProviderException(Msg.Of(hasWindows ? "provider.stepfun.windowsUnsupported" : "provider.stepfun.noPlan"));
 
-        // 只有国内站，和控制台一样按北京时间写。官方价格页用 M（百万）写 Credit。
+        // 只有中国站，和控制台一样按北京时间写。官方价格页用 M（百万）写 Credit。
         static string Beijing(double ms) => DateTimeOffset.FromUnixTimeMilliseconds((long)ms).ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
         static string Credits(double value) => Parse.Credits(value / 1_000_000) + "M";
         var snapshot = new ProviderSnapshot(plan.Str("name") is { } name ? ShortPlan(name) : null, now);

@@ -8,6 +8,9 @@ namespace PulseBar;
 public static class App
 {
     public static readonly string Name = typeof(App).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(a => a.Key == "AppName").Value!;
+
+    /// 实测自动更新和发布演练的安装名。这样的包装到谁的电脑上都会跑，不能读宿主和 WSL 的真实用量。
+    public static bool Rehearsal(string appName) => appName is "PulseBarUpdateTest" or "PulseBarRehearsal";
 }
 
 /// 检查更新的开关和上次的结果，存在 settings.json。

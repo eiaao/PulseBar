@@ -82,6 +82,8 @@ sealed class AppState : ISyncHost, IDisposable
     public Msg? Error { get; set; }
     public DateTimeOffset? LastUpdated { get; private set; }
     public bool Demo { get; }
+    /// 自动更新的测试包（PulseBarUpdateTest、PulseBarRehearsal）：不扫描用量。更新、额度、登录项和凭据照常，那些正是要实测的。
+    readonly bool rehearsal;
     public bool Refreshing => states.Values.Any(s => s.Fetching);
 
     static string Version { get; } = typeof(AppState).Assembly.GetName().Version!.ToString(3);
@@ -98,9 +100,11 @@ sealed class AppState : ISyncHost, IDisposable
         catch (Win32Exception e) { Error = Msg.From(e); Changed?.Invoke(); }
     }
 
-    public AppState(string directory, bool demo = false)
+    /// `rehearsal`：按自动更新测试包对待，测试里直接指定；没指定时看安装名（`App.Name`）。
+    public AppState(string directory, bool demo = false, bool rehearsal = false)
     {
         (this.directory, Demo) = (directory, demo);
+        this.rehearsal = rehearsal || App.Rehearsal(App.Name);
         settings = Load();
         settings.Strip = settings.Strip.Checked();
         settings.RefreshMinutes = Math.Clamp(settings.RefreshMinutes, MinMinutes, MaxMinutes);
@@ -827,7 +831,8 @@ sealed class AppState : ISyncHost, IDisposable
     /// `reread`：手动“重新扫描”，把现存日志全部重读一遍。
     public async Task RefreshUsage(bool reread = false)
     {
-        if (Demo) return;
+        // 演示不扫；自动更新的测试包可能装到谁的电脑上，不读宿主和 WSL 的真实用量，也不探测 WSL 的家目录。
+        if (Demo || rehearsal) return;
         rereadAll |= reread;
         if (scanning) { scanAgain = true; return; }
         scanning = true;

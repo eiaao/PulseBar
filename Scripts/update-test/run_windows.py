@@ -24,7 +24,7 @@ PACKAGE = f"top.pulsebar.{NAME}-{NEW}-full.nupkg"
 def build():
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
-    # 和 docs/release.md 里给 Owner 的命令得到的格式相同。
+    # 和 docs/release.md 里生成更新密钥的命令得到的格式相同。
     keys = "foreach ($n in 'key', 'other') { $k = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256); Set-Content \"$n.pem\" $k.ExportECPrivateKeyPem(); Set-Content \"$n.pub\" $k.ExportSubjectPublicKeyInfoPem() }"
     subprocess.run(["pwsh", "-NoProfile", "-Command", keys], cwd=WORK, check=True)
     env = {**os.environ, "WINDOWS_UPDATE_KEY": (WORK / "key.pem").read_text(), "RELEASE": "1"}
@@ -177,9 +177,9 @@ def run():
     (WORK / "shots").mkdir(exist_ok=True)
 
     print("安装旧版")
-    # 面板悬浮，一启动就开着；不扫描这台电脑的日志，不占快捷键。假的 DeepSeek key 用来看新版读不读得到凭据。
+    # 面板悬浮，一启动就开着；不占快捷键。测试包在 AppState 里按安装名隔离，不读这台电脑的日志，也不探测 WSL。假的 DeepSeek key 用来看新版读不读得到凭据。
     DATA.mkdir()
-    (DATA / "settings.json").write_text(json.dumps({"Language": "zh-CN", "RefreshMinutes": 7, "HotKey": None, "DisabledUsage": ["claude", "codex", "agy"], "Dock": {"X": 60, "Y": 60},
+    (DATA / "settings.json").write_text(json.dumps({"Language": "zh-CN", "RefreshMinutes": 7, "HotKey": None, "Dock": {"X": 60, "Y": 60},
         "Quotas": [{"Id": "test-key", "Provider": "deepseek", "ConsentedAt": "2026-01-01T00:00:00+00:00"}]}), "utf-8")
     save_key()
     subprocess.run([next((WORK / OLD / "release").glob("*setup*.exe")), "--silent"], timeout=60, check=True)
