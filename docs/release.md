@@ -58,7 +58,7 @@ GitHub 的 `xcode-27` 机器有时排队 15 分钟也分不到，任务会变成
 
 ## 发布演练
 
-用正式的签名、公证和下载路径，把“旧版更新到新版”在两端各走一遍。第一次正式发版前必须做，以后改了打包、签名或更新的代码再做。
+用正式的签名、公证和下载路径，把“旧版更新到新版”在两端各走一遍。第一次用新的发布环境前必须做，以后改了打包、签名或更新的代码再做。
 
 演练版叫 `PulseBarRehearsal`，标识是 `top.pulsebar.PulseBarRehearsal`，数据目录、登录项和凭据都和正式版分开。它放在固定的预发布 `rehearsal` 里，每次重新建。应用和官网只看最新的正式版，看不到它；GitHub 的 Releases 页面上能看到，标题写明不要安装，演练完就删。
 
@@ -80,7 +80,7 @@ GitHub 的 `xcode-27` 机器有时排队 15 分钟也分不到，任务会变成
 
 3. 脚本下载的文件没有“来自网络”的标记，遇不到系统的拦截，所以再像用户那样手动各做一次，用浏览器从 `rehearsal` 下载 9.0.0：
    - **Mac**：拖进“应用程序”再打开，系统应该只问一句要不要打开，不说“无法验证”。随便填一个 DeepSeek key，更新到 9.0.1 后手动刷新，不应该再要钥匙串授权。
-   - **Windows**：**用一台保持默认安全设置的电脑**，装一次、更新一次。安装程序没有签名，SmartScreen 会拦，点“更多信息 → 仍要运行”能装；更新时不应该再拦。开着“智能应用控制”的电脑可能直接不让装，没有放行的办法，遇到了记下来，更新说明里要写。
+   - **Windows**：**用一台保持默认安全设置的电脑**，装一次、更新一次。安装程序没有签名，SmartScreen 拦下时点“更多信息 → 仍要运行”；更新时不应该再拦。开着“智能应用控制”的电脑可能直接不让装，没有放行的办法，遇到了记下来，更新说明里要写。
 4. 收尾。删掉预发布和手动装的演练版：
 
    ```bash
@@ -92,9 +92,9 @@ GitHub 的 `xcode-27` 机器有时排队 15 分钟也分不到，任务会变成
 
    Windows 上在“设置 → 应用”里卸载 `PulseBar PulseBarRehearsal`，再删掉 `%LOCALAPPDATA%\PulseBarRehearsal`。
 
-## 第一次发布前，Owner 要做的
+## 准备发布环境
 
-按顺序做，在 Mac 上的仓库目录里。命令里的 `<…>` 换成自己的；密码和编号由 `gh` 提示输入，不写进命令行。
+新建或重建 `release` 环境时，在 Mac 上的仓库目录里按顺序做。更新密钥已经有的，跳过第 2、3 步的生成，从备份取回私钥再存进 Secret。不要重新生成，后果见第 4 步。命令里的 `<…>` 换成自己的；密码和编号由 `gh` 提示输入，不写进命令行。
 
 **1. 建 `release` 环境，限定谁能用。** 必须最先做：工作流用到不存在的环境时，GitHub 会自动建一个，不带任何限制。
 
@@ -132,7 +132,7 @@ gh secret set WINDOWS_UPDATE_KEY --env release < ~/windows-update-key.pem
 
 **5. 提交两个公钥文件**（`Resources/update-public-key.txt`、`Resources/update-public-key-windows.pem`），推送到 `main`。私钥绝不能进仓库。
 
-**6. Apple 证书**，等开发者账号审核通过。在 Xcode 的 Settings → Accounts → Manage Certificates 里新建 **Developer ID Application**；再到“钥匙串访问”的“我的证书”里把它导出成 `~/developer-id.p12`，设一个密码。第二条命令会提示输入，填的就是这个密码。
+**6. Apple 证书。** 在 Xcode 的 Settings → Accounts → Manage Certificates 里新建 **Developer ID Application**；再到“钥匙串访问”的“我的证书”里把它导出成 `~/developer-id.p12`，设一个密码。第二条命令会提示输入，填的就是这个密码。
 
 ```bash
 base64 -i ~/developer-id.p12 | gh secret set MACOS_CERTIFICATE --env release
@@ -154,7 +154,7 @@ gh secret set MACOS_NOTARY_ISSUER --env release
 
 **9. 做一遍上面的发布演练**，包括在默认安全设置的 Windows 上手动装一次、更新一次。
 
-**10. 按最上面的步骤发第一个正式版。** 已经装了 0.2.0 的要手动换一次。发布后在默认安全设置的 Windows 上，用官网的链接再装一次；这一版还没有更新的版本，应用内更新要到下一次发版才测得到，所以第 9 步不能省。
+**10. 按最上面的步骤发正式版。** 发布后在默认安全设置的 Windows 上，用官网的链接再装一次。刚发的版本后面没有更新的版本，从它往后更新要到下一次发版才测得到，所以第 9 步不能省。
 
 ## Secrets
 
@@ -191,12 +191,12 @@ gh secret set MACOS_NOTARY_ISSUER --env release
 | 钥匙串（API key、同步码） | 正常 | 每一条都要重新授权 | 再授权一次，以后的版本不再问 |
 | 通知 | 系统照常询问 | 按标识记，保留 | 保留 |
 | 登录时打开 | 正常 | 保留 | 保留 |
-| 局域网同步 | 会问权限，没实测 | 可能又问 | 可能又问一次 |
+| 局域网同步（依据文档） | 会问权限 | 可能又问 | 可能又问一次 |
 
 - Developer ID 一列是用 Apple Development 证书代替测的，“不再拦”依据的是 Apple 的公证说明。
 - 钥匙串授权框选“始终允许”。只点“允许”的，下次启动还会问；拒绝了就读不到：API key 手动刷新就会再问，同步码要退出再打开 PulseBar 才会再问。不要为了免授权去删掉来源重新添加，那样会连同它的额度历史一起删掉。固定 designated requirement、自签名证书都试过，换版本照样要授权，所以没有采用。
 - 系统的通知询问没理会，就算不允许，以后不再弹；到“系统设置 → 通知”里打开。
-- 局域网权限没有实测：macOS 27.2 以前，记录留下后没法删。[TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) 说它按代码签名认应用，ad-hoc 签名认不稳。
+- 局域网权限一行依据 [TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)：系统按代码签名认应用，ad-hoc 签名认不稳。macOS 27.2 以前，记录留下后没法删。
 - 没用访达拖进“应用程序”就打开的，会从一个临时路径运行，登录项也登记在那里。
 - 应用自己更新到下一版时不会再被拦；上表“又被拦一次”说的是手动下载。
 
@@ -214,6 +214,26 @@ gh secret set MACOS_NOTARY_ISSUER --env release
 
 钥匙串条目的 service 和队列标签仍叫 `com.local.pulsebar.*`：用户看不到，改了只会多一次搬运，搬运时读旧条目一样要授权。
 
+## 从 0.2.0 升级
+
+0.2.0 不能自己更新，要手动装一次新版。订阅、设置、历史记录和存过的 key 都会保留。几台电脑一起同步的，每台都要更新：较新的电脑同步来 0.2.0 不认识的工具时，Windows 上的 0.2.0 打开用量页可能会闪退。
+
+**macOS**
+
+1. 退出 PulseBar，用新版替换“应用程序”里的旧版。
+2. 钥匙串授权框选“始终允许”，每个 API key 和同步码各问一次。以后的版本不再问。
+3. 用多机同步的，系统可能会再问一次本地网络权限，选允许。
+
+**Windows**
+
+0.2.0 是用户自己解压的文件夹。安装程序装在另一个位置，不动那个文件夹。
+
+1. 打开过“登录时打开”的，先在 0.2.0 里关掉，再从托盘图标退出它。它还在运行时，新版打不开。
+2. 运行安装程序。
+3. 需要的话，在“配置 → 通用”里重新打开“登录时打开”。漏了第一步的，这样做也会换掉旧的登录项。
+4. 用多机同步的，看一下“配置 → 设备”。防火墙按程序的位置放行，可能要点一次“允许局域网连接”。
+5. 新版用起来没问题后，删掉当初解压的文件夹。不要删 `%LOCALAPPDATA%\PulseBar`，设置和历史记录在那里。
+
 ## 在本机打包
 
 ```bash
@@ -230,7 +250,7 @@ Windows 版在 Windows 上用 PowerShell 7.4 或更新的版本跑 `Scripts/buil
 
 - 没设 `WINDOWS_UPDATE_KEY` 时只出安装程序和完整包，不出更新清单。没有公钥时也能打，应用不能自己更新，设置里会写明。
 - `RELEASE=1` 是正式发布用的：缺公钥、缺私钥、两者对不上，都报错停下。
-- 以后有了代码签名证书，设好 `WINDOWS_CERTIFICATE` 两项就会签，文件名不再带 `-unsigned`，已经装好的未签名版照常更新过去。证书不是 `.pfx` 文件的（现在多半在云端），把脚本里的 `--signParams` 换成 `--signTemplate` 或 `--azureTrustedSignFile`。还没有用真证书跑过。
+- 以后有了代码签名证书，设好 `WINDOWS_CERTIFICATE` 两项就会签，文件名不再带 `-unsigned`，已经装好的未签名版照常更新过去。证书不是 `.pfx` 文件的（现在多半在云端），把脚本里的 `--signParams` 换成 `--signTemplate` 或 `--azureTrustedSignFile`。第一次启用证书时，先做一遍发布演练。
 
 ## 检查和安装更新
 

@@ -34,8 +34,8 @@ Shows how much quota you have left across your AI coding tools, and how many tok
 - **Light, dark or system appearance** for the popover and settings window.
 
 <p align="center">
-  <strong>Quota details and daily trend</strong><br><br>
-  <img src="docs/screenshots/en/quota-detail.png" width="408" alt="Claude quota details with pace markers, daily trend charts, tokens per 5-hour session and reset credits">
+  <strong>Compact quotas, usage and daily trend</strong><br><br>
+  <img src="docs/screenshots/en/quota-detail.png" width="408" alt="Claude subscription details: a compact quota card, tokens and estimated value by model, and the daily trend">
 </p>
 
 <p align="center">
@@ -212,16 +212,17 @@ PB_SAMPLE_HOME="/path/to/sample-home" PB_SAMPLE_DB="/path/to/output.sqlite" swif
 root="$(mktemp -d)"
 mkdir -p "$root/home" "$root/support"
 
-HOME="$root/home" \
-CFFIXED_USER_HOME="$root/home" \
-PULSEBAR_SUPPORT_DIR="$root/support" \
-dist/PulseBar.app/Contents/MacOS/PulseBar --snapshot "$root/out" --lang en-US
+env -u CODEX_HOME -u COPILOT_HOME -u KIMI_CODE_HOME -u XDG_DATA_HOME \
+  HOME="$root/home" \
+  CFFIXED_USER_HOME="$root/home" \
+  PULSEBAR_SUPPORT_DIR="$root/support" \
+  dist/PulseBar.app/Contents/MacOS/PulseBar --snapshot "$root/out" --lang en-US
 
 open "$root/out"
 ```
 
 - `PULSEBAR_SUPPORT_DIR` isolates source settings, the quota cache and databases.
-- `CFFIXED_USER_HOME` changes where local logs are read from. Unset `CODEX_HOME` first if your shell sets it, or Codex logs are still read from there.
+- `CFFIXED_USER_HOME` changes where local logs are read from. `CODEX_HOME`, `COPILOT_HOME`, `KIMI_CODE_HOME` and `XDG_DATA_HOME` take priority over it, so `env -u` removes them for this command only. Your shell keeps its values.
 - **Preferences are not isolated** by these variables. A packaged app shares `top.pulsebar.app` with your installed copy; use a test bundle with a different bundle identifier if that matters.
 - Always pass `--snapshot`. Without it the app starts normally, and may read the Keychain and request quotas.
 - Add `--light` for the light appearance. `--lang` accepts any supported language, or `qps-ploc`, a pseudo-language for finding layout problems.

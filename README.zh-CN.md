@@ -34,8 +34,8 @@
 - **外观**：弹窗和配置窗口可选跟随系统、浅色、深色。
 
 <p align="center">
-  <strong>额度详情与每日变化</strong><br><br>
-  <img src="docs/screenshots/zh-CN/quota-detail.png" width="408" alt="Claude 额度详情：时间进度、每日变化、5 小时每轮 token 和重置卡">
+  <strong>紧凑额度、用量和每日变化</strong><br><br>
+  <img src="docs/screenshots/zh-CN/quota-detail.png" width="408" alt="Claude 订阅详情：紧凑的额度卡片，按模型列出的 token 和折算费用，以及每日变化">
 </p>
 
 <p align="center">
@@ -212,16 +212,17 @@ PB_SAMPLE_HOME="/path/to/sample-home" PB_SAMPLE_DB="/path/to/output.sqlite" swif
 root="$(mktemp -d)"
 mkdir -p "$root/home" "$root/support"
 
-HOME="$root/home" \
-CFFIXED_USER_HOME="$root/home" \
-PULSEBAR_SUPPORT_DIR="$root/support" \
-dist/PulseBar.app/Contents/MacOS/PulseBar --snapshot "$root/out" --lang zh-CN
+env -u CODEX_HOME -u COPILOT_HOME -u KIMI_CODE_HOME -u XDG_DATA_HOME \
+  HOME="$root/home" \
+  CFFIXED_USER_HOME="$root/home" \
+  PULSEBAR_SUPPORT_DIR="$root/support" \
+  dist/PulseBar.app/Contents/MacOS/PulseBar --snapshot "$root/out" --lang zh-CN
 
 open "$root/out"
 ```
 
 - `PULSEBAR_SUPPORT_DIR` 隔离来源配置、额度缓存和数据库。
-- `CFFIXED_USER_HOME` 改变读取本机日志的位置。终端里设置了 `CODEX_HOME` 时要先取消，否则仍会读那里的 Codex 日志。
+- `CFFIXED_USER_HOME` 改变读取本机日志的位置。`CODEX_HOME`、`COPILOT_HOME`、`KIMI_CODE_HOME`、`XDG_DATA_HOME` 比它优先，所以用 `env -u` 去掉，只对这一条命令生效，不影响当前终端。
 - **偏好设置不受这些变量隔离。** 打包的应用和已安装的版本共用 `top.pulsebar.app`；需要隔离时，换一个 bundle identifier 打测试包。
 - 一定要带 `--snapshot`。不带就是正常启动，可能读取钥匙串并请求额度。
 - 加 `--light` 渲染浅色。`--lang` 可选任一正式语种，或检查布局用的伪语言 `qps-ploc`。
