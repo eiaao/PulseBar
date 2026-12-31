@@ -130,6 +130,7 @@
   "quota.ago.days": "il y a {days} j",
   "quota.reset.unknown": "Réinitialisation inconnue",
   "quota.reset.soon": "Réinit. imminente",
+  "quota.reset.due": "Réinit. passée, à actualiser",
   "quota.reset.in": "Réinit. dans {duration}",
   "quota.pace.over": "+{points} pts vs rythme",
   "quota.pace.expected": "À un rythme régulier, il resterait {percent} % à ce stade",
@@ -325,6 +326,10 @@
   "statusBar.quota": "Anneaux de quota",
   "statusBar.tokens": "Tokens du jour",
   "statusBar.today": "Auj.",
+  "statusBar.awaiting": "À act.",
+  "statusBar.tip.current": "{name} : {percent} % restants",
+  "statusBar.tip.lastKnown": "{name} : dernière lecture {percent} % ({ago}), pas de mise à jour depuis",
+  "statusBar.tip.awaiting": "{name} : réinitialisation passée, nouveau quota pas encore lu (dernière lecture {ago})",
 
   "settings.windowTitle": "Réglages de PulseBar",
   "settings.pane.general": "Général",

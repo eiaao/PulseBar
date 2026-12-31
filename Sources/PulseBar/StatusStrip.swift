@@ -39,7 +39,8 @@ struct StatusBarItem: Codable, Equatable, Identifiable {
 /// 状态栏图像：额度是“环 + 百分比”，用量是“数值在上、名称在下”。
 enum StatusStrip {
     enum Segment: Equatable {
-        case quota(providerID: String, remaining: Double)
+        /// `remaining` 为 nil：待刷新，没有能写的数。`note` 写在百分比下面。`isCurrent` 为假时整个变淡，也不用告急的颜色。
+        case quota(providerID: String, remaining: Double?, note: String? = nil, isCurrent: Bool = true)
         case metric(value: String, name: String)
     }
 
@@ -51,7 +52,7 @@ enum StatusStrip {
     static func draw(_ segments: [Segment], onDark: Bool) -> NSImage {
         // logo 只能在主线程取，先备好；绘制可能发生在别处。
         let logos = segments.map { segment -> NSImage? in
-            if case let .quota(id, _) = segment { return ProviderBrands.logoImage(for: id, onDark: onDark) }
+            if case let .quota(id, _, _, _) = segment { return ProviderBrands.logoImage(for: id, onDark: onDark) }
             return nil
         }
         let widths = segments.map(width)
@@ -65,8 +66,8 @@ enum StatusStrip {
                 var x: CGFloat = 2
                 for (index, segment) in segments.enumerated() {
                     switch segment {
-                    case let .quota(id, remaining):
-                        drawQuota(brand: ProviderBrands.brand(for: id), logo: logos[index], remaining: remaining, base: base, x: x)
+                    case let .quota(id, remaining, note, isCurrent):
+                        drawQuota(brand: ProviderBrands.brand(for: id), logo: logos[index], remaining: remaining, note: note, isCurrent: isCurrent, base: base, x: x)
                     case let .metric(value, name):
                         let (value, name) = (metricValue(value, base), metricName(name, base))
                         value.draw(at: NSPoint(x: x + (widths[index] - value.size().width) / 2, y: 8.5))
@@ -88,13 +89,16 @@ enum StatusStrip {
 
     private static func width(_ segment: Segment) -> CGFloat {
         switch segment {
-        case let .quota(_, remaining): return ringSize + ringTextGap + ceil(percent(remaining, .black).size().width)
+        case let .quota(_, remaining, note, _):
+            guard let note else { return ringSize + ringTextGap + ceil(percent(remaining, .black).size().width) }
+            return ringSize + ringTextGap + ceil(max(metricValue(percentText(remaining), .black).size().width, metricName(note, .black).size().width))
         case let .metric(value, name): return ceil(max(metricValue(value, .black).size().width, metricName(name, .black).size().width))
         }
     }
 
-    private static func percent(_ remaining: Double, _ color: NSColor) -> NSAttributedString {
-        text(MetricFormat.percent(remaining), size: 11.5, .bold, color)
+    private static func percentText(_ remaining: Double?) -> String { remaining.map(MetricFormat.percent) ?? "—" }
+    private static func percent(_ remaining: Double?, _ color: NSColor) -> NSAttributedString {
+        text(percentText(remaining), size: 11.5, .bold, color)
     }
 
     private static func metricValue(_ value: String, _ color: NSColor) -> NSAttributedString { text(value, size: 10.5, .bold, color) }
@@ -108,7 +112,7 @@ enum StatusStrip {
         ])
     }
 
-    private static func drawQuota(brand: ProviderBrand, logo: NSImage?, remaining: Double, base: NSColor, x: CGFloat) {
+    private static func drawQuota(brand: ProviderBrand, logo: NSImage?, remaining: Double?, note: String?, isCurrent: Bool, base: NSColor, x: CGFloat) {
         let ringRect = NSRect(x: x, y: (height - ringSize) / 2, width: ringSize, height: ringSize).insetBy(dx: 1, dy: 1)
         let center = NSPoint(x: ringRect.midX, y: ringRect.midY)
         let radius = ringRect.width / 2
@@ -120,12 +124,12 @@ enum StatusStrip {
         track.stroke()
 
         // 从正上方顺时针画剩余额度
-        if remaining > 0.5 {
+        if let remaining, remaining > 0.5 {
             let arc = NSBezierPath()
             arc.appendArc(withCenter: center, radius: radius, startAngle: 90, endAngle: 90 - max(0.04, min(1, remaining / 100)) * 360, clockwise: true)
             arc.lineWidth = 1.8
             arc.lineCapStyle = .round
-            (remaining <= 15 ? NSColor.systemRed : remaining <= 30 ? .systemOrange : brand.nsColor).setStroke()
+            (!isCurrent ? base.withAlphaComponent(0.45) : remaining <= 15 ? NSColor.systemRed : remaining <= 30 ? .systemOrange : brand.nsColor).setStroke()
             arc.stroke()
         }
 
@@ -134,14 +138,50 @@ enum StatusStrip {
         if let logo {
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(roundedRect: logoRect, xRadius: 2.2, yRadius: 2.2).addClip()
-            logo.draw(in: logoRect, from: .zero, operation: .sourceOver, fraction: 1)
+            logo.draw(in: logoRect, from: .zero, operation: .sourceOver, fraction: isCurrent ? 1 : 0.55)
             NSGraphicsContext.restoreGraphicsState()
         } else {
             let mono = text(String(brand.monogram.prefix(1)), size: 7.5, .bold, brand.nsColor)
             mono.draw(at: NSPoint(x: center.x - mono.size().width / 2, y: center.y - mono.size().height / 2))
         }
 
-        let label = percent(remaining, remaining <= 15 ? .systemRed : base)
-        label.draw(at: NSPoint(x: x + ringSize + ringTextGap, y: (height - label.size().height) / 2 - 0.5))
+        let color = !isCurrent ? base.withAlphaComponent(0.6) : remaining.map { $0 <= 15 } == true ? .systemRed : base, left = x + ringSize + ringTextGap
+        guard let note else {
+            let label = percent(remaining, color)
+            label.draw(at: NSPoint(x: left, y: (height - label.size().height) / 2 - 0.5))
+            return
+        }
+        metricValue(percentText(remaining), color).draw(at: NSPoint(x: left, y: 8.5))
+        metricName(note, base).draw(at: NSPoint(x: left, y: 0.5))
+    }
+}
+
+extension AppState.QuotaSlot {
+    @MainActor func segment(at now: Date) -> StatusStrip.Segment {
+        .quota(providerID: entry.descriptor.brandID, remaining: reading.remaining, note: note(at: now), isCurrent: reading.state == .current)
+    }
+
+    @MainActor private func note(at now: Date) -> String? {
+        switch reading.state {
+        case .current: nil
+        case .lastKnown: QuotaFormat.shortAgo(reading.readAt, now: now)
+        case .awaiting: t("statusBar.awaiting")
+        }
+    }
+
+    /// 哪个来源的哪个窗口，现在是多少，或者上次是多少。
+    @MainActor func summary(at now: Date) -> String {
+        let name = t("quota.tightestWindow", ["source": entry.title, "window": reading.window.label]), ago = QuotaFormat.shortAgo(reading.readAt, now: now)
+        return switch reading.state {
+        case .current: t("statusBar.tip.current", ["name": name, "percent": Int(reading.window.remainingPercent.rounded())])
+        case .lastKnown: t("statusBar.tip.lastKnown", ["name": name, "percent": Int(reading.window.remainingPercent.rounded()), "ago": ago])
+        case .awaiting: t("statusBar.tip.awaiting", ["name": name, "ago": ago])
+        }
+    }
+
+    /// 旧的另起一行写没更新的原因。
+    @MainActor func tip(at now: Date) -> String {
+        guard reading.state != .current, let problem = entry.readingProblem else { return summary(at: now) }
+        return summary(at: now) + "\n    " + problem.text
     }
 }

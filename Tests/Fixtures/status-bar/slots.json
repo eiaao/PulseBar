@@ -1,0 +1,731 @@
+{
+ "note": "状态栏额度位的样例，两端共用。规则见 docs/status-bar-quota.md。时间都是相对现在的秒数：readAgo 是多久以前读到的，resetsIn 是多久以后重置，负数表示已经过了。error 是最近一次刷新失败的种类。turn：轮换到第几个，没写是 0。expect 按从左到右的次序。",
+ "cases": [
+  {
+   "name": "两个都新鲜：最紧的在前",
+   "slots": 1,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "A",
+     "window": "5h",
+     "state": "current",
+     "remaining": 3
+    }
+   ]
+  },
+  {
+   "name": "A 刷新失败、还没到重置时间：位置给 B",
+   "slots": 1,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 600,
+     "error": "network",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "B",
+     "window": "5h",
+     "state": "current",
+     "remaining": 30
+    }
+   ]
+  },
+  {
+   "name": "有空位时，A 写上次的值，排在后面",
+   "slots": 2,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 600,
+     "error": "network",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "B",
+     "window": "5h",
+     "state": "current",
+     "remaining": 30
+    },
+    {
+     "source": "A",
+     "window": "5h",
+     "state": "lastKnown",
+     "remaining": 3
+    }
+   ]
+  },
+  {
+   "name": "A 失败又过了重置时间：不写旧的 3%，也不猜是满的",
+   "slots": 2,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 10800,
+     "error": "network",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": -60,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "B",
+     "window": "5h",
+     "state": "current",
+     "remaining": 30
+    },
+    {
+     "source": "A",
+     "window": "5h",
+     "state": "awaiting",
+     "remaining": null
+    }
+   ]
+  },
+  {
+   "name": "没有报错，但已过重置时间、下一次刷新还没到",
+   "slots": 2,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 300,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": -60,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "B",
+     "window": "5h",
+     "state": "current",
+     "remaining": 30
+    },
+    {
+     "source": "A",
+     "window": "5h",
+     "state": "awaiting",
+     "remaining": null
+    }
+   ]
+  },
+  {
+   "name": "5 小时的过了重置时间，周额度还没过：看周额度",
+   "slots": 1,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 300,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": -60,
+       "duration": 18000
+      },
+      {
+       "id": "weekly",
+       "label": "window.weekly",
+       "used": 60,
+       "resetsIn": 86400,
+       "duration": 604800
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "A",
+     "window": "weekly",
+     "state": "current",
+     "remaining": 40
+    }
+   ]
+  },
+  {
+   "name": "没有重置时间、刷新失败：仍是上次的值，不当成待刷新",
+   "slots": 2,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 600,
+     "error": "network",
+     "windows": [
+      {
+       "id": "credits",
+       "label": "window.weekly",
+       "used": 97,
+       "resetsIn": null,
+       "duration": null
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "B",
+     "window": "5h",
+     "state": "current",
+     "remaining": 30
+    },
+    {
+     "source": "A",
+     "window": "credits",
+     "state": "lastKnown",
+     "remaining": 3
+    }
+   ]
+  },
+  {
+   "name": "没有重置时间、读得到：照常",
+   "slots": 1,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "credits",
+       "label": "window.weekly",
+       "used": 97,
+       "resetsIn": null,
+       "duration": null
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "A",
+     "window": "credits",
+     "state": "current",
+     "remaining": 3
+    }
+   ]
+  },
+  {
+   "name": "一部分读到了：只看读到的窗口",
+   "slots": 1,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "weekly",
+       "label": "window.weekly",
+       "used": 55,
+       "resetsIn": 86400,
+       "duration": 604800
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 40,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "A",
+     "window": "weekly",
+     "state": "current",
+     "remaining": 45
+    }
+   ]
+  },
+  {
+   "name": "全都断网：按上次的值排，都标成旧的",
+   "slots": 2,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 600,
+     "error": "network",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 600,
+     "error": "network",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "A",
+     "window": "5h",
+     "state": "lastKnown",
+     "remaining": 3
+    },
+    {
+     "source": "B",
+     "window": "5h",
+     "state": "lastKnown",
+     "remaining": 30
+    }
+   ]
+  },
+  {
+   "name": "A 恢复成 92%：按现在的值排",
+   "slots": 2,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 8,
+       "resetsIn": 18000,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "B",
+     "window": "5h",
+     "state": "current",
+     "remaining": 30
+    },
+    {
+     "source": "A",
+     "window": "5h",
+     "state": "current",
+     "remaining": 92
+    }
+   ]
+  },
+  {
+   "name": "每 15 分钟才刷新一次的，16 分钟前读到的仍是现在的",
+   "slots": 1,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 960,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "A",
+     "window": "5h",
+     "state": "current",
+     "remaining": 3
+    }
+   ]
+  },
+  {
+   "name": "没有报错但超过 20 分钟没更新（刚从睡眠醒来、刚启动）",
+   "slots": 1,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 1260,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "B",
+     "window": "5h",
+     "state": "current",
+     "remaining": 30
+    }
+   ]
+  },
+  {
+   "name": "现在的值放不下时，旧的不显示，也不参加轮换",
+   "slots": 1,
+   "turn": 1,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 600,
+     "error": "network",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "C",
+     "provider": "kimi",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 60,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "C",
+     "window": "5h",
+     "state": "current",
+     "remaining": 40
+    }
+   ]
+  },
+  {
+   "name": "旧的轮换时，现在的值不动",
+   "slots": 2,
+   "turn": 1,
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 600,
+     "error": "network",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "C",
+     "provider": "kimi",
+     "readAgo": 600,
+     "error": "network",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 60,
+       "resetsIn": 7200,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "B",
+     "window": "5h",
+     "state": "current",
+     "remaining": 30
+    },
+    {
+     "source": "C",
+     "window": "5h",
+     "state": "lastKnown",
+     "remaining": 40
+    }
+   ]
+  }
+ ]
+}

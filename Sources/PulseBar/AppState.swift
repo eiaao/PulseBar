@@ -101,7 +101,7 @@ final class AppState {
     /// 菜单栏同时显示几个来源（1–5）。
     var menuBarCount: Int {
         didSet {
-            UserDefaults.standard.set(menuBarCount, forKey: "pb.menuBarCount")
+            defaults.set(menuBarCount, forKey: "pb.menuBarCount")
             restartCarouselTimer()
             onMenuBarNeedsUpdate?()
         }
@@ -109,14 +109,14 @@ final class AppState {
     /// 来源比显示数量多时，按间隔换下一组。
     var menuBarRotates: Bool {
         didSet {
-            UserDefaults.standard.set(menuBarRotates, forKey: "pb.menuBarRotates")
+            defaults.set(menuBarRotates, forKey: "pb.menuBarRotates")
             restartCarouselTimer()
             onMenuBarNeedsUpdate?()
         }
     }
     var carouselIntervalSeconds: Int {
         didSet {
-            UserDefaults.standard.set(carouselIntervalSeconds, forKey: "pb.carouselInterval")
+            defaults.set(carouselIntervalSeconds, forKey: "pb.carouselInterval")
             restartCarouselTimer()
         }
     }
@@ -185,11 +185,11 @@ final class AppState {
         // 清除后存的是 JSON 的 null，和“从没设置过”区分开。
         hotKey = defaults.data(forKey: Self.hotKeyKey).map { try? JSONDecoder().decode(HotKey?.self, from: $0) } ?? .standard
 
-        let savedCount = UserDefaults.standard.integer(forKey: "pb.menuBarCount")
+        let savedCount = defaults.integer(forKey: "pb.menuBarCount")
         self.menuBarCount = MenuBarWindow.sizes.contains(savedCount) ? savedCount : 3
-        self.menuBarRotates = UserDefaults.standard.bool(forKey: "pb.menuBarRotates")
+        self.menuBarRotates = defaults.bool(forKey: "pb.menuBarRotates")
 
-        let savedCarousel = UserDefaults.standard.integer(forKey: "pb.carouselInterval")
+        let savedCarousel = defaults.integer(forKey: "pb.carouselInterval")
         self.carouselIntervalSeconds = savedCarousel > 0 ? savedCarousel : 6
 
         quotaStore.onChange = { [weak self] in
@@ -649,14 +649,31 @@ final class AppState {
 
     // MARK: - 状态栏内容
 
-    /// 有剩余百分比的订阅来源，最紧的在前。
-    var menuBarEligibleEntries: [QuotaStore.Entry] {
-        subscriptionEntries.filter { entry in
-            guard entry.tightestRemaining != nil else { return false }
+    /// 状态栏里的一个额度位。
+    struct QuotaSlot {
+        let entry: QuotaStore.Entry
+        let reading: WindowReading
+    }
+
+    /// 读到过额度的订阅来源：现在的值在前，最紧的在前；上次的值、待刷新的依次排在后面。
+    func menuBarCandidates(at now: Date = Date()) -> [QuotaSlot] {
+        subscriptionEntries.compactMap { entry -> QuotaSlot? in
             // 所属机器早就离线的，旧的低额度不能一直占着位置。
-            guard let merged = entry.merged, merged.isRemote else { return true }
-            return merged.devices.contains(where: \.isRecent)
-        }.sorted { $0.tightestRemaining! < $1.tightestRemaining! }
+            if let merged = entry.merged, merged.isRemote, !merged.devices.contains(where: \.isRecent) { return nil }
+            return entry.tightestReading(at: now).map { QuotaSlot(entry: entry, reading: $0) }
+        }.sorted { ($0.reading.state, $0.reading.window.remainingPercent) < ($1.reading.state, $1.reading.window.remainingPercent) }
+    }
+
+    var menuBarEligibleEntries: [QuotaStore.Entry] { menuBarCandidates().map(\.entry) }
+
+    /// 状态栏现在显示的额度位，和还有多少个在后面轮换。现在的值先占位置，旧的只用剩下的：
+    /// 刷新失败留下来的 3% 不能挤掉现在的 30%。
+    /// `size`、`start`：几个位置、轮换到第几个，不写就按设置。
+    func quotaSlots(at now: Date = Date(), size: Int? = nil, start: Int? = nil) -> (shown: [QuotaSlot], rotating: (total: Int, size: Int)?) {
+        let candidates = menuBarCandidates(at: now)
+        let groups = [candidates.filter { $0.reading.state == .current }, candidates.filter { $0.reading.state != .current }]
+        let filled = MenuBarWindow.fill(groups.map(\.count), size: size ?? menuBarCount, start: start ?? (menuBarRotates ? carouselIndex : 0))
+        return (filled.picked.map { groups[$0.group][$0.index] }, filled.rotating)
     }
 
     /// 状态栏现在要画的内容；空的时候显示默认图标。
@@ -664,13 +681,19 @@ final class AppState {
         statusBarItems.filter(\.isOn).flatMap { item -> [StatusStrip.Segment] in
             switch item.kind {
             case .quota:
-                let eligible = menuBarEligibleEntries
-                return MenuBarWindow.indices(start: menuBarRotates ? carouselIndex : 0, size: menuBarCount, total: eligible.count)
-                    .map { .quota(providerID: eligible[$0].descriptor.brandID, remaining: eligible[$0].tightestRemaining!) }
+                let now = Date()
+                return quotaSlots(at: now).shown.map { $0.segment(at: now) }
             case .tokens: return [.metric(value: statusBarMetric(.tokens), name: t("statusBar.today"))]
             case .tpm, .rpm: return [.metric(value: statusBarMetric(item.kind), name: item.kind.title)]
             }
         }
+    }
+
+    /// 鼠标停在状态栏图标上时，逐个写清是哪个来源的哪个窗口、现在是多少；旧的写上次什么时候读到、为什么没更新。
+    var statusStripTip: String? {
+        guard statusBarItems.contains(where: { $0.kind == .quota && $0.isOn }) else { return nil }
+        let now = Date(), lines = quotaSlots(at: now).shown.map { $0.tip(at: now) }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     /// 用量项的当前数值，和用量页一致；还没统计出来时为“—”。
@@ -713,6 +736,7 @@ final class AppState {
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled, let self else { break }
                 await self.quotaStore.refreshAll(force: false)
+                self.onMenuBarNeedsUpdate?() // 没有新结果时，读数也会随时间变旧、过重置点
                 self.updates.checkIfDue()
                 let usageAge = self.usageUpdatedAt.map { Date().timeIntervalSince($0) } ?? .infinity
                 if usageAge >= TimeInterval(max(1, self.refreshIntervalMinutes) * 60) {
@@ -731,9 +755,8 @@ final class AppState {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(seconds))
                 guard !Task.isCancelled, let self else { break }
-                let total = self.menuBarEligibleEntries.count
-                if total > self.menuBarCount {
-                    self.carouselIndex = (self.carouselIndex + self.menuBarCount) % total
+                if let rotating = self.quotaSlots().rotating {
+                    self.carouselIndex = (self.carouselIndex + rotating.size) % rotating.total
                     self.onMenuBarNeedsUpdate?()
                 }
             }

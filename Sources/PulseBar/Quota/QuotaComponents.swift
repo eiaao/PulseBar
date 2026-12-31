@@ -88,7 +88,7 @@ enum QuotaFormat {
     /// 不重置、只会到期的额度写到期时间。
     static func resetText(_ window: QuotaWindow, now: Date = Date(), style: Style = .long) -> String {
         if window.resetsAt != nil {
-            return countdown(window.resetsAt, now: now, style: style).map { t("quota.reset.in", ["duration": $0]) } ?? t("quota.reset.soon")
+            return countdown(window.resetsAt, now: now, style: style).map { t("quota.reset.in", ["duration": $0]) } ?? t("quota.reset.due")
         }
         guard window.expiresAt != nil else { return t("quota.reset.unknown") }
         return countdown(window.expiresAt, now: now, style: style).map { t("quota.credit.expiresIn", ["duration": $0]) } ?? t("quota.credit.expired")
@@ -351,11 +351,12 @@ struct QuotaTile: View {
         let snapshot = entry.state.snapshot
         let tight = snapshot?.tightestWindow
         let status = tight.map { QuotaStatus(remaining: $0.remainingPercent) }
-        // 离线机器的旧额度不再告警，和状态栏一致。
-        let alert = entry.staleAt == nil ? status.flatMap { $0 == .serious || $0 == .critical ? $0.color : nil } : nil
+        // 旧额度不再告警，和状态栏一致。
+        let isCurrent = entry.isCurrent(at: now)
+        let alert = isCurrent ? status.flatMap { $0 == .serious || $0 == .critical ? $0.color : nil } : nil
         VStack(alignment: .leading, spacing: 8) {
             header(snapshot: snapshot, status: status)
-            Group { content(snapshot: snapshot, tight: tight) }.staleDimmed(entry.staleAt != nil)
+            Group { content(snapshot: snapshot, tight: tight) }.staleDimmed(snapshot != nil && !isCurrent)
             Spacer(minLength: 0)
             footer(snapshot)
         }
@@ -420,10 +421,13 @@ struct QuotaTile: View {
             if entry.state.isFetching {
                 ProgressView().controlSize(.mini)
             } else {
-                if entry.state.error != nil { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.amber) }
+                if let problem = entry.readingProblem { Image(systemName: "exclamationmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.amber).hoverTip(problem.text) }
                 if let staleAt = entry.staleAt {
                     StaleAge(at: staleAt, now: now)
-                } else if entry.state.error == nil, let status {
+                } else if let snapshot, !entry.isCurrent(at: now) {
+                    Text(QuotaFormat.shortAgo(snapshot.fetchedAt, now: now)).font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.textSecondary).lineLimit(1).fixedSize()
+                        .hoverTip(QuotaFormat.ago(snapshot.fetchedAt, now: now))
+                } else if entry.readingProblem == nil, let status {
                     StatusChip(status: status)
                 }
             }

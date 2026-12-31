@@ -55,10 +55,9 @@ struct StatusBarPane: View {
     }
 
     private var rotationDetail: String {
-        let total = state.menuBarEligibleEntries.count
-        return total > state.menuBarCount
-            ? t("settings.rings.rotateDetail", ["total": total, "count": state.menuBarCount])
-            : t("settings.rings.rotateNotNeeded", ["total": total])
+        let slots = state.quotaSlots()
+        return slots.rotating.map { t("settings.rings.rotateDetail", ["total": $0.total, "count": $0.size]) }
+            ?? t("settings.rings.rotateNotNeeded", ["total": slots.shown.count])
     }
 
     private func picker(_ selection: Binding<Int>, options: [Int], label: @escaping (Int) -> String) -> some View {

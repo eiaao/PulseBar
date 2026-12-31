@@ -130,6 +130,7 @@
   "quota.ago.days": "vor {days} T.",
   "quota.reset.unknown": "Reset-Zeit unbekannt",
   "quota.reset.soon": "Reset in Kürze",
+  "quota.reset.due": "Reset vorbei, noch nicht aktualisiert",
   "quota.reset.in": "Reset in {duration}",
   "quota.pace.over": "+{points} PP über Tempo",
   "quota.pace.expected": "Bei gleichmäßigem Tempo wären jetzt noch {percent} % übrig",
@@ -325,6 +326,10 @@
   "statusBar.quota": "Kontingentringe",
   "statusBar.tokens": "Token heute",
   "statusBar.today": "Heute",
+  "statusBar.awaiting": "Ausstehend",
+  "statusBar.tip.current": "{name}: {percent} % übrig",
+  "statusBar.tip.lastKnown": "{name}: zuletzt gelesen {percent} % ({ago}), seitdem nicht aktualisiert",
+  "statusBar.tip.awaiting": "{name}: Reset vorbei, neues Kontingent noch nicht gelesen (zuletzt {ago})",
 
   "settings.windowTitle": "PulseBar-Einstellungen",
   "settings.pane.general": "Allgemein",

@@ -130,6 +130,7 @@
   "quota.ago.days": "{days} 天前",
   "quota.reset.unknown": "重置时间未知",
   "quota.reset.soon": "即将重置",
+  "quota.reset.due": "已到重置时间，待刷新",
   "quota.reset.in": "{duration}后重置",
   "quota.pace.over": "超速 +{points} 个百分点",
   "quota.pace.expected": "按时间进度，现在应该还剩 {percent}%",
@@ -325,6 +326,10 @@
   "statusBar.quota": "额度圆环",
   "statusBar.tokens": "今日 token",
   "statusBar.today": "今日",
+  "statusBar.awaiting": "待刷新",
+  "statusBar.tip.current": "{name}：剩余 {percent}%",
+  "statusBar.tip.lastKnown": "{name}：上次读到 {percent}%（{ago}），之后没有更新",
+  "statusBar.tip.awaiting": "{name}：已过重置时间，还没读到新的额度（上次读到是 {ago}）",
 
   "settings.windowTitle": "PulseBar 配置",
   "settings.pane.general": "通用",

@@ -130,6 +130,7 @@
   "quota.ago.days": "{days} д назад",
   "quota.reset.unknown": "Время сброса неизвестно",
   "quota.reset.soon": "Скоро сброс",
+  "quota.reset.due": "Сброс прошёл, ждём обновления",
   "quota.reset.in": "Сброс через {duration}",
   "quota.pace.over": "+{points} п. п. к темпу",
   "quota.pace.expected": "При ровном темпе сейчас оставалось бы {percent} %",
@@ -325,6 +326,10 @@
   "statusBar.quota": "Кольца лимитов",
   "statusBar.tokens": "Токены за сегодня",
   "statusBar.today": "Сегодня",
+  "statusBar.awaiting": "Ждём",
+  "statusBar.tip.current": "{name}: осталось {percent}%",
+  "statusBar.tip.lastKnown": "{name}: последнее значение {percent}% ({ago}), с тех пор не обновлялось",
+  "statusBar.tip.awaiting": "{name}: время сброса прошло, новое значение ещё не получено (последнее: {ago})",
 
   "settings.windowTitle": "Настройки PulseBar",
   "settings.pane.general": "Основные",

@@ -79,14 +79,19 @@ struct QuotasTabView: View {
 
     /// 顶部一行：最先见底的那个窗口，以及出错的来源数。
     private func summaryStrip(_ subs: [QuotaStore.Entry], now: Date) -> some View {
-        let first = subs.filter { $0.tightestRemaining != nil }.min { $0.tightestRemaining! < $1.tightestRemaining! }
+        let first = subs.compactMap { entry in entry.tightestReading(at: now).map { (entry: entry, reading: $0) } }
+            .min { ($0.reading.state, $0.reading.window.remainingPercent) < ($1.reading.state, $1.reading.window.remainingPercent) }
         let errors = state.entries.filter { $0.state.error != nil }.count
         return HStack(spacing: 7) {
-            if let first, let window = first.state.snapshot?.tightestWindow {
-                let status = QuotaStatus(remaining: window.remainingPercent)
+            if let first, first.reading.state != .current {
+                // 一个现在的值都没有：写明是上次的，不当成现在剩余最少的。
+                Image(systemName: "clock.arrow.circlepath").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textMuted)
+                Text(AppState.QuotaSlot(entry: first.entry, reading: first.reading).summary(at: now)).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(1).minimumScaleFactor(0.7)
+            } else if let first {
+                let window = first.reading.window, status = QuotaStatus(remaining: window.remainingPercent)
                 Image(systemName: status.symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(status.color)
                 Text(t("quota.tightest")).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).fixedSize()
-                Text(t("quota.tightestWindow", ["source": first.title, "window": window.label.short])).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1).minimumScaleFactor(0.8)
+                Text(t("quota.tightestWindow", ["source": first.entry.title, "window": window.label.short])).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1).minimumScaleFactor(0.8)
                 RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent).font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(Theme.textPrimary)
             } else {
                 Image(systemName: "hourglass").font(.system(size: 10.5)).foregroundStyle(Theme.textMuted)

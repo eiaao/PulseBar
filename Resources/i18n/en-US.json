@@ -130,6 +130,7 @@
   "quota.ago.days": "{days}d ago",
   "quota.reset.unknown": "Reset time unknown",
   "quota.reset.soon": "Resets soon",
+  "quota.reset.due": "Past reset, not refreshed yet",
   "quota.reset.in": "Resets in {duration}",
   "quota.pace.over": "+{points} pp over pace",
   "quota.pace.expected": "At an even pace, {percent}% would be left by now",
@@ -325,6 +326,10 @@
   "statusBar.quota": "Quota rings",
   "statusBar.tokens": "Tokens today",
   "statusBar.today": "Today",
+  "statusBar.awaiting": "Not refreshed",
+  "statusBar.tip.current": "{name}: {percent}% left",
+  "statusBar.tip.lastKnown": "{name}: last read {percent}% ({ago}), not updated since",
+  "statusBar.tip.awaiting": "{name}: past its reset time, new quota not read yet (last read {ago})",
 
   "settings.windowTitle": "PulseBar Settings",
   "settings.pane.general": "General",

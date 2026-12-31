@@ -86,6 +86,7 @@ final class MenuBarController: NSObject {
     func renderStatusItem() {
         guard let button = statusItem.button else { return }
         let segments = state.statusStrip
+        button.toolTip = state.statusStripTip
 
         if segments.isEmpty {
             let symbol = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "PulseBar")

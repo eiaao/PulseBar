@@ -130,6 +130,7 @@
   "quota.ago.days": "{days}日前",
   "quota.reset.unknown": "リセット時刻は不明",
   "quota.reset.soon": "まもなくリセット",
+  "quota.reset.due": "リセット時刻を過ぎ、更新待ち",
   "quota.reset.in": "{duration}後にリセット",
   "quota.pace.over": "ペース超過 +{points}ポイント",
   "quota.pace.expected": "均等なペースなら、現時点の残りは{percent}%です",
@@ -325,6 +326,10 @@
   "statusBar.quota": "利用枠リング",
   "statusBar.tokens": "今日のトークン",
   "statusBar.today": "今日",
+  "statusBar.awaiting": "更新待ち",
+  "statusBar.tip.current": "{name}：残り {percent}%",
+  "statusBar.tip.lastKnown": "{name}：最後に取得した値は {percent}%（{ago}）。その後は未更新",
+  "statusBar.tip.awaiting": "{name}：リセット時刻を過ぎましたが、新しい値は未取得です（最終取得：{ago}）",
 
   "settings.windowTitle": "PulseBar設定",
   "settings.pane.general": "一般",

@@ -130,6 +130,7 @@
   "quota.ago.days": "{days} g fa",
   "quota.reset.unknown": "Ripristino sconosciuto",
   "quota.reset.soon": "Ripristino a breve",
+  "quota.reset.due": "Reset superato, da aggiornare",
   "quota.reset.in": "Ripristino tra {duration}",
   "quota.pace.over": "+{points} p.p. oltre il ritmo",
   "quota.pace.expected": "A ritmo costante, ora resterebbe il {percent}%",
@@ -325,6 +326,10 @@
   "statusBar.quota": "Anelli delle quote",
   "statusBar.tokens": "Token di oggi",
   "statusBar.today": "Oggi",
+  "statusBar.awaiting": "Da agg.",
+  "statusBar.tip.current": "{name}: residuo {percent}%",
+  "statusBar.tip.lastKnown": "{name}: ultima lettura {percent}% ({ago}), poi nessun aggiornamento",
+  "statusBar.tip.awaiting": "{name}: reset superato, nuova quota non ancora letta (ultima lettura {ago})",
 
   "settings.windowTitle": "Impostazioni di PulseBar",
   "settings.pane.general": "Generali",

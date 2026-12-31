@@ -130,6 +130,7 @@
   "quota.ago.days": "há {days}d",
   "quota.reset.unknown": "Redefinição desconhecida",
   "quota.reset.soon": "Redefine em breve",
+  "quota.reset.due": "Renovação passada, a atualizar",
   "quota.reset.in": "Redefine em {duration}",
   "quota.pace.over": "+{points} p.p. acima do ritmo",
   "quota.pace.expected": "Em ritmo constante, restariam {percent}% agora",
@@ -325,6 +326,10 @@
   "statusBar.quota": "Anéis de cota",
   "statusBar.tokens": "Tokens de hoje",
   "statusBar.today": "Hoje",
+  "statusBar.awaiting": "A atualizar",
+  "statusBar.tip.current": "{name}: resta {percent}%",
+  "statusBar.tip.lastKnown": "{name}: última leitura {percent}% ({ago}), sem atualização desde então",
+  "statusBar.tip.awaiting": "{name}: a renovação passou, nova cota ainda não lida (última leitura {ago})",
 
   "settings.windowTitle": "Ajustes do PulseBar",
   "settings.pane.general": "Geral",

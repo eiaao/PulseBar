@@ -130,6 +130,7 @@
   "quota.ago.days": "hace {days} d",
   "quota.reset.unknown": "Reinicio desconocido",
   "quota.reset.soon": "Se reinicia pronto",
+  "quota.reset.due": "Reinicio pasado, sin actualizar",
   "quota.reset.in": "Se reinicia en {duration}",
   "quota.pace.over": "+{points} p. p. sobre el ritmo",
   "quota.pace.expected": "A ritmo constante, ahora quedaría un {percent} %",
@@ -325,6 +326,10 @@
   "statusBar.quota": "Anillos de cuota",
   "statusBar.tokens": "Tokens de hoy",
   "statusBar.today": "Hoy",
+  "statusBar.awaiting": "Sin act.",
+  "statusBar.tip.current": "{name}: queda {percent}%",
+  "statusBar.tip.lastKnown": "{name}: última lectura {percent}% ({ago}), sin cambios desde entonces",
+  "statusBar.tip.awaiting": "{name}: ya pasó el reinicio, aún sin leer la nueva cuota (última lectura {ago})",
 
   "settings.windowTitle": "Ajustes de PulseBar",
   "settings.pane.general": "General",

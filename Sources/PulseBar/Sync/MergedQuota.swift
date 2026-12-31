@@ -19,6 +19,8 @@ struct MergedQuota: Equatable {
     let resultDevice: Device?
     /// 本机读取失败，显示的是别的机器的结果。
     let localProblem: LocalizedMessage?
+    /// 结果来自别的机器，而它自己最近一次也没读到。
+    var resultProblem: LocalizedMessage?
     /// 过了重置时间的窗口：旧的百分比已经不对，等对方更新。历史仍要按它们显示。
     let expired: [QuotaWindow]
     let links: Set<SyncMember>
@@ -97,7 +99,8 @@ struct QuotaMerger {
         if localProblem != nil { state.error = nil }
         if local == nil { state.error = card.members.lazy.compactMap { remotes[$0]?.error }.first.map { LocalizedMessage("sync.failure.\($0.rawValue)") } }
 
-        let origin = MergedQuota(members: card.members, devices: devices, resultDevice: resultDevice, localProblem: localProblem, expired: expired, links: card.links, key: key)
+        let origin = MergedQuota(members: card.members, devices: devices, resultDevice: resultDevice, localProblem: localProblem,
+                                 resultProblem: resultDevice == nil ? nil : card.result.flatMap { remotes[$0]?.error }.map { LocalizedMessage("sync.failure.\($0.rawValue)") }, expired: expired, links: card.links, key: key)
         if let local {
             var source = local.source
             source.nickname = card.title
