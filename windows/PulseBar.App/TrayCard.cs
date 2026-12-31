@@ -153,7 +153,7 @@ sealed class TrayCard : Window
         // 只有一项时左边空着，名称长可以多占一点。
         var windows = UI.H(8, [.. main.Select(w => new StackPanel
         {
-            MinWidth = Column, MaxWidth = main.Count == 1 ? 110 : Column, VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = Column, MaxWidth = main.Count == 1 ? 110 : Column, VerticalAlignment = VerticalAlignment.Center, Opacity = Origin.Opacity(w, entry, DateTimeOffset.Now),
             Children = { UI.Between(Label(Called(w)), Percent(w), NameGap), new RemainingBar(w) { Thin = true, Margin = new(0, 2, 0, 0) } },
         })]);
         var title = UI.Lead(8, UI.Badge(entry.Source.BrandId, 20), UI.Text(entry.Title, 12, Theme.TextPrimary, FontWeights.SemiBold));

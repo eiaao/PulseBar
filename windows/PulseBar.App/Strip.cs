@@ -119,7 +119,7 @@ static class Strip
         (percent.MinWidth, percent.TextAlignment) = (26, wide ? TextAlignment.Left : TextAlignment.Center); // 轮换时宽度少跳
         var state = slot.Window is not { } window ? t("statusBar.unavailable") : window.Reading switch
         {
-            ReadingState.Current => null, ReadingState.Awaiting => t("statusBar.awaiting"), _ => UI.ShortAgo(slot.Entry!.State.Snapshot!.FetchedAt, now),
+            ReadingState.Current => null, ReadingState.Awaiting => UI.Awaiting(window), _ => UI.ShortAgo(slot.Entry!.State.Snapshot!.FetchedAt, now),
         };
         var ring = new StripRing(slot.Entry?.Source.BrandId ?? slot.Provider, left, slot.IsCurrent);
         if (!slot.IsCurrent) ring.Opacity = percent.Opacity = 0.55;
@@ -153,8 +153,9 @@ static class Strip
             {
                 ReadingState.Current => t("statusBar.tip.current", ("name", name), ("percent", percent)),
                 ReadingState.LastKnown => t("statusBar.tip.lastKnown", ("name", name), ("percent", percent), ("ago", ago)),
-                _ => t("statusBar.tip.awaiting", ("name", name), ("ago", ago)),
+                _ => window.Limit == ReadingLimit.Unmeasured ? t("statusBar.tip.none", ("name", name)) : t(window.Limit == ReadingLimit.Expired ? "statusBar.tip.expired" : "statusBar.tip.awaiting", ("name", name), ("ago", ago)),
             };
+            if (window.Limit == ReadingLimit.Undated) reason ??= t("quota.credit.expiryUnknown");
             if (reason is null && slot.Entry.Merged is { IsStale: true, ResultDevice: { } device }) reason = $"{device.Title} · {t("devices.offline")}";
         }
         return reason is null ? text : $"{text}\n{reason}";

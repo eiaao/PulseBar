@@ -324,7 +324,10 @@ public sealed record SyncState(long? ScannedAt, List<SyncState.QuotaPart> Source
 {
     public sealed record Window(string Id, Msg Label, double Used, long? ResetsAt, double? Duration)
     {
-        [JsonIgnore] public bool IsValid => SyncLimits.Id(Id) && SyncLimits.Label(Label) && SyncLimits.Number(Used) && SyncLimits.Time(ResetsAt) && SyncLimits.Number(Duration);
+        /// 这两项可选：没有就不写，旧版也没有。含义见 `QuotaWindow`。
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public long? ExpiresAt { get; init; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Measured { get; init; }
+        [JsonIgnore] public bool IsValid => SyncLimits.Id(Id) && SyncLimits.Label(Label) && SyncLimits.Number(Used) && SyncLimits.Time(ResetsAt) && SyncLimits.Time(ExpiresAt) && SyncLimits.Number(Duration);
     }
     public sealed record Reset(Msg Label, int Count, long? ExpiresAt, Msg? Refills)
     {
@@ -340,7 +343,7 @@ public sealed record SyncState(long? ScannedAt, List<SyncState.QuotaPart> Source
             && Windows.All(w => w is { IsValid: true }) && Resets.All(r => r is { IsValid: true }) && Balances.All(b => b is { IsValid: true });
 
         public static Snapshot From(ProviderSnapshot s) => new(s.FetchedAt.Ms(), s.Plan,
-            [.. s.Windows.Select(w => new Window(w.Id, w.Label, w.UsedPercent, w.ResetsAt.Ms(), w.DurationSeconds))],
+            [.. s.Windows.Select(w => new Window(w.Id, w.Label, w.UsedPercent, w.ResetsAt.Ms(), w.DurationSeconds) { ExpiresAt = w.ExpiresAt.Ms() is { } end ? Math.Min(end, SyncLimits.MaxTime) : null, Measured = w.Measured })],
             [.. s.Resets.Select(r => new Reset(r.Label, r.Count, r.ExpiresAt.Ms(), r.Refills))], s.ResetsReadAt.Ms(),
             [.. s.Balances.Select(b => new Money(b.Label, b.Value, b.Detail))],
             [.. s.Notes.Where(n => n.Key is not null && n.Args.Length == 0)]); // 原文和参数里可能带着系统或厂商的文字
@@ -354,7 +357,7 @@ public sealed record SyncState(long? ScannedAt, List<SyncState.QuotaPart> Source
                 static Msg Known(Msg m) => m.IsKnown ? m : Msg.Of("sync.unknownText");
                 return new(Plan, Date(At)!.Value)
                 {
-                    Windows = [.. Windows.Select(w => new QuotaWindow(w.Id, w.Label.IsKnown ? w.Label : QuotaWindow.LabelFor(w.Duration), w.Used, Date(w.ResetsAt), w.Duration))],
+                    Windows = [.. Windows.Select(w => new QuotaWindow(w.Id, w.Label.IsKnown ? w.Label : QuotaWindow.LabelFor(w.Duration), w.Used, Date(w.ResetsAt), w.Duration) { ExpiresAt = Date(w.ExpiresAt), Measured = w.Measured })],
                     Resets = [.. Resets.Select(r => new ResetCredit(Known(r.Label), r.Count, Date(r.ExpiresAt), r.Refills is null ? null : Known(r.Refills)))], ResetsReadAt = Date(ResetsAt),
                     Balances = [.. Balances.Select(b => new Balance(Known(b.Label), Known(b.Value), b.Detail is null ? null : Known(b.Detail)))],
                     Notes = [.. Notes.Select(Known)],

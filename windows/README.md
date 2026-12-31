@@ -54,7 +54,7 @@ pwsh -File Scripts/build_windows.ps1
 
 ## 额度读数和固定的额度
 
-规则见 [docs/status-bar-quota.md](../docs/status-bar-quota.md)。哪个值算现在的、上次的、待刷新的，都由 `QuotaReadings.cs` 决定，信息条、托盘、列表和详情不各自判断。它不依赖界面，也不读时钟，`now` 由调用方给，以后的命令行直接用它。
+规则见 [docs/status-bar-quota.md](../docs/status-bar-quota.md)。哪个值算现在的、上次的、待刷新的，都由 `QuotaReadings.cs` 决定，信息条、托盘、列表和详情不各自判断。它不依赖界面，也不读时钟，`now` 由调用方给。窗口自己的原因（已重置、已到期、该有到期时间却没有、百分比只是占位）在 `QuotaWindow.Limit` 里，界面据此写原因。到期时间和占位标记随同步传给别的电脑，见 [docs/sync-protocol.md](../docs/sync-protocol.md)。
 
 固定的额度存在 `settings.json` 的 `StripPins`，重名来源的编号存在 `QuotaNumbers`，都只管本机，不同步。
 
@@ -113,7 +113,7 @@ pulsebar quota --json
 - `Scripts/build_windows.ps1` 在 GUI 目录下单独发布 `cli/pulsebar.exe`。只把 `cli` 加入 PATH，Windows 不区分 `PulseBar.exe` 与 `pulsebar.exe` 的大小写。`--demo` 和 `--data` 实例不写真实的用户 PATH。
 - `StatusFile.Build` 按添加顺序导出，保留 v1 `today` 和原始百分比。新字段含根 `resultScoped`、来源 `partial`、`lastKnown` 和 `balances`、窗口 `period`、`expiresAt` 和 `measured`。设置的 `StatusBalances` 单独控制余额授权。余额用原始十进制数，历史趋势数据和界面文字不用于推算可用数值。旧 Ollama 缓存只保留已知另购金额，漏月套餐时降级。
 - `QuotaMerger.Entry` 按 `AccountMerge.Card.Result` 取同一成员的快照、读取时间和错误。卡片编号和排序保持不变。本机“去处理”打开 `MergedQuota.ErrorSource` 指向的来源，远端错误只提示 `ErrorDevice` 对应的设备。总览按本机可处理的来源计数。
-- 常驻、详情和导出共用 `QuotaEntry.Readings(now)`。已经重置或到期的窗口在界面显示为待刷新，快照保留原始顺序和时间，CLI 查询时再判断时效。远端读数由 `MergedQuota.ResultDevice` 标识，不从远端展示文字推算余额。
+- 常驻、详情和导出共用 `QuotaEntry.Readings(now)`。已经重置的窗口在界面显示为待刷新，到期的写“已到期”，MiMo 的占位百分比写“不可用”，快照保留原始顺序和时间，CLI 查询时再判断时效。远端读数由 `MergedQuota.ResultDevice` 标识，不从远端展示文字推算余额。
 - 以下测试使用临时目录、替身 PATH 和合成响应。默认读取 `Tests/Fixtures/quota-cli` 中的双端样本。独立验收 Windows 补丁时，设置 `PB_QUOTA_FIXTURES` 指向同一份样本目录（含 `amounts.json`），否则依赖这些文件的四项会跳过。可用 `PB_CLI_SCREENSHOTS` 指定离屏 WPF 截图输出目录。
 
 ```powershell

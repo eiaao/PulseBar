@@ -47,7 +47,7 @@ static class TrendCard
         }
         else
         {
-            var windows = data.TrendWindows(entry.State.Snapshot?.Windows ?? [], source.Provider);
+            var windows = data.TrendWindows(entry.Readings(DateTimeOffset.Now), source.Provider);
             if (windows.Count == 0 && data.Usage.Count == 0 && (data.Error is null || !UsageLink.Supported(source.Provider))) return null;
             series = [.. windows.Select(w => (w.Id, w.Label.Text))];
             // 默认看主周额度；没有就看第一个长周期窗口。
@@ -193,7 +193,8 @@ static class TrendCard
         if (hasUsage)
             yield return (FrameworkElement?)comparison?.Tile ?? (data.PerPoint.TryGetValue(window!.Id, out var per) ? Controls.Kpi(t("trend.perPoint"), Metric.Tokens(per.Tokens), Metric.Cost(per), Theme.Cyan)
                 : Controls.Kpi(t("trend.perPoint"), "—", t("trend.perPointPending", ("points", QuotaDetails.MinimumGain)), Theme.Cyan));
-        var (value, note, tint) = trend.Forecast.Kind switch
+        // 已经作废、只是占位或不知道什么时候到期的，历史照画，不推算。
+        var (value, note, tint) = (window!.Limit == ReadingLimit.None ? trend.Forecast.Kind : ForecastKind.Stale) switch
         {
             ForecastKind.Collecting => ("—", "trend.forecast.collecting", Theme.TextMuted), ForecastKind.Stale => ("—", "history.waiting", Theme.TextMuted), ForecastKind.Idle => ("—", "trend.forecast.idle", Theme.TextMuted),
             ForecastKind.Full => ("100%", "trend.forecast.full", Theme.Coral), ForecastKind.RunsOut => (UI.Until(trend.Forecast.At, DateTimeOffset.Now, "compact") ?? "—", "trend.forecast.runsOut", Theme.Amber),

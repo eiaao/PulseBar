@@ -42,6 +42,8 @@ static class Origin
     }
 
     /// 上次的数值变淡；电脑名和更新时间不变淡。
+    /// 来源刚读到、只是这个窗口不知道什么时候到期：只有它变淡。来源不是现在的读数时，外面已经整块变淡。
+    public static double Opacity(QuotaWindow w, QuotaEntry entry, DateTimeOffset now) => w.Reading == ReadingState.LastKnown && entry.IsFresh(now) ? 0.55 : 1;
     public static T Dim<T>(T element, QuotaEntry entry) where T : UIElement { if (entry.StaleAt(DateTimeOffset.Now) is not null) element.Opacity = 0.55; return element; }
 }
 

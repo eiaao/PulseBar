@@ -227,9 +227,16 @@ static class UI
             : I18n.t($"duration.{style}.minutes", ("minutes", Math.Max(1, rest)));
     }
 
-    /// 不重置、只会到期的额度写到期时间。
-    public static string Reset(QuotaWindow w, DateTimeOffset now, string style = "long") => w.ResetsAt is not null ? Until(w.ResetsAt, now, style) is { } left ? I18n.t("quota.reset.in", ("duration", left)) : I18n.t("quota.reset.due")
-        : w.ExpiresAt is null ? I18n.t("quota.reset.unknown") : Until(w.ExpiresAt, now, style) is { } rest ? I18n.t("quota.credit.expiresIn", ("duration", rest)) : I18n.t("quota.credit.expired");
+    /// 还有多久重置或到期，两个都有时写先到的。`w` 要来自 `Readings`：不能用的写原因。
+    public static string Reset(QuotaWindow w, DateTimeOffset now, string style = "long") => w.Limit switch
+    {
+        ReadingLimit.Reset => I18n.t("quota.reset.due"), ReadingLimit.Undated => I18n.t("quota.credit.expiryUnknown"), ReadingLimit.Expired or ReadingLimit.Unmeasured => Awaiting(w),
+        _ when w.ExpiresAt is { } end && !(w.ResetsAt < end) => I18n.t("quota.credit.expiresIn", ("duration", Until(end, now, style) ?? "")),
+        _ => Until(w.ResetsAt, now, style) is { } left ? I18n.t("quota.reset.in", ("duration", left)) : I18n.t("quota.reset.unknown"),
+    };
+
+    /// 写不出数的窗口，“—”旁边写什么。
+    public static string Awaiting(QuotaWindow w) => I18n.t(w.Limit switch { ReadingLimit.Expired => "quota.credit.expired", ReadingLimit.Unmeasured => "statusBar.unavailable", _ => "statusBar.awaiting" });
 
     /// 卡片右上角和信息条用的短写法。
     public static string ShortAgo(DateTimeOffset date, DateTimeOffset now)

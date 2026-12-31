@@ -42,7 +42,7 @@ sealed partial class SettingsWindow
         // 出错时直接写原因；读到了就写右边的数字是哪一项、什么时候读的。
         var detail = s.Error is { } error ? Warning(error.Text) : Wrap(UI.Text(snapshot is null ? t("quota.waitingFirstRefresh") : string.Join(" · ", new[]
         {
-            tightest is { Reading: ReadingState.Awaiting } ? $"{tightest.Label} · {UI.Reset(tightest, now)}" : tightest is not null ? t("quota.windowRemaining", ("window", tightest.Label)) : snapshot.Balances.FirstOrDefault()?.Label.Text, UI.Ago(snapshot.FetchedAt, now),
+            tightest is { Limit: not ReadingLimit.None } ? $"{tightest.Label} · {UI.Reset(tightest, now)}" : tightest is not null ? t("quota.windowRemaining", ("window", tightest.Label)) : snapshot.Balances.FirstOrDefault()?.Label.Text, UI.Ago(snapshot.FetchedAt, now),
         }.OfType<string>()), 11, Theme.TextSecondary));
         FrameworkElement? value = null;
         if (s.Error is not null) value = UI.Button(UI.Box(UI.Text(t("quota.handleError"), 11, Colors.Black, FontWeights.SemiBold), Theme.Amber, new(9, 3, 9, 4), 6), Edit, t("quota.handleError"), slow: true);
@@ -52,6 +52,7 @@ sealed partial class SettingsWindow
             (left.Width, left.Height, left.VerticalAlignment) = (74, 5, VerticalAlignment.Center);
             var percent = UI.Text(tightest.Shown(), 12.5, Theme.TextPrimary, FontWeights.SemiBold, font: Theme.Number);
             (percent.Width, percent.TextAlignment) = (40, TextAlignment.Right);
+            left.Opacity = percent.Opacity = Origin.Opacity(tightest, entry, now);
             value = Origin.Dim(UI.H(8, left, percent), entry);
         }
         else if (snapshot?.Balances.FirstOrDefault() is { } balance) value = UI.Text(balance.Value.Text, 12.5, Theme.TextPrimary, FontWeights.SemiBold, font: Theme.Number);

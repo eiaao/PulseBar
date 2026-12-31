@@ -4,12 +4,14 @@ namespace PulseBar;
 /// `DurationSeconds` 厂商没给就留空，不猜。
 public sealed record QuotaWindow(string Id, Msg Label, double UsedPercent, DateTimeOffset? ResetsAt, double? DurationSeconds)
 {
-    /// MiMo 的分母可能是 0。旧缓存没有此字段，不能把它的占位 0% 当成实测结果。
+    /// 只有 MiMo 写：false 表示厂商没给有效的总量，已用 100% 只是占位；true 是量出来的。旧缓存和旧版电脑没有这一项。
     public bool? Measured { get; init; }
-    /// 不重置的额度什么时候作废；会重置的不填。
+    /// 读到的余量什么时候作废，和重置是两回事：不会补满。厂商没给就不填。
     public DateTimeOffset? ExpiresAt { get; init; }
     /// 这个读数现在还算不算数，由 `QuotaReadings` 填；不存，也不同步。
     [System.Text.Json.Serialization.JsonIgnore] public ReadingState Reading { get; init; }
+    /// 这个窗口自己不能当作现在余量的原因，也由 `QuotaReadings` 填。
+    [System.Text.Json.Serialization.JsonIgnore] public ReadingLimit Limit { get; init; }
     /// 只会到期、不会重置的额度没有周期，不记历史，也不画趋势和预测。
     [System.Text.Json.Serialization.JsonIgnore] public bool IsRecorded => ResetsAt is not null || ExpiresAt is null;
     [System.Text.Json.Serialization.JsonIgnore] public double Remaining => Math.Clamp(100 - UsedPercent, 0, 100);

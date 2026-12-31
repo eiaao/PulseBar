@@ -58,12 +58,12 @@ abstract class Growing : Drawn
 sealed class Rings : Growing
 {
     readonly List<QuotaWindow> windows;
-    readonly string brand;
+    readonly QuotaEntry entry;
     readonly bool pace;
 
-    public Rings(List<QuotaWindow> windows, string brand, double size, bool pace, bool animate)
+    public Rings(List<QuotaWindow> windows, QuotaEntry entry, double size, bool pace, bool animate)
     {
-        (this.windows, this.brand, this.pace) = (windows, brand, pace);
+        (this.windows, this.entry, this.pace) = (windows, entry, pace);
         Width = Height = size;
         VerticalAlignment = VerticalAlignment.Center;
         if (animate) Grow(0.8);
@@ -76,7 +76,7 @@ sealed class Rings : Growing
         for (var i = 0; i < windows.Count; i++)
         {
             var w = windows[i];
-            var color = w.Tint();
+            var color = Theme.Fade(w.Tint(), Origin.Opacity(w, entry, DateTimeOffset.Now));
             var radius = size / 2 - i * (line + gap) - line / 2;
             dc.DrawEllipse(null, Stroke(Theme.Ink(0.07), line), center, radius, radius);
             if (w.Reading == ReadingState.Awaiting) continue;
@@ -91,11 +91,11 @@ sealed class Rings : Growing
         var inner = size - 2 * windows.Count * (line + gap);
         var badge = Math.Max(12, Math.Min(inner * 0.62, size * 0.34));
         var rect = new Rect(center.X - badge / 2, center.Y - badge / 2, badge, badge);
-        var accent = Theme.Brand(brand);
+        var accent = Theme.Brand(entry.Source.BrandId);
         dc.DrawRoundedRectangle(Theme.Fade(accent, 0.13).Brush(), Stroke(Theme.Fade(accent, 0.32), 0.75), rect, badge * 0.28, badge * 0.28);
         rect.Inflate(-badge * 0.2, -badge * 0.2);
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
-        Theme.DrawMark(dc, brand, rect);
+        Theme.DrawMark(dc, entry.Source.BrandId, rect);
     }
 }
 

@@ -333,7 +333,7 @@ public sealed class QuotaDetails
     public Msg? Error { get; set; }
 
     /// 每日变化里可以看的长周期窗口。GLM 的 MCP 是工具调用额度，不是模型用量。
-    /// 到期作废的点数不记历史；从别的电脑同步来的没有到期时间，靠“没有记录，也没有重置时间和周期长度”认出来。
+    /// 到期作废的点数不记历史；旧版的电脑传来的没有到期时间，靠“没有记录，也没有重置时间和周期长度”认出来。
     public List<QuotaWindow> TrendWindows(IEnumerable<QuotaWindow> windows, string provider) => [.. windows.Where(w => !w.IsShort && !(provider == "glm" && w.Id == "mcp")
         && (Windows.ContainsKey(w.Id) || w.IsRecorded && (w.ResetsAt is not null || w.DurationSeconds is not null)))];
 
