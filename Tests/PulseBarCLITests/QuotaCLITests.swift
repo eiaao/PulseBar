@@ -9,7 +9,7 @@ struct QuotaCLITests {
     @Test func recognizedProviders() throws {
         let data = try Data(contentsOf: fixtures.appending(path: "providers.json"))
         let ids = try JSONDecoder().decode(Set<String>.self, from: data)
-        #expect(QuotaReport.providers == ids)
+        #expect(Set(Service.allCases.filter { $0 != .other }.map(\.rawValue)) == ids)
     }
 
     @Test func clockAndMeasurementBoundaries() throws {
@@ -19,7 +19,7 @@ struct QuotaCLITests {
         }
         let boundary = try read(#""provider":"claude","readAt":1799998800,"windows":[{"id":"5h","name":"private","remaining":0,"resetsAt":1800000001},{"id":"5h","name":"private","remaining":100}]"#)
         #expect(boundary.status == .ok)
-        #expect(try boundary.render(.text, interactive: true) == "claude-1 5h=0% left (reset in 1s) 5h-2=100% left age=20m0s")
+        #expect(try boundary.render(.text, interactive: true) == "claude-1 left 5h=0% reset=1s 5h-2=100% age=20m0s")
         let future = try read(#""provider":"codex","readAt":1800000001,"windows":[{"id":"primary","name":"private","remaining":100}]"#)
         #expect(future.status == .unknown && future.subscriptions.first?.windows.first?.remainingPercent == nil)
         let stale = try read(#""provider":"codex","readAt":1799998799,"windows":[{"id":"primary","name":"private","remaining":100}]"#)
@@ -42,7 +42,10 @@ struct QuotaCLITests {
         #expect(actual == expected)
         let human = try report.render(.human, interactive: false)
         for row in report.subscriptions {
-            #expect(human.contains(row.id + "  " + row.status.rawValue))
+            let number = try #require(row.id.split(separator: "-").last)
+            let heading = "\(row.provider.name) #\(number)"
+            let state = row.error.map { "ERROR \($0)" } ?? row.status.rawValue
+            #expect(human.contains(row.status == .ok ? heading : heading + "  " + state))
         }
         for output in [text, human, json] {
             #expect(!output.contains("\u{1B}") && !output.contains("private"))

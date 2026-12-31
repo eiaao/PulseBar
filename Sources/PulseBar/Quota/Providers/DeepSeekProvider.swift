@@ -68,6 +68,13 @@ struct DeepSeekProvider: QuotaProvider {
         var snapshot = ProviderSnapshot(fetchedAt: now)
         snapshot.balances = [Balance(label: LocalizedMessage("provider.deepseek.balance"),
                                      value: .verbatim(MoneyFormat.amount(pick.total, currency: pick.currency)), detail: detail)]
+        // 导出保留每种货币的原始总额和已知分项。总额不能再和分项一起计入花费。
+        snapshot.quotaBalances = sorted.flatMap { info -> [QuotaBalance] in
+            var amounts = [QuotaBalance(kind: .total, unit: info.currency, value: info.total)]
+            if let paid = info.toppedUp { amounts.append(.init(kind: .toppedUp, unit: info.currency, value: paid)) }
+            if let grant = info.granted { amounts.append(.init(kind: .granted, unit: info.currency, value: grant)) }
+            return amounts
+        }
         // 充值和赠送分开记；接口没拆开时只记总额。
         snapshot.balanceAmounts = sorted.flatMap { info -> [BalanceAmount] in
             guard let toppedUp = info.toppedUp, let granted = info.granted else {

@@ -1,12 +1,16 @@
 """Run the actual Mac helper with synthetic data only. Optional --tokens uses local tiktoken."""
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import json
 import os
 from pathlib import Path
 import pty
+import re
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 
 root = Path(__file__).resolve().parents[1]
@@ -31,9 +35,10 @@ def exercise(home):
     env = dict(HOME=str(home), CFFIXED_USER_HOME=str(home), CODEX_HOME=str(home / "codex"),
                PULSEBAR_SUPPORT_DIR=str(support), TMPDIR=str(home), TERM="xterm-256color", PATH="/usr/bin:/bin")
 
-    def run(args, code=0, terminal=False):
+    def run(args, code=0, terminal=False, width=80):
         if terminal:
             reader, writer = pty.openpty()
+            fcntl.ioctl(writer, termios.TIOCSWINSZ, struct.pack("HHHH", 24, width, 0, 0))
             # Drain concurrently: a multi-subscription report can fill the PTY.
             with os.fdopen(reader, "rb") as stream, ThreadPoolExecutor(1) as worker:
                 read = worker.submit(stream.read)
@@ -51,7 +56,7 @@ def exercise(home):
         else:
             assert not result.stderr and output.endswith("\n"), args
         assert "private" not in output and b"private" not in result.stderr
-        if not terminal or "--" in args:
+        if not terminal or "--" in args or "NO_COLOR" in env:
             assert not any(c in output for c in ("\x1b", "█", "░"))
         return output
 
@@ -81,10 +86,18 @@ def exercise(home):
     data = sample("current")
     snapshot.write_text(json.dumps(data))
     before = (snapshot.stat().st_mtime_ns, snapshot.read_bytes())
-    assert "snapshot age" in run("quota")
-    assert "week=70% left" in run("quota codex")
-    assert "█" in run("quota", terminal=True) and "\x1b[" in run("quota codex", terminal=True)
-    assert run("quota claude --text", terminal=True).startswith("claude-1 5h=91% left")
+    human = run("quota")
+    assert "snapshot " in human and "Codex #2  127.5 credits" in human
+    assert "week  70% left" in run("quota codex")
+    narrow = run("quota", terminal=True, width=32)
+    assert "\x1b[" in narrow
+    clean = re.sub(r"\x1b\[\d+m", "", narrow)
+    assert max(map(len, clean.splitlines())) <= 32 and "Codex #2  127.5 credits\n  read" in clean
+    env["NO_COLOR"] = "1"
+    plain = run("quota", terminal=True, width=32)
+    assert "Codex #2  127.5 credits\n  read" in plain and max(map(len, plain.splitlines())) <= 32
+    del env["NO_COLOR"]
+    assert run("quota claude --text", terminal=True).startswith("claude-1 left 5h=91% reset=")
     assert len(run("quota --text").splitlines()) == 4
     assert json.loads(run("quota --json", terminal=True))["status"] == "ok"
     assert [s["id"] for s in json.loads(run("quota codex --json"))["subscriptions"]] == ["codex-1", "codex-2"]
@@ -114,11 +127,12 @@ def exercise(home):
     for mode in ("", "--text", "--json"):
         output = run("quota " + mode, 1)
         assert "stale" in output and "unknown" in output and "network" in output and "55" in output
-        assert "=100%" not in output and "=0%" not in output
+        assert not re.search(r"(?<!\d)(0|100)%", output)
+        assert "12.5" not in output and "33 credits" not in output
     assert json.loads(run("quota stepfun --json", 1))["subscriptions"][0]["balances"][0]["value"] is None
     snapshot.write_text(json.dumps(sample("edges")))
     assert run("quota other --text", 1).startswith("other-1 stale day=stale")
-    assert run("quota --text deepseek").startswith("deepseek-1 balance=86.21 CNY balance=0.125 USD")
+    assert run("quota --text deepseek").startswith("deepseek-1 total=86.21 CNY total=0.125 USD")
     assert "topped_up=3.25 USD" in run("quota ollama --text", 1)
     snapshot.write_text(json.dumps(sample("legacy")))
     assert "primary=unknown" in run("quota --text", 1)

@@ -156,6 +156,7 @@ import Testing
             let provider, response: String
             let subscription: String?
             let expected: [String]
+            let amountText: String?
             let exit: Int32
         }
         struct Report: Decodable {
@@ -177,6 +178,9 @@ import Testing
             let provider = row.provider, expected = row.expected, data = Data(row.response.utf8)
             let snapshot: ProviderSnapshot
             switch provider {
+            case "codex":
+                let usage = try QuotaJSON.decode(CodexProvider.UsageResponse.self, from: data, what: .verbatim("Codex"))
+                snapshot = try CodexProvider().reading(from: usage, now: now)
             case "ollama": snapshot = try OllamaCloudProvider().parse(data, now: now)
             case "openrouter": snapshot = try OpenRouterProvider().parseCredits(data, now: now)
             case "mimo": snapshot = try MiMoProvider().parseBalance(data, now: now)
@@ -187,7 +191,12 @@ import Testing
             default: Issue.record("Missing parser for \(provider)"); continue
             }
             let cached = try decoder.decode(ProviderSnapshot.self, from: encoder.encode(snapshot))
-            _ = try export([entry(UUID(), provider, cached)])
+            let member = try entry(UUID(), provider, cached)
+            let merger = QuotaMerger(me: "local", localName: "private", devices: [], links: [:], overrides: [:], now: now)
+            let cards = merger.entries([member], usageLinks: [:])
+            let restricted = StatusFile(entries: cards, usage: .empty, usageReadAt: nil, calendar: .current, now: now, includeBalances: false)
+            #expect(restricted.sources.first?.balances == nil && restricted.sources.first?.partial == true)
+            _ = try export(cards)
             let json = try run("--json", exit: row.exit)
             let report = try decoder.decode(Report.self, from: Data(json.utf8))
             let amounts = try #require(report.subscriptions.first?.balances.map(\.value))
@@ -195,9 +204,13 @@ import Testing
             if expected.last == "0.07" {
                 #expect(try #require(amounts.last) >= Decimal(7) / 100, "\(provider)")
             }
-            for mode in [nil, "--text"] {
-                let line = try run(mode, exit: row.exit)
-                for value in expected { #expect(line.contains("=\(value) "), "\(provider) \(line)") }
+            let human = try run(nil, exit: row.exit)
+            let text = try run("--text", exit: row.exit)
+            if let amountText = row.amountText { #expect(text.contains(" \(amountText) age="), "\(text)") }
+            if provider == "codex" { #expect(human.contains("Codex #1  \(expected[0]) credits"), "\(human)") }
+            for value in expected {
+                #expect(human.contains(" \(value) "), "\(provider) \(human)")
+                #expect(text.contains("=\(value) "), "\(provider) \(text)")
             }
         }
     }

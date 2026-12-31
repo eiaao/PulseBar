@@ -39,21 +39,8 @@ struct CodexProvider: QuotaProvider {
         let data = try HTTP.requireOK(usageResult, authHint: LocalizedMessage("provider.codex.loginInvalid"))
         let usage = try QuotaJSON.decode(UsageResponse.self, from: data, what: LocalizedMessage("provider.payload.usage", ["provider": "Codex"]))
 
-        var snapshot = ProviderSnapshot(plan: usage.plan_type?.uppercased(), fetchedAt: Date())
+        var snapshot = try reading(from: usage, now: Date())
         snapshot.accountKey = context.accountKey(auth.account)
-        snapshot.windows = windows(from: usage)
-        if snapshot.windows.isEmpty, usage.plan_type?.lowercased() != "free" {
-            throw ProviderError.responseChanged(LocalizedMessage("provider.codex.noWindows"))
-        }
-        if let credits = usage.credits {
-            if credits.unlimited == true {
-                snapshot.balances.append(Balance(label: .verbatim("Credits"), value: LocalizedMessage("provider.codex.creditsUnlimited"), detail: nil))
-            } else if credits.has_credits == true, let balance = credits.balance {
-                snapshot.quotaBalances = [.init(kind: .total, unit: "credits", value: balance.value)]
-                let amount = Self.creditFormatter.string(from: balance.value as NSDecimalNumber) ?? balance.value.description
-                snapshot.balances.append(Balance(label: .verbatim("Credits"), value: .verbatim(amount), detail: LocalizedMessage("provider.codex.creditsDetail")))
-            }
-        }
         if usage.rate_limit_reset_credits?.available_count != nil {
             snapshot.resetsReadAt = snapshot.fetchedAt
         } else if context.isSyncing {
@@ -125,6 +112,24 @@ struct CodexProvider: QuotaProvider {
         let plan_type: String?
         let credits: Credits?
         let rate_limit_reset_credits: ResetSummary?
+    }
+
+    func reading(from usage: UsageResponse, now: Date) throws -> ProviderSnapshot {
+        var snapshot = ProviderSnapshot(plan: usage.plan_type?.uppercased(), fetchedAt: now)
+        snapshot.windows = windows(from: usage, now: now)
+        if snapshot.windows.isEmpty, usage.plan_type?.lowercased() != "free" {
+            throw ProviderError.responseChanged(LocalizedMessage("provider.codex.noWindows"))
+        }
+        if let credits = usage.credits {
+            if credits.unlimited == true {
+                snapshot.balances.append(Balance(label: .verbatim("Credits"), value: LocalizedMessage("provider.codex.creditsUnlimited"), detail: nil))
+            } else if credits.has_credits == true, let balance = credits.balance {
+                snapshot.quotaBalances = [.init(kind: .total, unit: "credits", value: balance.value)]
+                let amount = Self.creditFormatter.string(from: balance.value as NSDecimalNumber) ?? balance.value.description
+                snapshot.balances.append(Balance(label: .verbatim("Credits"), value: .verbatim(amount), detail: LocalizedMessage("provider.codex.creditsDetail")))
+            }
+        }
+        return snapshot
     }
 
     func windows(from usage: UsageResponse, now: Date = Date()) -> [QuotaWindow] {

@@ -14,17 +14,45 @@ pulsebar --help
 pulsebar quota --help
 pulsebar quota
 pulsebar quota codex
+pulsebar quota codex --text
 pulsebar quota claude --text
+pulsebar quota deepseek
 pulsebar quota --json
 pulsebar quota codex --json
 ```
 
-**Agents should prefer `--text` to save tokens.** Each anonymous subscription takes one English line. Programs should use `--json` for field access. The default display adds snapshot age and uses bars and color on interactive terminals only. Set `NO_COLOR` to suppress both. Example agent output follows.
+**Agents should prefer `--text` to save tokens.** Programs should use `--json` for field access. The default groups readings by service and anonymous number. The snapshot age is separate from the age of each reading. The terminal wraps whole fields where possible. Pipes, `NO_COLOR` and `TERM=dumb` give plain output.
 
 ```text
-codex-1 5h=86% left (reset in 4h32m) week=55% left (reset in 5d12h) age=38s
-codex-2 week=70% left (reset in 3d4h) balance=127.5 credits age=38s
+PulseBar quota  ok  snapshot 5s ago
+
+Codex #1  10.25 credits  read 38s ago
+  5h    86% left  reset in 4h32m
+  week  55% left  reset in 5d12h
+
+Claude #1  read 38s ago
+  5h    91% left  reset in 2h10m
+  week  62% left  reset in 4d2h
+
+DeepSeek #1  read 38s ago
+  Total      63.42 CNY
+  Topped Up  60 CNY
+  Granted    3.42 CNY
+  Total      0.125 USD
+  Granted    0.07 USD
 ```
+
+The same readings with `--text` take one English line per subscription.
+
+```text
+codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s
+claude-1 left 5h=91% reset=2h10m week=62% reset=4d2h age=38s
+deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY total=0.125 USD granted=0.07 USD age=38s
+```
+
+`left` covers all remaining percentages on the line. `reset` and `expires` are countdowns for the preceding item. `reset=passed` and `expired` distinguish the two boundaries. `age` measures time since the reading. Only non-ok statuses appear. For example, `codex-1 error=network 5h=error reset=2m0s credits=error age=38s` hides both values.
+
+**Missing credits or balances?** Check the description under **Write status.json**. If it mentions older settings, turn export off and back on only if you want to include amounts. The CLI cannot tell why a number is absent. A remote result or older cache may contain only display text. Only a successful local reading with numeric data can supply those amounts. A missing number is different from `credits=0`.
 
 The helper reads only the optional [status.json](status-file.md) for quota data. It never starts the GUI, contacts the app or a provider, reads credentials, logs or databases, or triggers a refresh. There is no `--refresh`. The Mac default is `~/Library/Application Support/PulseBar/status.json`. Test bundles use their own data name. `PULSEBAR_SUPPORT_DIR` overrides the directory for isolated testing. The app writes atomically with mode 0600. After the GUI quits, the snapshot ages in place. If deletion fails, the file can still be read, even with export off. Restore write access to the directory. The Mac app retries on launch and on data changes. It remembers the identity and modification metadata of its last successful export in local preferences and skips replacements, links, edited files and files without that record, including exports made before this support was added. When removal cannot be confirmed, Settings continues to show a warning. Use **Show in Finder** to inspect the file and delete it manually only if you recognize it and no longer need it. The CLI cannot check the switch or revoke copies.
 
@@ -62,17 +90,20 @@ All stdout is UTF-8 with a trailing newline. [Example JSON](../Tests/Fixtures/qu
 - After those checks, missing or false `resultScoped` gives `unknown` even when an older v1 file says `partial: false`. Wait for a new export. Unrecognized providers, `measured: false`, MiMo 0% without `measured: true`, and missing expiry for StepFun, Qoder window ID `plan` or Qoder `included` also give `unknown`. Other items are `ok`. All non-ok values are null. No reset time means no countdown.
 - With usable items, any non-ok item or `partial` other than false gives a `partial` subscription. This includes notes, remote results and omitted amounts. An explicit source error always wins for that subscription, even without items. With no usable items, aggregate in order `error`, `stale`, `unknown` (also empty). Use the same rules for the report. Any partial subscription makes the report partial.
 - Use `period` when supplied, even if unrecognized. Otherwise use window `id`. Only explicit periods accept `1h` through `23h` without leading zeros. For either field map `5h/five_hour` to `5h`, `weekly/week` to `week`, `monthly/month` to `month`, `daily/day` to `day` and `plan/subscription` to `plan`. Keep `primary` and `secondary`. Everything else becomes `window`. Suffix repeated output names within each subscription from `-2`.
-- Keep separate pools in order. Export only authorized numeric remaining amounts, never spending, reset cards or numbers inferred from a display string or rounded percentage. Use decimal arithmetic from input through cache, export and reporting, including subtraction and unit conversions. JSON values are numbers. Render short locale-independent decimals without fixed two-place rounding (`86.21 CNY`, `0.125 USD`). Preserve the number actually stored in older caches until a normal refresh supplies a new reading. The text label for `total` is `balance`. Other labels match their kind. Use the [Ollama monthly response](../Tests/Fixtures/quota-cli/ollama.json) for an upgrade test. For an older cache containing only purchased USD, keep `topped_up=3.25 USD` and mark partial. The same response with a recorded `included=12.5 USD` and purchased amount is complete. Prior opt-ins exclude both until renewed.
+- Keep separate pools in order. Export only authorized numeric remaining amounts, never spending, reset cards or numbers inferred from a display string or rounded percentage. Use decimal arithmetic from input through cache, export and reporting, including subtraction and unit conversions. JSON values are numbers. Render short locale-independent decimals without fixed two-place rounding (`86.21 CNY`, `0.125 USD`). Preserve the number actually stored in older caches until a normal refresh supplies a new reading. Agent text normally uses `balance` for `total` and the kind for other items. Codex credits and DeepSeek use the labels below. Use the [Ollama monthly response](../Tests/Fixtures/quota-cli/ollama.json) for an upgrade test. For an older cache containing only purchased USD, keep `topped_up=3.25 USD` and mark partial. The same response with a recorded `included=12.5 USD` and purchased amount is complete. Prior opt-ins exclude both until renewed.
+- Codex uses the usage response's numeric `credits.balance` when `has_credits` is true and `unlimited` is not true. Preserve explicit zero and decimal places. Keep JSON `kind=total`, `unit=credits`. Use `credits=10.25` in agent text. A single untimed, valid total in credits goes beside the account name. A partial Codex subscription with no amounts points to quota help in the default view. Reset cards, rounded display text and percentages supply no credit amount.
+- For DeepSeek, keep each currency separate, sorted by currency code at the producer. Export the original `total_balance` as `total`, then each provided `topped_up_balance` and `granted_balance` as `topped_up` and `granted`. Those parts are already in the total. Preserve zeros and omit missing parts. Never add amounts or infer a missing number. Older v1 snapshots with only a total or only parts display exactly those items. Spending history continues to count either both parts or the total for each currency.
+- Each authorized, masked subscription is an encodable v1 row. Its `text(asOf:)` and default view use that same row and evaluation time. Keep service-specific parsing in the providers and presentation names in the CLI's [Service](../Sources/PulseBarCLI/Service.swift). The report only filters, numbers and aggregates subscriptions. No provider fetch is part of the CLI.
 
 ## Porting and verification
 
 The input remains v1, with Unix seconds and absent optional fields. [Input extensions](status-file.md) are additive. On Windows use a separate console binary in a dedicated directory to avoid the case-insensitive GUI name `PulseBar.exe`. Keep the same command, per-user registration, snapshot semantics and output. Use the Windows app's status directory. Do not put the GUI directory on PATH.
 
-Evaluate each `*.status.json` at **1800000000** Unix seconds. Compare parsed JSON to `*.json` and exact agent lines to `*.txt`. Expect exit 0 for `current`, 1 for `mixed`, `legacy` and `edges`. The production CLI has no clock override. [merge.json](../Tests/Fixtures/quota-cli/merge.json) tests the producer before serialization. Use two Codex members of one account with sync enabled. A comes first among local peers, has 30% left and was read 150 seconds ago. B has 3% left and was read 75 seconds ago. Both reset in 6,000 seconds. `a` and `b` specify devices, `errorA/B` specify subsequent failures. Always select B. A failed B masks the percentage and emits its error. A healthy B retains 3%, with partial status if remote. Check `status` and `exit` for each case. [amounts.json](../Tests/Fixtures/quota-cli/amounts.json) tests exact amounts and credits. Decode the raw JSON strings in `response` and optional `subscription` directly, with no intermediate binary floats. Reload the resulting cache, enable balances, then compare the ordered JSON numbers as decimals against the `expected` strings, both text formats and the exit code. In particular, the purchased Ollama amount and the OpenRouter grant must each satisfy `value >= 0.07`. MiMo reports partial due to a note about frozen funds. Run from the project root after an isolated build.
+Evaluate each `*.status.json` at **1800000000** Unix seconds. Compare parsed JSON to `*.json` and exact agent lines to `*.txt`. Expect exit 0 for `current`, 1 for `mixed`, `legacy` and `edges`. The production CLI has no clock override. [merge.json](../Tests/Fixtures/quota-cli/merge.json) tests the producer before serialization. Use two Codex members of one account with sync enabled. A comes first among local peers, has 30% left and was read 150 seconds ago. B has 3% left and was read 75 seconds ago. Both reset in 6,000 seconds. `a` and `b` specify devices, `errorA/B` specify subsequent failures. Always select B. A failed B masks the percentage and emits its error. A healthy B retains 3%, with partial status if remote. Check `status` and `exit` for each case. [amounts.json](../Tests/Fixtures/quota-cli/amounts.json) tests exact amounts and credits. Decode the raw JSON strings in `response` and optional `subscription` directly, with no intermediate binary floats. Reload the resulting cache, enable balances, then compare the ordered JSON numbers as decimals against the `expected` strings, both text formats and the exit code. When supplied, compare `amountText` to the exact sequence of text fields. In particular, the purchased Ollama amount and the OpenRouter grant must each satisfy `value >= 0.07`. MiMo reports partial due to a note about frozen funds. Run from the project root after an isolated build.
 
 ```sh
-swift test --filter 'QuotaCLITests|QuotaExportTests|QuotaResultTests|CLIRegistrationTests|StatusFileTests'
+swift test --filter 'QuotaCLITests|QuotaExportTests|QuotaResultTests|CLIRegistrationTests|StatusFileTests|QuotaExpiryTests|CodexParsing|DeepSeekParsing|deepSeekGivesEveryCurrencyAndPart'
 python3 Scripts/test_quota_cli.py "$(swift build --show-bin-path)/PulseBarCLI"
 ```
 
-Optional `--tokens` on the Python script uses local tiktoken. With tiktoken 0.14.0 and `o200k_base`, the first subscription of `current` used 39 tokens in text and 174 in compact sorted JSON (77.6% fewer). All four used 123 and 493 (75.1% fewer). Both include the final newline and JSON includes the report envelope. These are sample counts for this tokenizer.
+Optional `--tokens` on the Python script uses local tiktoken. With tiktoken 0.14.0 and `o200k_base`, the first subscription of `current` used 32 tokens in text and 174 in compact sorted JSON (81.6% fewer). All four used 105 and 493 (78.7% fewer). Both include the final newline and JSON includes the report envelope. These are sample counts for this tokenizer.

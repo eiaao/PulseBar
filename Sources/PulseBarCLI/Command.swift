@@ -21,14 +21,16 @@ enum Command {
            pulsebar quota --help
 
     Read the optional status.json snapshot. No refresh or network access.
-    Default: human-readable quota for all matching subscriptions.
+    Default: remaining quota, credits and balances by anonymous subscription.
     Agents: prefer --text to reduce token use (one English line per subscription).
     Programs: use --json for field-by-field parsing (schema v1, UTC).
 
     Examples:
       pulsebar quota
       pulsebar quota codex
+      pulsebar quota codex --text
       pulsebar quota claude --text
+      pulsebar quota deepseek
       pulsebar quota --json
       pulsebar quota codex --json
     """
@@ -36,9 +38,15 @@ enum Command {
     static let details = """
 
     Example with --text:
-      codex-1 5h=86% left (reset in 4h32m) week=55% left (reset in 5d12h) age=38s
+      codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s
+      deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY age=38s
 
-    age is time since the source was read. A missing reset time is unknown.
+    left means remaining. reset and expires count down from now. Missing times
+    are unknown. age is time since the source was read. No status means ok.
+    DeepSeek totals already include the listed parts of the same currency.
+    Missing credits or balances? Check the Write status.json scope in Settings.
+    Older opt-ins need off then on to share amounts. A local reading must
+    provide a number. Missing amounts are not zero.
     ok       current values
     partial  some values usable, others missing or unavailable
     stale    older than 20 minutes, reset passed or expired
@@ -100,8 +108,11 @@ enum Command {
         }
         let data = try readSnapshot()
         let report = try QuotaReport(data: data, provider: filter, now: Date(timeIntervalSince1970: Double(time(nil))))
-        let interactive = isatty(STDOUT_FILENO) == 1 && getenv("NO_COLOR") == nil && ProcessInfo.processInfo.environment["TERM"] != "dumb"
-        print(try report.render(format, interactive: interactive))
+        let tty = format == .human && isatty(STDOUT_FILENO) == 1
+        let color = tty && getenv("NO_COLOR") == nil && ProcessInfo.processInfo.environment["TERM"] != "dumb"
+        var size = winsize()
+        let width = tty && ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 && size.ws_col > 0 ? Int(size.ws_col) : 80
+        print(try report.render(format, interactive: color, width: width))
         return report.status == .ok ? 0 : 1
     }
 

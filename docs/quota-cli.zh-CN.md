@@ -14,17 +14,45 @@ pulsebar --help
 pulsebar quota --help
 pulsebar quota
 pulsebar quota codex
+pulsebar quota codex --text
 pulsebar quota claude --text
+pulsebar quota deepseek
 pulsebar quota --json
 pulsebar quota codex --json
 ```
 
-**Agent 优先使用 `--text` 节省 token**，每条匿名订阅一行短英文。程序按字段解析请用 `--json`。默认人读模式额外显示文件年龄，仅在交互终端使用进度条和颜色，设置 `NO_COLOR` 可以关闭两者。以下是筛选 Codex 后的文本示例。
+**Agent 优先使用 `--text` 节省 token**，程序按字段解析请用 `--json`。默认视图按服务和匿名编号分组，文件年龄和每条读数的年龄分别显示。窄屏优先按完整字段换行。管道、`NO_COLOR` 和 `TERM=dumb` 使用纯文本。
 
 ```text
-codex-1 5h=86% left (reset in 4h32m) week=55% left (reset in 5d12h) age=38s
-codex-2 week=70% left (reset in 3d4h) balance=127.5 credits age=38s
+PulseBar quota  ok  snapshot 5s ago
+
+Codex #1  10.25 credits  read 38s ago
+  5h    86% left  reset in 4h32m
+  week  55% left  reset in 5d12h
+
+Claude #1  read 38s ago
+  5h    91% left  reset in 2h10m
+  week  62% left  reset in 4d2h
+
+DeepSeek #1  read 38s ago
+  Total      63.42 CNY
+  Topped Up  60 CNY
+  Granted    3.42 CNY
+  Total      0.125 USD
+  Granted    0.07 USD
 ```
+
+同一份读数加上 `--text` 后，每条订阅占一行短英文。
+
+```text
+codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s
+claude-1 left 5h=91% reset=2h10m week=62% reset=4d2h age=38s
+deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY total=0.125 USD granted=0.07 USD age=38s
+```
+
+`left` 统一指这一行各窗口的剩余百分比。`reset` 和 `expires` 分别是前一项的重置和到期倒计时，已过时间分别写为 `reset=passed` 和 `expired`。`age` 是距上次读到数据的时长。只有非 ok 状态才标注，例如 `codex-1 error=network 5h=error reset=2m0s credits=error age=38s` 隐藏了两个失效数值。
+
+**没看到积分或余额时**，可先看“写出 status.json”下方的授权说明。如果显示旧版范围，并且确实想加入金额，再关闭并重新开启。命令无法判断缺失原因。远端获选结果或旧缓存可能只有显示文本，要等本机正常读到可导出的数值。没有数值与 `credits=0` 含义不同。
 
 命令只从已开启的 [status.json](status-file.md) 读取额度，不启动 GUI，不请求供应商，不联络应用，不读凭据、日志、数据库，不触发刷新，不提供 `--refresh`。Mac 默认文件为 `~/Library/Application Support/PulseBar/status.json`，演练包使用独立数据目录。隔离测试可用 `PULSEBAR_SUPPORT_DIR` 指定目录。应用以 `0600` 权限原子写入。应用退出后快照会变旧。若关闭时删除失败，文件仍可读。请恢复目录写权限，Mac 应用会在下次启动或数据变化时重试。应用只在本机偏好中记住上一次成功写出的文件标识和修改信息，跳过被替换、编辑的文件、符号链接和没有记录的旧版导出。如果无法确认清理，设置页会持续提示。点击**在访达中显示**核对文件，确认归属且不再需要后再手动删除。命令无法查开关，也无法撤回已复制的数据。
 
@@ -62,7 +90,10 @@ stdout 使用 UTF-8，末尾换行。[JSON 样例](../Tests/Fixtures/quota-cli/c
 - 通过上述检查后，若 `resultScoped` 缺失或为假，即使旧 v1 写有 `partial: false` 也按 `unknown` 处理，等待新版应用再次导出。未知服务、`measured: false`、没有 `measured: true` 的 MiMo 0% 也按未知处理。阶跃积分桶、Qoder 窗口 ID 为 `plan` 或余额种类为 `included` 时，缺到期时间同样为未知。其余单项为 `ok`。非 ok 单项的数值写 null。
 - 有可用值时，任一单项非 ok 或 `partial` 不为 false，订阅即为 `partial`，包括带备注、远端结果或余额省略。明确的来源错误始终使该订阅为 `error`，没有单项也一样。无可用值时按 `error`、`stale`、`unknown` 的顺序归纳，空项为 unknown。根对象按同一规则汇总，有 partial 订阅则为 partial。
 - 窗口优先用 `period`，即使其值不识别。没有才用 `id`。只有显式周期能直接用无前导零的 `1h` 到 `23h`。两字段都接受以下映射。`5h/five_hour` 归为 `5h`，`weekly/week` 归为 `week`，`monthly/month` 归为 `month`，`daily/day` 归为 `day`，`plan/subscription` 归为 `plan`，`primary` 和 `secondary` 保留。其余归为 `window`。同一订阅内输出名重复时从 `-2` 起区分。
-- 各额度池按顺序分别列出。仅导出已授权的剩余金额和积分，不从消费额、重置卡、显示文本或取整百分比推算。来源解析、扣减、单位换算、缓存、导出和命令全程用十进制。JSON 使用数值，文本使用不受地区影响的短十进制形式，保留 `86.21 CNY`、`0.125 USD` 等精度。旧缓存按实际存下来的数字读取，等正常刷新再更新，不推测原始精度。文本把 `total` 写为 `balance`，其余保留种类名。用同一份 [Ollama 月套餐响应](../Tests/Fixtures/quota-cli/ollama.json) 验证升级。旧缓存仅有另购金额时保留 `topped_up=3.25 USD` 并标为 partial。同一响应若同时存有 `included=12.5 USD` 和另购金额则完整。旧开关未重新授权前两者均不导出。
+- 各额度池按顺序分别列出。仅导出已授权的剩余金额和积分，不从消费额、重置卡、显示文本或取整百分比推算。来源解析、扣减、单位换算、缓存、导出和命令全程用十进制。JSON 使用数值，文本使用不受地区影响的短十进制形式，保留 `86.21 CNY`、`0.125 USD` 等精度。旧缓存按实际存下来的数字读取，等正常刷新再更新，不推测原始精度。Agent 文本默认把 `total` 写为 `balance`，其余保留种类名，Codex 积分与 DeepSeek 见下文。用同一份 [Ollama 月套餐响应](../Tests/Fixtures/quota-cli/ollama.json) 验证升级。旧缓存仅有另购金额时保留 `topped_up=3.25 USD` 并标为 partial。同一响应若同时存有 `included=12.5 USD` 和另购金额则完整。旧开关未重新授权前两者均不导出。
+- Codex 从用量响应读取 `credits.balance`，要求 `has_credits` 为真、`unlimited` 不为真且有明确数值。保留真实 0 和小数。JSON 仍为 `kind=total`、`unit=credits`，Agent 文本写成 `credits=10.25`。只有一笔有效且不带时间的积分总额时，默认放在账号旁。Codex 为 partial 且无金额时，默认视图指向命令帮助。重置卡、取整的显示文本和百分比都不能用来还原积分。
+- DeepSeek 在提供者端按币种代码排序。每种币单列，先取原始 `total_balance`，再依次列出已知的 `topped_up_balance` 和 `granted_balance`，分别写为 `total`、`topped_up` 和 `granted`。总额已含充值和赠送，不再相加。保留真实 0，缺哪项就省略哪项。旧 v1 只有总额或只有分项时照实展示，不反推。花费统计继续按币种只计两项明细或只计总额。
+- 每条已授权、已屏蔽失效值的订阅就是可编码的 v1 JSON 行。它的 `text(asOf:)` 和默认视图使用同一份读数及判定时刻。服务特有解析由各提供者负责，显示名称由 CLI 的 [Service](../Sources/PulseBarCLI/Service.swift) 提供。报告只负责筛选、编号与汇总，不调用提供者取数。
 
 ## 双端验收
 
@@ -72,11 +103,11 @@ stdout 使用 UTF-8，末尾换行。[JSON 样例](../Tests/Fixtures/quota-cli/c
 
 [merge.json](../Tests/Fixtures/quota-cli/merge.json) 用于导出前的合卡验收。打开同步，同一 Codex 账号的 A 在 150 秒前读到剩余 30%，B 在 75 秒前读到剩余 3%，均在 6000 秒后重置。同机时 A 的成员编号排第一。`a`、`b` 指定设备，`errorA/B` 指定之后的失败。每组都应选中 B。若 B 失败则屏蔽百分比并给出其错误，若 B 正常则保留 3%，来自远端时标为 partial。逐行核对 `status` 和 `exit`。
 
-[amounts.json](../Tests/Fixtures/quota-cli/amounts.json) 用于金额和积分验收。`response` 及可选 `subscription` 是服务的原始 JSON 文本，直接解码，避免中间转为二进制浮点。重载缓存、授权导出余额后，按顺序将 JSON 数值以十进制与 `expected` 字符串比较，同时检查两种文本和退出码。Ollama 另购与 OpenRouter 赠送必须各自满足 `value >= 0.07`。MiMo 有冻结金额备注，所以为 partial。隔离环境中构建后在仓库根目录执行以下检查。
+[amounts.json](../Tests/Fixtures/quota-cli/amounts.json) 用于金额和积分验收。`response` 及可选 `subscription` 是服务的原始 JSON 文本，直接解码，避免中间转为二进制浮点。重载缓存、授权导出余额后，按顺序将 JSON 数值以十进制与 `expected` 字符串比较，同时检查两种文本和退出码。若给出 `amountText`，逐字比较 Agent 文本中的金额字段序列。Ollama 另购与 OpenRouter 赠送必须各自满足 `value >= 0.07`。MiMo 有冻结金额备注，所以为 partial。隔离环境中构建后在仓库根目录执行以下检查。
 
 ```sh
-swift test --filter 'QuotaCLITests|QuotaExportTests|QuotaResultTests|CLIRegistrationTests|StatusFileTests'
+swift test --filter 'QuotaCLITests|QuotaExportTests|QuotaResultTests|CLIRegistrationTests|StatusFileTests|QuotaExpiryTests|CodexParsing|DeepSeekParsing|deepSeekGivesEveryCurrencyAndPart'
 python3 Scripts/test_quota_cli.py "$(swift build --show-bin-path)/PulseBarCLI"
 ```
 
-给 Python 脚本追加 `--tokens` 可用本地 tiktoken 比较。tiktoken 0.14.0、`o200k_base` 实测，取 `current` 第一条订阅时文本 39、紧凑 JSON 174 tokens，减少 77.6%。取全部四条时分别为 123 和 493，减少 75.1%。两边都计末尾换行，JSON 键排序且保留外层对象。数字仅代表该样例与分词器。
+给 Python 脚本追加 `--tokens` 可用本地 tiktoken 比较。tiktoken 0.14.0、`o200k_base` 实测，取 `current` 第一条订阅时文本 32、紧凑 JSON 174 tokens，减少 81.6%。取全部四条时分别为 105 和 493，减少 78.7%。两边都计末尾换行，JSON 键排序且保留外层对象。数字仅代表该样例与分词器。

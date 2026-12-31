@@ -101,13 +101,57 @@ struct QuotaReport: Encodable {
     }
 
     struct Subscription: Encodable {
-        let id, provider: String
+        let id: String
+        let provider: Service
         let status: Status
         @Nullable var error: String?
         @Nullable var readAt: Date?
         @Nullable var ageSeconds: Int?
         let windows: [Window]
         let balances: [Balance]
+
+        fileprivate init(_ source: Snapshot.Source, provider: Service, number: Int, written: Date, scoped: Bool, now: Date) {
+            self.provider = provider
+            id = "\(provider.rawValue)-\(number)"
+            let read = source.readAt?.date
+            let age = read.flatMap { $0 <= written && written <= now ? Int(now.timeIntervalSince($0)) : nil }
+            let error = source.error.map { ["auth", "setup", "limited", "network", "changed"].contains($0) ? $0 : "other" }
+
+            // The app can write the file again without refreshing this source.
+            func validity(_ reset: Snapshot.Epoch?, _ expiry: Snapshot.Epoch?, plan: Bool, measured: Bool = true) -> Status {
+                if error != nil { return .error }
+                guard let age else { return .unknown }
+                if source.lastKnown == true || age > 20 * 60 || reset.map({ $0.date <= now }) == true || expiry.map({ $0.date <= now }) == true { return .stale }
+                let needsExpiry = provider == .stepfun || (provider == .qoder && plan)
+                if !scoped || !measured || provider == .other || (needsExpiry && expiry == nil) { return .unknown }
+                return .ok
+            }
+
+            var labels: [String: Int] = [:]
+            let windows = source.windows.map { item in
+                let label = item.label
+                labels[label, default: 0] += 1
+                let index = labels[label]!
+                let name = index == 1 ? label : "\(label)-\(index)"
+                // Legacy MiMo exported 0% even for a zero denominator.
+                let measured = item.measured ?? !(provider == .mimo && item.remaining == 0)
+                let state = validity(item.resetsAt, item.expiresAt, plan: item.id == "plan", measured: measured)
+                return Window(name: name, status: state, remainingPercent: state == .ok ? item.remaining : nil,
+                              resetsAt: item.resetsAt?.date, expiresAt: item.expiresAt?.date)
+            }
+            let balances = (source.balances ?? []).map { item in
+                let state = validity(item.resetsAt, item.expiresAt, plan: item.kind == .included)
+                return Balance(kind: item.kind, status: state, value: state == .ok ? item.value : nil, unit: item.unit,
+                               resetsAt: item.resetsAt?.date, expiresAt: item.expiresAt?.date)
+            }
+            let states = windows.map(\.status) + balances.map(\.status)
+            status = error != nil ? .error : .summarize(states, incomplete: source.partial != false)
+            self.error = error
+            readAt = read
+            ageSeconds = age
+            self.windows = windows
+            self.balances = balances
+        }
     }
 
     let version = 1
@@ -115,14 +159,6 @@ struct QuotaReport: Encodable {
     @Nullable var ageSeconds: Int?
     let status: Status
     let subscriptions: [Subscription]
-
-    // Match ProviderRegistry; never echo an untrusted identifier, even from a newer app.
-    static let providers: Set<String> = [
-        "antigravity", "ark", "bailian", "claude", "claudeapi", "codex", "commandcode", "copilot",
-        "deepseek", "factory", "glm", "grokbot", "grokcli", "kimi", "mimo", "minimax", "mistral",
-        "moonshot", "muse", "ollama", "openaiapi", "opencodego", "openrouter", "qoder", "qwencloud",
-        "sakana", "stepfun", "xai",
-    ]
 
     init(data: Data, provider filter: String?, now: Date) throws {
         let file = try JSONDecoder().decode(Snapshot.self, from: data)
@@ -134,48 +170,14 @@ struct QuotaReport: Encodable {
         asOf = now
         writtenAt = written
         ageSeconds = written <= now ? Int(now.timeIntervalSince(written)) : nil
-        var counts: [String: Int] = [:]
+        var counts: [Service: Int] = [:]
         var rows: [Subscription] = []
         for source in file.sources {
-            let provider = Self.providers.contains(source.provider) ? source.provider : "other"
-            if let filter, filter != provider { continue }
+            let provider = Service(rawValue: source.provider) ?? .other
+            if let filter, filter != provider.rawValue { continue }
             counts[provider, default: 0] += 1
-            let id = "\(provider)-\(counts[provider]!)"
-            let read = source.readAt?.date
-            let age = read.flatMap { $0 <= written && written <= now ? Int(now.timeIntervalSince($0)) : nil }
-            let error = source.error.map { ["auth", "setup", "limited", "network", "changed"].contains($0) ? $0 : "other" }
-
-            // The app can write the file again without refreshing this source.
-            func validity(_ reset: Snapshot.Epoch?, _ expiry: Snapshot.Epoch?, plan: Bool, measured: Bool = true) -> Status {
-                if error != nil { return .error }
-                guard let age else { return .unknown }
-                if source.lastKnown == true || age > 20 * 60 || reset.map({ $0.date <= now }) == true || expiry.map({ $0.date <= now }) == true { return .stale }
-                let needsExpiry = provider == "stepfun" || (provider == "qoder" && plan)
-                if file.resultScoped != true || !measured || provider == "other" || (needsExpiry && expiry == nil) { return .unknown }
-                return .ok
-            }
-
-            var labels: [String: Int] = [:]
-            let windows = source.windows.map { item in
-                let label = item.label
-                labels[label, default: 0] += 1
-                let index = labels[label]!
-                let name = index == 1 ? label : "\(label)-\(index)"
-                // Legacy MiMo exported 0% even for a zero denominator.
-                let measured = item.measured ?? !(provider == "mimo" && item.remaining == 0)
-                let state = validity(item.resetsAt, item.expiresAt, plan: item.id == "plan", measured: measured)
-                return Window(name: name, status: state, remainingPercent: state == .ok ? item.remaining : nil,
-                              resetsAt: item.resetsAt?.date, expiresAt: item.expiresAt?.date)
-            }
-            let balances = (source.balances ?? []).map { item in
-                let state = validity(item.resetsAt, item.expiresAt, plan: item.kind == .included)
-                return Balance(kind: item.kind, status: state, value: state == .ok ? item.value : nil, unit: item.unit,
-                               resetsAt: item.resetsAt?.date, expiresAt: item.expiresAt?.date)
-            }
-            let states = windows.map(\.status) + balances.map(\.status)
-            let status: Status = error != nil ? .error : .summarize(states, incomplete: source.partial != false)
-            rows.append(Subscription(id: id, provider: provider, status: status, error: error,
-                                     readAt: read, ageSeconds: age, windows: windows, balances: balances))
+            rows.append(Subscription(source, provider: provider, number: counts[provider]!, written: written,
+                                     scoped: file.resultScoped == true, now: now))
         }
         guard !rows.isEmpty else { throw CLIError.noMatch }
         subscriptions = rows
