@@ -52,7 +52,8 @@ static class QuotasView
 
     static FrameworkElement Summary(AppState state, List<QuotaEntry> entries, PopoverView view)
     {
-        var errors = entries.Count(e => e.State.Error is not null);
+        // 点进去是本机来源的列表，数的也是它们；别的电脑的错误在磁贴和详情里写明，要到那台去处理。
+        var errors = state.Added.Count(e => e.State.Error is not null);
         UIElement left;
         var now = DateTimeOffset.Now;
         if (entries.Select(e => (Entry: e, Window: e.Tightest(now))).Where(x => x.Window is not null).OrderBy(x => QuotaReadings.Rank(x.Window)).FirstOrDefault() is { Window: { } w, Entry: var first })

@@ -244,6 +244,63 @@ public sealed class SettingsWindowTests : ChineseTests
         if (leaving != "close") window.Close();
         await HistoryWritten(state);
     });
+
+    /// 总览写的“几项需处理”和点进去能处理的行一样多：合卡上别的电脑的错误在这台处理不了，本机没被选用的那个失败了也要算。
+    /// 本机的 a 和“远”上的来源、本机的 b 是同一个账号，都比 a 新、剩 3%；current 是另一个账号。
+    [Theory]
+    [InlineData("只有远端失败", null, false, true, false)]
+    [InlineData("远端和本机的另一张卡", "current", false, true, false)]
+    [InlineData("本机选用的那个", "b", true, false, false)]
+    [InlineData("远端也失败，选用本机的", "b", true, true, false)]
+    [InlineData("本机失败，显示远端的", "a", false, false, true)]
+    public void AttentionCountMatchesWhatCanBeHandledHere(string name, string? failing, bool hasB, bool remoteFails, bool remoteIsFine) => OnWindowThread(async () =>
+    {
+        var data = Temp();
+        QuotaSource Codex(string id) => new() { Id = id, Provider = "codex", Root = Temp(), Nickname = $"<{id}>" };
+        ProviderSnapshot Snap(double left, int age, string account) => new("P", DateTimeOffset.Now.AddSeconds(-age)) { Windows = [new("weekly", Msg.Of("window.weekly"), 100 - left, DateTimeOffset.Now.AddDays(2), 604_800)], AccountKey = account };
+        var expired = Msg.Of("sync.failure.auth");
+        List<QuotaEntry> locals = [new(Codex("a"), new() { Snapshot = Snap(30, 150, "x") }), new(Codex("current"), new() { Snapshot = Snap(30, 60, "z") })];
+        if (hasB) locals.Add(new(Codex("b"), new() { Snapshot = Snap(3, 60, "x") }));
+        if (locals.Find(e => e.Id == failing) is { } bad) (bad.State.Error, bad.State.Failure) = (expired, SyncFailure.Auth);
+        SyncDevice far = new(new('c', 32), "远", null, "windows", "1", DateTimeOffset.Now, 0, null,
+            new(null, !remoteFails && !remoteIsFine ? [] : [new("r", "codex", "", "x", null, [], remoteFails ? SyncFailure.Auth : null, SyncState.Snapshot.From(Snap(3, 75, "x")))], []));
+        File.WriteAllText(Path.Combine(data, "settings.json"), JsonSerializer.Serialize(new Settings { Language = "zh-CN", Quotas = [.. locals.Select(e => e.Source)] }));
+        using var state = new AppState(data);
+        // 只换数据，不开同步，也不刷新。
+        void Put(string field, object value) => typeof(AppState).GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(state, value);
+        Put("demoEntries", locals);
+        Put("demoDevices", new List<SyncDevice> { far });
+
+        SettingsTarget? target = null;
+        PopoverView view = new(state) { FullHeight = true, SettingsRequested = t => target = t };
+        void Open(string? detail) { view.Show(PopoverView.Page.Quotas, detail); view.Measure(new(view.Width, double.PositiveInfinity)); view.Arrange(new(view.DesiredSize)); view.UpdateLayout(); }
+        List<Button> Handles(DependencyObject root) => [.. Find<Button>(root).Where(b => System.Windows.Automation.AutomationProperties.GetName(b) == I18n.t("quota.handleError"))];
+        string[] Texts() => [.. Find<TextBlock>(view).Select(x => x.Text)];
+
+        Open(null);
+        var told = Texts().Where(x => x.EndsWith("项需处理")).ToArray();
+        var entry = Handles(view).SingleOrDefault();
+        if (entry is not null) Click(entry);
+
+        var window = Show(state);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        window.Go(target ?? SettingsTarget.Of(SettingsPane.Subscriptions));
+        window.UpdateLayout();
+        var rows = Find<UserControl>(window).Where(r => Handles(r).Count > 0).Select(r => System.Windows.Automation.AutomationProperties.GetName(r)).ToList();
+        window.Close();
+        Eq($"{name}：点进去能处理的", rows.Select(r => locals.Single(e => r.Contains(e.Source.Nickname!)).Id), failing is null ? [] : new[] { failing });
+        Eq($"{name}：总览写的", told, failing is null ? [] : new[] { "1 项需处理" });
+        Eq($"{name}：总览去哪里", target, failing is null ? null : SettingsTarget.Of(SettingsPane.Subscriptions));
+
+        // 详情里照旧写明是谁的错误；是本机的才有“去处理”，并打开那一个。
+        target = null;
+        var card = state.Entries.Single(e => e.Id != "current");
+        Open(card.Id);
+        await HistoryWritten(state); // 详情在后台读历史库
+        Eq($"{name}：详情点名电脑", Texts().Contains($"远 · {expired.Text}"), remoteFails);
+        if (Handles(view).SingleOrDefault() is { } handle) Click(handle);
+        Eq($"{name}：详情去处理哪个", target, hasB ? SettingsTarget.EditSubscription("b") : null);
+    });
 }
 
 /// 拖动排序只改显示：默认关联、提醒、同步给别的电脑的内容、写给脚本的都不变。
