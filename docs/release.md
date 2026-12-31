@@ -15,6 +15,7 @@
 
    少了就到 `Release` 那次运行里重跑失败的任务，它会删掉草稿从头再建；不要手动补传。
 7. 在 GitHub 上点发布，应用从这时起才会提示有新版本。`Check the published release` 随后自动从公开地址把更新源和全部文件取回来，核对版本、签名、大小和哈希。它变红就按“撤回坏版本”处理，它自己不会撤回。在本机也能查：`python3 Scripts/check_release.py v<版本>`（要 OpenSSL 3，系统自带的不行）。
+8. 验收通过后看 `Sync the published release`。它在 `main` 上核对最新正式版、标签提交和验收记录，然后并行通知官网和 Homebrew，等两边各自跑完。没有变化就跳过部署和版本提交。最后核对官网两个下载按钮、大小和 SHA-256，以及 Homebrew cask 的版本、DMG 地址和实际文件的 SHA-256。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -27,6 +28,23 @@
 
 Mac 版一定是签名并公证过的。Windows 还没有证书，照样发正式版，安装程序的名字带 `-unsigned`。“预发布”只用来演练和撤回，和签没签名无关。
 
+### 官网和 Homebrew 同步
+
+只有最新正式版的公开验收实际跑过并成功，才会通知两边。验收工作流编号、`check` 任务和运行 `python3 Scripts/check_release.py` 的步骤名是核对依据。改验收步骤时一起检查 `Scripts/sync_release.py` 和它的测试。同步失败不撤回版本，两个目标仍保留原来的定时检查、手动入口和并发控制。它们独立读取 GitHub 的最新正式版，也会跟随撤回，不受这次验收结果限制。
+
+调度超时或回执不明，先去两边的 Actions 核对已有运行和实际版本，不要直接重发。确认需要补同步时，填入 `Check the published release` 运行网址最后的数字，两边都只检查是否有变化。
+
+```bash
+gh workflow run sync-release.yml --ref main -f check_run_id=<验收运行编号>
+```
+
+重建时先建独立的 `release-sync` 环境，部署规则只允许 **branch main**，不加任何标签。注册一个私有 GitHub App，关闭 Webhook，只选官网和 Homebrew 两个仓库，只授予 Actions 读写和默认的 Metadata 读取。把以下内容存为该环境的 Secret。
+
+- `SYNC_CLIENT_ID` 和 `SYNC_PRIVATE_KEY` 存 App 的 Client ID 和 PEM 私钥。
+- `SITE_REPOSITORY` 和 `HOMEBREW_REPOSITORY` 分别存仓库名，不带所有者。对应的 `SITE_WORKFLOW_ID` 和 `HOMEBREW_WORKFLOW_ID` 存各自接受手动触发的工作流编号。
+
+只读核对任务不接触这些 Secret。同步任务按仓库分别申请临时令牌，结束时撤销。不要在同步任务里检出标签、PR 代码或执行上游产物，也不要给它签名、公证、部署凭据或个人令牌。
+
 ### 撤回坏版本
 
 在 GitHub 上把它改成预发布（Set as a pre-release），或者运行 `gh release edit v<版本> --prerelease`。更新源立刻回到上一个正式版，还没更新的人不会再收到。已经更新的人退不回去，修好后发一个更大的版本号。不删 Release，不重用版本号。
@@ -34,7 +52,7 @@ Mac 版一定是签名并公证过的。Windows 还没有证书，照样发正�
 第一个正式版没有上一版可退，撤回以后：
 
 - **应用**：更新源是 404，会说没查成。不用处理，发了新版就好。
-- **官网**：不会自动换。每小时跑的工作流发现没有正式版就保持现状，只留一条警告，下载按钮仍指向撤回的版本。官网已经换成这一版的，要在官网仓库 `pulsebar-site` 里手动退回 0.2.0 并上线：
+- **官网**：不会自动换。每小时跑的工作流发现没有正式版就保持现状，只留一条警告，下载按钮仍指向撤回的版本。官网已经换成这一版的，要在官网仓库里手动退回 0.2.0 并上线：
 
   ```bash
   git pull

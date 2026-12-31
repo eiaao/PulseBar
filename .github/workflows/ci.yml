@@ -28,6 +28,7 @@ jobs:
       - run: python3 Scripts/i18n_lint.py
       - run: python3 Scripts/i18n_lint_test.py
       - run: python3 Scripts/check_release_test.py
+      - run: python3 Scripts/sync_release_test.py
       - run: node Tests/Fixtures/sync/reference.mjs --check
 
   macos:

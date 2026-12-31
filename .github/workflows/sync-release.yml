@@ -1,0 +1,97 @@
+name: Sync the published release
+
+on:
+  workflow_run:
+    workflows: [Check the published release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      check_run_id:
+        description: 最新正式版的公开验收运行编号
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  verify:
+    if: >-
+      github.repository_id == '1507359874' && github.repository == 'eiaao/PulseBar' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.workflow_id == 468252300 &&
+        github.event.workflow_run.head_repository.id == 1507359874 &&
+        github.event.workflow_run.event == 'release' &&
+        github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      release_id: ${{ steps.verify.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: verify
+        run: python3 Scripts/sync_release.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_RUN_ID: ${{ github.event.workflow_run.id || inputs.check_run_id }}
+
+  sync:
+    needs: verify
+    if: needs.verify.outputs.release_id != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [SITE, HOMEBREW]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    environment: release-sync
+    permissions:
+      contents: read
+    # 不检出代码，不读取上游产物。每个任务只给一个仓库签发临时令牌，结束时撤销。
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.SYNC_CLIENT_ID }}
+          private-key: ${{ secrets.SYNC_PRIVATE_KEY }}
+          repositories: ${{ secrets[format('{0}_REPOSITORY', matrix.target)] }}
+          permission-actions: write
+      - name: Dispatch and check the result
+        shell: bash
+        env:
+          RELEASE_ID: ${{ needs.verify.outputs.release_id }}
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          TARGET: ${{ matrix.target }}
+          REPOSITORY: ${{ secrets[format('{0}_REPOSITORY', matrix.target)] }}
+          WORKFLOW_ID: ${{ secrets[format('{0}_WORKFLOW_ID', matrix.target)] }}
+        run: |
+          latest=$(gh api repos/eiaao/PulseBar/releases/latest --jq .id)
+          if [[ "$latest" != "$RELEASE_ID" ]]; then
+            echo "最新正式版已变化，跳过同步。"
+            exit 0
+          fi
+          # 只读回执中的运行编号，目标仓库的链接和返回正文不进公开日志。
+          api() {
+            curl -fsS -H "Authorization: Bearer $APP_TOKEN" -H 'X-GitHub-Api-Version: 2026-03-10' \
+              "https://api.github.com/repos/eiaao/$REPOSITORY/actions/$1" "${@:2}"
+          }
+          body='{"ref":"main"}'
+          if [[ "$TARGET" == SITE ]]; then
+            body='{"ref":"main","inputs":{"mode":"有新版才更新"}}'
+          fi
+          run_id=$(api "workflows/$WORKFLOW_ID/dispatches" -H 'Content-Type: application/json' -d "$body" |
+            jq -er '.workflow_run_id | numbers')
+          while true; do
+            result=$(api "runs/$run_id" | jq -er 'if .status == "completed" then .conclusion else "waiting" end')
+            [[ "$result" == waiting ]] || break
+            sleep 15
+          done
+          echo "下游运行结果 $result"
+          [[ "$result" == success ]]
