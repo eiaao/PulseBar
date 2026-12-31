@@ -912,6 +912,7 @@
   "quota.devices": "{count} computer",
   "quota.localProblem": "Lettura non riuscita su questo computer: {reason} Risultato mostrato: “{device}”.",
   "quota.expired": "Orario di reset superato. In attesa di “{device}”.",
+  "quota.lastKnown": "Ultima lettura ({ago}), poi nessun aggiornamento",
   "quota.footerDevice": "{updated} · da “{device}”",
   "quota.group": "Unisci o separa schede",
   "quota.mergeWith": "Unisci a “{source}”",

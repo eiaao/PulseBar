@@ -243,7 +243,7 @@ private struct QuotaDetailView: View {
             header
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
-                    if let error = entry.state.error { errorCard(error) }
+                    if let problem = entry.readingProblem { errorCard(problem) }
                     if let merged = entry.merged {
                         if let problem = merged.localProblem {
                             note(t("quota.localProblem", ["reason": problem, "device": merged.resultDevice?.title ?? ""]), symbol: "exclamationmark.triangle.fill", tint: Theme.amber)
@@ -379,16 +379,24 @@ private struct QuotaDetailView: View {
 
     /// 左边是圆环，右边每个额度一行。
     private func hero(_ snapshot: ProviderSnapshot) -> some View {
-        let rings = snapshot.windowLayout(at: now).ringWindows
-        return HStack(spacing: 14) {
-            ConcentricRings(windows: rings, brandID: entry.descriptor.brandID, size: rings.count > 2 ? 84 : 74, showPace: true, now: now)
+        let rings = snapshot.windowLayout(at: now).ringWindows, isCurrent = entry.isCurrent(at: now)
+        return VStack(alignment: .leading, spacing: 9) {
+            if snapshot.windows.contains(where: { entry.reading(of: $0, at: now)?.state == .lastKnown }) {
+                note(t("quota.lastKnown", ["ago": QuotaFormat.shortAgo(snapshot.fetchedAt, now: now)]), symbol: "clock.arrow.circlepath", tint: Theme.textSecondary)
+            }
+            windows(snapshot, rings: rings, isCurrent: isCurrent).staleDimmed(!isCurrent)
+        }
+        .instrumentCard(padding: 12, cornerRadius: 12)
+    }
+
+    private func windows(_ snapshot: ProviderSnapshot, rings: [QuotaWindow], isCurrent: Bool) -> some View {
+        HStack(spacing: 14) {
+            ConcentricRings(windows: rings, brandID: entry.descriptor.brandID, size: rings.count > 2 ? 84 : 74, showPace: isCurrent, now: now)
                 .id(entry.id)
             VStack(spacing: 9) {
-                ForEach(snapshot.windows) { WindowBar(window: $0, now: now) }
+                ForEach(snapshot.windows) { WindowBar(window: $0, isCurrent: isCurrent, now: now) }
             }
         }
-        .staleDimmed(entry.staleAt != nil)
-        .instrumentCard(padding: 12, cornerRadius: 12)
     }
 
     private func resetCards(_ credits: [ResetCredit]) -> some View {
@@ -418,20 +426,22 @@ private struct QuotaDetailView: View {
                 }
             }
         }
-        .staleDimmed(entry.staleAt != nil)
+        .staleDimmed(!entry.isCurrent(at: now))
         .instrumentCard(padding: 12, cornerRadius: 12)
     }
 
     private func errorCard(_ error: LocalizedMessage) -> some View {
-        let source = entry.merged?.problemSource ?? entry.id
+        // 别的电脑上的，这里处理不了；写明是哪台。
+        let merged = entry.merged, source = merged == nil ? entry.id : merged!.problemSource
+        let text = [merged?.resultDevice?.title, error.text].compactMap(\.self).joined(separator: " · ")
         return HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber).font(.system(size: 12))
             VStack(alignment: .leading, spacing: 6) {
-                Text(error.text).font(.system(size: 11)).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
-                if let wait = QuotaFormat.until(store.states[source]?.retryAt, now: now) {
+                Text(text).font(.system(size: 11)).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
+                if let wait = QuotaFormat.until(source.flatMap { store.states[$0]?.retryAt }, now: now) {
                     Text(t("quota.retryIn", ["duration": wait])).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                 }
-                if entry.merged?.isRemote != true {
+                if let source {
                     Button(t("quota.handleError")) { SettingsWindow.show(.editSubscription(source)) }
                         .controlSize(.small)
                 }

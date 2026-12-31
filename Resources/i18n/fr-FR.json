@@ -912,6 +912,7 @@
   "quota.devices": "{count} machines",
   "quota.localProblem": "Lecture impossible sur cet ordinateur : {reason} Résultat affiché : « {device} ».",
   "quota.expired": "Heure de réinitialisation passée. En attente de « {device} ».",
+  "quota.lastKnown": "Dernière lecture ({ago}), pas de mise à jour depuis",
   "quota.footerDevice": "{updated} · par « {device} »",
   "quota.group": "Fusionner ou séparer les cartes",
   "quota.mergeWith": "Fusionner avec « {source} »",

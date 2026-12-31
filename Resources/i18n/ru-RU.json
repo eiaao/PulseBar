@@ -912,6 +912,7 @@
   "quota.devices": "{count} ПК",
   "quota.localProblem": "Этот компьютер не смог прочитать: {reason} Показан результат с «{device}».",
   "quota.expired": "Время сброса прошло. Ожидаем обновления от «{device}».",
+  "quota.lastKnown": "Последнее значение ({ago}), с тех пор не обновлялось",
   "quota.footerDevice": "{updated} · с «{device}»",
   "quota.group": "Объединить или разделить карточки",
   "quota.mergeWith": "Объединить с «{source}»",

@@ -12,24 +12,33 @@ struct QuotaNames: Codable, Equatable {
     /// 名字 → 卡的 ID → 编号。给过的不收回：删掉一个来源，剩下的不能改用它的编号，留在状态栏的固定还写着那个号。
     private var numbers: [String: [UUID: Int]] = [:]
 
-    /// 给同名的卡都定好称呼，不重名的不在里面。`order`：来源添加的先后。
+    /// 定好每张卡最后怎么称呼，保证没有两张一样；用不着区分的不在里面。`order`：来源添加的先后。
+    /// 用户起的名字优先：编号和它撞上了，换掉的是编号，别的不动。
     mutating func names(for entries: [QuotaStore.Entry], order: [UUID]) -> [UUID: Name] {
         var result: [UUID: Name] = [:]
-        let titles = Dictionary(grouping: entries, by: \.title)
-        for (title, same) in titles where same.count > 1 {
-            let groups = Dictionary(grouping: same) { entry in entry.merged.flatMap { $0.isRemote ? "\(title) · \($0.deviceNames)" : nil } ?? title }
-            for (name, group) in groups {
-                guard group.count > 1 else {
-                    result[group[0].id] = Name(base: name)
+        let titles = Dictionary(grouping: entries, by: \.title), bases = Dictionary(uniqueKeysWithValues: entries.map { entry in
+            (entry.id, entry.merged.flatMap { $0.isRemote && titles[entry.title]!.count > 1 ? "\(entry.title) · \($0.deviceNames)" : nil } ?? entry.title)
+        })
+        var taken = Set(titles.keys).union(bases.values)
+        for (title, same) in titles.sorted(by: { $0.key < $1.key }) {
+            var known = numbers[title] ?? [:]
+            for entry in same.sorted(by: { (order.firstIndex(of: $0.id) ?? .max, $0.id.uuidString) < (order.firstIndex(of: $1.id) ?? .max, $1.id.uuidString) }) {
+                let base = bases[entry.id]!
+                guard same.count(where: { bases[$0.id] == base }) > 1 || base != title && titles[base] != nil else {
+                    if base != title { result[entry.id] = Name(base: base) }
                     continue
                 }
-                for entry in group.sorted(by: { (order.firstIndex(of: $0.id) ?? .max, $0.id.uuidString) < (order.firstIndex(of: $1.id) ?? .max, $1.id.uuidString) }) {
-                    var known = numbers[name] ?? [:], number = known[entry.id] ?? (known.values.max() ?? 0) + 1
-                    while known[entry.id] == nil, titles["\(name) \(number)"] != nil { number += 1 } // 用户正好起过这个名字
-                    known[entry.id] = number
-                    numbers[name] = known
-                    result[entry.id] = Name(base: name, number: number)
+                // 磁贴上只写名字和编号，也不能撞。
+                func names(_ number: Int) -> Set<String> { ["\(base) \(number)", "\(title) \(number)"] }
+                var number = known[entry.id] ?? (known.values.max() ?? 0) + 1
+                if !taken.isDisjoint(with: names(number)) {
+                    number = (known.values.max() ?? 0) + 1
+                    while !taken.isDisjoint(with: names(number)) { number += 1 }
                 }
+                known[entry.id] = number
+                numbers[title] = known
+                taken.formUnion(names(number))
+                result[entry.id] = Name(base: base, number: number)
             }
         }
         return result

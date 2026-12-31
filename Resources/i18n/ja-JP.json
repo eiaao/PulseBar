@@ -912,6 +912,7 @@
   "quota.devices": "パソコン{count}台",
   "quota.localProblem": "このパソコンでは読み取れませんでした：{reason}「{device}」の結果を表示しています。",
   "quota.expired": "リセット時刻を過ぎました。「{device}」の更新を待っています。",
+  "quota.lastKnown": "最後に取得した値（{ago}）。その後は未更新",
   "quota.footerDevice": "{updated} ·「{device}」が更新",
   "quota.group": "カードの統合・分割",
   "quota.mergeWith": "「{source}」と統合",

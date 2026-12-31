@@ -912,6 +912,7 @@
   "quota.devices": "{count} ordenadores",
   "quota.localProblem": "Este ordenador no pudo leerlo: {reason} Se muestra el resultado de «{device}».",
   "quota.expired": "Ya pasó la hora de reinicio. Esperando a «{device}».",
+  "quota.lastKnown": "Última lectura ({ago}), sin cambios desde entonces",
   "quota.footerDevice": "{updated} · desde «{device}»",
   "quota.group": "Combinar o separar tarjetas",
   "quota.mergeWith": "Combinar con «{source}»",

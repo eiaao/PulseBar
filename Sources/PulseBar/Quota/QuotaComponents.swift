@@ -175,6 +175,8 @@ struct ConcentricRings: View {
 
 struct WindowBar: View {
     let window: QuotaWindow
+    /// 上次的值不标告急，也不推算多久用完。
+    let isCurrent: Bool
     let now: Date
     @State private var appeared = false
 
@@ -182,7 +184,7 @@ struct WindowBar: View {
     private var tint: Color { status?.color ?? Theme.textMuted }
 
     var body: some View {
-        let pace = window.pace(now: now)
+        let pace = isCurrent ? window.pace(now: now) : nil
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 // 放不下时先缩短重置时间，再把它换到下一行；百分比总是完整的。
@@ -194,10 +196,10 @@ struct WindowBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 RollingText(window.percentText(at: now), value: window.remainingPercent)
                     .font(.system(size: 15, weight: .bold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(status == .good ? Theme.textPrimary : tint)
+                    .foregroundStyle(status == .good || !isCurrent ? Theme.textPrimary : tint)
                     .fixedSize()
                     // 状态在界面上只用颜色表示，旁白要念出来。
-                    .accessibilityLabel(status.map { [QuotaFormat.percent(window.remainingPercent) + " " + t("quota.remaining"), $0.label].joined(separator: t("common.listSeparator")) } ?? t("statusBar.awaiting"))
+                    .accessibilityLabel(status.map { [QuotaFormat.percent(window.remainingPercent) + " " + t("quota.remaining"), isCurrent ? $0.label : nil].compactMap(\.self).joined(separator: t("common.listSeparator")) } ?? t("statusBar.awaiting"))
             }
             bar(pace)
             if let pace, pace.deltaPercent > 0 {

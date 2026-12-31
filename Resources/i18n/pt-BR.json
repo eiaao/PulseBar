@@ -912,6 +912,7 @@
   "quota.devices": "{count} máquinas",
   "quota.localProblem": "Este computador não conseguiu ler: {reason} Mostrando o resultado de “{device}”.",
   "quota.expired": "O horário de renovação passou. Aguardando “{device}”.",
+  "quota.lastKnown": "Última leitura ({ago}), sem atualização desde então",
   "quota.footerDevice": "{updated} · por “{device}”",
   "quota.group": "Juntar ou separar cartões",
   "quota.mergeWith": "Juntar com “{source}”",

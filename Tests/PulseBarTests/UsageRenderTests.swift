@@ -88,21 +88,21 @@ import Testing
     }
 
     /// 重名的两个 Codex、过了重置时间的磁贴、窗口不在了和换了账号的固定。
-    @Test func rendersIdentities() throws {
+    @Test func rendersIdentities() async throws {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         func window(_ id: String, _ label: String, _ used: Double, _ hours: Double, _ length: Double) -> QuotaWindow {
             QuotaWindow(id: id, label: LocalizedMessage(label), usedPercent: used, resetsAt: now + hours * 3600, duration: length * 3600)
         }
-        func open(_ name: String, _ locals: [(String, String?, [QuotaWindow])], syncs: Bool = false) throws -> AppState {
+        func open(_ name: String, _ locals: [(String, String?, [QuotaWindow])], syncs: Bool = false, account: String? = nil, age: Double = 60, error: String? = nil) throws -> AppState {
             let folder = home.appending(path: name), defaults = UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")!, encoder = JSONEncoder()
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             encoder.dateEncodingStrategy = .iso8601
             let sources = locals.map { QuotaSource(id: UUID(), providerID: $0.0, nickname: nil, options: [:], addedAt: now) }
             let states = Dictionary(uniqueKeysWithValues: zip(sources, locals).map { source, local in
-                var snapshot = ProviderSnapshot(plan: local.1, windows: local.2, fetchedAt: now - 60)
-                snapshot.accountKey = source.id.uuidString
-                return (source.id, QuotaStore.SourceState(snapshot: snapshot, lastAttempt: now))
+                var snapshot = ProviderSnapshot(plan: local.1, windows: local.2, fetchedAt: now - age)
+                snapshot.accountKey = account ?? source.id.uuidString
+                return (source.id, QuotaStore.SourceState(snapshot: snapshot, error: error.map { .verbatim($0) }, failure: error == nil ? nil : .network, lastAttempt: now))
             })
             try encoder.encode(sources).write(to: folder.appending(path: "quota-sources.json"))
             try encoder.encode(states).write(to: folder.appending(path: "quota-cache.json"))
@@ -132,15 +132,65 @@ import Testing
         lost.pin(office.historyWindows[0], of: office)
         lost.sync.show(([remote("B", 16)], [:]), hasNews: false)
         lost.menuBarCount = 3
+        // 详情页：同一张卡，结果来自别的电脑，那台先正常、后登录失效、又恢复；再看两台都失败、只有本机失败、过期和真低额混在一起。
+        func far(_ error: SyncState.Failure?, _ windows: [QuotaWindow]) -> SyncDevice {
+            let source = SyncState.Source(ref: "stable", provider: "codex", site: "", account: "P", title: nil, links: [], error: error, snapshot: .init(ProviderSnapshot(windows: windows, fetchedAt: now - 75)))
+            return SyncDevice(id: String(repeating: "c", count: 32), name: "Desk c", os: "windows", app: "1", syncedAt: now - 2, clockOffset: 0, state: SyncState(scannedAt: nil, sources: [source], usage: []))
+        }
+        let low = [window("secondary", "window.weekly", 97, 3, 168)], mixed = [window("primary", "window.fiveHour", 97, -1, 5), window("secondary", "window.weekly", 92, 40, 168)]
+        let details = try [("detail", nil), ("detail-local-failed", "HTTP 503")].map { name, error in
+            (name, try open(name, [("codex", "PLUS", [window("secondary", "window.weekly", 70, 3, 168)])], syncs: true, account: "P", age: 150, error: error))
+        }
+        // 编号给出后，第三个被起名叫“Codex 1”。
+        let clash = try open("clash", [("codex", "PLUS", [window("secondary", "window.weekly", 35, 70, 168)]), ("codex", "PLUS", [window("secondary", "window.weekly", 86, 90, 168)])])
+        for entry in clash.entries.prefix(2) { clash.pin(entry.historyWindows[0], of: entry) }
+        let named = QuotaSource(id: UUID(), providerID: "codex", nickname: "Codex 1", options: [:], addedAt: now)
+        try clash.quotaStore.add(named, secret: nil, snapshot: ProviderSnapshot(plan: "PLUS", windows: [window("secondary", "window.weekly", 59, 50, 168)], fetchedAt: now - 30))
+        let entry = clash.entries.first { $0.id == named.id }!
+        clash.pin(entry.historyWindows[0], of: entry)
         for language in ProcessInfo.processInfo.environment["PB_RENDER_LANGS"].map({ $0.split(separator: ",").map(String.init) }) ?? Catalog.languages {
             I18n.shared.preview(language)
             defer { I18n.shared.preview(nil) }
-            for (name, state) in [("twins", twins), ("lost", lost)] {
+            for (name, state) in [("twins", twins), ("lost", lost), ("clash", clash)] {
                 for dark in [true, false] {
                     let suffix = "\(name)-\(language)-\(dark ? "dark" : "light")"
                     try save(QuotasTabView(state: state), "quotas-\(suffix)", NSSize(width: 408, height: 420), dark: dark)
                     try save(StatusBarPane(state: state) {}, "statusbar-\(suffix)", NSSize(width: 540, height: 860), dark: dark)
                     try save(Image(nsImage: StatusStrip.draw(state.statusStrip, onDark: dark)).padding(8), "strip-\(suffix)", NSSize(width: 408, height: 40), dark: dark)
+                }
+            }
+            for (name, state) in details {
+                let steps: [(String, SyncState.Failure?, [QuotaWindow])] = [("1-good", nil, low), ("2-auth", .auth, low), ("3-recovered", nil, low), ("4-mixed-low", nil, mixed), ("5-mixed-auth", .auth, mixed)]
+                for dark in [true, false] {
+                    state.sync.show(([far(steps[0].1, steps[0].2)], [:]), hasNews: false)
+                    let isLive = language == "zh-CN" // 中文的页面一直开着，等动画播完再截；其余语种只看排版，每次重新打开
+                    let page = QuotasTabView(state: state, selectedID: state.entries[0].id).usesInterfaceTypesetting().environment(\.colorScheme, dark ? .dark : .light)
+                    func open() -> NSView {
+                        let hosting = NSHostingView(rootView: page.frame(width: 408, height: 300, alignment: .top).background(Theme.canvasTop))
+                        hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                        hosting.frame = NSRect(x: 0, y: 0, width: 408, height: 300)
+                        return hosting
+                    }
+                    var hosting = open()
+                    // 视图在窗口里才会播动画；窗口放在屏幕外，不抢焦点。
+                    let panel = NSPanel(contentRect: NSRect(x: -12000, y: -9000, width: 408, height: 300), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                    panel.isReleasedWhenClosed = false
+                    defer { panel.close() }
+                    if isLive {
+                        panel.contentView = hosting
+                        panel.orderFrontRegardless()
+                    }
+                    for (step, error, windows) in steps {
+                        state.sync.show(([far(error, windows)], [:]), hasNews: false)
+                        if !isLive { hosting = open() }
+                        hosting.layoutSubtreeIfNeeded()
+                        try await Task.sleep(for: .milliseconds(isLive ? 1500 : 10))
+                        hosting.layoutSubtreeIfNeeded()
+                        let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+                        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                        try #require(rep.representation(using: .png, properties: [:]))
+                            .write(to: URL(filePath: ProcessInfo.processInfo.environment["PB_RENDER_DIR"]!).appending(path: "\(name)-\(step)-\(language)-\(dark ? "dark" : "light").png"))
+                    }
                 }
             }
         }

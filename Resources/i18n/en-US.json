@@ -912,6 +912,7 @@
   "quota.devices": "{count} machines",
   "quota.localProblem": "This computer could not read it: {reason} Showing the result from “{device}”.",
   "quota.expired": "Past the reset time. Waiting for “{device}” to update.",
+  "quota.lastKnown": "Last read {ago}, not updated since",
   "quota.footerDevice": "{updated} · refreshed by “{device}”",
   "quota.group": "Combine or split cards",
   "quota.mergeWith": "Combine with “{source}”",

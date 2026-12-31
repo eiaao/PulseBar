@@ -912,6 +912,7 @@
   "quota.devices": "{count} Computer",
   "quota.localProblem": "Auf diesem Computer nicht lesbar: {reason} Gezeigt wird das Ergebnis von „{device}“.",
   "quota.expired": "Reset-Zeitpunkt vorbei. Warten auf Aktualisierung von „{device}“.",
+  "quota.lastKnown": "Zuletzt gelesen ({ago}), seitdem nicht aktualisiert",
   "quota.footerDevice": "{updated} · aktualisiert von „{device}“",
   "quota.group": "Karten zusammenführen oder trennen",
   "quota.mergeWith": "Mit „{source}“ zusammenführen",

@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 @testable import PulseBar
 
@@ -144,6 +145,30 @@ import Testing
         try check(try open([a(30, age: 150, error: "HTTP 503")], remotes: [remote("b", account: "P", remaining: 3, age: 75, error: .auth)]), 3, age: 75, .auth, others: 0, card: nil)
     }
 
+    /// 详情页和磁贴看的是同一份读数：给出结果的那台失效了，画面要变；恢复了就和原来一样。
+    @Test func theDetailPageFollowsTheResult() throws {
+        let fine = Local(account: "P", age: 150, windows: [window("secondary", "weekly", 70)])
+        var failed = fine
+        failed.error = "HTTP 503"
+        func far(_ error: SyncState.Failure?) -> SyncDevice { remote("c", account: "P", remaining: 3, age: 75, error: error) }
+        func page(_ state: AppState) throws -> Data {
+            let view = NSHostingView(rootView: QuotasTabView(state: state, selectedID: state.entries[0].id).frame(width: 408, height: 300, alignment: .top))
+            view.frame = NSRect(x: 0, y: 0, width: 408, height: 300)
+            view.layoutSubtreeIfNeeded()
+            let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: image)
+            return try #require(image.tiffRepresentation)
+        }
+        for local in [fine, failed] { // 本机也失败时，不能只写本机的原因
+            let state = try open([local], remotes: [far(nil)]), good = try page(state)
+            #expect(try page(state) == good) // 画两次相同，下面的不同才算数
+            receive([far(.auth)], in: state)
+            #expect(try page(state) != good)
+            receive([far(nil)], in: state)
+            #expect(try page(state) == good)
+        }
+    }
+
     // MARK: 窗口编号变了
 
     /// Codex 的 `primary` 原来是每周，后来变成 5 小时、每周挪到 `secondary`。
@@ -227,6 +252,47 @@ import Testing
         #expect(names.names(for: [entry(ids[1]), entry(ids[0])], order: ids).mapValues(\.number) == [ids[0]: 1, ids[1]: 2])
         #expect(names.names(for: [entry(ids[1])], order: ids).isEmpty)
         #expect(names.names(for: [entry(ids[2]), entry(ids[1]), entry(ids[3], "Codex 3")], order: ids).mapValues(\.number) == [ids[1]: 2, ids[2]: 4])
+    }
+
+    /// 先有编号，后来有人起了一样的名字：昵称照用，只换撞上的那个编号，以后不再变；同步出去的还是原名。
+    @Test func aNicknameTakesTheNumbersPlace() throws {
+        var locals = [("one", 65.0), ("two", 14), ("three", 41)].map { Local(account: $0.0, plan: "PLUS", windows: [window("secondary", "weekly", 100 - $0.1)]) }
+        func names(_ state: AppState) -> [String] { locals.compactMap { local in state.entries.first { $0.id == local.id }?.name } }
+        func check(_ state: AppState, _ expected: [String]) {
+            #expect(names(state) == expected)
+            let slots = state.pinnedSlots(at: now), notes = slots.compactMap { slot -> String? in
+                if case let .quota(_, _, note, _) = slot.segment(at: now, among: state.statusBarPins) { note } else { nil }
+            }
+            #expect(Set(notes).count == slots.count && Set(slots.map(\.title)).count == slots.count)
+            for slot in slots { // 每格还是原来那个账号
+                let used = locals.first { $0.id == slot.pin?.source }?.windows[0].usedPercent
+                #expect(slot.problem == nil && slot.reading?.window.usedPercent == used)
+            }
+        }
+        let third = locals.removeLast(), before = try open(locals)
+        for entry in before.entries { before.pin(entry.historyWindows[0], of: entry) }
+        check(before, ["Codex 1", "Codex 2"])
+        locals.append(third)
+        locals[2].name = "Codex 1"
+        let added = try open(locals)
+        let entry = try #require(added.entries.first { $0.id == third.id })
+        added.pin(entry.historyWindows[0], of: entry)
+        check(added, ["Codex 3", "Codex 2", "Codex 1"])
+        #expect(added.quotaStore.sources.map(\.nickname) == [nil, nil, "Codex 1"])
+        locals[2].name = "Codex 2" // 改名又撞上另一个
+        let renamed = try open(locals)
+        check(renamed, ["Codex 3", "Codex 4", "Codex 2"])
+        renamed.quotaStore.move(locals[0].id, by: 1) // 应用里改名会触发同一个通知，编号记下来
+        check(renamed, ["Codex 3", "Codex 4", "Codex 2"])
+        locals[2].name = "Work"
+        check(try open(locals), ["Codex 3", "Codex 4", "Work"])
+    }
+
+    /// 昵称正好写成“名字 · 电脑名”，也分得清。
+    @Test func aNicknameLikeAComputerNameIsTold() throws {
+        let state = try open([Local(account: "A", windows: [window("secondary", "weekly", 40)]), Local(name: "Codex · Desk c", account: "C", windows: [window("secondary", "weekly", 10)])],
+                             remotes: [remote("c", account: "B", remaining: 84, title: nil)])
+        #expect(Set(state.entries.map(\.name)) == ["Codex", "Codex · Desk c", "Codex · Desk c 1"])
     }
 
     /// 别的电脑上的同名账号用电脑名区分，状态栏里写得下。

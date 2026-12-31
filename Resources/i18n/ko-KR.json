@@ -912,6 +912,7 @@
   "quota.devices": "컴퓨터 {count}대",
   "quota.localProblem": "이 컴퓨터에서 읽지 못함: {reason} “{device}”의 결과를 표시합니다.",
   "quota.expired": "재설정 시간이 지났습니다. “{device}”의 업데이트를 기다리는 중입니다.",
+  "quota.lastKnown": "마지막으로 읽은 값({ago}), 이후 업데이트 없음",
   "quota.footerDevice": "{updated} · “{device}”에서 새로고침",
   "quota.group": "카드 합치기 또는 나누기",
   "quota.mergeWith": "“{source}”와(과) 합치기",
