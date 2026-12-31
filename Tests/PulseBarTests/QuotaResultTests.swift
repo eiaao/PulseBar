@@ -7,6 +7,14 @@ import Testing
     private let now = Date(timeIntervalSince1970: Double(time(nil)))
     private let fixtures = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/quota-cli")
 
+    private struct Report: Decodable {
+        struct Row: Decodable {
+            struct Balance: Decodable { let value: Decimal }
+            let balances: [Balance]
+        }
+        let subscriptions: [Row]
+    }
+
     /// 走独立进程，只有合成导出文件可读。测试包和两个可执行文件在同一产品目录。
     private func run(_ format: String?, exit: Int32) throws -> String {
         let process = Process(), pipe = Pipe()
@@ -94,6 +102,116 @@ import Testing
             if test.errorB == nil { #expect(window["remainingPercent"] as? Int == 3) }
             else { #expect(window["remainingPercent"] is NSNull) }
         }
+    }
+
+    @Test func newerRemoteWithoutAmounts() throws {
+        struct Case: Decodable {
+            let provider, local, remote, text: String
+            let values: [String]
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let cases = try decoder.decode([Case].self, from: Data(contentsOf: fixtures.appending(path: "merged-amounts.json")))
+        var locals: [QuotaStore.Entry] = [], remotes: [QuotaStore.Entry] = []
+        for test in cases {
+            func sample(_ raw: String, age: Double) throws -> QuotaStore.Entry {
+                let data = Data(raw.utf8), time = now.addingTimeInterval(-age)
+                var snapshot: ProviderSnapshot
+                if test.provider == "codex" {
+                    let usage = try decoder.decode(CodexProvider.UsageResponse.self, from: data)
+                    snapshot = try CodexProvider().reading(from: usage, now: time)
+                } else {
+                    snapshot = try DeepSeekProvider().parse(data, now: time)
+                }
+                snapshot.accountKey = SyncID.account(provider: test.provider, site: "", account: "private")
+                return try entry(UUID(), test.provider, snapshot)
+            }
+            locals.append(try sample(test.local, age: 180))
+            remotes.append(try sample(test.remote, age: 30))
+        }
+        let suite = "pb-merged-\(UUID())", defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "pb.statusFile")
+        defaults.set(true, forKey: "pb.statusBalances")
+        defaults.set(true, forKey: "pb.sync.enabled")
+        defaults.set("private", forKey: "pb.sync.name")
+        try encoder.encode(locals.map(\.source)).write(to: directory.appending(path: "quota-sources.json"))
+        try encoder.encode(Dictionary(uniqueKeysWithValues: locals.map { ($0.id, $0.state) })).write(to: directory.appending(path: "quota-cache.json"))
+        let store = QuotaStore(defaults: defaults, directory: directory, readSecret: { _ in fatalError("unexpected secret read") })
+        let usage = directory.appending(path: "usage.sqlite")
+        let center = SyncCenter(me: "local", defaults: defaults, usageURL: usage, devicesURL: directory.appending(path: "devices.sqlite"),
+                                history: store.historyStore, discovers: false)
+        let app = AppState(defaults: defaults, quotaStore: store, usageSources: .init(), usageDatabaseURL: usage, sync: center)
+        let state = SyncState(me: "r", scannedAt: nil, sources: remotes.map(\.source),
+                              states: Dictionary(uniqueKeysWithValues: remotes.map { ($0.id, $0.state) }), links: [:], usage: .init(), asOf: [:])
+        let received = try decoder.decode(SyncState.self, from: encoder.encode(state))
+        try received.check()
+        let device = SyncDevice(id: "r", name: "private", os: "macos", app: "1", syncedAt: now, clockOffset: 0, state: received)
+        for devices in [[], [device]] {
+            center.show((devices, [:]), hasNews: false) // 不启动网络或后台任务
+            let file = app.statusFile
+            try file.write(to: app.statusFileURL)
+            let human = try run(nil, exit: 0), text = try run("--text", exit: 0), json = try run("--json", exit: 0)
+            let report = try decoder.decode(Report.self, from: Data(json.utf8))
+            #expect(text.split(separator: "\n").count == 2 && text.contains("codex-1 left week=75%") && text.contains("deepseek-1 total="))
+            #expect(file.sources.allSatisfy { $0.readAt == Int(now.timeIntervalSince1970) - 180 })
+            #expect(report.subscriptions.map { $0.balances.map(\.value.description) } == cases.map(\.values))
+            for test in cases {
+                #expect(human.contains(test.provider == "codex" ? "12,345.22 credits" : "63.42 CNY"))
+                #expect(text.contains(test.text))
+            }
+        }
+        #expect(app.entries.allSatisfy { $0.merged?.result?.device == "r" })
+        defaults.removeObject(forKey: "pb.statusBalances")
+        try app.statusFile.write(to: app.statusFileURL)
+        let restricted = try run("--text", exit: 1)
+        #expect(restricted.contains("partial=amount_scope left week=53% age=") && restricted.contains("unknown=amount_scope age="))
+        let merger = QuotaMerger(me: "local", localName: "private", devices: [device], links: [:], overrides: [:], now: now)
+        try StatusFile(entries: merger.entries([], usageLinks: [:]), usage: .empty, usageReadAt: nil, calendar: .current, now: now,
+                       includeBalances: true).write(to: app.statusFileURL)
+        let line = try run("--text", exit: 1)
+        #expect(line.contains("partial=remote_amounts left week=53% age=") && line.contains("unknown=remote_amounts age="))
+        #expect(try run("--json", exit: 1).contains(#""unknownReason":"remote_amounts""#))
+    }
+
+    @Test func creditsCannotReplaceOrBorrowAWindow() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let localID = UUID()
+        var local = ProviderSnapshot(fetchedAt: now - 180, accountKey: "A", quotaBalances: [.init(kind: .total, unit: "credits", value: 0)])
+        let window = QuotaWindow(id: "secondary", label: .init("window.weekly"), usedPercent: 47, resetsAt: nil, duration: 604800)
+        let remote = ProviderSnapshot(windows: [window], fetchedAt: now - 30)
+        func send(_ localFailure: SyncState.Failure? = nil, remoteFailure: SyncState.Failure? = nil) throws -> StatusFile.Source {
+            let source = SyncState.Source(ref: "r", provider: "codex", site: "", account: "A", title: nil, links: [],
+                                          error: remoteFailure, snapshot: .init(remote))
+            let device = SyncDevice(id: "r", name: "private", os: "macos", app: "1", syncedAt: now, clockOffset: 0,
+                                    state: SyncState(scannedAt: nil, sources: [source], usage: []))
+            let member = SyncMember(device: "local", ref: SyncID.source(device: "local", local: localID.uuidString))
+            let merger = QuotaMerger(me: "local", localName: "private", devices: [device], links: [:],
+                                     overrides: [member: "codex A"], now: now)
+            return try export(merger.entries([entry(localID, "codex", local, localFailure)], usageLinks: [:]))
+        }
+        let source = try send()
+        #expect(source.balances == nil && source.localCredits?.readAt == Int(now.timeIntervalSince1970) - 180)
+        #expect(source.readAt == Int(now.timeIntervalSince1970) - 30)
+        let line = try run("--text", exit: 0)
+        #expect(line.contains("week=53% credits=0 credits_age="))
+        let json = try run("--json", exit: 0)
+        #expect(json.contains(#""readAt":"\#((now - 180).ISO8601Format())""#) && json.contains(#""readAt":"\#((now - 30).ISO8601Format())""#))
+        #expect(try run(nil, exit: 0).contains("0 credits"))
+        #expect(try send(remoteFailure: .auth).error == .auth)
+        #expect(try run("--text", exit: 1).contains("error=auth"))
+        _ = try send(.network)
+        #expect(try run("--text", exit: 1).contains("partial=remote_amounts left week=53% age="))
+        local.fetchedAt = now - 1300
+        _ = try send()
+        #expect(try run("--text", exit: 1).contains("partial=remote_amounts left week=53% age="))
+        local.fetchedAt = now - 180
+        local.accountKey = "B" // 手动归到同一张卡，也不能借另一个账号的积分。
+        _ = try send()
+        #expect(try run("--text", exit: 1).contains("partial=remote_amounts left week=53% age="))
     }
 
     @Test func windowPoolsAndCompletenessAfterMerge() throws {
@@ -225,13 +343,6 @@ import Testing
             let expected: [String]
             let amountText, humanCredits: String?
             let exit: Int32
-        }
-        struct Report: Decodable {
-            struct Row: Decodable {
-                struct Balance: Decodable { let value: Decimal }
-                let balances: [Balance]
-            }
-            let subscriptions: [Row]
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }

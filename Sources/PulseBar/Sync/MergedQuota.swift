@@ -26,6 +26,8 @@ struct MergedQuota: Equatable {
     var problemSource: UUID?
     /// 每个来源自己登录的账号（哈希）；读不到的不在里面。
     var accounts: [SyncMember: String] = [:]
+    /// 远端给出结果时，同一账号本机最近一次未报错的读数。只供授权导出，不改卡片和同步内容。
+    var localReading: ProviderSnapshot?
     /// 本机的在前。
     let devices: [Device]
     /// 额度用的是哪台的结果；用本机的或还没有结果时为 nil。
@@ -136,11 +138,21 @@ struct QuotaMerger {
         // 已经在上面写了的不再写一遍。
         let mentioned = card.result == nil ? failed.first : localProblem == nil ? nil : card.members[0]
 
-        let origin = MergedQuota(members: card.members, result: card.result, resultFailure: card.result.flatMap(failure), problemSource: blamed.flatMap { locals[$0]?.id }, accounts: accounts.filter { card.members.contains($0.key) }, devices: devices, resultDevice: resultDevice, localProblem: localProblem,
+        var origin = MergedQuota(members: card.members, result: card.result, resultFailure: card.result.flatMap(failure), problemSource: blamed.flatMap { locals[$0]?.id }, accounts: accounts.filter { card.members.contains($0.key) }, devices: devices, resultDevice: resultDevice, localProblem: localProblem,
                                  resultProblem: resultDevice == nil ? nil : resultProblem,
                                  otherProblems: failed.filter { $0 != mentioned }.map { .init(device: device($0.device).title, reason: problem($0)!) }, expired: expired, links: card.links,
                                  chosenLinks: card.links.intersection(card.members.flatMap { chosen[$0] ?? [] }), key: key)
         if let local {
+            // 手动合卡不能证明账号相同，也不能假设排第一的就是提供金额的来源。
+            if let result = card.result, let remote = remotes[result], remote.provider == local.source.providerID,
+               remote.provider == "codex" || remote.provider == "deepseek",
+               let account = remote.account, !account.isEmpty {
+                origin.localReading = card.members.compactMap { member -> ProviderSnapshot? in
+                    guard let candidate = locals[member], candidate.source.providerID == remote.provider,
+                          accounts[member] == account, candidate.readingFailure == nil else { return nil }
+                    return candidate.state.snapshot
+                }.max { $0.fetchedAt < $1.fetchedAt }
+            }
             var source = local.source
             source.nickname = card.title
             return QuotaStore.Entry(source: source, provider: local.provider, state: state, effectiveRefreshMinutes: local.effectiveRefreshMinutes, merged: origin)

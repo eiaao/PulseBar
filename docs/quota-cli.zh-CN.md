@@ -52,7 +52,7 @@ deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY total=0.125 USD gra
 
 `left` 统一指这一行各窗口的剩余百分比。`reset` 和 `expires` 分别是前一项的重置和到期倒计时，已过时间分别写为 `reset=passed` 和 `expired`。`age` 是距上次读到数据的时长。只有非 ok 状态才标注，例如 `codex-1 error=network 5h=error reset=2m0s credits=error age=38s` 隐藏了两个失效数值。
 
-**没看到积分或余额时**，`partial=amount_scope` 表示当前导出范围排除了金额。确实想加入金额时，在设置里关闭再开启“写出 status.json”。`partial=remote_amounts` 表示获选的远端读数不传数值余额，要等本机读到可导出的数值。旧快照只有 `partial` 标志时无法区分原因。没有数值与 `credits=0` 含义不同。
+**没看到积分或余额时**，`amount_scope` 表示当前导出范围排除了金额。确实想加入金额时，在设置里关闭再开启“写出 status.json”。`remote_amounts` 表示远端快照没有可导出的数值，本机也没有能采用的同账号金额。仅有展示文字或历史不能还原余额。Codex 还有窗口时显示 `partial=remote_amounts`，DeepSeek 没有其他数值时显示 `unknown=remote_amounts`，均退出 1。没有数值与 `credits=0` 含义不同。
 
 命令只从已开启的 [status.json](status-file.md) 读取额度，不启动 GUI，不请求供应商，不联络应用，不读凭据、日志、数据库，不触发刷新，不提供 `--refresh`。Mac 默认文件为 `~/Library/Application Support/PulseBar/status.json`，演练包使用独立数据目录。隔离测试可用 `PULSEBAR_SUPPORT_DIR` 指定目录。应用以 `0600` 权限原子写入。应用退出后快照会变旧。若关闭时删除失败，文件仍可读。请恢复目录写权限，Mac 应用会在下次启动或数据变化时重试。应用只在本机偏好中记住上一次成功写出的文件标识和修改信息，跳过被替换、编辑的文件、符号链接和没有记录的旧版导出。如果无法确认清理，设置页会持续提示。点击**在访达中显示**核对文件，确认归属且不再需要后再手动删除。命令无法查开关，也无法撤回已复制的数据。
 
@@ -78,13 +78,15 @@ stdout 使用 UTF-8，末尾换行。[JSON 样例](../Tests/Fixtures/quota-cli/c
 | 层级 | 字段 |
 | --- | --- |
 | 根对象 | `version` 固定 1，`asOf` 统一判定时钟，`writtenAt` 文件写入时间，`ageSeconds` 文件年龄，`status`、`subscriptions` |
-| 订阅 | `id`、`provider`、`readAt`、`ageSeconds` 读取年龄、`status`、`error`、`windows`、`balances` |
+| 订阅 | `id`、`provider`、`readAt`、`ageSeconds` 读取年龄、`status`、`error`、`windows`、`balances`，空项有明确原因时另有 `unknownReason` |
 | 窗口 | `name`、`remainingPercent` 剩余整数百分比 0–100、`status`、`resetsAt`、`expiresAt` |
 | 余额 | `kind` 为 `total`、`included`、`topped_up` 或 `granted`，`value` 为数值，`unit` 为 `USD`、`CNY`、`EUR` 或 `credits`，另有 `status`、`resetsAt`、`expiresAt` |
 
 ### 判定顺序
 
-- 导出沿用现有合卡结果。保留的读数、上次成功读取时间和最近失败种类必须来自同一获选成员。其他成员的错误不能遮蔽成功结果。仅当满足此条件时才写根字段 `resultScoped: true`。这是可选输入扩展，输出结构不变。为兼容旧脚本，v1 文件仍保留原始百分比，已过重置时间的窗口附原时间。
+- 每份读数只使用自己来源的时间和失败状态。仅当满足此条件时才写根字段 `resultScoped: true`。保留原始百分比和重置时间。面板选卡和同步协议不变。
+- Codex 和 DeepSeek 的获选远端快照不含结构化金额。仅当它未报错且并非明确不限额、导出已授权时，可用同卡同厂商、非空账号摘要相同的本机成功读数。选最近的成功读数，要求年龄在 0–1200 秒且有可导出金额，所有币种取自同一份快照。手动合卡不能替代账号匹配。默认整条采用本机的窗口、时间和备注。
+- 若本机缺少远端仍有效的 Codex 窗口（按 ID 和周期核对），保留远端窗口及时间，积分单独使用 `localCredits.readAt` 判断时效。此时 JSON v1 的积分项另有 `readAt`，`--text` 用 `credits_age` 表示积分年龄，`age` 只指窗口。旧 Mac 无需升级。纯远端没有结构化金额可导出。
 - 只取单项状态为 `ok` 的数值。最近刷新失败时为 `error`，屏蔽沿用的旧值。错误码只有 `auth`、`setup`、`limited`、`network`、`changed`、`other`。输出不复制错误原文、自由文本、来源 ID、密钥、路径、项目或账号信息。
 - 缺少读取时间或时钟矛盾（`readAt > writtenAt` 或 `writtenAt > asOf`）时为 `unknown`。否则，`lastKnown: true`（离线结果）、读取超过 1200 秒，或已到重置、到期时间的单项为 `stale`。恰好 1200 秒仍在时限内。这些值都不显示。到期不意味着补满。文本的 `age` 是读取年龄，省略重置表示时间未知。倒计时从天、小时、分、秒中取最大的适用单位及其下一单位，舍去更小单位。
 - 通过上述检查后，若 `resultScoped` 缺失或为假，即使旧 v1 写有 `partial: false` 也按 `unknown` 处理，等待新版应用再次导出。未知服务、`measured: false`、没有 `measured: true` 的 MiMo 0% 也按未知处理。阶跃积分桶、Qoder 窗口 ID 为 `plan` 或余额种类为 `included` 时，缺到期时间同样为未知。其余单项为 `ok`。非 ok 单项的数值写 null。
@@ -102,11 +104,11 @@ stdout 使用 UTF-8，末尾换行。[JSON 样例](../Tests/Fixtures/quota-cli/c
 - Antigravity 只认 `gemini-5h` 与 `gemini-weekly`、`3p-5h` 与 `3p-weekly` 和 `gemini-argon-wtu-weekly` 对应的 Gemini、Claude pool、Argon。比如 `claude-pool-week=44%` 属于该 Antigravity 订阅。没有重置时间也可用。
 - MiniMax 只用 ID 末尾的 `-5h` 或 `-weekly` 之前的部分认池。实际周期取 `period`，`-5h` 也可能是日额度。`MiniMax-M2.5`、`MiniMax-M3`、`MiniMax-M4`、`general` 用内置短名，其余非空且非占位的池按订阅内首次出现编号，如 `pool2-day`、`pool2-week`。这两家遇到无法认池的窗口时逐窗口编号，如 `w1-week`、`w2-week`。同名仍从 `-2` 起区分。
 
-Claude、Antigravity、MiniMax 只导出窗口，远端胜出本身不降级。Codex 明确返回不限额时也没有应导出的积分数值。Claude 的 Extra usage 是消费记录，明确无重置卡资格也无需补数据。查询重置卡时缺少资格字段、未返回、被拒或待补查都保留降级。下列可选字符串 `partialReason` 只解释来源的 `partial=true`，不改变有效性、授权或 CLI JSON。多个原因给出一项，按表中顺序选择。
+Claude、Antigravity、MiniMax 只导出窗口，远端胜出本身不降级。Codex 明确返回不限额时也没有应导出的积分数值。Claude 的 Extra usage 是消费记录，明确无重置卡资格也无需补数据。查询重置卡时缺少资格字段、未返回、被拒或待补查都保留降级。下列可选字符串 `partialReason` 只解释来源的 `partial=true`，不改变有效性或授权。Codex、DeepSeek 缺少全部单项时仍为 `unknown`，已识别的原因同时显示在 `unknown=` 和 JSON 的 `unknownReason`。多个原因给出一项，按表中顺序选择。
 
-| `--text` 中 `partial=` 后的标识 | 依据 |
+| `--text` 中 `partial=` 或 `unknown=` 后的标识 | 依据 |
 | --- | --- |
-| `remote_amounts` | 其余服务沿用保守判断。同步不提供数值余额，无法从此断言账号有余额 |
+| `remote_amounts` | 远端快照没有结构化金额，也没有可用的同账号本机读数，无法从此断言账号有余额 |
 | `amount_scope` | 本机有金额，开关范围排除了金额 |
 | `included`、`amount` | Ollama 月套餐金额缺失，或有金额未能导出 |
 | `reset_credits`、`reset_expiry`、`note` | 重置卡读数缺失、重置卡到期时间读取失败、其他未导出的备注。仅按备注键判定 |
@@ -114,6 +116,8 @@ Claude、Antigravity、MiniMax 只导出窗口，远端胜出本身不降级。C
 | `unspecified`、`unverified` | CLI 自行标注。前者表示原因缺失或不识别，后者表示快照没有完整性标志 |
 
 ## 双端验收
+
+用 [merged-amounts.json](../Tests/Fixtures/quota-cli/merged-amounts.json) 验证同账号合卡。本机在 180 秒前读取并重载缓存，对端在 30 秒前读取并按原协议传输。金额已授权时，默认、`--text`、`--json` 均退出 0，时间取本机，Codex 周剩余 75%，两家金额按 `text` 和 `values` 顺序比较。旧授权排除金额，保留远端周剩余 53%，提示 `amount_scope`。仅远端提示 `remote_amounts`。两者均退出 1。另将本机 Codex 改成只有零积分的免费账户，保留远端周剩余 53%，积分与周窗口分别按 180、30 秒判定。
 
 两端的 `pulsebar --help` 和 `pulsebar quota --help` 共用以下说明，均保留 Agent 优先用 `--text` 的建议。订阅上次成功读取和整份快照写入是两个时刻，窗口重置和套餐到期也要分开。
 

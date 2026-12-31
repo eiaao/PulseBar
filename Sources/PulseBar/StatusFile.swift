@@ -15,6 +15,13 @@ struct StatusFile: Encodable, Equatable {
         let partialReason: PartialReason?
         let lastKnown: Bool?
         let balances: [QuotaBalance]?
+        /// 仅在切换整条读数会丢掉有效窗口时填写。旧 CLI 不认识它，也不会借用窗口时间。
+        let localCredits: LocalCredits?
+    }
+
+    struct LocalCredits: Encodable, Equatable {
+        let readAt: Int
+        let value: Decimal
     }
 
     enum PartialReason: String, Encodable {
@@ -50,21 +57,38 @@ struct StatusFile: Encodable, Equatable {
     @MainActor init(entries: [QuotaStore.Entry], usage: UsageSummary, usageReadAt: Date?, calendar: Calendar, now: Date, includeBalances: Bool) {
         writtenAt = now.seconds
         sources = entries.map { entry in
-            let snapshot = entry.state.snapshot
-            let amounts = snapshot.map { Self.amounts($0, provider: entry.descriptor.id) } ?? []
-            let balances = includeBalances ? amounts.filter { ["CNY", "USD", "EUR", "credits"].contains($0.unit) && $0.value.isFinite } : []
-            let reason = Self.partialReason(entry, amounts: amounts, balances: balances, includeBalances: includeBalances)
+            let provider = entry.descriptor.id
+            let local = Self.localAmounts(for: entry, at: now)
+            let amounts = local?.amounts ?? entry.state.snapshot.map { Self.amounts($0, provider: provider) } ?? []
+            let balances = includeBalances ? amounts.filter(\.exportable) : []
+            var localSnapshot: ProviderSnapshot?
+            var localCredits: LocalCredits?
+            if includeBalances, let local {
+                // 优先整条切换，时间、窗口和备注一起走。只有 Codex 可能另有本机缺少的窗口。
+                let covered = entry.historyWindows.filter { !$0.isOver(at: now) }.allSatisfy { window in
+                    local.snapshot.windows.contains { $0.id == window.id && Self.period($0) == Self.period(window) && !$0.isOver(at: now) }
+                }
+                if provider == "codex", !covered {
+                    localCredits = LocalCredits(readAt: local.snapshot.fetchedAt.seconds, value: local.amounts[0].value)
+                } else {
+                    localSnapshot = local.snapshot
+                }
+            }
+            let snapshot = localSnapshot ?? entry.state.snapshot
+            let reason = Self.partialReason(snapshot, provider: provider, remote: entry.merged?.resultDevice != nil && local == nil,
+                                            amounts: amounts, balances: balances, includeBalances: includeBalances)
             // Qoder 的到期日是套餐的有效期，不作为周期重置或改变历史记录。
             let planEnd = entry.descriptor.id == "qoder" ? amounts.first { $0.kind == .included }?.expiresAt : nil
             return Source(
                 id: entry.id, provider: entry.descriptor.id, name: entry.descriptor.name, readAt: snapshot?.fetchedAt.seconds,
                 error: entry.readingFailure,
-                windows: entry.historyWindows.map {
+                windows: (localSnapshot?.windows ?? entry.historyWindows).map {
                     Window(id: $0.id, name: $0.label.short.text, remaining: Int($0.remainingPercent.rounded()),
                            resetsAt: $0.resetsAt?.seconds, expiresAt: ($0.expiresAt ?? ($0.id == "plan" ? planEnd : nil))?.seconds,
                            period: Self.period($0), measured: $0.measured)
                 }, partial: reason != nil, partialReason: entry.readingFailure == nil ? reason : nil,
-                lastKnown: entry.staleAt == nil ? nil : true, balances: balances.isEmpty ? nil : balances
+                lastKnown: localSnapshot == nil && entry.staleAt != nil ? true : nil,
+                balances: balances.isEmpty || localCredits != nil ? nil : balances, localCredits: localCredits
             )
         }
         today = usageReadAt.flatMap { readAt in
@@ -74,17 +98,36 @@ struct StatusFile: Encodable, Equatable {
         }
     }
 
-    /// 只解释获选读数。导出一个可核实的原因，不带备注参数、金额或设备信息。
-    private static func partialReason(_ entry: QuotaStore.Entry, amounts: [QuotaBalance], balances: [QuotaBalance],
-                                      includeBalances: Bool) -> PartialReason? {
-        guard let snapshot = entry.state.snapshot else { return nil }
+    private static func unlimited(_ snapshot: ProviderSnapshot?, provider: String) -> Bool {
+        provider == "codex" && snapshot?.balances.count == 1 && snapshot?.balances.first?.value.key == "provider.codex.creditsUnlimited"
+    }
+
+    /// 合卡时已经核对提供者、账号和本机失败状态。同步不含数值，不能把远端失败改写成成功。
+    private static func localAmounts(for entry: QuotaStore.Entry, at now: Date) -> (snapshot: ProviderSnapshot, amounts: [QuotaBalance])? {
         let provider = entry.descriptor.id
+        guard let local = entry.merged?.localReading, entry.readingFailure == nil,
+              !unlimited(entry.state.snapshot, provider: provider),
+              (0...Int(QuotaStore.Entry.longestAge)).contains(now.seconds - local.fetchedAt.seconds) else { return nil }
+        let amounts = amounts(local, provider: provider)
+        if provider == "codex" {
+            guard amounts.count == 1, let credit = amounts.first, credit.kind == .total, credit.unit == "credits",
+                  credit.value.isFinite, credit.resetsAt == nil, credit.expiresAt == nil else { return nil }
+        } else {
+            guard amounts.contains(where: \.exportable), amounts.allSatisfy({ $0.resetsAt == nil && $0.expiresAt == nil }) else { return nil }
+        }
+        return (local, amounts)
+    }
+
+    /// 只解释获选读数。导出一个可核实的原因，不带备注参数、金额或设备信息。
+    private static func partialReason(_ reading: ProviderSnapshot?, provider: String, remote: Bool, amounts: [QuotaBalance], balances: [QuotaBalance],
+                                      includeBalances: Bool) -> PartialReason? {
+        guard let snapshot = reading else { return nil }
         // 同步保留窗口和 Claude 的重置卡查询失败标志，不传数值余额。
         // Codex 明确不限额时没有应导出的积分数值。只认来源生成的固定词条。
-        let unlimited = provider == "codex" && snapshot.balances.count == 1 && snapshot.balances[0].value.key == "provider.codex.creditsUnlimited"
+        let unlimited = unlimited(snapshot, provider: provider)
         let windowsOnly = ["claude", "antigravity", "minimax"].contains(provider) || unlimited
-        if entry.merged?.resultDevice != nil && !windowsOnly { return .remoteAmounts }
         if !includeBalances && !amounts.isEmpty { return .amountScope }
+        if remote && !windowsOnly { return .remoteAmounts }
         // 旧版月套餐只存了另购余额。不能从百分比或显示文本倒推套餐金额。
         if provider == "ollama", snapshot.windows.contains(where: { $0.id == "monthly" }),
            !balances.contains(where: { $0.kind == .included }) { return .included }
@@ -176,6 +219,10 @@ struct StatusFile: Encodable, Equatable {
         if unlink(url.path) != 0 && errno != ENOENT { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         return true
     }
+}
+
+private extension QuotaBalance {
+    var exportable: Bool { ["CNY", "USD", "EUR", "credits"].contains(unit) && value.isFinite }
 }
 
 private extension Date {

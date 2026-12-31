@@ -45,7 +45,7 @@ UTF-8 的 JSON。时间都是 UTC 秒。**没有值的字段不写**，不写 `n
 | 字段 | 一定有 | 含义 |
 |---|---|---|
 | `version` | 是 | 格式版本，现在是 1。改名、改含义、删字段才加一；只加字段不变，所以读的时候要忽略不认识的 |
-| `resultScoped` | 否 | Mac 写 true 表示快照、读取时间与失败种类来自同一获选成员。旧 v1 可能混入另一成员的状态，CLI 不把无法确认的数值当作当前值 |
+| `resultScoped` | 否 | Mac 写 true 表示每份读数都使用自己来源的时间和失败状态。旧 v1 可能混入另一成员的状态，CLI 不把无法确认的数值当作当前值 |
 | `writtenAt` | 是 | 这份文件写出的时刻 |
 | `sources` | 是 | 面板上的每张额度卡一项，打开同步时含别的电脑的。固定按添加顺序，别的电脑独有的排在后面，和面板上的排列、拖动都无关。没有额度窗口的（例如余额类）`windows` 是空的 |
 | `sources[].id` | 是 | 这个来源的编号，不变；同一家有几个来源时用它区分。只当作文字比较：Mac 是 UUID，Windows 是同步协议里的来源编号，因为原来的编号里可能有 WSL 用户名 |
@@ -54,7 +54,7 @@ UTF-8 的 JSON。时间都是 UTC 秒。**没有值的字段不写**，不写 `n
 | `sources[].error` | 否 | 最近一次刷新失败的种类，见下。刷新成功就没有 |
 | `windows[].id` | 是 | 窗口代号，例如 `5h`、`weekly`、`model:opus` |
 | `windows[].name` | 是 | 窗口的短名称，用 PulseBar 的界面语言写 |
-| `windows[].remaining` | 是 | 剩余百分比，0 到 100 的整数，和面板上的数字一致 |
+| `windows[].remaining` | 是 | 剩余百分比，0 到 100 的整数。导出选用完整本机读数时，时间和百分比可能与面板的较新远端读数不同 |
 | `windows[].resetsAt` | 否 | 重置时间，厂商没给就没有 |
 | `sources[].lastKnown` | 否 | Mac 仅在结果来自已离线的设备时写 true。即使时间戳看起来很新也属于旧值 |
 | `sources[].partial` | 否 | 获选结果有未能提供的额度信息或需提示的备注时为 true。旧快照缺失此字段时不能确认完整性 |
@@ -63,6 +63,7 @@ UTF-8 的 JSON。时间都是 UTC 秒。**没有值的字段不写**，不写 `n
 | `sources[].windows[].expiresAt` | 否 | Mac 新增。额度到期的 UTC 秒，与重置不同 |
 | `sources[].windows[].measured` | 否 | Mac 新增。MiMo 有有效分母时为 true。false 时不能采用占位百分比 |
 | `sources[].balances` | 否 | Mac 新增。数组元素含 `kind`、`unit`、`value`，可选 `resetsAt`、`expiresAt` 均为 UTC 秒。金额和积分按十进制计算，只写确认的剩余数值，详见 [CLI 契约](quota-cli.zh-CN.md) |
+| `sources[].localCredits` | 否 | 仅当本机无法覆盖所有有效的 Codex 远端窗口时，单独写入同账号已授权且成功读取的本机积分。含 `value` 十进制数和必填的 `readAt` UTC 秒，此时省略 `balances`。旧 CLI 忽略此项，不会把远端时间当成积分时间 |
 | `today` | 否 | 今日用量，和状态栏上的“今日”一致：按配置里的时区分天，默认合计各台电脑。每次启动后第一轮统计完才有 |
 | `today.date` | 是 | 算的是哪一天 |
 | `today.tokens` | 是 | 输入、输出、缓存读写的合计 |

@@ -58,7 +58,7 @@ extension ProviderSnapshot {
 
 extension QuotaStore.Entry {
     /// 自动刷新的间隔最长 15 分钟，超过 20 分钟没更新就是旧的，和 docs/status-file.md 里给脚本的说法一致。
-    private static let longestAge: TimeInterval = 20 * 60
+    static let longestAge: TimeInterval = 20 * 60
 
     /// 最近一次刷新为什么失败：本机的，或者结果所在的那台电脑的。
     var readingProblem: LocalizedMessage? { state.error ?? merged?.resultProblem }

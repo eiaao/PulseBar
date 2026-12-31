@@ -52,7 +52,7 @@ deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY total=0.125 USD gra
 
 `left` covers all remaining percentages on the line. `reset` and `expires` are countdowns for the preceding item. `reset=passed` and `expired` distinguish the two boundaries. `age` measures time since the reading. Only non-ok statuses appear. For example, `codex-1 error=network 5h=error reset=2m0s credits=error age=38s` hides both values.
 
-**Missing credits or balances?** With `partial=amount_scope`, the current **Write status.json** setting excludes amounts. Turn it off and back on only if you want to share them. With `partial=remote_amounts`, the selected reading came from sync, which omits numeric amounts. A successful local reading can supply them. An older snapshot with only a partial flag cannot establish the cause. A missing number is different from `credits=0`.
+**Missing credits or balances?** The `amount_scope` reason means **Write status.json** excludes amounts. Turn it off and back on only if you want to share them. With `remote_amounts`, the remote snapshot lacks numeric amounts and no suitable local reading can supply them. Display strings and history cannot supply a balance. Codex with usable windows shows `partial=remote_amounts`. DeepSeek with no usable items shows `unknown=remote_amounts`. Both exit 1. A missing number is different from `credits=0`.
 
 The helper reads only the optional [status.json](status-file.md) for quota data. It never starts the GUI, contacts the app or a provider, reads credentials, logs or databases, or triggers a refresh. There is no `--refresh`. The Mac default is `~/Library/Application Support/PulseBar/status.json`. Test bundles use their own data name. `PULSEBAR_SUPPORT_DIR` overrides the directory for isolated testing. The app writes atomically with mode 0600. After the GUI quits, the snapshot ages in place. If deletion fails, the file can still be read, even with export off. Restore write access to the directory. The Mac app retries on launch and on data changes. It remembers the identity and modification metadata of its last successful export in local preferences and skips replacements, links, edited files and files without that record, including exports made before this support was added. When removal cannot be confirmed, Settings continues to show a warning. Use **Show in Finder** to inspect the file and delete it manually only if you recognize it and no longer need it. The CLI cannot check the switch or revoke copies.
 
@@ -78,13 +78,15 @@ All stdout is UTF-8 with a trailing newline. [Example JSON](../Tests/Fixtures/qu
 | Scope | Fields |
 | --- | --- |
 | Root | `version` (1), `asOf` (one evaluation clock), `writtenAt`, `ageSeconds` (file), `status`, `subscriptions` |
-| Subscription | `id`, `provider`, `readAt`, `ageSeconds` (reading), `status`, `error`, `windows`, `balances` |
+| Subscription | `id`, `provider`, `readAt`, `ageSeconds` (reading), `status`, `error`, `windows`, `balances`, optional `unknownReason` for empty results |
 | Window | `name`, `remainingPercent` (integer 0–100), `status`, `resetsAt`, `expiresAt` |
 | Balance | `kind` (`total`, `included`, `topped_up`, `granted`), `value` (number), `unit` (`USD`, `CNY`, `EUR`, `credits`), `status`, `resetsAt`, `expiresAt` |
 
 ### Evaluation order
 
-- The exporter uses the existing card result. Its retained reading, last successful read time and latest failure must all belong to that member. Failures on other members cannot replace a successful result. Set root `resultScoped: true` only when this holds. This optional input flag does not change the output schema. Preserve raw v1 percentages for existing scripts, including reset windows with their original times.
+- Each reading keeps its own success time and failure status. Set root `resultScoped: true` only when this holds. Keep raw percentages and reset times. The panel and sync protocol are unchanged.
+- When the selected remote Codex or DeepSeek reading has no numeric amounts, use a complete local reading for the export if amounts are authorized and the remote result has no error or explicit unlimited flag. Use the latest successful local reading on the card with the same provider and matching nonempty account hash, age 0–1200 seconds and exportable amounts. Manual grouping alone is insufficient. Take all currencies, windows, notes and read time together.
+- If a usable remote Codex window has no usable local counterpart with the same ID and period, keep the remote windows and time. Only in this case, the local file replaces `balances` with `localCredits` containing a numeric `value` and its own required `readAt` in Unix seconds. Evaluate its age separately. The JSON v1 credit item then carries `readAt` and `--text` shows `credits_age` alongside the windows' `age`. The sending Mac does not need an update. A remote snapshot alone supplies no usable numeric amount.
 - Use only values with item status `ok`. A failed refresh yields `error` and masks retained values. Error codes are `auth`, `setup`, `limited`, `network`, `changed`, `other`. No raw messages, names, source IDs, keys, paths, projects or account details are copied to output.
 - A missing read time or inconsistent clocks (`readAt > writtenAt` or `writtenAt > asOf`) yield `unknown`. Otherwise `lastKnown: true` (offline result), a reading older than 1,200 seconds, or an item at or past either reset or expiry gives `stale`. Exactly 1,200 seconds is within the age limit. These values are hidden. Expiry never implies a refill. In text, `age` is reading age and omitted reset times are unknown. Durations use the two largest applicable units, truncated.
 - After those checks, missing or false `resultScoped` gives `unknown` even when an older v1 file says `partial: false`. Wait for a new export. Unrecognized providers, `measured: false`, MiMo 0% without `measured: true`, and missing expiry for StepFun, Qoder window ID `plan` or Qoder `included` also give `unknown`. Other items are `ok`. All non-ok values are null. No reset time means no countdown.
@@ -102,11 +104,11 @@ Both text views use the same safe labels. Preserve the original window order and
 - For Antigravity, map `gemini-5h` and `gemini-weekly` to Gemini, `3p-5h` and `3p-weekly` to Claude pool, and `gemini-argon-wtu-weekly` to Argon. A field such as `claude-pool-week=44%` belongs to that Antigravity subscription. Missing reset times are valid.
 - For MiniMax, strip only the final `-5h` or `-weekly` from the ID to identify the pool. Use the reported period even when a `-5h` ID represents a day. Use built-in short labels for `MiniMax-M2.5`, `MiniMax-M3`, `MiniMax-M4` and `general`. Number other nonempty, non-placeholder IDs by first occurrence within each subscription, e.g. `pool2-day`, `pool2-week`. For either provider, number individual windows when pool identity is unavailable, e.g. `w1-week`, `w2-week`. Suffix duplicate labels from `-2`.
 
-Claude, Antigravity and MiniMax export only windows and can be complete over sync. An explicitly unlimited Codex plan also requires no numeric credit amount. Claude extra spending and explicit reset-credit ineligibility do not imply a missing amount. Missing eligibility, a missing or rejected reset-credit response, or a pending check still degrades the reading. Optional input string `partialReason` explains `partial=true` without changing validity, consent or JSON output. Export one reason in the order below.
+Claude, Antigravity and MiniMax export only windows and can be complete over sync. An explicitly unlimited Codex plan also requires no numeric credit amount. Claude extra spending and explicit reset-credit ineligibility do not imply a missing amount. Missing eligibility, a missing or rejected reset-credit response, or a pending check still degrades the reading. Optional input string `partialReason` explains `partial=true` without changing validity or consent. Empty Codex and DeepSeek results stay `unknown`. A recognized reason then appears after `unknown=` and in JSON as `unknownReason`. Export one reason in the order below.
 
-| Agent field after `partial=` | Evidence |
+| Agent field after `partial=` or `unknown=` | Evidence |
 | --- | --- |
-| `remote_amounts` | For other remote providers, sync cannot supply numeric amounts. This gives no evidence of a balance on the account. |
+| `remote_amounts` | No usable numeric amount in the remote snapshot or matching local reading. This gives no evidence of a balance on the account. |
 | `amount_scope` | Local numeric amounts excluded by export scope |
 | `included`, `amount` | Missing Ollama monthly amount or an amount omitted during export |
 | `reset_credits`, `reset_expiry`, `note` | Reset credits unavailable, expiry unreadable, or another omitted note. Use the note key only. |
@@ -114,6 +116,8 @@ Claude, Antigravity and MiniMax export only windows and can be complete over syn
 | `unspecified`, `unverified` | CLI labels for a missing or unrecognized reason and a missing completeness flag, respectively |
 
 ## Porting and verification
+
+Use [merged-amounts.json](../Tests/Fixtures/quota-cli/merged-amounts.json) with a local reading 180 seconds old after cache reload and a same-account remote reading 30 seconds old through the existing sync format. With amounts enabled, all three views exit 0, use the local read time and show 75% left for Codex. Compare `text` and the ordered decimal `values`. With the old export scope or only the remote member, keep 53% left and exit 1 with `amount_scope` or `remote_amounts` respectively. With a local free Codex account returning only zero credits, preserve 53% left and check the credit and window timestamps separately.
 
 On both platforms, keep the recommendation for agents to use `--text` and include the same time guide in `pulsebar --help` and `pulsebar quota --help`.
 

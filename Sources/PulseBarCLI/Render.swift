@@ -27,8 +27,8 @@ extension QuotaReport.Subscription {
     func text(asOf now: Date) -> String {
         var fields = [id]
         if status != .ok {
-            let reason = error ?? partialReason?.rawValue
-            fields.append(status.rawValue + (reason.map { "=\($0)" } ?? ""))
+            let detail = error ?? reason?.rawValue
+            fields.append(status.rawValue + (detail.map { "=\($0)" } ?? ""))
         }
         if windows.contains(where: { $0.remainingPercent != nil }) { fields.append("left") }
         for window in windows {
@@ -40,6 +40,7 @@ extension QuotaReport.Subscription {
         for amount in balances {
             let field = provider.fields(for: amount)
             fields.append("\(field.label)=\(field.value)")
+            if let date = amount.readAt { fields.append("credits_age=" + creditAge(date, now)) }
             fields += timing(amount.resetsAt, amount.expiresAt, now, compact: true)
         }
         fields.append("age=" + (ageSeconds.map(span) ?? "unknown"))
@@ -59,6 +60,7 @@ extension QuotaReport.Subscription {
             let times = timing(amount.resetsAt, amount.expiresAt, now, compact: false)
             if balances.count == 1, amount.kind == .total, amount.unit == .credits, amount.value != nil, times.isEmpty {
                 heading.append((provider == .codex ? "\(field.value) credits" : field.value, .bold))
+                if let date = amount.readAt { heading.append(("(\(creditAge(date, now)) ago)", .dim)) }
                 continue
             }
             let label = field.label.replacingOccurrences(of: "_", with: " ").capitalized
@@ -66,7 +68,8 @@ extension QuotaReport.Subscription {
             lines.append(terminal.line([(name, .plain), (field.value, amount.status == .ok ? .bold : amount.status.style)]
                                        + times.map { ($0, .dim) }, indent: 2))
         }
-        heading.append((ageSeconds.map { "read \(span($0)) ago" } ?? "age unknown", .dim))
+        let subject = balances.first?.readAt == nil ? "" : "windows "
+        heading.append((subject + (ageSeconds.map { "read \(span($0)) ago" } ?? "age unknown"), .dim))
         let column = windows.map { $0.title.count }.max() ?? 0
         for window in windows {
             let name = window.title.padding(toLength: column, withPad: " ", startingAt: 0)
@@ -75,15 +78,19 @@ extension QuotaReport.Subscription {
             let style: Terminal.Style = window.remainingPercent == 0 ? .red : window.status == .ok ? .bold : window.status.style
             lines.append(terminal.line([(name, .plain), (value, style)] + times.map { ($0, .dim) }, indent: 2, firstGap: 1))
         }
-        if let partialReason {
-            var details: [Terminal.Field] = [(partialReason.summary, .dim)]
-            if provider == .codex, balances.isEmpty, [.amountScope, .remoteAmounts, .display, .amount, .unspecified].contains(partialReason) {
+        if let reason {
+            var details: [Terminal.Field] = [(reason.summary, .dim)]
+            if provider == .codex, balances.isEmpty, [.amountScope, .remoteAmounts, .display, .amount, .unspecified].contains(reason) {
                 details.append(("See quota --help", .dim))
             }
             lines.append(terminal.line(details, indent: 2))
         }
         return ([terminal.line(heading)] + lines).joined(separator: "\n")
     }
+}
+
+private func creditAge(_ date: Date, _ now: Date) -> String {
+    date <= now ? span(Int(now.timeIntervalSince(date))) : "unknown"
 }
 
 private extension QuotaReport.PartialReason {

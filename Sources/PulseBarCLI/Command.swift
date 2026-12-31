@@ -50,9 +50,11 @@ enum Command {
     left means remaining quota. Missing times are unknown. No status means ok.
     DeepSeek totals already include the listed parts of the same currency.
     Codex credits use up to two decimals. Use --json for the exact amount.
+    credits_age is shown when local credits and synced windows were read separately.
     Missing amounts are not zero. Check individual items and partial reasons.
       partial=reset_credits  Reset credits unavailable, separate from reset times.
-      partial=remote_amounts Sync does not supply numeric balances or credits.
+      partial=remote_amounts No usable local amount for the synced reading.
+      unknown=remote_amounts No usable local amount and no quota windows.
       partial=amount_scope   Write status.json excludes amounts. To opt in,
                              turn it off and back on in Settings.
       partial=unspecified    No recognized reason in the snapshot.

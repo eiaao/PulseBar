@@ -27,6 +27,12 @@ private struct Snapshot: Decodable {
         let lastKnown: Bool?
         let windows: [Window]
         let balances: [Balance]?
+        let localCredits: LocalCredits?
+    }
+
+    struct LocalCredits: Decodable {
+        let readAt: Epoch
+        let value: Decimal
     }
 
     struct Window: Decodable {
@@ -101,6 +107,8 @@ struct QuotaReport: Encodable {
         let unit: UnitCode
         @Nullable var resetsAt: Date?
         @Nullable var expiresAt: Date?
+        /// Present only when the credits and windows came from different readings.
+        var readAt: Date?
     }
 
     // Display hints only. A reason cannot change the validity of a value or
@@ -112,11 +120,12 @@ struct QuotaReport: Encodable {
     }
 
     struct Subscription: Encodable {
-        enum CodingKeys: CodingKey { case id, provider, status, error, readAt, ageSeconds, windows, balances }
+        enum CodingKeys: CodingKey { case id, provider, status, error, unknownReason, readAt, ageSeconds, windows, balances }
         let id: String
         let provider: Service
         let status: Status
-        let partialReason: PartialReason?
+        let reason: PartialReason?
+        let unknownReason: String?
         @Nullable var error: String?
         @Nullable var readAt: Date?
         @Nullable var ageSeconds: Int?
@@ -127,14 +136,17 @@ struct QuotaReport: Encodable {
             self.provider = provider
             id = "\(provider.rawValue)-\(number)"
             let read = source.readAt?.date
-            let age = read.flatMap { $0 <= written && written <= now ? Int(now.timeIntervalSince($0)) : nil }
+            func ageOf(_ date: Date?) -> Int? {
+                date.flatMap { $0 <= written && written <= now ? Int(now.timeIntervalSince($0)) : nil }
+            }
+            let age = ageOf(read)
             let error = source.error.map { ["auth", "setup", "limited", "network", "changed"].contains($0) ? $0 : "other" }
 
             // The app can write the file again without refreshing this source.
-            func validity(_ reset: Snapshot.Epoch?, _ expiry: Snapshot.Epoch?, plan: Bool, measured: Bool = true) -> Status {
+            func validity(_ reset: Snapshot.Epoch?, _ expiry: Snapshot.Epoch?, plan: Bool, measured: Bool = true, creditRead: Date? = nil) -> Status {
                 if error != nil { return .error }
-                guard let age else { return .unknown }
-                if source.lastKnown == true || age > 20 * 60 || reset.map({ $0.date <= now }) == true || expiry.map({ $0.date <= now }) == true { return .stale }
+                guard let age = ageOf(creditRead ?? read) else { return .unknown }
+                if (creditRead == nil && source.lastKnown == true) || age > 20 * 60 || reset.map({ $0.date <= now }) == true || expiry.map({ $0.date <= now }) == true { return .stale }
                 let needsExpiry = provider == .stepfun || (provider == .qoder && plan)
                 if !scoped || !measured || provider == .other || (needsExpiry && expiry == nil) { return .unknown }
                 return .ok
@@ -156,18 +168,27 @@ struct QuotaReport: Encodable {
                 return Window(name: name, title: numbered(title, in: &titles), status: state, remainingPercent: state == .ok ? item.remaining : nil,
                               resetsAt: item.resetsAt?.date, expiresAt: item.expiresAt?.date)
             }
-            let balances = (source.balances ?? []).map { item in
+            var balances = (source.balances ?? []).map { item in
                 let state = validity(item.resetsAt, item.expiresAt, plan: item.kind == .included)
                 return Balance(kind: item.kind, status: state, value: state == .ok ? item.value : nil, unit: item.unit,
                                resetsAt: item.resetsAt?.date, expiresAt: item.expiresAt?.date)
             }
+            if let credits = source.localCredits {
+                let date = credits.readAt.date
+                let state = validity(nil, nil, plan: false, creditRead: date)
+                balances.append(Balance(kind: .total, status: state, value: state == .ok ? credits.value : nil, unit: .credits,
+                                        resetsAt: nil, expiresAt: nil, readAt: date))
+            }
             let states = windows.map(\.status) + balances.map(\.status)
             status = error != nil ? .error : .summarize(states, incomplete: source.partial != false)
             if status == .partial && source.partial != false {
-                partialReason = source.partial == nil ? .unverified : source.partialReason.flatMap(PartialReason.init) ?? .unspecified
+                reason = source.partial == nil ? .unverified : source.partialReason.flatMap(PartialReason.init) ?? .unspecified
+            } else if status == .unknown, states.isEmpty, source.partial == true, provider == .deepseek || provider == .codex {
+                reason = source.partialReason.flatMap(PartialReason.init)
             } else {
-                partialReason = nil // Item-level stale/unknown fields already identify the affected value.
+                reason = nil // Item-level stale/unknown fields already identify the affected value.
             }
+            unknownReason = status == .unknown ? reason?.rawValue : nil
             self.error = error
             readAt = read
             ageSeconds = age
@@ -186,6 +207,7 @@ struct QuotaReport: Encodable {
         let file = try JSONDecoder().decode(Snapshot.self, from: data)
         guard file.version == 1, file.sources.allSatisfy({ source in
             !source.id.isEmpty && !source.provider.isEmpty && source.windows.allSatisfy { (0...100).contains($0.remaining) }
+                && (source.localCredits == nil || (source.provider == "codex" && source.balances?.isEmpty != false))
         }) else { throw CLIError.invalid }
 
         let written = file.writtenAt.date
