@@ -67,13 +67,14 @@ struct QoderProvider: QuotaProvider {
 
     struct Reply: Decodable {
         /// 单位是 Credits。服务器没给 `used` 时 CLI 会补成 0，所以套餐看 `remaining`。
-        struct Quota: Decodable { let total, remaining: Double }
+        struct Quota: Decodable { let total, remaining: Decimal }
         /// 团队共用的。`cap` 是个人上限，剩余看共用的还剩多少；用不了时 `available` 是 false。
-        struct Shared: Decodable { let used, remaining: Double; let available: Bool }
+        struct Shared: Decodable { let used, remaining: Decimal; let available: Bool }
         /// `name` 没有时是空的。
-        struct Package: Decodable { let name: String; let total, remaining: Double; let available: Bool }
+        struct Package: Decodable { let name: String; let total, remaining: Decimal; let available: Bool }
         struct Usage: Decodable {
             let userId: String?
+            let expiresAt: FlexNumber?
             let userQuota, addOnQuota: Quota?
             let orgResourcePackage: Shared?
             let dedicatedResourcePackages: [Package]?
@@ -95,7 +96,7 @@ struct QoderProvider: QuotaProvider {
         }
         let usage = reply.response?.usage
         // 加量包和专用资源包是一次买断的点数，不按周期重置：只列数字，不画环，也就不记历史。
-        var quotas: [(ring: String?, name: LocalizedMessage, total: Double, left: Double)] = []
+        var quotas: [(ring: String?, name: LocalizedMessage, total: Decimal, left: Decimal)] = []
         if let plan = usage?.userQuota { quotas.append(("plan", LocalizedMessage("window.plan"), plan.total, plan.remaining)) }
         if let shared = usage?.orgResourcePackage {
             let left = shared.available ? shared.remaining : 0
@@ -109,10 +110,15 @@ struct QoderProvider: QuotaProvider {
                 else { .verbatim(package.name) }
             quotas.append((nil, name, package.total, package.remaining))
         }
-        var snapshot = ProviderSnapshot(fetchedAt: now)
+        var snapshot = ProviderSnapshot(fetchedAt: now, quotaBalances: [])
         for quota in quotas where quota.total > 0 {
             let used = quota.total - quota.left
-            if let id = quota.ring { snapshot.windows.append(QuotaWindow(id: id, label: quota.name, usedPercent: used / quota.total * 100, resetsAt: nil, duration: nil)) }
+            let expiry = quota.ring == "plan" ? QuotaDates.epochMillis(usage?.expiresAt?.value) : nil
+            if let id = quota.ring {
+                snapshot.windows.append(QuotaWindow(id: id, label: quota.name, usedPercent: NSDecimalNumber(decimal: used / quota.total * 100).doubleValue,
+                                                    resetsAt: nil, duration: nil))
+            }
+            snapshot.quotaBalances?.append(.init(kind: quota.ring == "plan" ? .included : .total, unit: "credits", value: quota.left, expiresAt: expiry))
             snapshot.balances.append(Balance(label: LocalizedMessage("provider.copilot.used", ["name": quota.name]),
                                              value: .verbatim("\(MoneyFormat.credits(used)) / \(MoneyFormat.credits(quota.total)) Credits"), detail: nil))
         }

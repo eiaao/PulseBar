@@ -11,6 +11,9 @@ struct StatusFile: Encodable, Equatable {
         let readAt: Int?
         let error: SyncState.Failure?
         let windows: [Window]
+        let partial: Bool
+        let lastKnown: Bool?
+        let balances: [QuotaBalance]?
     }
 
     struct Window: Encodable, Equatable {
@@ -18,6 +21,9 @@ struct StatusFile: Encodable, Equatable {
         let name: String
         let remaining: Int
         let resetsAt: Int?
+        let expiresAt: Int?
+        let period: String?
+        let measured: Bool?
     }
 
     struct Today: Encodable, Equatable {
@@ -27,22 +33,36 @@ struct StatusFile: Encodable, Equatable {
     }
 
     var version = 1
+    /// 每条记录的 error 都对应实际读数的来源。旧版合卡时可能用了另一成员的错误。
+    let resultScoped = true
     /// 时间都是 UTC 秒。
     let writtenAt: Int
     let sources: [Source]
     let today: Today?
 
     /// `usageReadAt`：用量统计到什么时候；这次启动还没读完一轮时为 nil，不写今日用量。
-    @MainActor init(entries: [QuotaStore.Entry], usage: UsageSummary, usageReadAt: Date?, calendar: Calendar, now: Date) {
+    @MainActor init(entries: [QuotaStore.Entry], usage: UsageSummary, usageReadAt: Date?, calendar: Calendar, now: Date, includeBalances: Bool) {
         writtenAt = now.seconds
         sources = entries.map { entry in
-            let state = entry.state, snapshot = state.snapshot
+            let snapshot = entry.state.snapshot
+            let amounts = snapshot.map { Self.amounts($0, provider: entry.descriptor.id) } ?? []
+            let balances = includeBalances ? amounts.filter { ["CNY", "USD", "EUR", "credits"].contains($0.unit) && $0.value.isFinite } : []
+            // 旧版月套餐只存了另购余额的数值。不能从百分比或显示文本倒推套餐金额。
+            let missingIncluded = entry.descriptor.id == "ollama" && snapshot?.windows.contains { $0.id == "monthly" } == true
+                && !balances.contains { $0.kind == .included }
+            // 同步不带数值余额、到期时间或全部备注。不能断言远端结果完整。
+            let partial = entry.merged?.resultDevice != nil || snapshot?.notes.isEmpty == false
+                || missingIncluded || amounts.count != balances.count || (snapshot?.balances.isEmpty == false && balances.isEmpty)
+            // Qoder 的到期日是套餐的有效期，不作为周期重置或改变历史记录。
+            let planEnd = entry.descriptor.id == "qoder" ? amounts.first { $0.kind == .included }?.expiresAt : nil
             return Source(
                 id: entry.id, provider: entry.descriptor.id, name: entry.descriptor.name, readAt: snapshot?.fetchedAt.seconds,
-                error: state.error == nil ? nil : state.failure ?? .other,
-                windows: snapshot?.windows.map {
-                    Window(id: $0.id, name: $0.label.short.text, remaining: Int($0.remainingPercent.rounded()), resetsAt: $0.resetsAt?.seconds)
-                } ?? []
+                error: entry.readingFailure,
+                windows: entry.historyWindows.map {
+                    Window(id: $0.id, name: $0.label.short.text, remaining: Int($0.remainingPercent.rounded()),
+                           resetsAt: $0.resetsAt?.seconds, expiresAt: ($0.expiresAt ?? ($0.id == "plan" ? planEnd : nil))?.seconds,
+                           period: Self.period($0), measured: $0.measured)
+                }, partial: partial, lastKnown: entry.staleAt == nil ? nil : true, balances: balances.isEmpty ? nil : balances
             )
         }
         today = usageReadAt.flatMap { readAt in
@@ -52,11 +72,76 @@ struct StatusFile: Encodable, Equatable {
         }
     }
 
-    /// 先写临时文件再改名，读的一方不会看到写了一半的。
-    func write(to url: URL) throws {
+    private static func amounts(_ snapshot: ProviderSnapshot, provider: String) -> [QuotaBalance] {
+        if let balances = snapshot.quotaBalances { return balances }
+        // 旧缓存里这两家只有花费统计，可能含冻结金额或用 0 补过缺值。
+        if provider == "mimo" || provider == "commandcode" { return [] }
+        return (snapshot.balanceAmounts ?? []).map { amount in
+            let kind: QuotaBalance.Kind = switch amount.kind {
+            case .toppedUp: .toppedUp
+            case .granted: .granted
+            case .total: .total
+            }
+            return QuotaBalance(kind: kind, unit: amount.currency, value: amount.value)
+        }
+    }
+
+    /// 主窗口也可能是一周。只写产品已识别的周期，不把标题或模型名当周期。
+    private static func period(_ window: QuotaWindow) -> String? {
+        switch window.label.key.split(separator: ".").last {
+        case "fiveHour": return "5h"
+        case "weekly": return "week"
+        case "monthly", "monthlyTotal", "monthlySpend": return "month"
+        case "daily": return "day"
+        case "hours":
+            guard let duration = window.duration, let hours = Int(exactly: (duration / 3600).rounded()),
+                  (1...23).contains(hours) else { return nil }
+            return "\(hours)h"
+        case "plan": return "plan"
+        default: return nil
+        }
+    }
+
+    /// 临时文件从创建起就只有所有者能读写。原子替换也收紧旧文件权限。
+    @discardableResult
+    func write(to url: URL) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(self).write(to: url, options: .atomic)
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var single = encoder.singleValueContainer()
+            try single.encode(date.seconds)
+        }
+        let data = try encoder.encode(self)
+        let temp = url.deletingLastPathComponent().appending(path: ".status-\(UUID().uuidString)")
+        let fd = open(temp.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { unlink(temp.path) }
+        try handle.write(contentsOf: data)
+        try handle.close()
+        var info = stat()
+        guard lstat(temp.path, &info) == 0, rename(temp.path, url.path) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        return Self.identity(info)
+    }
+
+    /// 仅认领最后一次原子写出的那份文件。重启后不用读内容，也不跟随链接或递归删除目录。
+    private static func identity(_ info: stat) -> String {
+        let born = info.st_birthtimespec, modified = info.st_mtimespec
+        return "\(info.st_dev):\(info.st_ino):\(born.tv_sec):\(born.tv_nsec):\(modified.tv_sec):\(modified.tv_nsec):\(info.st_size)"
+    }
+
+    /// 文件已清除或本来就不在时返回 true。没有写入记录或文件被替换时只提示用户。
+    static func revoke(at url: URL, matching identity: String?) throws -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            if errno == ENOENT { return true }
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        guard let identity, info.st_mode & S_IFMT == S_IFREG, Self.identity(info) == identity else { return false }
+        if unlink(url.path) != 0 && errno != ENOENT { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        return true
     }
 }
 

@@ -1063,17 +1063,17 @@ struct MenuBarWindowTests {
         utc.timeZone = .gmt
         let entry = entry(state), url = FileManager.default.temporaryDirectory.appending(path: "pb-status-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
-        try StatusFile(entries: [entry], usage: usage, usageReadAt: readAt, calendar: utc, now: readAt).write(to: url)
+        try StatusFile(entries: [entry], usage: usage, usageReadAt: readAt, calendar: utc, now: readAt, includeBalances: false).write(to: url)
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(!text.contains("someone") && !text.contains("example.com") && !text.contains("secret-key"))
         let name = LocalizedMessage("window.fiveHour").short.text
         let expected = """
-        {"version":1,"writtenAt":1797830000,"today":{"date":"2026-12-21","tokens":12,"readAt":1797830000},
-         "sources":[{"id":"\(entry.id)","provider":"claude","name":"Claude","readAt":1797000000,"error":"setup","windows":[{"id":"5h","name":"\(name)","remaining":62,"resetsAt":1797007200}]}]}
+        {"version":1,"resultScoped":true,"writtenAt":1797830000,"today":{"date":"2026-12-21","tokens":12,"readAt":1797830000},
+         "sources":[{"id":"\(entry.id)","provider":"claude","name":"Claude","readAt":1797000000,"error":"setup","partial":true,"windows":[{"id":"5h","period":"5h","name":"\(name)","remaining":62,"resetsAt":1797007200}]}]}
         """
         #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? NSDictionary == JSONSerialization.jsonObject(with: Data(expected.utf8)) as? NSDictionary)
         // 这次启动还没统计完，不能把不完整的数当成今日用量。
-        #expect(StatusFile(entries: [], usage: usage, usageReadAt: nil, calendar: utc, now: readAt).today == nil)
+        #expect(StatusFile(entries: [], usage: usage, usageReadAt: nil, calendar: utc, now: readAt, includeBalances: false).today == nil)
     }
 
     @Test func turningItOffDeletesTheFile() throws {

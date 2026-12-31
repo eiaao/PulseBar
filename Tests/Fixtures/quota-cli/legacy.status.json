@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "writtenAt": 1799999995,
+  "sources": [
+    {
+      "provider": "codex",
+      "id": "private-codex",
+      "name": "private@example.invalid",
+      "readAt": 1799999962,
+      "windows": [
+        {
+          "id": "primary",
+          "name": "private",
+          "remaining": 42,
+          "resetsAt": 1800003600
+        },
+        {
+          "id": "private-id",
+          "name": "private",
+          "remaining": 82
+        }
+      ]
+    },
+    {
+      "provider": "stepfun",
+      "id": "private-stepfun",
+      "name": "private@example.invalid",
+      "readAt": 1799999962,
+      "windows": [
+        {
+          "id": "subscription",
+          "name": "private",
+          "remaining": 100
+        }
+      ]
+    },
+    {
+      "provider": "deepseek",
+      "id": "private-deepseek",
+      "name": "private@example.invalid",
+      "readAt": 1799999962,
+      "windows": []
+    },
+    {
+      "provider": "claude",
+      "id": "private-claude",
+      "name": "private@example.invalid",
+      "windows": [
+        {
+          "id": "weekly",
+          "name": "private",
+          "remaining": 0,
+          "resetsAt": 1800007200
+        }
+      ]
+    }
+  ],
+  "today": {
+    "date": "2027-01-15",
+    "tokens": 99999,
+    "readAt": 1799999950
+  }
+}

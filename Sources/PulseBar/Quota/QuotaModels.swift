@@ -13,6 +13,8 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
     let duration: TimeInterval?
     /// 额度到期作废的时间，和重置是两回事：到期后不会自动补满（阶跃 Step Plan）。只在本机显示，不同步。
     var expiresAt: Date? = nil
+    /// 分母为零时界面仍有占位值。脚本要能把它和真的用完区分开。
+    var measured: Bool? = nil
 
     /// 按周期重置的才记历史。一次发放、到期作废的点数没有下一期，只显示剩余和到期时间。
     var isRecorded: Bool { resetsAt != nil || expiresAt == nil }
@@ -47,7 +49,8 @@ extension QuotaWindow {
             usedPercent: c.decode(Double.self, forKey: .usedPercent),
             resetsAt: c.decodeIfPresent(Date.self, forKey: .resetsAt),
             duration: duration,
-            expiresAt: c.decodeIfPresent(Date.self, forKey: .expiresAt)
+            expiresAt: c.decodeIfPresent(Date.self, forKey: .expiresAt),
+            measured: c.decodeIfPresent(Bool.self, forKey: .measured)
         )
     }
 }
@@ -70,6 +73,7 @@ struct Balance: Codable, Equatable, Identifiable, Sendable {
     let detail: LocalizedMessage?
 }
 
+/// 金额和积分从接口、缓存到脚本导出都用十进制，只有记录走势图时才转成 Double。
 /// 按量付费账户里一笔余额的数值，用来记录每日花费。
 struct BalanceAmount: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
@@ -78,7 +82,17 @@ struct BalanceAmount: Codable, Equatable, Sendable {
 
     let currency: String
     let kind: Kind
-    let value: Double
+    let value: Decimal
+}
+
+/// 可直接读到的剩余数值。和花费统计分开，不能把累计消费、授信或本地化文本当成余额。
+struct QuotaBalance: Codable, Equatable, Sendable {
+    enum Kind: String, Codable { case total, toppedUp = "topped_up", granted, included }
+    let kind: Kind
+    let unit: String
+    let value: Decimal
+    var resetsAt: Date?
+    var expiresAt: Date?
 }
 
 struct ProviderSnapshot: Codable, Equatable, Sendable {
@@ -101,6 +115,8 @@ struct ProviderSnapshot: Codable, Equatable, Sendable {
     var accountKey: String? = nil
     /// 有按量付费余额的厂商才给；旧缓存里没有这一项。
     var balanceAmounts: [BalanceAmount]? = nil
+    /// 仅在余额和花费的口径不同时单独存，包括非货币积分。旧缓存没有。
+    var quotaBalances: [QuotaBalance]? = nil
 
     /// 这次没读到重置卡：同一账号的沿用上次成功的结果，读取时间也不变。
     mutating func keepResets(from previous: ProviderSnapshot?) {

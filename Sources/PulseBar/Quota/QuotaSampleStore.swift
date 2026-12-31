@@ -22,7 +22,7 @@ extension ProviderSnapshot {
         recordedWindows.filter { !QuotaHistoryStore.isShortWindow($0) }.map {
             QuotaReading(seriesID: $0.id, unit: QuotaReading.percentUnit, value: $0.usedPercent, resetsAt: $0.resetsAt, duration: $0.duration)
         } + (balanceAmounts ?? []).map {
-            QuotaReading(seriesID: "balance:\($0.currency):\($0.kind.rawValue)", unit: $0.currency, value: $0.value)
+            QuotaReading(seriesID: "balance:\($0.currency):\($0.kind.rawValue)", unit: $0.currency, value: NSDecimalNumber(decimal: $0.value).doubleValue)
         }
     }
 }

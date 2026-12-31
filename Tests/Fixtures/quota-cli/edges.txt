@@ -1,0 +1,5 @@
+codex-1 2h=9% left window=8% left window-2=7% left age=38s
+other-1 stale day=stale age=20m1s
+ollama-1 partial month=50% left topped_up=3.25 USD age=38s
+deepseek-1 balance=86.21 CNY balance=0.125 USD age=38s
+codex-2 stale 5h=stale age=38s

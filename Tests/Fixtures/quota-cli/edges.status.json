@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "resultScoped": true,
+  "writtenAt": 1799999995,
+  "sources": [
+    {
+      "id": "a",
+      "provider": "codex",
+      "name": "private",
+      "partial": false,
+      "readAt": 1799999962,
+      "windows": [
+        {
+          "id": "primary",
+          "period": "2h",
+          "name": "private",
+          "remaining": 9
+        },
+        {
+          "id": "2h",
+          "name": "private",
+          "remaining": 8
+        },
+        {
+          "id": "weekly",
+          "period": "private",
+          "name": "private",
+          "remaining": 7
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "provider": "private",
+      "name": "private",
+      "partial": false,
+      "readAt": 1799998799,
+      "windows": [
+        {
+          "id": "daily",
+          "name": "private",
+          "remaining": 100
+        }
+      ]
+    },
+    {
+      "id": "c",
+      "provider": "ollama",
+      "name": "private",
+      "partial": true,
+      "readAt": 1799999962,
+      "windows": [
+        {
+          "id": "monthly",
+          "period": "month",
+          "name": "private",
+          "remaining": 50
+        }
+      ],
+      "balances": [
+        {
+          "kind": "topped_up",
+          "value": 3.25,
+          "unit": "USD"
+        }
+      ]
+    },
+    {
+      "id": "d",
+      "provider": "deepseek",
+      "name": "private",
+      "partial": false,
+      "readAt": 1799999962,
+      "windows": [],
+      "balances": [
+        {
+          "kind": "total",
+          "value": 86.21,
+          "unit": "CNY"
+        },
+        {
+          "kind": "total",
+          "value": 0.125,
+          "unit": "USD"
+        }
+      ]
+    },
+    {
+      "id": "e",
+      "provider": "codex",
+      "name": "private",
+      "partial": true,
+      "lastKnown": true,
+      "readAt": 1799999962,
+      "windows": [
+        {
+          "id": "five_hour",
+          "name": "private",
+          "remaining": 3
+        }
+      ]
+    }
+  ]
+}

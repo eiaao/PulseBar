@@ -102,19 +102,20 @@ final class AppState {
             reloadUsageSoon()
         }
     }
-    /// 每次刷新后写一份 `status.json` 给状态栏脚本读；关掉时删掉它。
+    /// 每次刷新后写一份 `status.json` 给状态栏脚本读，关掉时只删除能确认由自己写出的文件。
     var writesStatusFile: Bool {
         didSet {
+            // 旧版明确承诺不导出余额。已有开关不自动扩权，用户重新打开后才写。
+            defaults.set(writesStatusFile, forKey: "pb.statusBalances")
             defaults.set(writesStatusFile, forKey: "pb.statusFile")
-            attemptStatusFile {
-                if writesStatusFile { try statusFile.write(to: statusFileURL) }
-                else if FileManager.default.fileExists(atPath: statusFileURL.path) { try FileManager.default.removeItem(at: statusFileURL) }
-            }
+            if oldValue && !writesStatusFile { defaults.set(true, forKey: Self.statusCleanupKey) }
+            updateStatusFile()
         }
     }
     /// 上次没写成、没删掉的原因。
     private(set) var statusFileError: LocalizedMessage?
     let statusFileURL: URL
+    var includesStatusBalances: Bool { writesStatusFile && defaults.bool(forKey: "pb.statusBalances") }
     /// 用户手动合并或拆开的卡片，只存在本机：来源 → 归卡用的键。
     private(set) var quotaGroups: [SyncMember: String]
     /// 菜单栏同时显示几个来源（1–5）。
@@ -224,6 +225,7 @@ final class AppState {
         self.sync.localState = { [weak self] in self?.localSyncState ?? SyncState(scannedAt: nil, sources: [], usage: []) }
         quotaStore.isSyncing = { [weak self] in self?.sync.isOn == true }
         self.sync.onChange = { [weak self] in self?.devicesChanged() }
+        if !writesStatusFile { updateStatusFile() } // 上次关闭时可能没有权限删除。
     }
 
     func start() {
@@ -838,19 +840,37 @@ final class AppState {
 
     /// 和面板上的卡片、状态栏上的今日用量同一份数据。先后固定按添加顺序：脚本可能只取某家的第一个，不能随额度或拖动换成别的账号。
     var statusFile: StatusFile {
-        StatusFile(entries: merged(quotaStore.entries), usage: statusUsage, usageReadAt: usageUpdatedAt, calendar: calendar, now: Date())
+        StatusFile(entries: merged(quotaStore.entries), usage: statusUsage, usageReadAt: usageUpdatedAt, calendar: calendar, now: Date(), includeBalances: includesStatusBalances)
     }
+
+    /// 升级时可能有旧版导出却没有身份记录。只在用户明确关闭后检查，默认关闭时不碰文件。
+    private static let statusCleanupKey = "pb.statusFileUnverified"
 
     private func updateStatusFile() {
-        if writesStatusFile { attemptStatusFile { try statusFile.write(to: statusFileURL) } }
-    }
-
-    private func attemptStatusFile(_ change: () throws -> Void) {
+        let key = "pb.statusFileIdentity"
         do {
-            try change()
+            if writesStatusFile {
+                let identity = try statusFile.write(to: statusFileURL)
+                defaults.set(identity, forKey: key)
+            } else {
+                let identity = defaults.string(forKey: key)
+                guard identity != nil || defaults.bool(forKey: Self.statusCleanupKey) else { return }
+                let removed = try StatusFile.revoke(at: statusFileURL, matching: identity)
+                if identity != nil { defaults.removeObject(forKey: key) }
+                if !removed {
+                    defaults.set(true, forKey: Self.statusCleanupKey)
+                    statusFileError = LocalizedMessage("settings.statusFile.unverified")
+                    return
+                }
+            }
+            defaults.removeObject(forKey: Self.statusCleanupKey)
             statusFileError = nil
         } catch {
-            statusFileError = LocalizedMessage(error)
+            // 已认领的文件删除失败时保留身份，重启或数据变化时再试。
+            let reason = LocalizedMessage(error)
+            statusFileError = writesStatusFile
+                ? LocalizedMessage("settings.statusFile.failed", ["reason": reason])
+                : LocalizedMessage("settings.statusFile.retry", ["reason": reason])
         }
     }
 

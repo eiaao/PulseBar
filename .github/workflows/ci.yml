@@ -43,6 +43,7 @@ jobs:
           persist-credentials: false
       - run: swift build --build-tests
       - run: swift test --skip-build
+      - run: python3 Scripts/test_quota_cli.py "$(swift build --show-bin-path)/PulseBarCLI"
 
   windows:
     name: Windows tests

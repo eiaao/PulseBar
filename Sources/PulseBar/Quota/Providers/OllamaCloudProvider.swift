@@ -66,6 +66,7 @@ struct OllamaCloudProvider: QuotaProvider {
                 let left = NSDecimalNumber(decimal: credits.balance_usd / credits.allowance_usd).doubleValue
                 snapshot.windows = [QuotaWindow(id: "monthly", label: LocalizedMessage("window.monthly"), usedPercent: (1 - left) * 100, resetsAt: until,
                                                 duration: from.flatMap { until?.timeIntervalSince($0) })]
+                snapshot.quotaBalances = [.init(kind: .included, unit: "USD", value: credits.balance_usd, resetsAt: until)]
                 snapshot.balances.append(Balance(label: LocalizedMessage("provider.ollama.included"), value: .verbatim(usd(credits.balance_usd)),
                                                  detail: LocalizedMessage("provider.ollama.allowance", ["amount": usd(credits.allowance_usd)])))
             }
@@ -80,7 +81,8 @@ struct OllamaCloudProvider: QuotaProvider {
         }
         let purchased = response.purchased.balance_usd
         snapshot.balances.append(Balance(label: LocalizedMessage("provider.ollama.purchased"), value: .verbatim(usd(purchased)), detail: nil))
-        snapshot.balanceAmounts = [BalanceAmount(currency: "USD", kind: .toppedUp, value: NSDecimalNumber(decimal: purchased).doubleValue)]
+        snapshot.quotaBalances?.append(.init(kind: .toppedUp, unit: "USD", value: purchased))
+        snapshot.balanceAmounts = [BalanceAmount(currency: "USD", kind: .toppedUp, value: purchased)]
         return snapshot
     }
 

@@ -37,7 +37,7 @@ struct MoonshotProvider: QuotaProvider {
 
     struct Response: Decodable {
         /// 可用余额 = 现金 + 代金券。现金欠费时是负数，这时可用余额等于代金券。
-        struct Wallet: Decodable { let available_balance, voucher_balance, cash_balance: Double }
+        struct Wallet: Decodable { let available_balance, voucher_balance, cash_balance: Decimal }
         let code: Int
         let data: Wallet?
     }
@@ -51,7 +51,7 @@ struct MoonshotProvider: QuotaProvider {
             ]))
         }
         let currency = regionID == "china" ? "CNY" : "USD"
-        func amount(_ value: Double) -> String { MoneyFormat.amount(Decimal(value), currency: currency) }
+        func amount(_ value: Decimal) -> String { MoneyFormat.amount(value, currency: currency) }
         return ProviderSnapshot(
             balances: [Balance(label: LocalizedMessage("provider.mimo.available"), value: .verbatim(amount(wallet.available_balance)),
                                detail: LocalizedMessage("provider.moonshot.cashAndVoucher", ["cash": amount(wallet.cash_balance), "voucher": amount(wallet.voucher_balance)]))],

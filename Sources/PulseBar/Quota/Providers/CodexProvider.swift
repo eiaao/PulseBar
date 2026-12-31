@@ -49,7 +49,8 @@ struct CodexProvider: QuotaProvider {
             if credits.unlimited == true {
                 snapshot.balances.append(Balance(label: .verbatim("Credits"), value: LocalizedMessage("provider.codex.creditsUnlimited"), detail: nil))
             } else if credits.has_credits == true, let balance = credits.balance {
-                let amount = Self.creditFormatter.string(from: NSNumber(value: balance.value.rounded(.down))) ?? "\(Int(balance.value))"
+                snapshot.quotaBalances = [.init(kind: .total, unit: "credits", value: balance.value)]
+                let amount = Self.creditFormatter.string(from: balance.value as NSDecimalNumber) ?? balance.value.description
                 snapshot.balances.append(Balance(label: .verbatim("Credits"), value: .verbatim(amount), detail: LocalizedMessage("provider.codex.creditsDetail")))
             }
         }
@@ -117,7 +118,7 @@ struct CodexProvider: QuotaProvider {
         }
         struct RateLimit: Decodable { let primary_window: Window?; let secondary_window: Window? }
         struct Additional: Decodable { let limit_name: String?; let rate_limit: RateLimit? }
-        struct Credits: Decodable { let has_credits: Bool?; let unlimited: Bool?; let balance: FlexNumber? }
+        struct Credits: Decodable { let has_credits: Bool?; let unlimited: Bool?; let balance: FlexDecimal? }
         struct ResetSummary: Decodable { let available_count: FlexNumber? }
         let rate_limit: RateLimit?
         let additional_rate_limits: [Additional]?
@@ -195,6 +196,7 @@ struct CodexProvider: QuotaProvider {
         let f = NumberFormatter()
         f.numberStyle = .decimal
         f.maximumFractionDigits = 0
+        f.roundingMode = .floor
         return f
     }()
 }

@@ -8,6 +8,7 @@ let package = Package(
     ],
     products: [
         .executable(name: "PulseBar", targets: ["PulseBar"]),
+        .executable(name: "PulseBarCLI", targets: ["PulseBarCLI"]),
     ],
     dependencies: [
         // 只用来解压 Codex 的 .jsonl.zst 会话日志；系统没有可用的 zstd 接口。
@@ -16,6 +17,8 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.11.1"),
     ],
     targets: [
+        .executableTarget(name: "PulseBarCLI"),
+        .testTarget(name: "PulseBarCLITests", dependencies: ["PulseBarCLI"]),
         .executableTarget(
             name: "PulseBar",
             dependencies: [.product(name: "libzstd", package: "zstd"), .product(name: "Sparkle", package: "Sparkle")],

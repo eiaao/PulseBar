@@ -1,0 +1,7 @@
+claude-1 partial 5h=stale (reset passed) week=55% left (reset in 2h0m) age=38s
+codex-1 error=network 5h=error (reset in 2m0s) balance=error credits age=38s
+stepfun-1 stale plan=stale (expired) balance=stale credits (expired) age=38s
+deepseek-1 stale balance=stale USD age=20m1s
+kimi-1 unknown age=unknown
+codex-2 partial 5h=90% left age=38s
+other-1 error=other age=unknown

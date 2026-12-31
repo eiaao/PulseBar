@@ -1,0 +1,8 @@
+{
+  "included": {
+    "balance_usd": 12.5,
+    "allowance_usd": 25,
+    "period": {"from": "2027-01-01T08:00:00Z", "until": "2027-02-01T08:00:00Z"}
+  },
+  "purchased": {"balance_usd": 3.25}
+}

@@ -40,7 +40,7 @@ private final class Box {
     /// `parts`：分项名 → 金额。
     func see(balance parts: [BalanceAmount.Kind: Double], currency: String = "CNY", at now: Date) async throws {
         var snapshot = ProviderSnapshot(fetchedAt: now)
-        snapshot.balanceAmounts = parts.map { BalanceAmount(currency: currency, kind: $0, value: $1) }
+        snapshot.balanceAmounts = parts.map { BalanceAmount(currency: currency, kind: $0, value: Decimal($1)) }
         try await store.record(sourceID: id, providerID: "deepseek", snapshot: snapshot, at: now)
     }
 

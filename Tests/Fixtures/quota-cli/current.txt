@@ -1,0 +1,4 @@
+codex-1 5h=86% left (reset in 4h32m) week=55% left (reset in 5d12h) age=38s
+claude-1 5h=91% left (reset in 2h10m) week=62% left (reset in 4d2h) age=38s
+codex-2 week=70% left (reset in 3d4h) balance=127.5 credits age=38s
+deepseek-1 balance=63.42 CNY age=38s

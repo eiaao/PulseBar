@@ -36,7 +36,7 @@ struct SakanaProvider: QuotaProvider {
             /// 这个周期还没用过时没有。
             let reset_at: String?
         }
-        struct Wallet: Decodable { let available_amount_micro_usd: Double }
+        struct Wallet: Decodable { let available_amount_micro_usd: Decimal }
         /// 官方客户端只认下面 `parse` 里的几种。
         let billing_mode: String?
         let window_seconds: Double?
@@ -61,7 +61,7 @@ struct SakanaProvider: QuotaProvider {
         }
         if let wallet = response.pay_as_you_go {
             let dollars = wallet.available_amount_micro_usd / 1_000_000
-            snapshot.balances = [Balance(label: LocalizedMessage("provider.sakana.payg"), value: .verbatim(MoneyFormat.amount(Decimal(dollars), currency: "USD")), detail: nil)]
+            snapshot.balances = [Balance(label: LocalizedMessage("provider.sakana.payg"), value: .verbatim(MoneyFormat.amount(dollars, currency: "USD")), detail: nil)]
             snapshot.balanceAmounts = [BalanceAmount(currency: "USD", kind: .toppedUp, value: dollars)]
         }
         if snapshot.windows.isEmpty, snapshot.balances.isEmpty { throw ProviderError.vendor(LocalizedMessage("provider.sakana.noQuota")) }

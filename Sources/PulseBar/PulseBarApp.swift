@@ -179,11 +179,11 @@ enum Snapshotter {
             await state.refreshUsage()
         }
 
-        // 4. 配置窗口：各页和添加页，默认大小和最小窗口各一张；添加页再截一张全的
+        // 4. 配置窗口：各页和添加页，默认大小和最小窗口各一张；添加页和关于页再截一张全的
         for (destination, name) in SettingsPane.allCases.map({ (SettingsDestination.pane($0), $0.rawValue) }) + [(.addSubscription, "add")] {
             let router = SettingsRouter()
             router.open(destination)
-            for (suffix, size) in [("", NSSize(width: 740, height: 600)), ("_min", NSSize(width: 680, height: 460))] + (name == "add" ? [("_full", NSSize(width: 740, height: 1240))] : []) {
+            for (suffix, size) in [("", NSSize(width: 740, height: 600)), ("_min", NSSize(width: 680, height: 460))] + (["add", "about"].contains(name) ? [("_full", NSSize(width: 740, height: 1240))] : []) {
                 save(SettingsView(state: state, router: router), to: outputDirectory.appendingPathComponent("settings_\(name)\(suffix).png"), size: size)
             }
         }

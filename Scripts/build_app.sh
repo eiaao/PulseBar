@@ -19,13 +19,17 @@ if [ -n "${UNIVERSAL:-}" ]; then ARCHS=(--arch arm64 --arch x86_64); fi
 
 echo "==> Building PulseBar (release)"
 swift build -c release --product PulseBar ${ARCHS[@]+"${ARCHS[@]}"}
-BIN="$(swift build -c release --show-bin-path ${ARCHS[@]+"${ARCHS[@]}"})/PulseBar"
+swift build -c release --product PulseBarCLI ${ARCHS[@]+"${ARCHS[@]}"}
+BIN="$(swift build -c release --show-bin-path ${ARCHS[@]+"${ARCHS[@]}"})"
 
 APP="dist/PulseBar.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/logos" "$APP/Contents/Resources/i18n" "$APP/Contents/Frameworks"
 
-cp "$BIN" "$APP/Contents/MacOS/PulseBar"
+cp "$BIN/PulseBar" "$APP/Contents/MacOS/PulseBar"
+# 默认卷不区分大小写，不能把 pulsebar 和 GUI 的 PulseBar 放在同一目录。
+mkdir -p "$APP/Contents/Helpers"
+install -m 755 "$BIN/PulseBarCLI" "$APP/Contents/Helpers/pulsebar"
 chmod +x "$APP/Contents/MacOS/PulseBar"
 
 # Bundle official provider logos
@@ -115,7 +119,7 @@ else
   SIGN=(--sign -)
 fi
 # 从里到外逐个签。
-for part in "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE" "$APP"; do
+for part in "$APP/Contents/Helpers/pulsebar" "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE" "$APP"; do
   codesign --force "${SIGN[@]}" "$part"
 done
 

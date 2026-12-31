@@ -1,0 +1,12 @@
+[
+  {"a":"local", "b":"local", "errorB":"auth", "status":"error", "exit":1},
+  {"a":"local", "b":"local", "errorA":"auth", "status":"ok", "exit":0},
+  {"a":"local", "b":"local", "errorA":"network", "errorB":"auth", "status":"error", "exit":1},
+  {"a":"local", "b":"r2", "errorB":"network", "status":"error", "exit":1},
+  {"a":"local", "b":"r2", "errorA":"network", "errorB":"auth", "status":"error", "exit":1},
+  {"a":"local", "b":"r2", "errorA":"auth", "status":"partial", "exit":1},
+  {"a":"r1", "b":"local", "errorA":"network", "status":"ok", "exit":0},
+  {"a":"r1", "b":"local", "errorB":"auth", "status":"error", "exit":1},
+  {"a":"r1", "b":"r2", "errorA":"auth", "status":"partial", "exit":1},
+  {"a":"r1", "b":"r2", "errorB":"auth", "status":"error", "exit":1}
+]

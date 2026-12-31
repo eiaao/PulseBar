@@ -42,10 +42,10 @@ struct CommandCodeProvider: QuotaProvider {
     struct Usage: Decodable {
         struct Credits: Decodable {
             /// 每月套餐里剩下的，不是用掉的。
-            let monthlyCredits: Double
+            let monthlyCredits: Decimal
             /// 套餐每月给多少；官方客户端没用这一项，只有第三方样例里有。
-            let monthlyCreditsGranted: Double?
-            let purchasedCredits, freeCredits: Double?
+            let monthlyCreditsGranted: Decimal?
+            let purchasedCredits, freeCredits: Decimal?
         }
         struct Limits: Decodable {
             struct Window: Decodable { let used, cap: Double; let resetAt: FlexNumber? }
@@ -73,18 +73,25 @@ struct CommandCodeProvider: QuotaProvider {
             }
         }
         let left = usage.credits.monthlyCredits
+        let reset = QuotaDates.iso(plan?.currentPeriodEnd)
         if let granted = usage.credits.monthlyCreditsGranted, granted > 0 {
-            snapshot.windows.append(QuotaWindow(id: "monthly", label: LocalizedMessage("window.monthly"), usedPercent: (1 - left / granted) * 100,
-                                                resetsAt: QuotaDates.iso(plan?.currentPeriodEnd), duration: nil))
+            snapshot.windows.append(QuotaWindow(id: "monthly", label: LocalizedMessage("window.monthly"), usedPercent: NSDecimalNumber(decimal: (1 - left / granted) * 100).doubleValue,
+                                                resetsAt: reset, duration: nil))
         }
         if plan != nil { snapshot.balances.append(Balance(label: LocalizedMessage("provider.commandcode.monthly"), value: .verbatim("\(MoneyFormat.credits(left)) Credits"), detail: nil)) }
         let (purchased, free) = (usage.credits.purchasedCredits ?? 0, usage.credits.freeCredits ?? 0)
         snapshot.balances.append(Balance(label: LocalizedMessage("provider.commandcode.purchased"), value: .verbatim(Self.usd(purchased)), detail: nil))
         if free > 0 { snapshot.balances.append(Balance(label: LocalizedMessage("provider.commandcode.free"), value: .verbatim(Self.usd(free)), detail: nil)) }
         snapshot.balanceAmounts = [BalanceAmount(currency: "USD", kind: .toppedUp, value: purchased), BalanceAmount(currency: "USD", kind: .granted, value: free)]
+        // 原来的花费统计缺值按 0 记，给脚本的余额只能用确实读到的值。
+        var balances: [QuotaBalance] = []
+        if plan != nil { balances.append(.init(kind: .included, unit: "credits", value: left, resetsAt: reset)) }
+        if let paid = usage.credits.purchasedCredits { balances.append(.init(kind: .toppedUp, unit: "USD", value: paid)) }
+        if let gift = usage.credits.freeCredits { balances.append(.init(kind: .granted, unit: "USD", value: gift)) }
+        snapshot.quotaBalances = balances
         return snapshot
     }
 
     /// 另购和赠送的，官方客户端的 `/usage` 写成美元。套餐里的不能这样写：1 Credit 折成多少用量，随模型变化。
-    private static func usd(_ value: Double) -> String { MoneyFormat.amount(Decimal(value), currency: "USD") }
+    private static func usd(_ value: Decimal) -> String { MoneyFormat.amount(value, currency: "USD") }
 }

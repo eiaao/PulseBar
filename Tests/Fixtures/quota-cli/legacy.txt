@@ -1,0 +1,4 @@
+codex-1 unknown primary=unknown (reset in 1h0m) window=unknown age=38s
+stepfun-1 unknown plan=unknown age=38s
+deepseek-1 unknown age=38s
+claude-1 unknown week=unknown (reset in 2h0m) age=unknown

@@ -46,9 +46,10 @@ struct OpenRouterProvider: QuotaProvider {
         let credits = try QuotaJSON.decode(Credits.self, from: data, what: LocalizedMessage("provider.payload.balance", ["provider": "OpenRouter"])).data
         var snapshot = ProviderSnapshot(fetchedAt: now)
         func add(_ kind: BalanceAmount.Kind, _ label: String, _ total: Decimal, _ used: Decimal) {
-            snapshot.balances.append(Balance(label: LocalizedMessage(label), value: .verbatim(usd(total - used)),
+            let remaining = total - used
+            snapshot.balances.append(Balance(label: LocalizedMessage(label), value: .verbatim(usd(remaining)),
                                              detail: LocalizedMessage("provider.openrouter.totalAndUsed", ["total": usd(total), "used": usd(used)])))
-            snapshot.balanceAmounts = (snapshot.balanceAmounts ?? []) + [BalanceAmount(currency: "USD", kind: kind, value: NSDecimalNumber(decimal: total - used).doubleValue)]
+            snapshot.balanceAmounts = (snapshot.balanceAmounts ?? []) + [BalanceAmount(currency: "USD", kind: kind, value: remaining)]
         }
         add(.toppedUp, "provider.openrouter.balance", credits.total_credits, credits.total_usage)
         if let total = credits.grant_credits, let used = credits.grant_usage { add(.granted, "provider.openrouter.grants", total, used) }
