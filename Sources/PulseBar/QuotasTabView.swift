@@ -77,11 +77,11 @@ struct QuotasTabView: View {
         withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) { selectedID = id }
     }
 
-    /// 顶部一行：最先见底的那个窗口，以及出错的来源数。
+    /// 顶部一行：最先见底的那个窗口，以及本机有几个订阅要处理。
     private func summaryStrip(_ subs: [QuotaStore.Entry], now: Date) -> some View {
         let first = subs.compactMap { entry in entry.tightestReading(at: now).map { (entry: entry, reading: $0) } }
             .min { ($0.reading.state, $0.reading.window.remainingPercent) < ($1.reading.state, $1.reading.window.remainingPercent) }
-        let errors = state.entries.filter { $0.state.error != nil }.count
+        let errors = state.settingsProblems(.subscriptions) // 点了去的是订阅页，只数那里能处理的
         return HStack(spacing: 7) {
             if let first, first.reading.state != .current {
                 // 一个现在的值都没有：写明是上次的，不当成现在剩余最少的。
