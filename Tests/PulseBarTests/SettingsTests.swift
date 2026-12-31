@@ -143,7 +143,7 @@ import Testing
     }
 }
 
-/// 真的添加窗口，用等放行才回答的假 qodercli 验证。
+/// 测试真实的添加表单。假 qodercli 收到放行信号后才返回结果。
 @MainActor @Suite struct AddSubscriptionTests {
     /// 验证期间表单不能改；取消以后结果才回来，也不再添加。
     @Test(arguments: [false, true]) func cancellingDiscardsTheResult(cancels: Bool) async throws {
@@ -170,12 +170,14 @@ import Testing
         var added = 0
         let descriptor = ProviderRegistry.provider("qoder")!.descriptor
         let form = NSHostingView(rootView: QuotaSourceEditor(store: store, usage: UsageSourceConfig(), descriptor: descriptor, existing: nil) { added += 1 })
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 480, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        // 直接向窗口投递按键，输入框和快捷键都能在窗口隐藏时工作。
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 640), styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = form
-        window.orderFrontRegardless()
         defer { window.close() }
+        form.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(200))
+        #expect(!window.isVisible && !window.isKeyWindow)
         func fields(_ view: NSView) -> [NSTextField] { ([view as? NSTextField].compactMap { $0 } + view.subviews.flatMap(fields)).filter { $0.placeholderString != nil } }
         func press(_ key: String, _ code: UInt16) throws {
             window.sendEvent(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
