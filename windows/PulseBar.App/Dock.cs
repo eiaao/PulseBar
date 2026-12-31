@@ -102,20 +102,27 @@ sealed class EdgeTab : Window
     public Size Render(AppState state, Side side, bool turned)
     {
         var thin = state.Strip.Thin;
-        var frame = Frame(thin ? Cells([.. state.LiveEntries.Select(e => e.State.Snapshot?.Tightest)], side) : Strip.Build(state, side == Side.Top, turned), side, thin);
+        var frame = Frame(thin ? Cells(ThinSlots(state), side) : Strip.Build(state, side == Side.Top, turned), side, thin);
         Content = frame;
         frame.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
         return frame.DesiredSize;
     }
 
-    /// 细条：每个订阅一格，剩得越少填得越短，紧张的整格变色。
-    public static StackPanel Cells(IReadOnlyList<QuotaWindow?> tightest, Side side)
+    /// 细条的格子：固定的在前，其余的每个订阅一格；还没有额度窗口的是空格。
+    public static List<QuotaSlot?> ThinSlots(AppState state)
+    {
+        List<QuotaSlot> slots = [.. state.Slots.All];
+        return [.. slots, .. state.LiveEntries.Where(e => !slots.Any(s => s.Entry?.Id == e.Id)).Select(_ => (QuotaSlot?)null)];
+    }
+
+    /// 细条：每个订阅一格，剩得越少填得越短，紧张的整格变色。上次的值是灰的；给不出数的是空的。
+    public static StackPanel Cells(IReadOnlyList<QuotaSlot?> slots, Side side)
     {
         var wide = side == Side.Top;
         var cells = new StackPanel { Orientation = wide ? Orientation.Horizontal : Orientation.Vertical };
         // 还没添加额度来源时，用两格青色占位。
-        IReadOnlyList<(double Fill, Color Color, bool Tight)> items = tightest.Count == 0 ? [(1, Theme.EdgeIdle, false), (1, Theme.EdgeIdle, false)]
-            : [.. tightest.Select(w => w is null ? (0, Colors.Transparent, false) : (w.Remaining / 100, w.Status().OnDark(), w.Status() >= QuotaStatus.Serious))];
+        IReadOnlyList<(double Fill, Color Color, bool Tight)> items = slots.Count == 0 ? [(1, Theme.EdgeIdle, false), (1, Theme.EdgeIdle, false)]
+            : [.. slots.Select(s => s?.Window is not { } w ? (0, Colors.Transparent, false) : w.Reading == ReadingState.Current ? (w.Fill(), w.Status().OnDark(), w.Status() >= QuotaStatus.Serious) : (w.Fill(), Color.FromRgb(0x5C, 0x64, 0x73), false))];
         foreach (var (fill, color, tight) in items)
         {
             var bar = new Border { Background = color.Brush(), CornerRadius = new(2) };

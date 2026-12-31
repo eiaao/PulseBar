@@ -15,37 +15,62 @@ sealed class UsageView(AppState state, PopoverView view)
     int projectRows = ProjectRows;
     bool showTpm;
     readonly HashSet<string> collapsed = [];
+    public PeriodPicker Picker { get; } = new(state, view);
 
     public FrameworkElement Build()
     {
         var usage = state.Usage;
-        var (key, count) = ranges[range];
-        var totals = usage.Totals(count);
-        var days = usage.Daily(count);
-        var models = usage.Models(count);
-        var projects = usage.Projects(count);
-        var selected = SelectedProject(projects);
-        var bar = UI.Segmented([.. ranges.Select(r => (t("usage.range." + r.Key), (string?)null))], range, i => { range = i; view.Render(); }, 10);
+        var period = state.WantedPeriod;
+        // 换了时间还没算好时写“正在统计”，不拿别的时间的数字顶替。
+        var shown = period is null ? usage : period == state.UsagePeriod ? state.PeriodUsage : null;
+        var (key, count) = period is null ? ranges[range] : ("period", shown?.Count ?? 0);
+        var bar = UI.Segmented([.. ranges.Select(r => (t("usage.range." + r.Key), (string?)null))], period is null ? range : -1, i => { (range, Picker.Open) = (i, false); state.ShowPeriod(null); view.Render(); }, 10);
         bar.Width = 146;
-        var icon = UI.Icon(Icons.Export, 11, Theme.TextSecondary);
-        icon.HorizontalAlignment = HorizontalAlignment.Center;
-        var export = UI.Button(new Border { Width = 26, Height = 26, CornerRadius = new(7), Background = Theme.Ink(0.05).Brush(), Child = icon }, () => view.ExportRequested(count), t("usage.export.title"));
-        export.IsEnabled = state.CanExport(count);
+        Button Square(string glyph, Color color, Color fill, Action act, string name)
+        {
+            var icon = UI.Icon(glyph, 11, color);
+            icon.HorizontalAlignment = HorizontalAlignment.Center;
+            return UI.Button(new Border { Width = 26, Height = 26, CornerRadius = new(7), Background = fill.Brush(), Child = icon }, act, name);
+        }
+        var calendar = Square(Icons.Calendar, period is null ? Theme.TextSecondary : Theme.Cyan, period is null && !Picker.Open ? Theme.Ink(0.05) : Theme.Fade(Theme.Cyan, 0.16), () => { Picker.Open = !Picker.Open; view.Render(); }, t("usage.range.more"));
+        var export = Square(Icons.Export, Theme.TextSecondary, Theme.Ink(0.05), () => view.ExportRequested(count), t("usage.export.title"));
+        export.IsEnabled = shown is not null && state.CanExport(count);
         if (!export.IsEnabled) export.Opacity = 0.4;
         var title = UI.H(6, UI.Text(t("usage.title"), 9.5, Theme.TextMuted, FontWeights.Bold, mono: true),
             state.Scan is { Total: > 20 } scan ? UI.Text(t("usage.scanning", ("done", scan.Done), ("total", scan.Total)), 9.5, Theme.Amber, FontWeights.SemiBold) : null);
         var manage = QuotasView.Link(t("usage.manageLocal"), () => view.OpenSettings(SettingsTarget.Of(SettingsPane.LocalUsage)));
         // 还没合计过，不是没有用量。出错时上面的横幅已经写明了原因。
-        if (usage.IsEmpty) return UI.V(10, title, state.Error is null ? UI.Card(Placeholder(t("win.usage.loading"), 96)) : null, manage);
-        var page = UI.V(10, UI.Between(title, UI.H(8, bar, export)), state.Devices.Count > 0 ? DevicePicker() : null, selected is not null ? FilterBar(selected) : null,
-            KeyNumbers(totals, days, key), Trend(days, models, key), usage.Rates is { } rates ? RateCard(rates) : null,
-            UI.Columns(6, Tile(t("usage.input"), totals.Input), Tile(t("usage.output"), totals.Output), Tile(t("usage.cacheRead"), totals.CacheRead), Tile(t("usage.cacheWrite"), totals.CacheWrite)),
-            HeatmapCard(usage), models.Count == 0 ? null : Breakdown(usage, count, models),
-            projects.Count > 0 ? ProjectCard(projects) : null,
-            manage);
+        FrameworkElement Loading() => UI.Card(Placeholder(t("win.usage.loading"), 96));
+        if (usage.IsEmpty) return UI.V(10, title, state.Error is null ? Loading() : null, manage);
+        List<UIElement?> parts = [UI.Between(title, UI.H(8, UI.H(4, bar, calendar), export)), Picker.Open || period is not null ? Picker.Build() : null, state.Devices.Count > 0 ? DevicePicker() : null];
+        var rates = usage.Rates is { } r ? RateCard(r) : null;
+        if (shown is null) parts.AddRange([Loading(), rates, HeatmapCard(usage)]);
+        else
+        {
+            var totals = shown.Totals(count);
+            var days = shown.Daily(count);
+            var models = shown.Models(count);
+            var projects = shown.Projects(count);
+            var selected = SelectedProject(projects);
+            parts.AddRange([selected is not null ? FilterBar(selected) : null, KeyNumbers(totals, days), Trend(days, models, key), rates,
+                UI.Columns(6, Tile(t("usage.input"), totals.Input), Tile(t("usage.output"), totals.Output), Tile(t("usage.cacheRead"), totals.CacheRead), Tile(t("usage.cacheWrite"), totals.CacheWrite)),
+                Efficiency(totals), HeatmapCard(usage), models.Count == 0 ? null : Breakdown(shown, count, models), projects.Count > 0 ? ProjectCard(projects) : null]);
+        }
+        var page = UI.V(10, [.. parts, manage]);
         page.Opacity = state.UsagePending ? 0.5 : 1; // 选了别的范围，还在合计
         return page;
     }
+
+    /// 缓存命中率和输出速度。没有的写“—”，不写 0；速度只看有生成耗时的请求，下面写明占全部输出多少。
+    public static FrameworkElement Efficiency(UsageTotals totals)
+    {
+        var note = Sheets.Wrap(totals.OutputSpeed is null ? t("usage.outputSpeed.missing") : t("usage.outputSpeed.coverage", ("percent", Metric.Share(totals.TimedOutput, totals.Output))), 9, Theme.TextMuted);
+        return UI.V(4, UI.Columns(6, HoverTips.Set(Tile(t("usage.cacheHitRate"), Metric.HitRate(totals)), t("usage.cacheHitRate.detail") + (totals.CacheHitRate is null ? "\n" + t("usage.cacheHitRate.missing") : "")),
+            HoverTips.Set(Tile(t("usage.outputSpeed"), Metric.Speed(totals)), t("usage.outputSpeed.detail"))), totals.Output > 0 ? note : null);
+    }
+
+    /// 悬停在一个模型上看它自己的。
+    public static string EfficiencyTip(UsageTotals totals) => $"{t("usage.cacheHitRate")} {Metric.HitRate(totals)} · {t("usage.outputSpeed")} {Metric.Speed(totals)}";
 
     /// 正在看的那一行；项目页里按短名兜底。
     UsageProjectRow? SelectedProject(List<UsageProjectRow> projects)
@@ -135,21 +160,22 @@ sealed class UsageView(AppState state, PopoverView view)
         return panel;
     }
 
-    public static Border Tile(string label, long tokens, string? sub = null, Color accent = default)
+    public static Border Tile(string label, long tokens, string? sub = null, Color accent = default) => Tile(label, Metric.Tokens(tokens), sub, accent);
+    static Border Tile(string label, string value, string? sub = null, Color accent = default)
     {
         // 名称放不下时缩小，仍和旁边几格一样高。
         var name = UI.Text(label, 8.5, Theme.TextMuted, FontWeights.Bold, mono: true);
         name.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
-        var left = UI.V(1, new Viewbox { Child = name, Height = name.DesiredSize.Height, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left }, UI.Text(Metric.Tokens(tokens), 14.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number));
+        var left = UI.V(1, new Viewbox { Child = name, Height = name.DesiredSize.Height, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left }, UI.Text(value, 14.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number));
         var card = UI.Card(sub is null ? left : UI.Between(left, UI.Text(sub, 9, accent, FontWeights.Medium), 2), 10);
         (card.Padding, card.CornerRadius) = (new(10, 6, 9, 6), new(10));
         return card;
     }
 
-    static FrameworkElement KeyNumbers(UsageTotals totals, UsageDay[] days, string key)
+    static FrameworkElement KeyNumbers(UsageTotals totals, UsageDay[] days)
     {
         TextBlock Small(string s, Color c) => UI.Text(s, 10, c, FontWeights.SemiBold);
-        var today = key == "today";
+        var today = days is [var only] && only.Date == Clock.Today;
         var left = UI.Card(UI.V(5, UI.H(5, UI.Dot(Theme.Emerald), UI.Text(t("usage.estimatedValue"), 9, Theme.TextSecondary, FontWeights.Bold, mono: true)),
             UI.Text(Metric.Cost(totals), 26, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number),
             UI.H(6, Small(today ? t("usage.todayEstimate") : t("usage.dailyAverage", ("amount", Metric.Usd(totals.Cost / Math.Max(1, days.Length)))), Theme.Emerald),
@@ -171,24 +197,34 @@ sealed class UsageView(AppState state, PopoverView view)
 
     static StackPanel Heading(string icon, Color color, string text) => UI.H(5, UI.Icon(icon, 11.5, color), UI.Text(text, 11.5, Theme.TextPrimary, FontWeights.Bold));
 
+    /// 只有一天时按模型列；自选的时间长了按周、按月合并。
     static FrameworkElement Trend(UsageDay[] days, List<UsageModelRow> models, string key)
     {
-        var peak = days.Select(d => d.Totals.Cost).DefaultIfEmpty().Max();
-        UIElement note = peak > 0 && key != "today" ? UI.Text(t("usage.chart.peak", ("amount", Metric.Usd(peak))), 9.5, Theme.TextMuted, FontWeights.SemiBold, mono: true) : new Border();
+        var single = days.Length == 1;
+        var bars = UsagePeriod.Bars(days, CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek);
+        var step = UsagePeriod.StepOf(days.Length);
+        var peak = bars.Select(d => d.Totals.Cost).DefaultIfEmpty().Max();
+        UIElement note = peak > 0 && !single ? UI.Text(t("usage.chart.peak", ("amount", Metric.Usd(peak))), 9.5, Theme.TextMuted, FontWeights.SemiBold, mono: true) : new Border();
         FrameworkElement chart;
-        if (key == "today")
+        if (single)
         {
             var max = Math.Max(0.0001, models.Select(m => m.Totals.Cost).DefaultIfEmpty().Max());
-            chart = models.Count == 0 ? Placeholder(t("usage.chart.emptyToday"), 68) : UI.V(7, [.. models.Take(4).Select(m => ModelRow(m, max, true))]);
+            chart = models.Count == 0 ? Placeholder(t(key == "today" ? "usage.chart.emptyToday" : "usage.chart.empty"), 68) : UI.V(7, [.. models.Take(4).Select(m => ModelRow(m, max, true))]);
         }
         else if (days.All(d => d.Totals.Tokens == 0)) chart = Placeholder(t("usage.chart.empty"), 96);
         else
         {
-            var week = days.Length == 7;
-            var labels = Enumerable.Range(0, days.Length).Where(i => week || i % 7 == 1).ToDictionary(i => i, i => days[i].Date.ToString("MM'/'dd"));
-            chart = new BarChart([.. days.Select(d => d.Totals.Cost)], labels, Metric.AxisUsd, Theme.Vertical(Theme.Cyan, Theme.Indigo), week ? 22 : 7, week ? 4 : 2) { Height = 96 };
+            var few = bars.Count <= 7;
+            // 横着放得下六个日期左右。
+            var every = (bars.Count + 5) / 6;
+            var labels = Enumerable.Range(0, bars.Count).Where(i => few || (key == "period" ? (bars.Count - 1 - i) % every == every / 2 : i % 7 == 1))
+                .ToDictionary(i => i, i => bars[i].Date.ToString(step == UsagePeriod.Step.Month ? "yyyy'-'MM" : "MM'/'dd"));
+            var width = few ? 22 : Math.Clamp(200.0 / bars.Count, 2, 14);
+            chart = new BarChart([.. bars.Select(d => d.Totals.Cost)], labels, Metric.AxisUsd, Theme.Vertical(Theme.Cyan, Theme.Indigo), width, few ? 4 : Math.Min(2, width / 2)) { Height = 96 };
         }
-        return UI.Card(UI.V(8, UI.Between(Heading(key == "today" ? Icons.Chip : Icons.Bars, Theme.Cyan, t("usage.chart.title." + key)), note), chart));
+        var title = key != "period" ? t("usage.chart.title." + key) : single ? t("usage.chart.title.models")
+            : step switch { UsagePeriod.Step.Day => t("usage.chart.title.day"), UsagePeriod.Step.Week => t("usage.chart.title.week"), _ => t("usage.chart.title.month") };
+        return UI.Card(UI.V(8, UI.Between(Heading(single ? Icons.Chip : Icons.Bars, Theme.Cyan, title), note), chart));
     }
 
     static FrameworkElement Placeholder(string text, double height)
@@ -287,6 +323,6 @@ sealed class UsageView(AppState state, PopoverView view)
         fill.Children.Add(new Border { CornerRadius = new(6), Background = Theme.Fade(accent, 0.13).Brush() });
         var content = UI.Between(title, Amounts(totals));
         content.Margin = new(8, 5, 8, 5);
-        return new Grid { Children = { new Border { CornerRadius = new(6), Background = Theme.Ink(0.025).Brush() }, fill, content } };
+        return HoverTips.Set(new Grid { Children = { new Border { CornerRadius = new(6), Background = Theme.Ink(0.025).Brush() }, fill, content } }, EfficiencyTip(totals), slow: true);
     }
 }

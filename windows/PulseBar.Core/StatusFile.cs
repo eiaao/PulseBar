@@ -25,6 +25,7 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
     public static StatusFile Build(string me, IEnumerable<QuotaEntry> entries, UsageSummary usage, DateTimeOffset? usageReadAt, DateTimeOffset now) => new(1, now.ToUnixTimeSeconds(),
         [.. entries.Select(e => new Source(SyncId.Source(me, e.Id), e.Source.Info.Id, e.Source.Info.Name, e.State.Snapshot?.FetchedAt.ToUnixTimeSeconds(),
             e.State.Error is null ? null : e.State.Failure ?? SyncFailure.Other,
-            [.. (e.State.Snapshot?.Windows ?? []).Select(w => new Window(w.Id, w.Label.Short.Text, (int)Math.Round(w.Remaining, MidpointRounding.AwayFromZero), w.ResetsAt?.ToUnixTimeSeconds()))]))],
+            // 别的电脑的结果，过了重置时间的窗口不写：脚本不知道它要等那台更新。
+            [.. (e.State.Snapshot?.Windows ?? []).Where(w => e.Merged?.ResultDevice is null || !(w.ResetsAt <= now)).Select(w => new Window(w.Id, w.Label.Short.Text, (int)Math.Round(w.Remaining, MidpointRounding.AwayFromZero), w.ResetsAt?.ToUnixTimeSeconds()))]))],
         usageReadAt is { } at && usage.Today is { } today ? new(today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), usage.Totals(1).Tokens, at.ToUnixTimeSeconds()) : null);
 }

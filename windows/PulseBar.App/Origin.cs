@@ -27,20 +27,22 @@ static class Origin
     {
         var names = UI.Text(merged.DeviceNames, 9.5, Theme.TextMuted);
         names.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
-        return UI.H(6, merged.Devices.Count > 1 && !merged.IsStale && names.DesiredSize.Width <= 190 ? names : Label(merged, elapsed, merged.ResultDevice), entry.StaleAt is { } at ? Age(at, DateTimeOffset.Now) : null);
+        return UI.H(6, merged.Devices.Count > 1 && !merged.IsStale && names.DesiredSize.Width <= 190 ? names : Label(merged, elapsed, merged.ResultDevice), entry.StaleAt(DateTimeOffset.Now) is { } at ? Age(entry, at, DateTimeOffset.Now) : null);
     }
 
-    /// 结果来自离线的电脑时，代替额度状态：它是多久以前读到的。
-    public static FrameworkElement Age(DateTimeOffset at, DateTimeOffset now)
+    /// 不是现在的读数时，代替额度状态：它是多久以前读到的。来自离线电脑的画断开的图标，其余的画钟。
+    public static FrameworkElement Age(QuotaEntry entry, DateTimeOffset at, DateTimeOffset now)
     {
-        var age = UI.H(3, UI.Icon(Icons.Offline, 9, Theme.TextSecondary), UI.Text(UI.ShortAgo(at, now), 9, Theme.TextSecondary, FontWeights.Medium));
-        var full = $"{t("devices.offline")} · {UI.Ago(at, now)}";
+        var offline = entry.Merged?.IsStale == true;
+        var age = UI.H(3, UI.Icon(offline ? Icons.Offline : Icons.Clock, 9, Theme.TextSecondary), UI.Text(UI.ShortAgo(at, now), 9, Theme.TextSecondary, FontWeights.Medium));
+        var full = offline ? $"{t("devices.offline")} · {UI.Ago(at, now)}" : t("quota.lastKnown", ("ago", UI.ShortAgo(at, now)));
+        if (entry.State.Error is { } error) full += "\n" + error.Text;
         AutomationProperties.SetName(age, full);
         return HoverTips.Around(age, full);
     }
 
-    /// 离线电脑的旧数值变淡；电脑名和更新时间不变淡。
-    public static T Dim<T>(T element, QuotaEntry entry) where T : UIElement { if (entry.StaleAt is not null) element.Opacity = 0.55; return element; }
+    /// 上次的数值变淡；电脑名和更新时间不变淡。
+    public static T Dim<T>(T element, QuotaEntry entry) where T : UIElement { if (entry.StaleAt(DateTimeOffset.Now) is not null) element.Opacity = 0.55; return element; }
 }
 
 /// 一行小字，放不下就来回滚动；系统关了动画时截断。面板打开一分钟后停住：固定着不关时不会一直占 CPU。

@@ -228,10 +228,10 @@ static class UI
     }
 
     /// 不重置、只会到期的额度写到期时间。
-    public static string Reset(QuotaWindow w, DateTimeOffset now, string style = "long") => w.ResetsAt is not null ? Until(w.ResetsAt, now, style) is { } left ? I18n.t("quota.reset.in", ("duration", left)) : I18n.t("quota.reset.soon")
+    public static string Reset(QuotaWindow w, DateTimeOffset now, string style = "long") => w.ResetsAt is not null ? Until(w.ResetsAt, now, style) is { } left ? I18n.t("quota.reset.in", ("duration", left)) : I18n.t("quota.reset.due")
         : w.ExpiresAt is null ? I18n.t("quota.reset.unknown") : Until(w.ExpiresAt, now, style) is { } rest ? I18n.t("quota.credit.expiresIn", ("duration", rest)) : I18n.t("quota.credit.expired");
 
-    /// 离线卡片右上角用的短写法。
+    /// 卡片右上角和信息条用的短写法。
     public static string ShortAgo(DateTimeOffset date, DateTimeOffset now)
     {
         var minutes = Math.Max(1, (int)(now - date).TotalMinutes);

@@ -32,9 +32,9 @@ public sealed class UsageBenchmark
             db.Run($"""
                 BEGIN;
                 INSERT INTO usage_events {Numbers(0, local)} SELECT {source}, printf('C--Users-someone-project-%04d/0a1b2c3d-0000-4000-8000-%012d.jsonl', h % 300, s), {id}, ts,
-                    printf('s%d', s), CASE WHEN h / 3 % 5 = 1 THEN NULL ELSE printf('C:\Users\someone\project\group-%02d\app-%04d', h % 17, h % 300) END, name, NULL, i % 900, i % 1700, NULL, (i * 37) % 150000, i % 5000, i % 300 FROM f;
+                    printf('s%d', s), CASE WHEN h / 3 % 5 = 1 THEN NULL ELSE printf('C:\Users\someone\project\group-%02d\app-%04d', h % 17, h % 300) END, name, NULL, i % 900, i % 1700, NULL, (i * 37) % 150000, i % 5000, i % 300, NULL, NULL FROM f;
                 INSERT INTO usage_events SELECT source, 'fork-' || log_id, event_id, ts, session_id, project, model, service_tier, input, output / 2, reasoning,
-                    cache_read, cache_write_5m, cache_write_1h FROM usage_events WHERE CAST(substr(event_id, 7, 8) AS INTEGER) % 50 = 0;
+                    cache_read, cache_write_5m, cache_write_1h, channel, generation_ms FROM usage_events WHERE CAST(substr(event_id, 7, 8) AS INTEGER) % 50 = 0;
                 COMMIT;
                 """);
         using var devices = new DeviceStore(Path.Combine(home, "devices.sqlite"));
@@ -43,7 +43,7 @@ public sealed class UsageBenchmark
         batch.Add(new("h", new(at, [], [.. builtIn.Select(u => new SyncState.UsagePart(u.Id, u.Kind.ToString().ToLowerInvariant(), u.Name, u.BrandId, true, true, false, at))]), new("u", [], [], 1, false), new("h", [], [], 1, false)));
         devices.Apply(batch, new(other, "Mini", "macos", "1", at), 0, null, null, DateTimeOffset.FromUnixTimeMilliseconds(at), default);
         using var remote = Sql.Open(Path.Combine(home, "devices.sqlite"));
-        remote.Run($"INSERT INTO usage {Numbers(local - both, rows - local)} SELECT '{other}', {source}, {id}, ts, name, i % 900, i % 1700, (i * 37) % 150000, i % 5000, i % 300 FROM f");
+        remote.Run($"INSERT INTO usage {Numbers(local - both, rows - local)} SELECT '{other}', {source}, {id}, ts, name, i % 900, i % 1700, (i * 37) % 150000, i % 5000, i % 300, NULL, NULL FROM f");
     }
 
     [Fact] public void Run()
@@ -89,16 +89,16 @@ public sealed class UsageBenchmark
             var extra = 0;
             Report("来一条新请求后合计", 5, () =>
             {
-                using (var db = Sql.Open(database)) db.Run("INSERT INTO usage_events VALUES ('claude','new',?1,?2,'s','C:\\p','claude-opus-5-6',NULL,1,2,NULL,3,4,5)", $"new-{extra++}", now.Ms() - 1000);
+                using (var db = Sql.Open(database)) db.Run("INSERT INTO usage_events VALUES ('claude','new',?1,?2,'s','C:\\p','claude-opus-5-6',NULL,1,2,NULL,3,4,5,NULL,NULL)", $"new-{extra++}", now.Ms() - 1000);
                 Read();
             });
             if (overlap is not null) Report("对方来一条新请求后合计", 5, () =>
             {
-                using (var db = Sql.Open(devicesPath)) db.Run("INSERT INTO usage VALUES (?1,'claude',?2,?3,'claude-opus-5-6',1,2,3,4,5)", other, $"far-{extra++}", now.Ms() - 1000);
+                using (var db = Sql.Open(devicesPath)) db.Run("INSERT INTO usage VALUES (?1,'claude',?2,?3,'claude-opus-5-6',1,2,3,4,5,NULL,NULL)", other, $"far-{extra++}", now.Ms() - 1000);
                 Read();
             });
             // 详情页：30 天里 5 小时一轮的合计。
-            List<UsageReader.Span> spans = [.. Enumerable.Range(0, 144).Select(i => now.Ms() - i * 18_000_000L - 123_456).Select(end => new UsageReader.Span(end - 18_000_000, end, m => m?.StartsWith("claude") == true))];
+            List<UsageReader.Span> spans = [.. Enumerable.Range(0, 144).Select(i => now.Ms() - i * 18_000_000L - 123_456).Select(end => new UsageReader.Span(end - 18_000_000, end, item => item.Model?.StartsWith("claude") == true))];
             Report("详情页 144 段合计", 3, () => reader.Totals(spans, fleet, UsageMerge.Scope.All));
             Memory("全部跑完");
             lines.Add($"最后的合计\t{summary.Totals(UsageSummary.DayCount).Tokens} token，${summary.Totals(UsageSummary.DayCount).Cost:0.000000}");

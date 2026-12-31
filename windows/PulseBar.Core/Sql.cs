@@ -50,8 +50,21 @@ static class Sql
         return rows;
     }
 
+    /// 旧库补上后来加的列，已有的行为空。返回这次有没有补。
+    public static bool AddColumns(this SqliteConnection db, string table, params string[] columns)
+    {
+        List<string> Missing() => [.. columns.ExceptBy(db.Rows($"SELECT name FROM pragma_table_info('{table}')", r => r.GetString(0)), c => c.Split(' ')[0])];
+        if (Missing().Count == 0) return false;
+        using var tx = db.BeginTransaction(); // 别的连接可能同时在补，拿到写锁以后再看一次
+        var missing = Missing();
+        foreach (var column in missing) db.Run($"ALTER TABLE {table} ADD COLUMN {column}");
+        tx.Commit();
+        return missing.Count > 0;
+    }
+
     public static string? Text(this SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
     public static double? Real(this SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetDouble(i);
+    public static long? Whole(this SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
     /// UTC 毫秒。
     public static DateTimeOffset? Time(this SqliteDataReader r, int i) => r.IsDBNull(i) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(i));
     /// UTC 秒，小数到毫秒。

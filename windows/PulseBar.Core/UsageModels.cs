@@ -10,13 +10,16 @@ public sealed record UsageSource(string Id, LogKind Kind, string Name, string Br
 {
     [System.Text.Json.Serialization.JsonIgnore] public string? Distro { get; } = Wsl.DistroOf(Root);
     /// 解析规则改变时加一：现存日志会整份重读并替换旧结果。Codex 的目录和模型按各轮 `turn_context` 归属。
-    public int ParserVersion => Kind == LogKind.Codex ? 3 : 1;
+    /// OpenCode、Kimi Code、Copilot CLI 的第 2 版：读渠道和生成耗时。
+    public int ParserVersion => Kind switch { LogKind.Codex => 3, LogKind.OpenCode or LogKind.Kimi or LogKind.Copilot => 2, _ => 1 };
 }
 
 /// 一次模型请求。各项 token 互不重叠，相加就是总量；Reasoning 是 Output 的一部分。
+/// `Channel`：经谁付的钱，见 `UsageChannel`；`GenerationMs`：生成 Output 用的毫秒数。日志没写的为空。
 public sealed record UsageEvent(
     string Id, long Ts, string SessionId, string? Project, string? Model, string? ServiceTier,
-    long Input, long Output, long? Reasoning, long CacheRead, long CacheWrite5m, long CacheWrite1h)
+    long Input, long Output, long? Reasoning, long CacheRead, long CacheWrite5m, long CacheWrite1h,
+    string? Channel = null, long? GenerationMs = null)
 {
     public long Tokens => Input + Output + CacheRead + CacheWrite5m + CacheWrite1h;
 }
@@ -42,18 +45,26 @@ public sealed record LogProgress(string Path, FileSignature? Signature, long Off
 
 public sealed record LogReadResult(bool ReplacesAll, List<UsageEvent> Events, LogProgress Progress);
 
-public record struct UsageTotals(long Input, long Output, long CacheRead, long CacheWrite, double Cost, long Unpriced)
+/// `TimedOutput`、`GenerationMs`：只算日志写了生成耗时的请求，它们的输出和耗时。
+public record struct UsageTotals(long Input, long Output, long CacheRead, long CacheWrite, double Cost, long Unpriced, long TimedOutput = 0, long GenerationMs = 0)
 {
     public readonly long Tokens => Input + Output + CacheRead + CacheWrite;
     public static UsageTotals operator +(UsageTotals a, UsageTotals b) =>
-        new(a.Input + b.Input, a.Output + b.Output, a.CacheRead + b.CacheRead, a.CacheWrite + b.CacheWrite, a.Cost + b.Cost, a.Unpriced + b.Unpriced);
+        new(a.Input + b.Input, a.Output + b.Output, a.CacheRead + b.CacheRead, a.CacheWrite + b.CacheWrite, a.Cost + b.Cost, a.Unpriced + b.Unpriced, a.TimedOutput + b.TimedOutput, a.GenerationMs + b.GenerationMs);
     /// 用来从合计里扣掉重复的一份。
-    public readonly UsageTotals Negate() => new(-Input, -Output, -CacheRead, -CacheWrite, -Cost, -Unpriced);
+    public readonly UsageTotals Negate() => new(-Input, -Output, -CacheRead, -CacheWrite, -Cost, -Unpriced, -TimedOutput, -GenerationMs);
     public readonly UsageTotals DividedBy(double n)
     {
         long Part(long v) => (long)Math.Round(v / n, MidpointRounding.AwayFromZero);
-        return new(Part(Input), Part(Output), Part(CacheRead), Part(CacheWrite), Cost / n, Part(Unpriced));
+        return new(Part(Input), Part(Output), Part(CacheRead), Part(CacheWrite), Cost / n, Part(Unpriced), Part(TimedOutput), Part(GenerationMs));
     }
+
+    /// 缓存读占全部输入的多少，0–1。读写都没有时为空：日志分不出是没命中，还是没上报。写了却没读到是真的 0。
+    public readonly double? CacheHitRate => CacheRead + CacheWrite == 0 ? null : CacheRead / (double)(Input + CacheRead + CacheWrite);
+    /// 每秒输出多少 token：先合计再相除，短回答不能把长回答的速度拉高。一条有耗时的都没有时为空。
+    public readonly double? OutputSpeed => GenerationMs == 0 ? null : TimedOutput * 1000.0 / GenerationMs;
+    /// 有耗时的输出占全部输出的多少，0–1。
+    public readonly double? SpeedCoverage => GenerationMs == 0 || Output == 0 ? null : TimedOutput / (double)Output;
 }
 
 /// 标准 API 价（美元 / 百万 token）。pricing.json 由 tools/export_pricing.py 从 macOS 版导出。
@@ -71,7 +82,7 @@ public static partial class UsagePricing
 
     public static UsageTotals Totals(UsageEvent e)
     {
-        var totals = new UsageTotals(e.Input, e.Output, e.CacheRead, e.CacheWrite5m + e.CacheWrite1h, 0, 0);
+        var totals = new UsageTotals(e.Input, e.Output, e.CacheRead, e.CacheWrite5m + e.CacheWrite1h, 0, 0, e.GenerationMs is null ? 0 : e.Output, e.GenerationMs ?? 0);
         if (e.Model is null || !prices.TryGetValue(BaseName(e.Model), out var p))
             return totals with { Unpriced = totals.Tokens };
         var (input, output, read) = p.later is { } l && e.Ts >= l[0] ? (l[1], l[2], l[3]) : (p.input, p.output, p.read);

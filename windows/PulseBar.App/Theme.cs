@@ -129,6 +129,14 @@ enum QuotaStatus { Good, Warn, Serious, Critical }
 static class QuotaStatusExtensions
 {
     public static QuotaStatus Status(this QuotaWindow w) => w.Remaining >= 50 ? QuotaStatus.Good : w.Remaining >= 25 ? QuotaStatus.Warn : w.Remaining >= 10 ? QuotaStatus.Serious : QuotaStatus.Critical;
+    /// 数字怎么写：待刷新的不写旧数，也不猜是满的。
+    public static string Shown(this QuotaWindow w) => w.Reading == ReadingState.Awaiting ? "—" : Metric.Percent(w.Remaining);
+    /// 圆点、圆环和进度条的颜色；上次的值由外面整块变淡。
+    public static Color Tint(this QuotaWindow w) => w.Reading == ReadingState.Awaiting ? Theme.TextMuted : w.Status().Color();
+    /// 数字的颜色：只有现在的值才标急。
+    public static Color Ink(this QuotaWindow w) => w.Reading == ReadingState.Awaiting ? Theme.TextMuted : w.Reading == ReadingState.LastKnown || w.Status() == QuotaStatus.Good ? Theme.TextPrimary : w.Status().Color();
+    /// 圆环和进度条填多少，0–1。
+    public static double Fill(this QuotaWindow w) => w.Reading == ReadingState.Awaiting ? 0 : w.Remaining / 100;
     public static Color Color(this QuotaStatus s) => s switch { QuotaStatus.Good => Theme.Emerald, QuotaStatus.Warn => Theme.Amber, QuotaStatus.Serious => Theme.Orange, _ => Theme.Coral };
     public static Color OnDark(this QuotaStatus s) => s switch { QuotaStatus.Good => Rgb(0x29D494), QuotaStatus.Warn => Rgb(0xFAAE33), QuotaStatus.Serious => Rgb(0xEC835A), _ => Rgb(0xF75C66) };
     static Color Rgb(uint v) => System.Windows.Media.Color.FromRgb((byte)(v >> 16), (byte)(v >> 8), (byte)v);
@@ -142,6 +150,6 @@ static class Icons
     public const string Good = "\uEC61", Pin = "\uE718", Pinned = "\uE840", Dot = "\uE91F", Warning = "\uE814", Error = "\uEB90", Refresh = "\uE72C", Settings = "\uE713", Power = "\uE7E8",
         Pulse = "M1,8.5 L4,8.5 L6,3 L9.5,13.5 L11.5,8.5 L15,8.5", Gauge = "M8,1.2 A6.8,6.8 0 1 1 7.99,1.2 M8,9 L11,5.6 M4.2,9 L4.3,9 M8,4.4 L8,4.5",
         Bars = "M2.5,15 L2.5,7 M6.5,15 L6.5,2 M10.5,15 L10.5,5 M14.5,15 L14.5,9", Back = "\uE76B", Previous = "M8,4 L4,8 L8,12 M12.5,4 L8.5,8 L12.5,12", Next = "M8,4 L12,8 L8,12 M3.5,4 L7.5,8 L3.5,12", Down = "\uE70D", Up = "\uE70E", Remove = "\uE74D", Right = "\uE76C",
-        Sliders = "\uE9E9", Ticket = "\uE8EC", Clock = "\uE823", Info = "\uE946", Grid = "\uE80A", Chip = "\uE950", Edit = "\uE70F", Close = "\uE711", Key = "\uE8D7", Globe = "\uE774", Command = "\uE756", Database = "\uE8F1", File = "\uE8A5", Search = "\uE721", Clear = "\uE894", Link = "\uE71B",
+        Sliders = "\uE9E9", Ticket = "\uE8EC", Clock = "\uE823", Calendar = "\uE787", Info = "\uE946", Grid = "\uE80A", Chip = "\uE950", Edit = "\uE70F", Close = "\uE711", Key = "\uE8D7", Globe = "\uE774", Command = "\uE756", Database = "\uE8F1", File = "\uE8A5", Search = "\uE721", Clear = "\uE894", Link = "\uE71B",
         Devices = "\uE977", Several = "M5,2.5 L14.5,2.5 L14.5,9 L5,9 Z M2.5,5.5 L1.5,5.5 L1.5,12.5 L11,12.5 L11,11.5", Pc = "\uE977", Laptop = "\uE7F8", Offline = "\uF384", More = "\uE712", Antenna = "\uEC05", Copy = "\uE8C8", Trend = "M1.5,1.5 L1.5,14.5 L15,14.5 M4,11 L7,7 L9.5,9 L14,3.5", Folder = "\uE8B7", Download = "\uE896", Question = "\uE9CE", Bell = "\uEA8F", Edge = "M1.5,2.5 L14.5,2.5 L14.5,13.5 L1.5,13.5 Z M5,2.5 L5,5.5 L11,5.5 L11,2.5", Export = "\uEDE1";
 }

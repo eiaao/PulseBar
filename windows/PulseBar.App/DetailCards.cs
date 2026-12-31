@@ -47,7 +47,7 @@ static class TrendCard
         }
         else
         {
-            var windows = data.TrendWindows(entry.HistoryWindows, source.Provider);
+            var windows = data.TrendWindows(entry.State.Snapshot?.Windows ?? [], source.Provider);
             if (windows.Count == 0 && data.Usage.Count == 0 && (data.Error is null || !UsageLink.Supported(source.Provider))) return null;
             series = [.. windows.Select(w => (w.Id, w.Label.Text))];
             // 默认看主周额度；没有就看第一个长周期窗口。

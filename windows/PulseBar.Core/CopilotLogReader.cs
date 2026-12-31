@@ -27,9 +27,11 @@ static class CopilotLogReader
                 long read = usage.Int("cacheReadTokens") ?? 0, written = usage.Int("cacheWriteTokens") ?? 0;
                 var id = row.Need("id");
                 if (usage.Get("accounting") is { } a) id = RequestId(a.Need("sourceSessionId"), a.Int("sequence") ?? throw new FormatException("sequence"));
+                // 看不出推理发没发回来，所以有推理的不算速度。
+                var time = usage.Int("reasoningTokens") is null or 0 && usage.Num("duration") - usage.Num("outputTtftMs") is { } ms ? GenerationTime.Checked(ms, usage.Int("outputTokens") ?? 0) : null;
                 // 日志里的 input 包含缓存读写，output 包含推理。
                 return new(id, Json.Milliseconds(row.Need("timestamp")), log.Id, state.Cwd, usage.Need("model"), null,
-                    (usage.Int("inputTokens") ?? 0) - read - written, usage.Int("outputTokens") ?? 0, usage.Int("reasoningTokens"), read, written, 0);
+                    (usage.Int("inputTokens") ?? 0) - read - written, usage.Int("outputTokens") ?? 0, usage.Int("reasoningTokens"), read, written, 0, GenerationMs: time);
         }
         return null;
     });

@@ -87,7 +87,7 @@ public sealed class ApiProviderTests : ChineseTests
     [Fact] public void SpendingIsNotABalance()
     {
         QuotaEntry entry = new(new() { Id = "a", Provider = "openaiapi" }, new() { Snapshot = new(null, now) { Balances = [new(Msg.Of("provider.spending.month", ("year", 2026), ("month", 12)), "$12.34", null)] } });
-        Eq("种类", (entry.IsBalance, entry.IsSpending, entry.State.Snapshot!.Tightest), (false, true, (QuotaWindow?)null));
+        Eq("种类", (entry.IsBalance, entry.IsSpending, entry.Tightest(now)), (false, true, (QuotaWindow?)null));
         Eq("词条", entry.State.Snapshot.Balances[0].Label.Text, "2026 年 12 月已花");
     }
 

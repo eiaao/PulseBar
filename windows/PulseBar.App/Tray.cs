@@ -92,12 +92,14 @@ sealed class Tray : IDisposable
         Native.Shell_NotifyIconW(SetVersion, ref data);
     }
 
-    /// 图标显示剩余最少的那个窗口；文字说明列出全部，给读屏软件用。
+    /// 图标显示信息条的第一格：有固定的就是它，否则是剩余最少的那个窗口。文字说明列出全部，给读屏软件用。
     void Update()
     {
-        var tight = state.LiveEntries.Select(e => e.State.Snapshot?.Tightest).OfType<QuotaWindow>().MinBy(w => w.Remaining);
-        List<string> lines = [.. state.LiveEntries.Where(e => e.State.Snapshot?.Tightest is not null)
-            .Select(e => $"{e.Source.Title}  " + string.Join(" · ", QuotaLayout.Build(e.State.Snapshot!.Windows).Primary.Take(2).Select(w => $"{w.Label.Short} {Metric.Percent(w.Remaining)}")))];
+        var now = DateTimeOffset.Now;
+        var first = state.Slots.All.FirstOrDefault();
+        List<string> lines = [.. TrayCard.WithQuota(state.LiveEntries)
+            .Select(e => $"{e.Title}  " + string.Join(" · ", QuotaLayout.Build(e.Readings(now)).Primary.Take(2).Select(w => $"{w.Label.Short} {w.Shown()}")) + (e.StaleAt(now) is { } at ? $" ({UI.ShortAgo(at, now)})" : ""))];
+        if (first is { Pin: not null, IsCurrent: false }) lines.Insert(0, Strip.Tip(first, now).Split('\n')[0]);
         if (!state.StripUsage.IsEmpty)
         {
             var line = $"{I18n.t("statusBar.today")} {Metric.Tokens(state.StripUsage.Totals(1).Tokens)}";
@@ -108,7 +110,7 @@ sealed class Tray : IDisposable
         }
         tip = lines.Count == 0 ? "PulseBar" : string.Join("\n", lines);
         if (tip.Length > 127) tip = tip[..127];
-        Draw(tight is null ? null : Metric.Percent(tight.Remaining).TrimEnd('%'), tight?.Status().Color() ?? Colors.Transparent);
+        Draw(first is null ? null : first.Remaining is { } left ? Metric.Percent(left).TrimEnd('%') : "—", first is { IsCurrent: true, Window: { } w } ? w.Status().Color() : Theme.TextMuted);
         var data = Data();
         Native.Shell_NotifyIconW(Modify, ref data);
         if (card.IsVisible) ShowCard();
@@ -129,7 +131,7 @@ sealed class Tray : IDisposable
         if (old != IntPtr.Zero) Native.DestroyIcon(old);
     }
 
-    /// 上面是剩余百分比，下面是进度条；没有数据时画脉搏标志。
+    /// 上面是剩余百分比，下面是进度条；给不出数的写“—”、进度条是空的，没有额度时画脉搏标志。
     public static byte[] Render(int size, string? number, Color color, bool dark)
     {
         var visual = new DrawingVisual();
@@ -147,7 +149,7 @@ sealed class Tray : IDisposable
                 var text = new FormattedText(number, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Theme.Number, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), number.Length > 2 ? 9 : 12, ink.Brush(), size / 16.0);
                 dc.DrawText(text, new((16 - text.Width) / 2, 6 - text.Height / 2));
                 dc.DrawRoundedRectangle(Theme.Fade(ink, 0.25).Brush(), null, new(0, 13, 16, 3), 1.5, 1.5);
-                dc.DrawRoundedRectangle(color.Brush(), null, new(0, 13, Math.Max(2, 16 * double.Parse(number) / 100), 3), 1.5, 1.5);
+                if (double.TryParse(number, CultureInfo.InvariantCulture, out var left)) dc.DrawRoundedRectangle(color.Brush(), null, new(0, 13, Math.Max(2, 16 * left / 100), 3), 1.5, 1.5);
             }
         }
         var bitmap = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);

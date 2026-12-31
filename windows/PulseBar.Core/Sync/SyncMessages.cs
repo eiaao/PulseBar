@@ -100,13 +100,25 @@ public static class SyncJson
         var root = doc.RootElement;
         if (root.Str("error") is { } reason) throw Refusal(reason, (int?)root.Int("v"));
         return new SyncReply(root.Must("stateHash"), root.Get("state") is { } state ? State(state.GetRawText()) : null,
-            Page(root.Field("usage"), "usage", UsageRow, UsageKey), Page(root.Field("history"), "history", HistoryRow, HistoryKey));
+            Detailed(Page(root.Field("usage"), "usage", UsageRow, UsageKey), root.Get("usageDetails")), Page(root.Field("history"), "history", HistoryRow, HistoryKey));
     });
 
     static SyncPage Page(JsonElement e, string name, Func<JsonElement, ISyncRow?> row, Func<JsonElement, ISyncRow?> key)
     {
         List<ISyncRow> List(string part, Func<JsonElement, ISyncRow?> read) => [.. e.Field(part).EnumerateArray().Select(x => read(x) ?? throw SyncException.Invalid($"{name}.{part}"))];
         return new(e.Must("store"), List("rows", row), List("gone", key), e.Field("next").GetInt64(), e.Field("more").GetBoolean());
+    }
+
+    /// `usageDetails` 的一行：`rows` 里的第几行、渠道、生成毫秒数，后面多出来的不看。旧版的回复里没有这个字段。
+    static SyncPage Detailed(SyncPage page, JsonElement? details)
+    {
+        foreach (var d in details?.EnumerateArray() ?? default)
+        {
+            var at = d.GetArrayLength() < 3 ? -1 : d[0].GetInt32();
+            if (at < 0 || at >= page.Rows.Count || (SyncUsageRow)page.Rows[at] with { Channel = d[1].GetString(), GenerationMs = Whole(d[2]) } is not { IsValid: true } row) throw SyncException.Invalid("usageDetails");
+            page.Rows[at] = row;
+        }
+        return page;
     }
 
     static string Text(JsonElement e) => e.GetString() ?? throw new FormatException();
@@ -143,10 +155,27 @@ public static class SyncJson
             w.WriteString("stateHash", hash);
             if (state is not null) { w.WritePropertyName("state"); w.WriteRawValue(state); }
             usage.Write(w, "usage");
+            WriteDetails(w, usage.Rows);
             history.Write(w, "history");
             w.WriteEndObject();
         }
         return buffer.WrittenSpan.ToArray();
+    }
+
+    /// 两项都没有的行不写；一行都没有时整个字段不写。
+    static void WriteDetails(Utf8JsonWriter w, List<ISyncRow> rows)
+    {
+        var started = false;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rows[i] is not SyncUsageRow { Channel: var channel, GenerationMs: var time } || channel is null && time is null) continue;
+            if (!started) w.WriteStartArray("usageDetails");
+            started = true;
+            w.WriteStartArray();
+            w.WriteNumberValue(i); w.Text(channel); w.Number(time);
+            w.WriteEndArray();
+        }
+        if (started) w.WriteEndArray();
     }
 }
 
@@ -240,9 +269,12 @@ public sealed record SyncUsageKey(string Source, string Id) : ISyncRow
     public void Write(Utf8JsonWriter w) { w.Text(Source); w.Text(Id); }
 }
 
-public sealed record SyncUsageRow(string Source, string Id, long Ts, string? Model, long Input, long Output, long CacheRead, long CacheWrite5m, long CacheWrite1h) : ISyncRow
+/// `Channel`、`GenerationMs` 不写在这一行里：旧版要求正好九项。它们放在回复的 `usageDetails` 里。
+public sealed record SyncUsageRow(string Source, string Id, long Ts, string? Model, long Input, long Output, long CacheRead, long CacheWrite5m, long CacheWrite1h, string? Channel = null, long? GenerationMs = null) : ISyncRow
 {
-    public bool IsValid => SyncLimits.Id(Source) && SyncLimits.Id(Id) && SyncLimits.Id(Model) && SyncLimits.Time(Ts) && SyncLimits.Tokens(Input, Output, CacheRead, CacheWrite5m, CacheWrite1h);
+    public static SyncUsageRow Of(string source, UsageEvent e) => new(source, e.Id, e.Ts, e.Model, e.Input, e.Output, e.CacheRead, e.CacheWrite5m, e.CacheWrite1h, e.Channel, e.GenerationMs);
+    public bool IsValid => SyncLimits.Id(Source) && SyncLimits.Id(Id) && SyncLimits.Id(Model) && SyncLimits.Time(Ts) && SyncLimits.Tokens(Input, Output, CacheRead, CacheWrite5m, CacheWrite1h)
+        && SyncLimits.Id(Channel) && SyncLimits.Tokens(GenerationMs ?? 0);
     public long Tokens => Input + Output + CacheRead + CacheWrite5m + CacheWrite1h;
     public void Write(Utf8JsonWriter w)
     {
@@ -333,6 +365,8 @@ public sealed record SyncState(long? ScannedAt, List<SyncState.QuotaPart> Source
     /// 一个额度来源。
     public sealed record QuotaPart(string Ref, string Provider, string Site, string? Account, string? Title, List<string> Links, SyncFailure? Error, Snapshot? Snapshot)
     {
+        /// `Links` 是用户明确选过的才写 true；默认的和旧版都没有。
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? LinksChosen { get; init; }
         [JsonIgnore] public bool IsValid => SyncLimits.Id(Ref) && SyncLimits.Id(Provider) && SyncLimits.Id(Site) && SyncLimits.Id(Account) && SyncLimits.Name(Title) && Links.All(l => l is not null && SyncLimits.Id(l)) && Snapshot?.IsValid != false;
     }
     /// 一个用量来源。
@@ -355,7 +389,7 @@ public sealed record SyncState(long? ScannedAt, List<SyncState.QuotaPart> Source
         return new(scannedAt.Ms(),
             [.. sources.Select(s => new QuotaPart(Ref(s.Source.Id), s.Source.Provider, s.Source.Site?.Id ?? "", s.Snapshot?.AccountKey,
                 string.IsNullOrEmpty(s.Source.Nickname) ? null : SyncLimits.Clipped(s.Source.Nickname), [.. (links.GetValueOrDefault(s.Source.Id) ?? []).Select(Ref)],
-                s.Failure, s.Snapshot is null ? null : SyncState.Snapshot.From(s.Snapshot))).Where(s => s.IsValid)],
+                s.Failure, s.Snapshot is null ? null : SyncState.Snapshot.From(s.Snapshot)) { LinksChosen = s.Source.UsageSources is null ? null : true }).Where(s => s.IsValid)],
             [.. usage.Select(u => new UsagePart(Ref(u.Source.Id), u.Source.Kind.ToString().ToLowerInvariant(), SyncLimits.Clipped(u.Source.Name), u.Source.BrandId, u.On, !u.Source.Custom,
                 u.Source.Distro is not null, asOf.TryGetValue(u.Source.Id, out var at) ? at.Ms() : null)).Where(u => u.IsValid)]);
     }

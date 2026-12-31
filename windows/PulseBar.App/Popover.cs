@@ -95,7 +95,7 @@ sealed class PopoverView : Border
         }
         Add(Lined(entry is not null ? DetailFooter(entry) : state.Updates.Available is { } version ? UI.V(0, UpdateBar(version), Footer()) : Footer(), bottom: false), 3);
 
-        var accent = state.Carousel.Eligible.FirstOrDefault() is { } first ? Theme.Brand(first.Source.BrandId) : Theme.Cyan;
+        var accent = state.Slots.All.FirstOrDefault()?.Entry is { } first ? Theme.Brand(first.Source.BrandId) : Theme.Cyan;
         var glow = new RadialGradientBrush(Theme.Fade(accent, 0.14), Theme.Fade(accent, 0)) { MappingMode = BrushMappingMode.Absolute, Center = new(0, 0), GradientOrigin = new(0, 0), RadiusX = 260, RadiusY = 260 };
         Background = Theme.Vertical(Theme.CanvasTop, Theme.CanvasBottom);
         Child = new Border { Background = glow, Child = root };
@@ -119,7 +119,7 @@ sealed class PopoverView : Border
         var account = snapshot?.Account is { } name ? UI.Text(name, 9.5, Theme.TextMuted) : null;
         if (account is not null) { account.MaxWidth = 190; HoverTips.Set(account, account.Text); } // 太长时截短，鼠标停上去看全
         return Bar(UI.H(8, UI.RoundButton(Icons.Back, () => Show(Page.Quotas), t("quota.back")), UI.Badge(entry.Source.BrandId, 22),
-                UI.V(0, UI.H(5, UI.Text(entry.Source.Title, 13, Theme.TextPrimary, FontWeights.Bold), snapshot?.Plan is { } plan ? UI.Tag(plan) : null),
+                UI.V(0, UI.H(5, UI.Text(entry.Title, 13, Theme.TextPrimary, FontWeights.Bold), snapshot?.Plan is { } plan ? UI.Tag(plan) : null),
                     entry.Source.Site is { } site ? UI.Text(site.Name.Text, 9.5, Theme.TextMuted) : null,
                     entry.Merged is { } merged && entry.NeedsOrigin(all) ? Origin.Line(entry, merged, Elapsed) : null, account)),
             UI.H(6, GroupMenu(entry, all), all.Count < 2 ? null : UI.Text($"{all.FindIndex(e => e.Source.Id == Detail) + 1}/{all.Count}", 9.5, Theme.TextMuted, mono: true),
@@ -148,7 +148,7 @@ sealed class PopoverView : Border
         var source = UI.Text(device is null ? t("quota.footer", ("updated", updated), ("count", state.MinutesOf(entry.Source))) : t("quota.footerDevice", ("updated", updated), ("device", device.Title)), 9.5, Theme.TextMuted);
         var wait = UI.Until(entry.State.RetryAt, now);
         var refresh = UI.Button(UI.H(4, UI.Icon(Icons.Refresh, 10, Theme.TextSecondary), UI.Text(wait is null ? t("common.refresh") : t("quota.refreshIn", ("duration", wait)), 10, Theme.TextSecondary, FontWeights.Medium)),
-            () => _ = state.RefreshQuota(entry.Id, true), t(wait is null ? "quota.refreshNow" : "quota.refreshLocked"));
+            () => state.RefreshCard(entry), t(wait is null ? "quota.refreshNow" : "quota.refreshLocked"));
         refresh.IsEnabled = wait is null && !entry.State.Fetching;
         var footer = UI.Between(source, entry.IsRemote ? new Border() : refresh);
         footer.Margin = new(14, 10, 14, 10);

@@ -36,44 +36,32 @@ sealed class StripSettings
     public bool Shows(StripKind kind) => Items.Any(i => i.Kind == kind && i.On);
 }
 
-/// 信息条现在该显示哪几个来源。来源比显示数量多时按间隔换下一组；不需要轮换时计时器是停的。
+/// 信息条现在该显示哪几格。放不下的那一组按间隔换下一批；不需要轮换时计时器是停的。
 sealed class StripCarousel
 {
     readonly AppState state;
     readonly DispatcherTimer timer = new();
-    int start;
+    int turn;
     public event Action? Turned;
 
     public StripCarousel(AppState state)
     {
         this.state = state;
-        timer.Tick += (_, _) => { start = (start + state.Strip.Count) % Math.Max(1, Eligible.Count); Turned?.Invoke(); };
+        timer.Tick += (_, _) => { if (state.Slots.Overflow(state.Strip.Count) is { } o) turn = (turn + o.Room) % o.Count; Turned?.Invoke(); };
     }
 
-    /// 有剩余百分比的来源，最紧的在前。
-    public List<QuotaEntry> Eligible => WithQuota(state.LiveEntries);
-    public static List<QuotaEntry> WithQuota(IEnumerable<QuotaEntry> entries) => [.. entries.Where(e => e.State.Snapshot?.Tightest is not null)];
     public bool Rotating => timer.IsEnabled;
 
     public void Update()
     {
         var s = state.Strip;
-        var needed = !s.Thin && s.Rotates && s.Shows(StripKind.Quota) && Eligible.Count > s.Count;
-        if (!needed) start = 0;
+        var needed = !s.Thin && s.Rotates && s.Shows(StripKind.Quota) && state.Slots.Overflow(s.Count) is not null;
+        if (!needed) turn = 0;
         if (timer.Interval.TotalSeconds != s.Seconds) timer.Interval = TimeSpan.FromSeconds(s.Seconds);
         if (timer.IsEnabled != needed) timer.IsEnabled = needed;
     }
 
-    /// 从 `start` 起取，末尾不够就从头补齐。
-    public List<QuotaEntry> Shown
-    {
-        get
-        {
-            var all = Eligible;
-            var count = state.Strip.Count;
-            return all.Count <= count ? all : [.. Enumerable.Range(0, count).Select(i => all[(start + i) % all.Count])];
-        }
-    }
+    public List<QuotaSlot> Shown(QuotaSlots slots) => slots.Shown(state.Strip.Count, turn);
 }
 
 /// 信息条的画面。总是深底，和系统、面板的深浅无关。
@@ -110,21 +98,66 @@ static class Strip
                 parts.Add(wide ? UI.H(4, name, value) : UI.V(0, name, value));
                 continue;
             }
-            var shown = state.Carousel.Shown;
+            var slots = state.Slots;
+            var shown = state.Carousel.Shown(slots);
             if (shown.Count == 0) continue;
-            var group = shown.Select(e =>
-            {
-                var left = e.State.Snapshot!.Tightest!.Remaining;
-                var percent = Label(Metric.Percent(left), wide ? 12 : 11, left <= 15 ? red : ink, true);
-                (percent.MinWidth, percent.TextAlignment) = (26, wide ? TextAlignment.Left : TextAlignment.Center); // 轮换时宽度少跳
-                return (UIElement)(wide ? UI.H(4, new StripRing(e.Source.BrandId, left), percent) : UI.V(1, new StripRing(e.Source.BrandId, left), percent));
-            }).ToArray();
+            var now = DateTimeOffset.Now;
+            var group = shown.Select(s => Slot(s, slots.Caption(s), wide, now)).ToArray();
             var quotas = wide ? UI.H(8, group) : UI.V(7, group);
             if (turned) SlideIn(quotas);
             parts.Add(quotas);
         }
         if (parts.Count == 0) parts.Add(UI.Icon(Icons.Pulse, 14, Theme.EdgeIdle));
         return wide ? UI.H(12, [.. parts]) : UI.V(8, [.. parts]);
+    }
+
+    /// 一格：圆环和百分比，下面（横排时在右边）写固定的是哪个窗口、旧的是多久以前读到的。上次的值变淡，不标红；给不出数的写“—”。
+    static UIElement Slot(QuotaSlot slot, string? caption, bool wide, DateTimeOffset now)
+    {
+        var left = slot.Remaining;
+        var percent = Label(left is { } value ? Metric.Percent(value) : "—", wide ? 12 : 11, slot.IsCurrent && left <= 15 ? red : ink, true);
+        (percent.MinWidth, percent.TextAlignment) = (26, wide ? TextAlignment.Left : TextAlignment.Center); // 轮换时宽度少跳
+        var state = slot.Window is not { } window ? t("statusBar.unavailable") : window.Reading switch
+        {
+            ReadingState.Current => null, ReadingState.Awaiting => t("statusBar.awaiting"), _ => UI.ShortAgo(slot.Entry!.State.Snapshot!.FetchedAt, now),
+        };
+        var ring = new StripRing(slot.Entry?.Source.BrandId ?? slot.Provider, left, slot.IsCurrent);
+        if (!slot.IsCurrent) ring.Opacity = percent.Opacity = 0.55;
+        // 竖排的条很窄，长的缩小。
+        UIElement? Note(string? text) => text is null ? null : new Viewbox { Child = Label(text, 9, Theme.Fade(ink, 0.6), false), StretchDirection = StretchDirection.DownOnly, MaxWidth = wide ? 110 : 40 };
+        var cell = wide ? UI.H(4, ring, percent, Note(caption), Note(state)) : UI.V(1, ring, percent, Note(caption), Note(state));
+        System.Windows.Automation.AutomationProperties.SetName(cell, Tip(slot, now));
+        return cell;
+    }
+
+    /// 这一格的完整说明：来源名、窗口和余量，旧的写上次什么时候读到、是多少，另起一行写没更新的原因。
+    public static string Tip(QuotaSlot slot, DateTimeOffset now)
+    {
+        var name = $"{slot.Title} · {slot.Label.Text}";
+        var error = slot.Entry?.State.Error?.Text;
+        string? reason = error;
+        string text;
+        if (slot.Window is not { } window)
+        {
+            text = t("statusBar.tip.none", ("name", name));
+            reason = slot.Problem switch
+            {
+                PinProblem.Removed => t("statusBar.pin.removed"), PinProblem.AccountChanged => t("statusBar.pin.accountChanged"), PinProblem.WindowMissing => t("statusBar.pin.windowMissing"),
+                _ => error ?? t("quota.waitingFirstRefresh"),
+            };
+        }
+        else
+        {
+            var (percent, ago) = (Metric.Percent(window.Remaining).TrimEnd('%'), UI.ShortAgo(slot.Entry!.State.Snapshot!.FetchedAt, now));
+            text = window.Reading switch
+            {
+                ReadingState.Current => t("statusBar.tip.current", ("name", name), ("percent", percent)),
+                ReadingState.LastKnown => t("statusBar.tip.lastKnown", ("name", name), ("percent", percent), ("ago", ago)),
+                _ => t("statusBar.tip.awaiting", ("name", name), ("ago", ago)),
+            };
+            if (reason is null && slot.Entry.Merged is { IsStale: true, ResultDevice: { } device }) reason = $"{device.Title} · {t("devices.offline")}";
+        }
+        return reason is null ? text : $"{text}\n{reason}";
     }
 
     static void SlideIn(FrameworkElement e)
@@ -140,10 +173,11 @@ static class Strip
     sealed class StripRing : Drawn
     {
         readonly string brand;
-        readonly double left;
-        public StripRing(string brand, double left)
+        readonly double? left;
+        readonly bool current;
+        public StripRing(string brand, double? left, bool current)
         {
-            (this.brand, this.left) = (brand, left);
+            (this.brand, this.left, this.current) = (brand, left, current);
             (Width, Height, HorizontalAlignment, VerticalAlignment) = (18, 18, HorizontalAlignment.Center, VerticalAlignment.Center);
             RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
         }
@@ -152,8 +186,8 @@ static class Strip
         {
             var center = new Point(9, 9);
             dc.DrawEllipse(null, Stroke(Theme.Fade(ink, 0.22), 1.8), center, 8, 8);
-            var color = left <= 15 ? red : left <= 30 ? amber : Theme.Brand(brand, dark: true);
-            if (left > 0.5) Arc(dc, center, 8, Math.Clamp(left / 100, 0.01, 1), Stroke(color, 2, round: true));
+            var color = current && left <= 15 ? red : current && left <= 30 ? amber : Theme.Brand(brand, dark: true);
+            if (left is > 0.5 and var value) Arc(dc, center, 8, Math.Clamp(value / 100, 0.01, 1), Stroke(color, 2, round: true));
             Theme.DrawMark(dc, brand, new(4, 4, 10, 10), dark: true);
         }
     }

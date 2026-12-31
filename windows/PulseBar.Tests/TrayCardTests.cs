@@ -64,6 +64,6 @@ public sealed class TrayCardTests
     {
         QuotaEntry Entry(string id, params QuotaWindow[] windows) => new(new() { Id = id, Provider = id }, new() { Snapshot = new(null, DateTimeOffset.Now) { Windows = [.. windows] } });
         QuotaWindow Left(double percent) => new("w", Msg.Of("window.weekly"), 100 - percent, null, null);
-        Assert.Equal(["claude", "codex"], StripCarousel.WithQuota([Entry("claude", Left(0)), Entry("deepseek"), Entry("codex", Left(80)), new(new() { Id = "kimi", Provider = "kimi" }, new())]).Select(e => e.Id));
+        Assert.Equal(["claude", "codex"], TrayCard.WithQuota([Entry("claude", Left(0)), Entry("deepseek"), Entry("codex", Left(80)), new(new() { Id = "kimi", Provider = "kimi" }, new())]).Select(e => e.Id));
     }
 }

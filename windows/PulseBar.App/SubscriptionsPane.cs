@@ -12,7 +12,7 @@ sealed partial class SettingsWindow
 {
     Page SubscriptionsPane()
     {
-        var entries = state.Listed;
+        var entries = state.Subscriptions;
         return new(TitleOf(SettingsPane.Subscriptions), t("quotaSources.page.subtitle"), entries.Count == 0 ? [NoSubscriptions()] :
         [
             UI.V(8, Reorderable([.. entries.Select(Subscription)], state.MoveQuota), entries.Count == 1 ? null : Wrap(UI.Text(t("quotaSources.page.hint"), 11, Theme.TextMuted))),
@@ -37,32 +37,33 @@ sealed partial class SettingsWindow
     {
         var (source, s) = entry;
         var snapshot = s.Snapshot;
-        var tightest = snapshot?.Tightest;
+        var now = DateTimeOffset.Now;
+        var tightest = entry.Tightest(now);
         // 出错时直接写原因；读到了就写右边的数字是哪一项、什么时候读的。
         var detail = s.Error is { } error ? Warning(error.Text) : Wrap(UI.Text(snapshot is null ? t("quota.waitingFirstRefresh") : string.Join(" · ", new[]
         {
-            tightest is not null ? t("quota.windowRemaining", ("window", tightest.Label)) : snapshot.Balances.FirstOrDefault()?.Label.Text, UI.Ago(snapshot.FetchedAt, DateTimeOffset.Now),
+            tightest is { Reading: ReadingState.Awaiting } ? $"{tightest.Label} · {UI.Reset(tightest, now)}" : tightest is not null ? t("quota.windowRemaining", ("window", tightest.Label)) : snapshot.Balances.FirstOrDefault()?.Label.Text, UI.Ago(snapshot.FetchedAt, now),
         }.OfType<string>()), 11, Theme.TextSecondary));
         FrameworkElement? value = null;
         if (s.Error is not null) value = UI.Button(UI.Box(UI.Text(t("quota.handleError"), 11, Colors.Black, FontWeights.SemiBold), Theme.Amber, new(9, 3, 9, 4), 6), Edit, t("quota.handleError"), slow: true);
         else if (tightest is not null)
         {
-            var left = UI.Box(new Border { Width = 74 * tightest.Remaining / 100, CornerRadius = new(2.5), Background = tightest.Status().Color().Brush(), HorizontalAlignment = HorizontalAlignment.Left }, Theme.Ink(0.09), new(0), 2.5);
+            var left = UI.Box(new Border { Width = 74 * tightest.Fill(), CornerRadius = new(2.5), Background = tightest.Tint().Brush(), HorizontalAlignment = HorizontalAlignment.Left }, Theme.Ink(0.09), new(0), 2.5);
             (left.Width, left.Height, left.VerticalAlignment) = (74, 5, VerticalAlignment.Center);
-            var percent = UI.Text(Metric.Percent(tightest.Remaining), 12.5, Theme.TextPrimary, FontWeights.SemiBold, font: Theme.Number);
+            var percent = UI.Text(tightest.Shown(), 12.5, Theme.TextPrimary, FontWeights.SemiBold, font: Theme.Number);
             (percent.Width, percent.TextAlignment) = (40, TextAlignment.Right);
-            value = UI.H(8, left, percent);
+            value = Origin.Dim(UI.H(8, left, percent), entry);
         }
         else if (snapshot?.Balances.FirstOrDefault() is { } balance) value = UI.Text(balance.Value.Text, 12.5, Theme.TextPrimary, FontWeights.SemiBold, font: Theme.Number);
         if (value is not null) value.VerticalAlignment = VerticalAlignment.Center;
 
         Button more = null!;
         more = UI.RoundButton(Icons.More, () => Actions(more, false), t("common.more"));
-        var line = Source(source.BrandId, source.Title, string.Join(" · ", new[] { snapshot?.Plan, source.Site?.Name.Text, source.Root }.OfType<string>()), detail,
+        var line = Source(source.BrandId, entry.Title, string.Join(" · ", new[] { snapshot?.Plan, source.Site?.Name.Text, source.Root }.OfType<string>()), detail,
             UI.H(10, s.Fetching ? UI.Icon(Icons.Refresh, 10, Theme.TextMuted) : null, value, more));
         line.Margin = new(12, 10, 12, 10);
         var row = new UserControl { Content = line, Background = Brushes.Transparent }; // Border 不会把名字告诉读屏软件
-        AutomationProperties.SetName(row, t("settings.items.position", ("item", source.Title)));
+        AutomationProperties.SetName(row, t("settings.items.position", ("item", entry.Title)));
         row.MouseRightButtonUp += (_, e) => { e.Handled = true; Actions(row, true); };
         return (row, row);
 
@@ -74,7 +75,7 @@ sealed partial class SettingsWindow
             (string Title, Action Run)[] items =
             [
                 (t("common.refresh"), () => _ = state.RefreshQuota(source.Id, true)), (t("common.edit"), Edit), (t("settings.refresh.interval") + " ›", () => Dispatcher.InvokeAsync(Interval)), // 等第一层收起再展开
-                (t("common.remove"), () => Sheets.Confirm(this, t("quotaSources.page.removeTitle"), t(source.Info.Key is null ? "quotaSources.removeLocalDetail" : "quotaSources.removeKeyDetail"), t("quotaSources.removeAction", ("source", source.Title)), () => state.Remove(source))),
+                (t("common.remove"), () => Sheets.Confirm(this, t("quotaSources.page.removeTitle"), t(source.Info.Key is null ? "quotaSources.removeLocalDetail" : "quotaSources.removeKeyDetail"), t("quotaSources.removeAction", ("source", entry.Title)), () => state.Remove(source))),
             ];
             Controls.Drop(anchor, [.. items.Select(i => i.Title)], -1, i => items[i].Run(), 12, atPointer);
 

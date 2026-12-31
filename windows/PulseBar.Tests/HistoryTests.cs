@@ -380,7 +380,17 @@ public sealed class HistoryTests : ChineseTests
         Same(Statements("Quota", "QuotaHistoryStore.swift") + Statements("Quota", "QuotaSampleStore.swift"), b.File);
         var usage = Path.Combine(Temp(), "u.sqlite");
         using (new UsageStore(usage)) { }
-        Same(Statements("Usage", "UsageStore.swift"), usage);
+        // `usage_events` 后来加了两列，两端以 docs/local-usage.md 第二节的建表语句为准；其余的表照 macOS 版。
+        using var ours = Sql.Open(usage);
+        using var documented = Sql.Open(":memory:");
+        documented.Run(System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(Repository(), "docs", "local-usage.md")), @"CREATE TABLE usage_events[^;]*;").Value);
+        List<string> Columns(Microsoft.Data.Sqlite.SqliteConnection db) => db.Rows("SELECT name, type, \"notnull\", pk FROM pragma_table_info('usage_events')", r => $"{r.GetString(0)} {r.GetString(1)} {r.GetInt32(2)} {r.GetInt32(3)}");
+        Assert.Equal(16, Columns(ours).Count);
+        Assert.Equal(Columns(documented), Columns(ours));
+        using var mine = Sql.Open(":memory:");
+        mine.Run(Statements("Usage", "UsageStore.swift"));
+        List<string> Others(Microsoft.Data.Sqlite.SqliteConnection db) => [.. Shape(db).Where(s => !s.Contains("CREATE TABLE usage_events") && !s.StartsWith("usage_events"))];
+        Assert.Equal(Others(mine), Others(ours));
     }
 
     [Fact] public void CycleRowIsWrittenLikeMac()

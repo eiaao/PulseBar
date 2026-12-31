@@ -4,9 +4,9 @@ WPF + .NET 10。界面、配色和统计口径照 macOS 版；macOS 版的代码
 
 | 目录 | 内容 |
 |---|---|
-| `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、28 家额度接口（`Providers.cs`、`MoreProviders.cs`、`ApiProviders.cs`、`CliProviders.cs`）、额度历史和每日变化，用量归到哪个订阅（`QuotaTrend.cs` 的 `UsageLink`，规则见 [docs/local-usage.md](../docs/local-usage.md) 第十八节）和详情页四个范围的合计（`LinkedUsage.cs`），局域网同步（`Sync/`）、Windows 防火墙（`Firewall.cs`）、额度提醒、更新的状态和规则（`AppUpdater.cs`）、登录项、`status.json`（`StatusFile.cs`）。不依赖界面 |
-| `PulseBar.App` | 贴边信息条和面板（`Dock.cs`）、配置窗口（`SettingsWindow.cs` 是外框、跳转和共用部件，各页在 `SubscriptionsPane.cs`、`UsagePane.cs`、`DevicesPane.cs`、`StatusBarPane.cs`、`GeneralPane.cs`）、来源编辑框（`SourceEditors.cs`）、详情页的用量卡片（`LinkedUsageCard.cs`）、全局快捷键、托盘（`Tray.cs`，悬停卡片在 `TrayCard.cs`）、图表、悬停提示（`HoverTips.cs`）、系统通知（`Toasts.cs`）、下载和安装更新（`VelopackEngine.cs`） |
-| `PulseBar.Tests` | 自动测试：28 家返回内容、周期和每日变化、日志、凭据、报错文字；数据库表结构直接和 macOS 版源码里的建表语句对照；同步、额度提醒和用量导出用 `Tests/Fixtures/` 里两边共用的样本 |
+| `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、28 家额度接口（`Providers.cs`、`MoreProviders.cs`、`ApiProviders.cs`、`CliProviders.cs`）、额度历史和每日变化，用量归到哪个订阅（`QuotaTrend.cs` 的 `UsageLink`，规则见 [docs/local-usage.md](../docs/local-usage.md) 第十八节）和详情页四个范围的合计（`LinkedUsage.cs`），所选日期的用量（`UsagePeriod.cs`），OpenCode 的渠道和输出速度的耗时（`UsageChannel.cs`），额度读数的规则（`QuotaReadings.cs`）、常驻的格子和固定的额度（`QuotaSlots.cs`）、重名来源的编号（`QuotaNames.cs`），局域网同步（`Sync/`）、Windows 防火墙（`Firewall.cs`）、额度提醒、更新的状态和规则（`AppUpdater.cs`）、登录项、`status.json`（`StatusFile.cs`）。不依赖界面 |
+| `PulseBar.App` | 贴边信息条和面板（`Dock.cs`）、配置窗口（`SettingsWindow.cs` 是外框、跳转和共用部件，各页在 `SubscriptionsPane.cs`、`UsagePane.cs`、`DevicesPane.cs`、`StatusBarPane.cs`、`GeneralPane.cs`）、来源编辑框（`SourceEditors.cs`）、详情页的用量卡片（`LinkedUsageCard.cs`）、选起止日的日历（`PeriodPicker.cs`）、全局快捷键、托盘（`Tray.cs`，悬停卡片在 `TrayCard.cs`）、图表、悬停提示（`HoverTips.cs`）、系统通知（`Toasts.cs`）、下载和安装更新（`VelopackEngine.cs`） |
+| `PulseBar.Tests` | 自动测试：28 家返回内容、周期和每日变化、日志、凭据、报错文字；数据库表结构直接和 macOS 版源码里的建表语句对照，`usage_events` 和 [docs/local-usage.md](../docs/local-usage.md) 里的对照；同步、额度提醒、用量导出、固定的格子、OpenCode 渠道和日期范围用 `Tests/Fixtures/` 里两边共用的样本 |
 | `tools/export_pricing.py` | 从 macOS 版的 `UsagePricing.swift` 导出 `pricing.json`，改了价格就重跑一次 |
 
 词条和 logo 直接用仓库里的 `Resources/`。Windows 专有的词条，以及要换说法的共用词条（例如“钥匙串”“这台 Mac”），写在 `PulseBar.Core/strings.json`，每条按 `I18n.Languages` 的顺序给 11 种译文。
@@ -50,6 +50,12 @@ pwsh -File Scripts/build_windows.ps1
 设计见 [docs/local-usage.md](../docs/local-usage.md)，表结构和 macOS 版相同，按刻钟存在 `usage.sqlite` 和 `devices.sqlite` 里，换时区、选项目都不用重新扫描。多出来的一处：Windows 上同一家可以有几个来源（例如本机和 WSL），同一条请求可能都有，所以 `usage.sqlite` 里也有一张 `usage_overlaps`，记本机几个来源之间的重复。
 
 几个来源都有的请求要另外算一份更正。有重复请求的那一刻钟又有新请求时，更正整个重算：重复 20 万条时要 3–5 秒，在后台，不挡界面。没有做成逐条增减：那要在内存里常驻每条重复请求的编号和更正，而多数人的重复很少。
+
+## 额度读数和固定的额度
+
+规则见 [docs/status-bar-quota.md](../docs/status-bar-quota.md)。哪个值算现在的、上次的、待刷新的，都由 `QuotaReadings.cs` 决定，信息条、托盘、列表和详情不各自判断。它不依赖界面，也不读时钟，`now` 由调用方给，以后的命令行直接用它。
+
+固定的额度存在 `settings.json` 的 `StripPins`，重名来源的编号存在 `QuotaNumbers`，都只管本机，不同步。
 
 ## 提醒、登录项和检查更新
 

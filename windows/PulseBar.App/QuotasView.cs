@@ -20,8 +20,8 @@ static class QuotasView
     static FrameworkElement Overview(AppState state, List<QuotaEntry> entries, PopoverView view)
     {
         var rows = entries.Where(e => !e.IsMoney).Chunk(2).Select(row => (UIElement)UI.Columns(8, row
-            .Select(e => (UIElement)UI.Button(Tile(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title, slow: true)).Concat(row.Length == 1 ? [new Border()] : []).ToArray()));
-        var balances = entries.Where(e => e.IsMoney).Select(e => (UIElement)UI.Button(BalanceRow(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Source.Title, slow: true));
+            .Select(e => (UIElement)UI.Button(Tile(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Title, slow: true)).Concat(row.Length == 1 ? [new Border()] : []).ToArray()));
+        var balances = entries.Where(e => e.IsMoney).Select(e => (UIElement)UI.Button(BalanceRow(e, e.NeedsOrigin(entries), view), () => view.Show(PopoverView.Page.Quotas, e.Source.Id), e.Title, slow: true));
         return UI.V(9, Summary(state, entries, view), UI.V(8, [.. rows, .. balances]), Link(t("quota.manageSubscriptions"), () => view.OpenSettings(SettingsTarget.Of(SettingsPane.Subscriptions))));
     }
 
@@ -41,10 +41,10 @@ static class QuotasView
         // 花费不能让人看成余额；查询失败时金额是上次的，也要写明是哪个月。
         var subtitle = entry.IsSpending ? string.Join(" · ", new[] { balance?.Label.Text, s.Error?.Text ?? t("provider.spending.utcMonth") }.OfType<string>())
             : (s.Error ?? balance?.Detail)?.Text ?? t("quota.payAsYouGoBalance");
-        var left = UI.Lead(9, UI.Badge(source.BrandId, 24), UI.V(1, UI.Between(UI.Text(source.Title, 12, Theme.TextPrimary, FontWeights.SemiBold), showsOrigin ? Origin.Label(entry.Merged!, view.Elapsed) : new Border()), // 昵称太长时截昵称
+        var left = UI.Lead(9, UI.Badge(source.BrandId, 24), UI.V(1, UI.Between(UI.Text(entry.Title, 12, Theme.TextPrimary, FontWeights.SemiBold), showsOrigin ? Origin.Label(entry.Merged!, view.Elapsed) : new Border()), // 昵称太长时截昵称
            
             UI.Text(subtitle, 9.5, s.Error is null ? Theme.TextMuted : Theme.Amber)));
-        var value = balance is null ? null : UI.V(0, Origin.Dim(UI.Text(balance.Value.Text, 16, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), entry), entry.StaleAt is { } at ? Origin.Age(at, now) : null);
+        var value = balance is null ? null : UI.V(0, Origin.Dim(UI.Text(balance.Value.Text, 16, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), entry), entry.StaleAt(now) is { } at ? Origin.Age(entry, at, now) : null);
         foreach (var line in value?.Children.Cast<FrameworkElement>() ?? []) line.HorizontalAlignment = HorizontalAlignment.Right;
         var card = UI.Card(UI.Between(left, UI.H(6, s.Fetching ? UI.Icon(Icons.Refresh, 10, Theme.TextMuted) : null, value)), 10);
         return card;
@@ -54,12 +54,14 @@ static class QuotasView
     {
         var errors = entries.Count(e => e.State.Error is not null);
         UIElement left;
-        if (entries.Where(e => e.State.Snapshot?.Tightest is not null).MinBy(e => e.State.Snapshot!.Tightest!.Remaining) is { } first)
+        var now = DateTimeOffset.Now;
+        if (entries.Select(e => (Entry: e, Window: e.Tightest(now))).Where(x => x.Window is not null).OrderBy(x => QuotaReadings.Rank(x.Window)).FirstOrDefault() is { Window: { } w, Entry: var first })
         {
-            var w = first.State.Snapshot!.Tightest!;
-            left = UI.H(7, UI.Icon(w.Status().Icon(), 11, w.Status().Color()), UI.Text(t("quota.tightest"), 10.5, Theme.TextSecondary),
-                UI.Text(t("quota.tightestWindow", ("source", first.Source.Title), ("window", w.Label.Short)), 10.5, Theme.TextPrimary, FontWeights.SemiBold),
-                UI.Text(Metric.Percent(w.Remaining), 10.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number));
+            // 一个现在的都没有时，写上次的，不标急。
+            var current = w.Reading == ReadingState.Current;
+            left = UI.H(7, UI.Icon(current ? w.Status().Icon() : Icons.Clock, 11, current ? w.Status().Color() : Theme.TextMuted), UI.Text(t("quota.tightest"), 10.5, Theme.TextSecondary),
+                UI.Text(t("quota.tightestWindow", ("source", first.Title), ("window", w.Label.Short)), 10.5, Theme.TextPrimary, FontWeights.SemiBold),
+                UI.Text(w.Shown(), 10.5, current ? Theme.TextPrimary : Theme.TextMuted, FontWeights.Bold, font: Theme.Number));
         }
         else left = UI.Text(entries.Any(e => e.State.Fetching) ? t("quota.fetching") : t("quota.noData"), 10.5, Theme.TextSecondary);
         var problems = errors == 0 ? null : UI.Button(UI.H(3, UI.Icon(Icons.Info, 10, Theme.Amber), UI.Text(t("common.needsAttention", ("count", errors)), 10, Theme.Amber, FontWeights.SemiBold)),
@@ -101,17 +103,21 @@ static class QuotasView
         var now = DateTimeOffset.Now;
         var (source, s) = entry;
         var snapshot = s.Snapshot;
-        var status = snapshot?.Tightest?.Status();
-        FrameworkElement mark = s.Fetching ? UI.Icon(Icons.Refresh, 10, Theme.TextMuted) : entry.StaleAt is { } at ? UI.H(4, s.Error is null ? null : UI.Icon(Icons.Info, 11, Theme.Amber), Origin.Age(at, now))
-            : s.Error is { } error ? HoverTips.Around(UI.Icon(Icons.Info, 11, Theme.Amber), error.Text) : status is { } st ? UI.H(3, UI.Icon(st.Icon(), st == QuotaStatus.Warn ? 7 : 9, st.Color()), UI.Text(st.Label(), 9.5, st.Color(), FontWeights.SemiBold)) : new Border();
-        var title = UI.Text(source.Title, 12.5, Theme.TextPrimary, FontWeights.SemiBold);
+        var windows = entry.Readings(now);
+        var tightest = entry.Tightest(now);
+        // 只有现在的值才标状态、告急，和信息条一致。
+        var status = tightest is { Reading: ReadingState.Current } ? tightest.Status() : (QuotaStatus?)null;
+        FrameworkElement mark = s.Fetching ? UI.Icon(Icons.Refresh, 10, Theme.TextMuted) : entry.StaleAt(now) is { } at ? UI.H(4, s.Error is null ? null : UI.Icon(Icons.Info, 11, Theme.Amber), Origin.Age(entry, at, now))
+            : s.Error is { } error ? HoverTips.Around(UI.Icon(Icons.Info, 11, Theme.Amber), error.Text) : status is { } st ? UI.H(3, UI.Icon(st.Icon(), st == QuotaStatus.Warn ? 7 : 9, st.Color()), UI.Text(st.Label(), 9.5, st.Color(), FontWeights.SemiBold))
+            : tightest is not null ? UI.H(3, UI.Icon(Icons.Clock, 9, Theme.TextMuted), UI.Text(t("statusBar.awaiting"), 9.5, Theme.TextMuted, FontWeights.Medium)) : new Border();
+        var title = UI.Text(entry.Title, 12.5, Theme.TextPrimary, FontWeights.SemiBold);
         var header = UI.Between(snapshot?.Plan is { } plan ? UI.Lead(5, title, UI.Tag(plan)) : title, mark, 3);
 
         FrameworkElement body;
         string? footnote = null;
-        if (snapshot is { Windows.Count: > 0 })
+        if (windows.Count > 0)
         {
-            var layout = QuotaLayout.Build(snapshot.Windows);
+            var layout = QuotaLayout.Build(windows);
             var metrics = Metrics(layout, now);
             metrics.VerticalAlignment = VerticalAlignment.Center;
             var grid = new Grid { ColumnDefinitions = { new() { Width = new(56) }, new() } };
@@ -120,13 +126,12 @@ static class QuotasView
             grid.Children.Add(rings);
             grid.Children.Add(metrics);
             body = grid;
-            if (layout.Pairs.Count != 1 && snapshot.Windows.Count > 1)
-                footnote = t("quota.windowReset", ("window", snapshot.Tightest!.Label.Short), ("reset", UI.Reset(snapshot.Tightest, now)));
+            if (layout.Pairs.Count != 1 && windows.Count > 1)
+                footnote = t("quota.windowReset", ("window", tightest!.Label.Short), ("reset", UI.Reset(tightest, now)));
         }
         else
         {
-            var expired = entry.Merged is { Expired.Count: > 0 } m ? t("quota.expired", ("device", m.ResultDevice?.Title ?? "")) : null;
-            var text = UI.Text(expired ?? s.Error?.Text ?? t("quota.waitingFirstRefresh"), 10, expired is null && s.Error is null ? Theme.TextMuted : Theme.TextSecondary);
+            var text = UI.Text(s.Error?.Text ?? t("quota.waitingFirstRefresh"), 10, s.Error is null ? Theme.TextMuted : Theme.TextSecondary);
             (text.TextWrapping, text.MaxHeight, text.Width) = (TextWrapping.Wrap, 56, 120);
             body = UI.H(7, UI.Badge(source.BrandId, 28), text);
         }
@@ -135,8 +140,7 @@ static class QuotasView
         var main = UI.V(8, header, Origin.Dim(UI.V(8, body, footnote is null ? null : UI.Text(footnote, 9.5, Theme.TextMuted)), entry));
         main.VerticalAlignment = VerticalAlignment.Top;
         content.Children.Add(main);
-        // 离线电脑的旧额度不再告警，和信息条一致。
-        var alert = entry.StaleAt is null && status is QuotaStatus.Serious or QuotaStatus.Critical ? status.Value.Color() : (Color?)null;
+        var alert = status is QuotaStatus.Serious or QuotaStatus.Critical ? status.Value.Color() : (Color?)null;
         var card = UI.Card(content, 11, alert, alert is { } c ? Theme.Fade(c, 0.45) : null);
         card.MinHeight = 100;
         return card;
@@ -148,10 +152,10 @@ static class QuotasView
         // 附加项里最紧的一个，和另外还有几个。
         UIElement Extra(QuotaWindow extra)
         {
-            var color = extra.Status() == QuotaStatus.Good ? Theme.TextSecondary : extra.Status().Color();
+            var color = extra.Ink() == Theme.TextPrimary ? Theme.TextSecondary : extra.Ink();
             var more = layout.Extras.Count - 1;
-            return UI.Between(UI.Lead(4, UI.Dot(Theme.Fade(extra.Status().Color(), 0.85), 4.5), UI.Text(extra.Label.Short.Text, 9.5, Theme.TextMuted)),
-                UI.H(3, UI.Text(Metric.Percent(extra.Remaining), 10.5, color, FontWeights.Bold, font: Theme.Number), more > 0 ? UI.Text("+" + more, 8.5, Theme.TextMuted, mono: true) : null), 2);
+            return UI.Between(UI.Lead(4, UI.Dot(Theme.Fade(extra.Tint(), 0.85), 4.5), UI.Text(extra.Label.Short.Text, 9.5, Theme.TextMuted)),
+                UI.H(3, UI.Text(extra.Shown(), 10.5, color, FontWeights.Bold, font: Theme.Number), more > 0 ? UI.Text("+" + more, 8.5, Theme.TextMuted, mono: true) : null), 2);
         }
         if (layout.Pairs.Count >= 2)
         {
@@ -163,7 +167,7 @@ static class QuotasView
                 return g;
             }
             TextBlock Right(TextBlock x) { x.HorizontalAlignment = HorizontalAlignment.Right; return x; }
-            TextBlock Cell(QuotaWindow w) => Right(UI.Text(Metric.Percent(w.Remaining), 10.5, w.Status() == QuotaStatus.Good ? Theme.TextPrimary : w.Status().Color(), FontWeights.Bold, font: Theme.Number));
+            TextBlock Cell(QuotaWindow w) => Right(UI.Text(w.Shown(), 10.5, w.Ink(), FontWeights.Bold, font: Theme.Number));
             TextBlock Head(string key) => Right(UI.Text(t(key), 8.5, Theme.TextMuted, FontWeights.Bold, mono: true));
             rows.Add(Row(new Border(), Head("window.fiveHour.short"), Head("window.weekly.short")));
             rows.AddRange(layout.Pairs.Take(3).Select(p => Row(UI.Text(p.Name?.Text ?? t("quota.mainPool"), 10, Theme.TextSecondary, FontWeights.Medium), Cell(p.Five), Cell(p.Week))));
@@ -175,7 +179,7 @@ static class QuotasView
         if (layout.Primary.Count == 1 && layout.Extras.Count == 0)
         {
             var only = layout.Primary[0];
-            return UI.V(1, UI.Text(Metric.Percent(only.Remaining), 21, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), UI.Text(only.Label.Text, 10, Theme.TextSecondary, FontWeights.Medium),
+            return UI.V(1, UI.Text(only.Shown(), 21, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number), UI.Text(only.Label.Text, 10, Theme.TextSecondary, FontWeights.Medium),
                 UI.Text(UI.Reset(only, now), 9, Theme.TextMuted));
         }
         var paired = layout.Pairs.Count == 1;
@@ -184,9 +188,9 @@ static class QuotasView
         {
             var tag = UI.Text(paired ? t(w == layout.Pairs[0].Five ? "window.fiveHour.short" : "window.weekly.short") : w.Label.Short.Text, 10.5, Theme.TextSecondary, FontWeights.SemiBold);
             tag.MinWidth = 17;
-            var percent = UI.Text(Metric.Percent(w.Remaining), 12.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number);
-            rows.Add(paired ? UI.Between(UI.H(4, UI.Dot(w.Status().Color()), tag, percent), UI.Text(w.ResetsAt is null ? "" : UI.Until(w.ResetsAt, now, "compact") ?? t("duration.compact.soon"), 9, Theme.TextMuted, FontWeights.Medium, mono: true), 2)
-                : UI.Between(UI.Lead(4, UI.Dot(w.Status().Color()), tag), percent, 2)); // 名称可能很长，截名称，不截数字
+            var percent = UI.Text(w.Shown(), 12.5, Theme.TextPrimary, FontWeights.Bold, font: Theme.Number);
+            rows.Add(paired ? UI.Between(UI.H(4, UI.Dot(w.Tint()), tag, percent), UI.Text(w.ResetsAt is null ? "" : UI.Until(w.ResetsAt, now, "compact") ?? t("statusBar.awaiting"), 9, Theme.TextMuted, FontWeights.Medium, mono: true), 2)
+                : UI.Between(UI.Lead(4, UI.Dot(w.Tint()), tag), percent, 2)); // 名称可能很长，截名称，不截数字
         }
         if (layout.Extras.Count > 0) rows.Add(Extra(layout.Extras[0]));
         return UI.V(3, [.. rows]);
@@ -227,18 +231,23 @@ static class QuotasView
         {
             var text = UI.Text(s.Error.Text, 11, Theme.TextPrimary);
             text.TextWrapping = TextWrapping.Wrap;
-            var handle = Controls.Push(t("quota.handleError"), () => view.OpenSettings(SettingsTarget.EditSubscription(source.Id)));
-            handle.HorizontalAlignment = HorizontalAlignment.Left;
-            parts.Add(UI.Box(UI.V(5, text, UI.Until(s.RetryAt, now) is { } wait ? UI.Text(t("quota.retryIn", ("duration", wait)), 10, Theme.TextMuted) : null, entry.IsRemote ? null : handle),
+            // 是哪个来源的错误就去处理哪个；别的电脑的只能写明是哪台。
+            var failing = entry.Merged is { } origin ? origin.ErrorSource : source.Id;
+            if (entry.Merged?.ErrorDevice is { } device) text.Text = $"{device.Title} · {text.Text}";
+            var handle = failing is null ? null : Controls.Push(t("quota.handleError"), () => view.OpenSettings(SettingsTarget.EditSubscription(failing)));
+            if (handle is not null) handle.HorizontalAlignment = HorizontalAlignment.Left;
+            parts.Add(UI.Box(UI.V(5, text, UI.Until(s.RetryAt, now) is { } wait ? UI.Text(t("quota.retryIn", ("duration", wait)), 10, Theme.TextMuted) : null, handle),
                 Theme.Fade(Theme.Amber, 0.08), new(11), 10, Theme.Fade(Theme.Amber, 0.35)));
         }
+        FrameworkElement Notice(string text, string icon, Color color) => UI.Lead(5, UI.Icon(icon, 11, color), Sheets.Wrap(text, 10.5, color));
+        if (entry.StaleAt(now) is { } readAt) parts.Add(Notice(t("quota.lastKnown", ("ago", UI.ShortAgo(readAt, now))), Icons.Clock, Theme.TextSecondary));
         if (entry.Merged is { } merged)
         {
-            FrameworkElement Notice(string text, string icon, Color color) => UI.Lead(5, UI.Icon(icon, 11, color), Sheets.Wrap(text, 10.5, color));
             if (merged.LocalProblem is { } problem) parts.Add(Notice(t("quota.localProblem", ("reason", problem), ("device", merged.ResultDevice!.Title)), Icons.Warning, Theme.Amber));
-            if (merged.Expired.Count > 0) parts.Add(Notice(t("quota.expired", ("device", merged.ResultDevice!.Title)), Icons.Clock, Theme.TextSecondary));
+            foreach (var failed in merged.Problems) parts.Add(Notice($"{failed.Where} · {failed.Reason}", Icons.Warning, Theme.Amber));
+            if (merged.ResultDevice is { } from && entry.Readings(now).Any(w => w.Reading == ReadingState.Awaiting)) parts.Add(Notice(t("quota.expired", ("device", from.Title)), Icons.Clock, Theme.TextSecondary));
         }
-        if (snapshot is { Windows.Count: > 0 }) parts.Add(Hero(snapshot, source, view.Animate, now, entry));
+        if (snapshot is { Windows.Count: > 0 }) parts.Add(Hero(entry, view.Animate, now));
         else if (snapshot is { Balances.Count: > 0 }) parts.Add(Balances(snapshot)); // 没有额度条时，余额最重要
         var details = state.Details(entry);
         if (details is not null) parts.Add(LinkedUsageCard.Build(state, view, entry, details));
@@ -285,12 +294,13 @@ static class QuotasView
     }
 
     /// 左边是圆环，右边每个额度一行。
-    static Border Hero(ProviderSnapshot snapshot, QuotaSource source, bool animate, DateTimeOffset now, QuotaEntry entry)
+    static Border Hero(QuotaEntry entry, bool animate, DateTimeOffset now)
     {
-        var rings = QuotaLayout.Build(snapshot.Windows).Rings;
-        var rows = UI.V(9, [.. snapshot.Windows.Select(w => Bar(w, animate, now))]);
+        var windows = entry.Readings(now);
+        var rings = QuotaLayout.Build(windows).Rings;
+        var rows = UI.V(9, [.. windows.Select(w => Bar(w, animate, now))]);
         rows.VerticalAlignment = VerticalAlignment.Center;
-        return UI.Card(Origin.Dim(UI.Lead(14, new Rings(rings, source.BrandId, rings.Count > 2 ? 84 : 74, true, animate), rows), entry));
+        return UI.Card(Origin.Dim(UI.Lead(14, new Rings(rings, entry.Source.BrandId, rings.Count > 2 ? 84 : 74, true, animate), rows), entry));
     }
 
     /// 一个额度：名称、重置时间、剩余百分比，下面是进度条，竖线 = 按时间应剩多少。
@@ -305,17 +315,18 @@ static class QuotasView
             return line;
         }
         TextBlock Wrapping(TextBlock text) { text.TextWrapping = TextWrapping.Wrap; return text; }
-        var percent = UI.Text(Metric.Percent(w.Remaining), 15, status == QuotaStatus.Good ? Theme.TextPrimary : status.Color(), FontWeights.Bold, font: Theme.Number);
+        var percent = UI.Text(w.Shown(), 15, w.Ink(), FontWeights.Bold, font: Theme.Number);
         percent.VerticalAlignment = VerticalAlignment.Top;
         // 状态在界面上只用颜色表示，读屏软件要念出来。
-        AutomationProperties.SetName(percent, string.Join(t("common.listSeparator"), $"{percent.Text} {t("quota.remaining")}", status.Label()));
+        AutomationProperties.SetName(percent, string.Join(t("common.listSeparator"), w.Reading switch { ReadingState.Awaiting => [t("statusBar.awaiting")], ReadingState.LastKnown => [$"{percent.Text} {t("quota.remaining")}"], _ => new[] { $"{percent.Text} {t("quota.remaining")}", status.Label() } }));
         // 放不下时先缩短重置时间，再把它换到下一行；百分比总是完整的。
         var title = new FirstThatFits(OneLine("long"), OneLine("compact"), UI.V(1, Wrapping(Name()), UI.Text(UI.Reset(w, now), 10, Theme.TextMuted)));
 
         title.Margin = new(0, 3, 0, 0); // 和大一号的百分比对齐基线
 
         var track = new Grid { Children = { new RemainingBar(w, animate) } };
-        if (w.ExpectedUsed(now) is not { } expected) return UI.V(5, UI.Between(title, percent), track);
+        // 旧的值不能和现在的时间比，不画刻度，也不推算多久用完。
+        if (w.Reading != ReadingState.Current || w.ExpectedUsed(now) is not { } expected) return UI.V(5, UI.Between(title, percent), track);
         var tick = HoverTips.Around(new Border { Width = 2, Height = 11, CornerRadius = new(1), Background = Theme.Ink().Brush() },
             t("quota.pace.expected", ("percent", Math.Round(100 - expected))) + "\n" + t("quota.paceLegend"));
         tick.Margin = new(-4, -7, -4, -7); // 上下各伸出进度条 3，不把它撑高
