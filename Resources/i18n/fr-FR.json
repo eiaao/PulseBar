@@ -210,6 +210,8 @@
   "trend.level.quota": "Quota utilisé",
   "trend.level.balance": "Solde",
   "trend.day.used": "{percent} utilisés",
+  "trend.day.reset": "Réinit. {time}",
+  "trend.day.resetOffline": "Réinit. hors ligne",
   "trend.day.spent": "{amount} dépensés",
   "trend.toppedUp": "Rechargé : {amount}",
   "trend.includesOffline": "Hors ligne inclus",

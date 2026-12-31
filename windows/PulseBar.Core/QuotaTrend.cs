@@ -76,6 +76,13 @@ public sealed class QuotaTrend
 
     /// 同一段内连线，不同段之间断开。
     public readonly record struct Point(DateTimeOffset At, double Value, int Segment);
+    /// 一次重置。`IsExact`：时刻由厂商给的重置时间推出；否则是读数时发现的，会晚一个刷新间隔。
+    /// `OfflineFrom` 有值时重置发生在离线期间，只知道在它和 `At`（恢复后的第一次读数）之间。
+    public readonly record struct Reset(DateTimeOffset At, bool IsExact, DateTimeOffset? OfflineFrom)
+    {
+        /// 可能发生在这一天。离线跨了几天的，每一天都算。
+        public bool MayBeOn(DateTime day) => (OfflineFrom ?? At).Wall().Date <= day && day <= At.Wall().Date;
+    }
     public sealed class Day { public DateTime Date; public double Amount, TopUp; public bool Offline; }
     /// 当前周期里额度和 token 都有记录的那段时间，以及期间额度涨了多少。
     public readonly record struct Range(DateTimeOffset Start, DateTimeOffset End, double Gain);
@@ -83,7 +90,7 @@ public sealed class QuotaTrend
     public readonly record struct GainedPoint(DateTimeOffset Start, DateTimeOffset End, int SharedBy);
 
     public List<Point> Points { get; } = [];
-    public List<DateTimeOffset> Resets { get; } = [];
+    public List<Reset> Resets { get; } = [];
     public Day[] Days { get; }
     /// 最近一次记录的值；余额是各部分之和。
     public double Latest { get; private set; }
@@ -172,7 +179,8 @@ public sealed class QuotaTrend
                 trend.Append(new(from, s.Value, segment));
                 if (s.LastAt > from) trend.Append(new(s.LastAt, s.Value, segment));
             }
-            if (step.ResetAt is { } reset) trend.Resets.Add(reset);
+            if (step.ResetAt is { } reset)
+                trend.Resets.Add(step.CycleStart is null && step.PreviousAt is { } seen && s.FirstAt - seen > OfflineGap ? new(s.FirstAt, false, seen) : new(reset, step.CycleStart is not null, null));
             trend.AddToDay(s.FirstAt, step.PreviousAt, step.Increment > 0 || step.ResetAt is not null, d => d.Amount += step.Increment);
         }
         trend.Forecast = Predict(steps, now);

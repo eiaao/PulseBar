@@ -61,6 +61,7 @@ static class TrendCard
         var total = bars.Aggregate(new UsageTotals(), (sum, b) => sum + b.Usage);
         string[] metrics = currency is not null ? trend is null ? [] : ["spend"] : [.. trend is null ? Array.Empty<string>() : ["quota"], .. hasUsage ? new[] { "tokens", "cost" } : []];
         var accent = Theme.Brand(source.BrandId);
+        var resets = LevelChart.Visible(trend, [.. bars.Select(b => b.Date)]);
 
         var range = UI.Segmented([(t("usage.range.sevenDays"), null), (t("usage.range.thirtyDays"), null)], choices.Days == 7 ? 0 : 1, i => { choices.Days = i == 0 ? 7 : 30; view.Render(); }, 10);
         range.Width = 124;
@@ -82,6 +83,7 @@ static class TrendCard
             FrameworkElement menu = series.Count > 1 ? Controls.Menu([.. series.Select(s => s.Label)], series.FindIndex(s => s.Id == selected), i => { choices.Series = series[i].Id; view.Render(); }, t("trend.title"), 9.5) : new Border();
             var captionRow = UI.Between(caption, menu);
             captionRow.MinHeight = 20;
+            caption.Margin = new(0, -7, 0, -7); // 两行时伸进上下的间距，图不会跳动
             parts.Add(captionRow);
 
             LevelChart? level = null;
@@ -89,7 +91,12 @@ static class TrendCard
             // 悬停的那天在两张图上一起标出来。
             void Hover(int? i)
             {
-                caption.Text = i is { } n ? Summary(bars[n], currency, hasUsage) : idle;
+                caption.Text = i is { } n ? Summary(bars[n], resets, currency, hasUsage) : idle;
+                if (i is { } day && resets.Any(r => r.MayBeOn(bars[day].Date)))
+                {
+                    caption.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+                    if (caption.DesiredSize.Width > captionRow.ColumnDefinitions[0].ActualWidth - 6) caption.Text = Summary(bars[day], resets, currency, hasUsage, "\n");
+                }
                 caption.Foreground = (i is null ? Theme.TextMuted : Theme.Cyan).Brush();
                 level?.Hover(i);
                 daily?.Hover(i);
@@ -115,11 +122,11 @@ static class TrendCard
                 { Height = 84, Band = true, Marks = metric is "quota" or "spend" ? [.. bars.Select(b => b.Quota?.Offline == true)] : [] });
             }
 
-            var hasReset = trend?.Resets.Any(r => r.Wall() >= bars[0].Date) == true;
+            var hasReset = resets.Count > 0;
             var hasOffline = metric is "quota" or "spend" && bars.Any(b => b.Quota?.Offline == true);
             List<UIElement?> notes = [];
             if (hasReset || hasOffline)
-                notes.Add(UI.H(12, hasReset ? UI.H(4, new Border { Width = 1, Height = 9, Background = Theme.Ink(0.45).Brush() }, UI.Text(t("trend.reset"), 9, Theme.TextMuted)) : null,
+                notes.Add(UI.H(12, hasReset ? UI.H(4, new CycleKey(accent), UI.Text(t("trend.reset"), 9, Theme.TextMuted)) : null,
                     hasOffline ? UI.H(4, UI.Dot(Theme.Amber, 4.5), UI.Text(t("trend.includesOffline"), 9, Theme.TextMuted)) : null));
             if (metric == "cost" && total.Cost > 0 && total.Unpriced > 0) notes.Add(Note(t("trend.costPartial", ("tokens", Metric.Tokens(total.Unpriced)))));
             if (window is not null && data.PerPoint.ContainsKey(window.Id)) notes.Add(Note(EstimateNote(estimate, data.Shares.Count > 0).Text));
@@ -136,17 +143,30 @@ static class TrendCard
     static TextBlock Note(string text) => Sheets.Wrap(text, 9.5, Theme.TextMuted);
     static TextBlock Problem(string text) => Sheets.Wrap(text, 10, Theme.Amber);
 
-    static string Summary(Bar bar, string? currency, bool hasUsage)
+    /// 这一天的重置：知道时刻的写在一起，`~` 是读数时发现的；离线期间的不写时刻。
+    internal static List<string> ResetTexts(IEnumerable<QuotaTrend.Reset> resets, DateTime day)
     {
-        List<string> parts = [bar.Date.ToString("MM'/'dd")];
+        var today = resets.Where(r => r.MayBeOn(day)).ToList();
+        var times = today.Where(r => r.OfflineFrom is null).Select(r => (r.IsExact ? "" : "~") + r.At.Wall().ToString("HH':'mm")).ToList();
+        List<string> texts = [];
+        if (times.Count > 0) texts.Add(t("trend.day.reset", ("time", string.Join(" / ", times))));
+        if (times.Count < today.Count) texts.Add(t("trend.day.resetOffline"));
+        return texts;
+    }
+
+    /// `split` 隔开重置和用量；一行放不下时换行，两边都看得到。
+    static string Summary(Bar bar, List<QuotaTrend.Reset> resets, string? currency, bool hasUsage, string split = " · ")
+    {
+        List<string> head = [bar.Date.ToString("MM'/'dd"), .. ResetTexts(resets, bar.Date)], parts = [];
         if (bar.Quota is { } day)
         {
             parts.Add(currency is null ? t("trend.day.used", ("percent", Points(day.Amount))) : t("trend.day.spent", ("amount", Money(day.Amount, currency))));
             if (currency is not null && day.TopUp > 0) parts.Add(t("trend.toppedUp", ("amount", Money(day.TopUp, currency))));
         }
         if (hasUsage) { parts.Add(Metric.Tokens(bar.Usage.Tokens)); parts.Add(Metric.Cost(bar.Usage)); }
-        if (bar.Quota?.Offline == true) parts.Add(t("trend.includesOffline"));
-        return string.Join(" · ", parts);
+        // 已经写了“离线期间重置”的不再重复，免得末尾被省略。
+        if (bar.Quota?.Offline == true && !resets.Any(r => r.OfflineFrom is not null && r.MayBeOn(bar.Date))) parts.Add(t("trend.includesOffline"));
+        return string.Join(split, new[] { head, parts }.Where(p => p.Count > 0).Select(p => string.Join(" · ", p)));
     }
 
     static IEnumerable<UIElement> Kpis(QuotaDetails data, Bar[] bars, QuotaTrend? trend, QuotaWindow? window, string? currency, bool hasUsage, UsageTotals total, PointComparison? comparison)
@@ -183,11 +203,50 @@ static class TrendCard
     }
 }
 
-/// 连续曲线。记录断开的地方不连线；虚线是重置。`least` 是纵轴至少画到多少。
+/// 图例：两块断开的底板，各有一段上升的线。
+sealed class CycleKey : Drawn
+{
+    readonly Color accent;
+    public CycleKey(Color accent) { this.accent = accent; (Width, Height, VerticalAlignment) = (18, 11, VerticalAlignment.Center); }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        var (plate, pen) = (Theme.Fade(accent, 0.22).Brush(), Stroke(accent, 1.3, round: true));
+        foreach (var x in new[] { 0, 10 }) dc.DrawRoundedRectangle(plate, null, new(x, 0.5, 8, 10), 2, 2);
+        dc.DrawLine(pen, new(1.8, 7.6), new(6.2, 3.4));
+        dc.DrawLine(pen, new(11.8, 8.6), new(16.2, 5.6));
+    }
+}
+
+/// 连续曲线。记录断开的地方不连线；每个周期一块底板，断开处是重置。`least` 是纵轴至少画到多少。
 sealed class LevelChart(QuotaTrend trend, DateTime[] days, Color accent, double least, Func<double, string> axis, Action<int?> hover) : Drawn
 {
     int? hovered;
     public void Hover(int? index) { if (hovered == index) return; hovered = index; InvalidateVisual(); }
+
+    /// 图上看得到的重置：从第一天零点到最后一天结束。系统时间往回调过，历史里就会有以后的。
+    internal static List<QuotaTrend.Reset> Visible(QuotaTrend? trend, DateTime[] days) => [.. (trend?.Resets ?? []).Where(r => r.At.Wall() is var at && at >= days[0] && at < days[^1].AddDays(1))];
+
+    /// 一个周期的底板。`Opening` 是开始它的那次重置，图上最早的一块没有。
+    internal readonly record struct Plate(double Start, double End, QuotaTrend.Reset? Opening);
+
+    /// 只有底板和填充在重置处断开，曲线仍按真实时间画，和下面的柱子对齐。
+    /// 空隙全部从前一个周期里让出来；周期很短时少让一些，至少给它留一半。离线期间的重置，空隙就是那段离线时间。
+    internal static List<Plate> Plates(IEnumerable<QuotaTrend.Reset> resets, Func<DateTimeOffset, double> position, double left, double right, double gap)
+    {
+        List<Plate> plates = [];
+        var start = left;
+        QuotaTrend.Reset? opening = null;
+        foreach (var reset in resets)
+        {
+            var at = Math.Max(start, position(reset.At));
+            var end = reset.OfflineFrom is { } from ? Math.Clamp(position(from), start, at) : at;
+            plates.Add(new(start, Math.Min(end, at - Math.Min(gap, Math.Max(at - start - 2, (at - start) / 2))), opening));
+            (start, opening) = (at, reset);
+        }
+        plates.Add(new(start, right, opening));
+        return plates;
+    }
 
     protected override void OnRender(DrawingContext dc)
     {
@@ -204,11 +263,30 @@ sealed class LevelChart(QuotaTrend trend, DateTime[] days, Color accent, double 
         var limit = least > 0 ? Math.Max(least, highest) : Math.Max(highest * 1.1, 0.01);
         var step = least > 0 ? limit / 2 : BarChart.Step(limit);
         double Y(double v) => top + height * (1 - v / limit);
-        if (hovered is { } on) dc.DrawRectangle(Theme.Ink(0.07).Brush(), null, new(left + on * slot, top, slot, height));
+        // 没有重置就不画底板。
+        var plates = Plates(Visible(trend, days), X, left, ActualWidth, days.Length <= 7 ? 5 : 3.5);
+        var split = plates.Count > 1;
+        Rect Box(double start, double end) => new(start, top, end - start, height);
+        RectangleGeometry Rounded(Plate p) => new(Box(p.Start, p.End), Math.Min(5, (p.End - p.Start) / 2), 5);
+        var shape = new GeometryGroup { FillRule = FillRule.Nonzero };
+        foreach (var plate in plates) shape.Children.Add(Rounded(plate));
+        if (split) dc.DrawGeometry(Theme.Ink(0.06).Brush(), null, shape);
+        if (hovered is { } on)
+        {
+            // 重置处的空隙不盖住；整天都离线的，底色仍要画出来。
+            var area = shape.Clone();
+            for (var i = 1; i < plates.Count; i++)
+                if (plates[i].Opening?.OfflineFrom is not null) area.Children.Add(new RectangleGeometry(Box(plates[i - 1].End, plates[i].Start)));
+            if (split) dc.PushClip(area);
+            dc.DrawRectangle(Theme.Ink(0.07).Brush(), null, new(left + on * slot, top, slot, height));
+            if (split) dc.Pop();
+        }
         var dash = new Pen(Theme.Ink(0.07).Brush(), 0.6) { DashStyle = new([5, 5], 0) };
         for (var v = 0.0; v <= limit + 1e-9; v += step)
         {
+            if (split) dc.PushClip(shape);
             dc.DrawLine(dash, new(left, Y(v)), new(ActualWidth, Y(v)));
+            if (split) dc.Pop();
             Label(dc, axis(v), 9, Theme.TextMuted, new(left - 5, Y(v)), TextAlignment.Right);
         }
         var fill = Theme.Vertical(Theme.Fade(accent, 0.28), Theme.Fade(accent, 0.03));
@@ -229,11 +307,18 @@ sealed class LevelChart(QuotaTrend trend, DateTime[] days, Color accent, double 
                 g.Freeze();
                 return g;
             }
+            if (split) dc.PushClip(shape);
             dc.DrawGeometry(fill, null, Path(true));
+            if (split) dc.Pop();
             dc.DrawGeometry(null, pen, Path(false));
         }
-        var line = new Pen(Theme.Ink(0.45).Brush(), 1) { DashStyle = new([3, 2], 0) };
-        foreach (var reset in trend.Resets.Where(r => r.Wall() >= from)) dc.DrawLine(line, new(X(reset), top), new(X(reset), top + height));
+        // 指着重置那天时，新底板的左边缘亮起来。
+        foreach (var plate in plates.Where(p => hovered is { } day && p.Opening is { OfflineFrom: null } reset && reset.MayBeOn(days[day])))
+        {
+            dc.PushClip(Rounded(plate));
+            dc.DrawRectangle(Theme.TextSecondary.Brush(), null, new(plate.Start, top, 1.5, height));
+            dc.Pop();
+        }
     }
 
     protected override void OnMouseMove(MouseEventArgs e)

@@ -210,6 +210,8 @@
   "trend.level.quota": "한도 사용률",
   "trend.level.balance": "잔액",
   "trend.day.used": "{percent} 사용",
+  "trend.day.reset": "{time} 초기화",
+  "trend.day.resetOffline": "오프라인 중 초기화",
   "trend.day.spent": "{amount} 지출",
   "trend.toppedUp": "충전 {amount}",
   "trend.includesOffline": "오프라인 기간 포함",

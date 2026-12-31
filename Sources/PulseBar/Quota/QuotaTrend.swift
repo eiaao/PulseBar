@@ -25,6 +25,21 @@ struct QuotaTrend: Equatable, Sendable {
         var id: Date { at }
     }
 
+    /// 一次重置。
+    struct Reset: Equatable, Sendable {
+        /// 离线期间的重置，是恢复后的第一次读数。
+        let at: Date
+        /// 时刻由厂商给的重置时间推出；否则是读数时发现的，会晚一个刷新间隔。
+        let isExact: Bool
+        /// 有值时重置发生在离线期间，只知道在它和 `at` 之间。
+        let offlineFrom: Date?
+
+        /// 可能发生在从 `day` 零点开始的这一天。离线跨了几天的，每一天都算。
+        func mayBe(on day: Date, _ calendar: Calendar) -> Bool {
+            calendar.startOfDay(for: offlineFrom ?? at) <= day && day <= at
+        }
+    }
+
     struct Day: Equatable, Identifiable, Sendable {
         /// 当地零点。
         let date: Date
@@ -63,7 +78,7 @@ struct QuotaTrend: Equatable, Sendable {
     }
 
     private(set) var points: [Point] = []
-    private(set) var resets: [Date] = []
+    private(set) var resets: [Reset] = []
     private(set) var days: [Day]
     /// 最近一次记录的值；余额是各部分之和。
     private(set) var latest: Double
@@ -96,7 +111,7 @@ struct QuotaTrend: Equatable, Sendable {
         let kind: Kind
         /// 这条记录带来的消耗；换周期后从 0 算起。
         let increment: Double
-        /// 重置线画在哪里：新周期开始的时刻；用重置卡时是看到的那一刻。
+        /// 重置画在哪里：新周期开始的时刻；用重置卡时是看到的那一刻。
         let resetAt: Date?
         /// 能确定这个新周期从何时开始，而且那之后的消耗都在 `increment` 里时才有值。
         let cycleStart: Date?
@@ -162,7 +177,13 @@ struct QuotaTrend: Equatable, Sendable {
         for step in steps {
             if step.resetAt != nil || step.previousAt.map({ step.sample.firstAt.timeIntervalSince($0) > offlineGap }) == true { segment += 1 }
             trend.add(step.sample, value: step.sample.value, segment: segment)
-            if let reset = step.resetAt { trend.resets.append(reset) }
+            if let reset = step.resetAt {
+                if step.cycleStart == nil, let seen = step.previousAt, step.sample.firstAt.timeIntervalSince(seen) > offlineGap {
+                    trend.resets.append(Reset(at: step.sample.firstAt, isExact: false, offlineFrom: seen))
+                } else {
+                    trend.resets.append(Reset(at: reset, isExact: step.cycleStart != nil, offlineFrom: nil))
+                }
+            }
             trend.addToDay(step.sample.firstAt, previousAt: step.previousAt, calendar: calendar, hasChange: step.increment > 0 || step.resetAt != nil) {
                 $0.amount += step.increment
             }

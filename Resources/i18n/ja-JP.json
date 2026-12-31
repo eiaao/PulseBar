@@ -210,6 +210,8 @@
   "trend.level.quota": "利用枠の使用率",
   "trend.level.balance": "残高",
   "trend.day.used": "{percent}使用",
+  "trend.day.reset": "{time} リセット",
+  "trend.day.resetOffline": "切断中にリセット",
   "trend.day.spent": "{amount}支出",
   "trend.toppedUp": "チャージ {amount}",
   "trend.includesOffline": "オフライン中を含む",
