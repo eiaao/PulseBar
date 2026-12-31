@@ -130,7 +130,7 @@
   "quota.ago.days": "hace {days} d",
   "quota.reset.unknown": "Reinicio desconocido",
   "quota.reset.soon": "Se reinicia pronto",
-  "quota.reset.due": "Reinicio pasado, sin actualizar",
+  "quota.reset.due": "Reinicio ya pasado",
   "quota.reset.in": "Se reinicia en {duration}",
   "quota.pace.over": "+{points} p. p. sobre el ritmo",
   "quota.pace.expected": "A ritmo constante, ahora quedaría un {percent} %",

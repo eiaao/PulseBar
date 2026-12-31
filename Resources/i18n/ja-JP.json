@@ -130,7 +130,7 @@
   "quota.ago.days": "{days}日前",
   "quota.reset.unknown": "リセット時刻は不明",
   "quota.reset.soon": "まもなくリセット",
-  "quota.reset.due": "リセット時刻を過ぎ、更新待ち",
+  "quota.reset.due": "リセット時刻を経過",
   "quota.reset.in": "{duration}後にリセット",
   "quota.pace.over": "ペース超過 +{points}ポイント",
   "quota.pace.expected": "均等なペースなら、現時点の残りは{percent}%です",

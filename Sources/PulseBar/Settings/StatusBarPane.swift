@@ -39,14 +39,16 @@ struct StatusBarPane: View {
     /// 和真实状态栏用同一个绘制函数，轮换也会跟着动；深浅跟着面板走，不跟真实状态栏。
     private var menuBarPreview: some View {
         HStack(spacing: 10) {
-            Text(t("settings.preview.title")).font(.system(size: 11)).foregroundStyle(Theme.textMuted)
-            Spacer()
+            Text(t("settings.preview.title")).font(.system(size: 11)).foregroundStyle(Theme.textMuted).lineLimit(1).fixedSize()
+            Spacer(minLength: 0)
             let segments = state.statusStrip
             if segments.isEmpty {
                 Text(t("settings.preview.empty")).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 Image(systemName: "waveform.path.ecg").foregroundStyle(Theme.textPrimary)
             } else {
-                Image(nsImage: StatusStrip.draw(segments, onDark: colorScheme == .dark))
+                // 固定的多了比这一行还宽，缩小着放。
+                let strip = StatusStrip.draw(segments, onDark: colorScheme == .dark)
+                Image(nsImage: strip).resizable().scaledToFit().frame(maxWidth: strip.size.width, maxHeight: strip.size.height)
             }
         }
         .padding(.horizontal, 12)

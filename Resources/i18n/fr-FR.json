@@ -130,7 +130,7 @@
   "quota.ago.days": "il y a {days} j",
   "quota.reset.unknown": "Réinitialisation inconnue",
   "quota.reset.soon": "Réinit. imminente",
-  "quota.reset.due": "Réinit. passée, à actualiser",
+  "quota.reset.due": "Réinit. déjà passée",
   "quota.reset.in": "Réinit. dans {duration}",
   "quota.pace.over": "+{points} pts vs rythme",
   "quota.pace.expected": "À un rythme régulier, il resterait {percent} % à ce stade",

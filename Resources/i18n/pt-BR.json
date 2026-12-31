@@ -130,7 +130,7 @@
   "quota.ago.days": "há {days}d",
   "quota.reset.unknown": "Redefinição desconhecida",
   "quota.reset.soon": "Redefine em breve",
-  "quota.reset.due": "Renovação passada, a atualizar",
+  "quota.reset.due": "Renovação já passou",
   "quota.reset.in": "Redefine em {duration}",
   "quota.pace.over": "+{points} p.p. acima do ritmo",
   "quota.pace.expected": "Em ritmo constante, restariam {percent}% agora",

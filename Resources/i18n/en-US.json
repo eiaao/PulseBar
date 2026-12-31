@@ -130,7 +130,7 @@
   "quota.ago.days": "{days}d ago",
   "quota.reset.unknown": "Reset time unknown",
   "quota.reset.soon": "Resets soon",
-  "quota.reset.due": "Past reset, not refreshed yet",
+  "quota.reset.due": "Reset time passed",
   "quota.reset.in": "Resets in {duration}",
   "quota.pace.over": "+{points} pp over pace",
   "quota.pace.expected": "At an even pace, {percent}% would be left by now",
