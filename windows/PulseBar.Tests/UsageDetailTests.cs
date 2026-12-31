@@ -362,7 +362,14 @@ public sealed class UsageDetailTests : ChineseTests
     }
 
     /// 选了还没算好时，不拿别的时间的数字顶替，也不能导出；算好以后文件名写首尾日，内容和页面一样。
-    [Fact] public async Task ThePageSwitchesPeriodsWhole()
+    [Fact] public void ThePageSwitchesPeriodsWhole()
+    {
+        var previousZone = Clock.Zone.Id;
+        try { SettingsWindowTests.OnWindowThread(SwitchPeriods); }
+        finally { Clock.Use(previousZone); }
+    }
+
+    static async Task SwitchPeriods()
     {
         var (data, logs) = (Temp(), Temp());
         File.WriteAllText(Path.Combine(data, "settings.json"), JsonSerializer.Serialize(new Settings { CustomUsage = [new("mine", LogKind.Claude, "Mine", "claude", logs, Custom: true)], DisabledUsage = ["claude", "codex", "agy", "copilot", "kimi", "opencode"], TimeZone = "UTC", Language = "zh-CN" }));
@@ -376,17 +383,30 @@ public sealed class UsageDetailTests : ChineseTests
         using var state = new AppState(data) { RunningWslForUsage = () => new HashSet<string>() };
         await state.RefreshUsage();
         Eq("默认 7 天", (state.WantedPeriod, state.Usage.Totals(7).Tokens), ((UsagePeriod?)null, 7L));
-        state.ShowPeriod(UsagePeriod.Custom(from, from));
+        async Task Show(UsagePeriod? period)
+        {
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Changed() { if (state.UsagePeriod == period) ready.TrySetResult(); }
+            state.Changed += Changed;
+            try
+            {
+                state.ShowPeriod(period);
+                await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            finally { state.Changed -= Changed; }
+        }
+
+        // 和点击后立即重画一样，在交还界面线程前检查，合计结果此时还没发布。
+        var shown = Show(UsagePeriod.Custom(from, from));
         Assert.False(state.CanExport(7));
         Assert.Null(state.PeriodUsage);
-        for (var i = 0; i < 500 && state.UsagePeriod is null; i++) await Task.Delay(10);
+        await shown;
         Eq("只有那一天", state.PeriodUsage!.Totals(state.PeriodUsage.Count).Tokens, 100L);
         Eq("快捷范围不受影响", state.Usage.Totals(7).Tokens, 7L);
         var (name, csv) = await state.UsageCsv(7);
         Eq("文件名", name, $"PulseBar-{from:yyyy-MM-dd}.csv");
         Eq("内容", Encoding.UTF8.GetString(csv).Split("\r\n", StringSplitOptions.RemoveEmptyEntries)[1..].Select(l => l.Split(',')[6]), new[] { "100" });
-        state.ShowPeriod(null);
-        for (var i = 0; i < 500 && state.UsagePeriod is not null; i++) await Task.Delay(10);
+        await Show(null);
         Assert.Null(state.PeriodUsage);
         Assert.StartsWith($"PulseBar-{today.AddDays(-6):yyyy-MM-dd}_", (await state.UsageCsv(7)).Name);
     }
