@@ -1,0 +1,49 @@
+{
+  "version":1, "resultScoped":true, "writtenAt":1799999995,
+  "sources": [
+    {"id":"private-0", "provider":"minimax", "name":"private", "readAt":1799999962, "partial":false,
+     "windows": [
+       {"id":"private-A-5h", "period":"5h", "name":"private", "remaining":81},
+       {"id":"private-B-5h", "period":"day", "name":"private", "remaining":66},
+       {"id":"private-B-weekly", "period":"week", "name":"private", "remaining":45, "resetsAt":1800007200},
+       {"id":"private-A-weekly", "period":"week", "name":"private", "remaining":29, "resetsAt":1800007200}
+     ]},
+    {"id":"private-1", "provider":"antigravity", "name":"private", "readAt":1799999962, "partial":false,
+     "windows": [
+       {"id":"3p-5h", "period":"5h", "name":"private", "remaining":72},
+       {"id":"gemini-weekly", "period":"week", "name":"private", "remaining":63},
+       {"id":"gemini-5h", "period":"5h", "name":"private", "remaining":91},
+       {"id":"3p-weekly", "period":"week", "name":"private", "remaining":44},
+       {"id":"gemini-argon-wtu-weekly", "period":"week", "name":"private", "remaining":14}
+     ]},
+    {"id":"private-2", "provider":"claude", "name":"private", "readAt":1799999962, "partial":true, "partialReason":"reset_credits",
+     "windows": [
+       {"id":"5h", "period":"5h", "name":"private", "remaining":72},
+       {"id":"weekly", "period":"week", "name":"private", "remaining":43}
+     ]},
+    {"id":"private-3", "provider":"claude", "name":"private", "readAt":1799999962, "partial":true,
+     "windows": [
+       {"id":"5h", "period":"5h", "name":"private", "remaining":86},
+       {"id":"weekly", "period":"week", "name":"private", "remaining":49}
+     ]},
+    {"id":"private-4", "provider":"minimax", "name":"private", "readAt":1799999962, "partial":false,
+     "windows": [
+       {"id":"MiniMax-M3-weekly", "period":"week", "name":"private", "remaining":55},
+       {"id":"general-5h", "period":"day", "name":"private", "remaining":19},
+       {"id":"general-weekly", "period":"week", "name":"private", "remaining":23}
+     ]},
+    {"id":"private-5", "provider":"antigravity", "name":"private", "readAt":1799999962, "partial":true, "partialReason":"private\nraw",
+     "windows": [
+       {"id":"weekly", "period":"week", "name":"private", "remaining":41},
+       {"id":"private-3p-weekly", "period":"week", "name":"private", "remaining":76}
+     ]},
+    {"id":"private-6", "provider":"codex", "name":"private", "readAt":1799999962, "partial":true, "partialReason":"remote_amounts",
+     "windows": [
+       {"id":"primary", "period":"5h", "name":"private", "remaining":12}
+     ]},
+    {"id":"private-7", "provider":"codex", "name":"private", "readAt":1799999962, "partial":true, "partialReason":"amount_scope",
+     "windows": [
+       {"id":"secondary", "period":"week", "name":"private", "remaining":18}
+     ]}
+  ]
+}

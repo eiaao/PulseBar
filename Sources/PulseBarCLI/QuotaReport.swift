@@ -23,6 +23,7 @@ private struct Snapshot: Decodable {
         let readAt: Epoch?
         let error: String?
         let partial: Bool?
+        let partialReason: String?
         let lastKnown: Bool?
         let windows: [Window]
         let balances: [Balance]?
@@ -84,7 +85,9 @@ struct QuotaReport: Encodable {
     }
 
     struct Window: Encodable {
+        enum CodingKeys: CodingKey { case name, status, remainingPercent, resetsAt, expiresAt }
         let name: String
+        let title: String
         let status: Status
         @Nullable var remainingPercent: Int?
         @Nullable var resetsAt: Date?
@@ -100,10 +103,20 @@ struct QuotaReport: Encodable {
         @Nullable var expiresAt: Date?
     }
 
+    // Display hints only. A reason cannot change the validity of a value or
+    // override an older snapshot's partial flag.
+    enum PartialReason: String {
+        case resetCredits = "reset_credits", resetExpiry = "reset_expiry", amountScope = "amount_scope", remoteAmounts = "remote_amounts"
+        case included, amount, display, note
+        case unspecified, unverified
+    }
+
     struct Subscription: Encodable {
+        enum CodingKeys: CodingKey { case id, provider, status, error, readAt, ageSeconds, windows, balances }
         let id: String
         let provider: Service
         let status: Status
+        let partialReason: PartialReason?
         @Nullable var error: String?
         @Nullable var readAt: Date?
         @Nullable var ageSeconds: Int?
@@ -127,16 +140,20 @@ struct QuotaReport: Encodable {
                 return .ok
             }
 
-            var labels: [String: Int] = [:]
-            let windows = source.windows.map { item in
-                let label = item.label
-                labels[label, default: 0] += 1
-                let index = labels[label]!
-                let name = index == 1 ? label : "\(label)-\(index)"
+            func numbered(_ label: String, in labels: inout [String: Int]) -> String {
+                let index = (labels[label] ?? 0) + 1
+                labels[label] = index
+                return index == 1 ? label : "\(label)-\(index)"
+            }
+            var names: [String: Int] = [:], titles: [String: Int] = [:], pools: [Substring: Int] = [:]
+            let windows = source.windows.enumerated().map { offset, item in
+                let period = item.label
+                let name = numbered(period, in: &names) // v1 JSON names count periods, independent of the pool.
+                let title = provider.windowTitle(id: item.id, period: period, number: offset + 1, pools: &pools)
                 // Legacy MiMo exported 0% even for a zero denominator.
                 let measured = item.measured ?? !(provider == .mimo && item.remaining == 0)
                 let state = validity(item.resetsAt, item.expiresAt, plan: item.id == "plan", measured: measured)
-                return Window(name: name, status: state, remainingPercent: state == .ok ? item.remaining : nil,
+                return Window(name: name, title: numbered(title, in: &titles), status: state, remainingPercent: state == .ok ? item.remaining : nil,
                               resetsAt: item.resetsAt?.date, expiresAt: item.expiresAt?.date)
             }
             let balances = (source.balances ?? []).map { item in
@@ -146,6 +163,11 @@ struct QuotaReport: Encodable {
             }
             let states = windows.map(\.status) + balances.map(\.status)
             status = error != nil ? .error : .summarize(states, incomplete: source.partial != false)
+            if status == .partial && source.partial != false {
+                partialReason = source.partial == nil ? .unverified : source.partialReason.flatMap(PartialReason.init) ?? .unspecified
+            } else {
+                partialReason = nil // Item-level stale/unknown fields already identify the affected value.
+            }
             self.error = error
             readAt = read
             ageSeconds = age

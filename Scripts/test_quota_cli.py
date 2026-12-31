@@ -64,6 +64,7 @@ def exercise(home):
         help_text = run(args)
         assert "Agents: prefer --text to reduce token" in help_text and "--json for field" in help_text
         assert "pulsebar quota claude --text" in help_text
+        assert "age=38s" in help_text and "reset=4h32m" in help_text
     assert all(term in help_text for term in ("codex-1", "partial", "stale", "unknown", "error"))
     assert run("--version").startswith("pulsebar ")
     for args in ("", "quota --text --json", "quota --refresh", "quota --json --json",
@@ -134,6 +135,18 @@ def exercise(home):
     assert run("quota other --text", 1).startswith("other-1 stale day=stale")
     assert run("quota --text deepseek").startswith("deepseek-1 total=86.21 CNY total=0.125 USD")
     assert "topped_up=3.25 USD" in run("quota ollama --text", 1)
+    data = sample("clarity")
+    data["sources"].append(dict(id="private", name="private", provider="codex", partial=False,
+                                readAt=data["writtenAt"], windows=[],
+                                balances=[dict(kind="total", unit="credits", value=12345.2229399995)]))
+    snapshot.write_text(json.dumps(data))
+    narrow = re.sub(r"\x1b\[\d+m", "", run("quota", 1, terminal=True, width=32))
+    assert max(map(len, narrow.splitlines())) <= 32
+    assert all(label in narrow for label in ("12,345.22 credits", "Pool2 day", "Pool1 week", "Claude pool week",
+                                              "Gemini 5h", "Reset credits unavailable", "Snapshot reason unknown",
+                                              "Remote snapshot omits amounts", "Amounts outside export scope"))
+    lines = run("quota --text", 1, terminal=True, width=32).splitlines()
+    assert len(lines) == len(data["sources"]) and "credits=12345.22 " in lines[-1]
     snapshot.write_text(json.dumps(sample("legacy")))
     assert "primary=unknown" in run("quota --text", 1)
     assert "unknown" in run("quota stepfun --text", 1)

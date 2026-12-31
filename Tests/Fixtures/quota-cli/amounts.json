@@ -1,6 +1,30 @@
 [
   {
     "provider": "codex",
+    "response": "{\"rate_limit\":{\"primary_window\":{\"used_percent\":14}},\"credits\":{\"has_credits\":true,\"balance\":\"12345.2229399995\"}}",
+    "expected": ["12345.2229399995"],
+    "amountText": "credits=12345.22",
+    "humanCredits": "12,345.22",
+    "exit": 0
+  },
+  {
+    "provider": "codex",
+    "response": "{\"rate_limit\":{\"primary_window\":{\"used_percent\":14}},\"credits\":{\"has_credits\":true,\"balance\":42.123456789123}}",
+    "expected": ["42.123456789123"],
+    "amountText": "credits=42.12",
+    "humanCredits": "42.12",
+    "exit": 0
+  },
+  {
+    "provider": "codex",
+    "response": "{\"rate_limit\":{\"primary_window\":{\"used_percent\":14}},\"credits\":{\"has_credits\":true,\"balance\":\"0.0001\"}}",
+    "expected": ["0.0001"],
+    "amountText": "credits=<0.01",
+    "humanCredits": "<0.01",
+    "exit": 0
+  },
+  {
+    "provider": "codex",
     "response": "{\"rate_limit\":{\"primary_window\":{\"used_percent\":14,\"reset_after_seconds\":16320},\"secondary_window\":{\"used_percent\":45,\"reset_after_seconds\":475200}},\"credits\":{\"has_credits\":true,\"unlimited\":false,\"balance\":\"10.25\"}}",
     "expected": ["10.25"],
     "amountText": "credits=10.25",

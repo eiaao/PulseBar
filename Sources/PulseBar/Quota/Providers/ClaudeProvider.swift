@@ -191,10 +191,10 @@ struct ClaudeProvider: QuotaProvider {
             if resetRejectedFallback {
                 snapshot.resetCredits = previous?.resetCredits ?? []
                 notes.append(LocalizedMessage("provider.claude.resetsRejected"))
-            } else if let cedar = usage.cedar_ember {
+            } else if let cedar = usage.cedar_ember, let eligible = cedar.eligible {
                 snapshot.resetCredits = resetCredits(from: cedar, now: now)
                 snapshot.resetsReadAt = now
-                if cedar.eligible != true {
+                if !eligible {
                     notes.append(LocalizedMessage("provider.claude.resetsIneligible", ["reason": cedar.ineligible_reason.map(LocalizedMessage.verbatim) ?? LocalizedMessage("error.noReason")]))
                 }
             } else {

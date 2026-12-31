@@ -12,8 +12,14 @@ struct StatusFile: Encodable, Equatable {
         let error: SyncState.Failure?
         let windows: [Window]
         let partial: Bool
+        let partialReason: PartialReason?
         let lastKnown: Bool?
         let balances: [QuotaBalance]?
+    }
+
+    enum PartialReason: String, Encodable {
+        case resetCredits = "reset_credits", resetExpiry = "reset_expiry", amountScope = "amount_scope", remoteAmounts = "remote_amounts"
+        case included, amount, display, note
     }
 
     struct Window: Encodable, Equatable {
@@ -47,12 +53,7 @@ struct StatusFile: Encodable, Equatable {
             let snapshot = entry.state.snapshot
             let amounts = snapshot.map { Self.amounts($0, provider: entry.descriptor.id) } ?? []
             let balances = includeBalances ? amounts.filter { ["CNY", "USD", "EUR", "credits"].contains($0.unit) && $0.value.isFinite } : []
-            // 旧版月套餐只存了另购余额的数值。不能从百分比或显示文本倒推套餐金额。
-            let missingIncluded = entry.descriptor.id == "ollama" && snapshot?.windows.contains { $0.id == "monthly" } == true
-                && !balances.contains { $0.kind == .included }
-            // 同步不带数值余额、到期时间或全部备注。不能断言远端结果完整。
-            let partial = entry.merged?.resultDevice != nil || snapshot?.notes.isEmpty == false
-                || missingIncluded || amounts.count != balances.count || (snapshot?.balances.isEmpty == false && balances.isEmpty)
+            let reason = Self.partialReason(entry, amounts: amounts, balances: balances, includeBalances: includeBalances)
             // Qoder 的到期日是套餐的有效期，不作为周期重置或改变历史记录。
             let planEnd = entry.descriptor.id == "qoder" ? amounts.first { $0.kind == .included }?.expiresAt : nil
             return Source(
@@ -62,7 +63,8 @@ struct StatusFile: Encodable, Equatable {
                     Window(id: $0.id, name: $0.label.short.text, remaining: Int($0.remainingPercent.rounded()),
                            resetsAt: $0.resetsAt?.seconds, expiresAt: ($0.expiresAt ?? ($0.id == "plan" ? planEnd : nil))?.seconds,
                            period: Self.period($0), measured: $0.measured)
-                }, partial: partial, lastKnown: entry.staleAt == nil ? nil : true, balances: balances.isEmpty ? nil : balances
+                }, partial: reason != nil, partialReason: entry.readingFailure == nil ? reason : nil,
+                lastKnown: entry.staleAt == nil ? nil : true, balances: balances.isEmpty ? nil : balances
             )
         }
         today = usageReadAt.flatMap { readAt in
@@ -70,6 +72,37 @@ struct StatusFile: Encodable, Equatable {
                 Today(date: $0.formatted(Date.ISO8601FormatStyle(timeZone: calendar.timeZone).year().month().day()), tokens: usage.totals(last: 1).tokens, readAt: readAt.seconds)
             }
         }
+    }
+
+    /// 只解释获选读数。导出一个可核实的原因，不带备注参数、金额或设备信息。
+    private static func partialReason(_ entry: QuotaStore.Entry, amounts: [QuotaBalance], balances: [QuotaBalance],
+                                      includeBalances: Bool) -> PartialReason? {
+        guard let snapshot = entry.state.snapshot else { return nil }
+        let provider = entry.descriptor.id
+        // 同步保留窗口和 Claude 的重置卡查询失败标志，不传数值余额。
+        // Codex 明确不限额时没有应导出的积分数值。只认来源生成的固定词条。
+        let unlimited = provider == "codex" && snapshot.balances.count == 1 && snapshot.balances[0].value.key == "provider.codex.creditsUnlimited"
+        let windowsOnly = ["claude", "antigravity", "minimax"].contains(provider) || unlimited
+        if entry.merged?.resultDevice != nil && !windowsOnly { return .remoteAmounts }
+        if !includeBalances && !amounts.isEmpty { return .amountScope }
+        // 旧版月套餐只存了另购余额。不能从百分比或显示文本倒推套餐金额。
+        if provider == "ollama", snapshot.windows.contains(where: { $0.id == "monthly" }),
+           !balances.contains(where: { $0.kind == .included }) { return .included }
+        if amounts.count != balances.count { return .amount }
+        for note in snapshot.notes {
+            switch note.key {
+            case "provider.claude.resetsIneligible" where provider == "claude": continue
+            case "provider.claude.resetsPending", "provider.claude.resetsRejected", "provider.claude.resetsMissing",
+                 "provider.credit.unreadable": return .resetCredits
+            case "provider.credit.expiryUnreadable": return .resetExpiry
+            default: return .note
+            }
+        }
+        // Claude Extra usage 是累计消费，不是应导出的剩余金额。
+        if balances.isEmpty, !unlimited, snapshot.balances.contains(where: { provider != "claude" || $0.label.key != "provider.claude.extraUsage" }) {
+            return .display
+        }
+        return nil
     }
 
     private static func amounts(_ snapshot: ProviderSnapshot, provider: String) -> [QuotaBalance] {

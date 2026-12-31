@@ -57,7 +57,8 @@ UTF-8 的 JSON。时间都是 UTC 秒。**没有值的字段不写**，不写 `n
 | `windows[].remaining` | 是 | 剩余百分比，0 到 100 的整数，和面板上的数字一致 |
 | `windows[].resetsAt` | 否 | 重置时间，厂商没给就没有 |
 | `sources[].lastKnown` | 否 | Mac 仅在结果来自已离线的设备时写 true。即使时间戳看起来很新也属于旧值 |
-| `sources[].partial` | 否 | Mac 新增。有备注、来自远端或有未导出的余额时为 true。旧快照缺失时不能确认来源完整 |
+| `sources[].partial` | 否 | 获选结果有未能提供的额度信息或需提示的备注时为 true。旧快照缺失此字段时不能确认完整性 |
+| `sources[].partialReason` | 否 | 仅给出一个可核实的原因码。可选值为 `reset_credits`、`reset_expiry`、`amount_scope`、`remote_amounts`、`included`、`amount`、`display`、`note`。不写备注原文。见 [CLI 判定规则](quota-cli.zh-CN.md#判定顺序) |
 | `sources[].windows[].period` | 否 | Mac 新增。已识别的周期，如 `5h`、`week`，不依赖界面语言 |
 | `sources[].windows[].expiresAt` | 否 | Mac 新增。额度到期的 UTC 秒，与重置不同 |
 | `sources[].windows[].measured` | 否 | Mac 新增。MiMo 有有效分母时为 true。false 时不能采用占位百分比 |

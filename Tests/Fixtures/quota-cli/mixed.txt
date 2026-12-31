@@ -3,5 +3,5 @@ codex-1 error=network 5h=error reset=2m0s credits=error age=38s
 stepfun-1 stale plan=stale expired balance=stale credits expired age=38s
 deepseek-1 stale total=stale USD age=20m1s
 kimi-1 unknown age=unknown
-codex-2 partial left 5h=90% age=38s
+codex-2 partial=unspecified left 5h=90% age=38s
 other-1 error=other age=unknown

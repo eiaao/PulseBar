@@ -30,7 +30,7 @@ struct QuotaCLITests {
         #expect(qoder.status == .unknown && qoder.subscriptions.first?.balances.first?.value == nil)
     }
 
-    @Test(arguments: ["current", "mixed", "legacy", "edges"])
+    @Test(arguments: ["current", "mixed", "legacy", "edges", "clarity"])
     func shared(_ name: String) throws {
         func load(_ suffix: String) throws -> Data { try Data(contentsOf: fixtures.appending(path: "\(name).\(suffix)")) }
         let report = try QuotaReport(data: load("status.json"), provider: nil, now: now)

@@ -96,6 +96,73 @@ import Testing
         }
     }
 
+    @Test func windowPoolsAndCompletenessAfterMerge() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        func check(_ provider: String, _ snapshot: ProviderSnapshot, remote: Bool, partial: String? = nil) throws -> String {
+            let member = try entry(UUID(), provider, snapshot)
+            let state = SyncState(me: "r", scannedAt: nil, sources: [member.source], states: [member.id: member.state],
+                                  links: [:], usage: .init(), asOf: [:])
+            let device = SyncDevice(id: "r", name: "private", os: "windows", app: "1", syncedAt: now, clockOffset: 0, state: state)
+            let merger = QuotaMerger(me: "local", localName: "private", devices: remote ? [device] : [], links: [:], overrides: [:], now: now)
+            let source = try export(merger.entries(remote ? [] : [member], usageLinks: [:]))
+            #expect(source.windows.map(\.id) == snapshot.windows.map(\.id))
+            #expect(source.partial == (partial != nil), "\(provider) remote=\(remote)")
+            #expect(source.balances == nil)
+            let text = try run("--text", exit: partial == nil ? 0 : 1)
+            if let partial { #expect(text.contains("partial=\(partial) ")) }
+            return text
+        }
+
+        let start = Int(now.timeIntervalSince1970) * 1000
+        let mini = try MiniMaxProvider().parse(Data(#"""
+        {"model_remains":[
+            {"model_name":"private-A","current_interval_remaining_percent":80,"current_weekly_remaining_percent":70,
+             "weekly_end_time":\#(start + 604800000)},
+            {"model_name":"private-B","start_time":\#(start),"end_time":\#(start + 86400000),"weekly_end_time":\#(start + 604800000),
+             "current_interval_remaining_percent":60,"current_weekly_remaining_percent":50}
+        ]}
+        """#.utf8), now: now)
+        let agy = try AntigravityProvider().parse(
+            #"{"groups":[{"buckets":[{"id":"gemini-5h","remainingFraction":0.8},{"id":"gemini-weekly","remainingFraction":0.7},{"id":"3p-5h","remainingFraction":0.6},{"id":"3p-weekly","remainingFraction":0.5}]}]}"#, now: now)
+        func claude(_ extra: String) throws -> ProviderSnapshot {
+            let json = #"{"five_hour":{"utilization":20},"seven_day":{"utilization":30},\#(extra)}"#
+            let usage = try JSONDecoder().decode(ClaudeProvider.UsageResponse.self, from: Data(json.utf8))
+            return try ClaudeProvider().buildSnapshot(usage: usage, plan: nil, withResets: true, queriedResets: true, previous: nil, now: now)
+        }
+        let spent = try claude(#""cedar_ember":{"eligible":true},"spend":{"enabled":true,"used":{"amount_minor":12345}}"#)
+        let missing = try claude(#""cedar_ember":null"#)
+        for remote in [false, true] {
+            let minimax = try check("minimax", mini, remote: remote)
+            #expect(minimax.contains("pool1-5h=80% pool1-week=70% reset="))
+            #expect(minimax.contains("pool2-day=60% reset=") && minimax.contains("pool2-week=50% reset="))
+            let antigravity = try check("antigravity", agy, remote: remote)
+            #expect(antigravity.contains("gemini-5h=80% gemini-week=70% claude-pool-5h=60% claude-pool-week=50%"))
+            #expect(try check("claude", spent, remote: remote).contains("claude-1 left 5h=80% week=70%"))
+            _ = try check("claude", missing, remote: remote, partial: "reset_credits")
+            #expect(try run(nil, exit: 1).contains("Reset credits unavailable"))
+        }
+        _ = try check("claude", claude(#""cedar_ember":{"eligible":false,"ineligible_reason":"private"}"#), remote: false)
+        _ = try check("claude", claude(#""cedar_ember":{}"#), remote: false, partial: "reset_credits")
+
+        let data = Data(#"{"rate_limit":{"primary_window":{"used_percent":10}},"credits":{"has_credits":true,"balance":"42.123456789123"}}"#.utf8)
+        let usage = try JSONDecoder().decode(CodexProvider.UsageResponse.self, from: data)
+        let codex = try CodexProvider().reading(from: usage, now: now)
+        let remote = try check("codex", codex, remote: true, partial: "remote_amounts")
+        #expect(!remote.contains("42.12"))
+        let restricted = StatusFile(entries: [try entry(UUID(), "codex", codex)], usage: .empty, usageReadAt: nil,
+                                    calendar: .current, now: now, includeBalances: false)
+        try restricted.write(to: directory.appending(path: "status.json"))
+        let line = try run("--text", exit: 1)
+        #expect(line.contains("partial=amount_scope") && !line.contains("42.12"))
+        let unlimited = Data(#"{"rate_limit":{"primary_window":{"used_percent":10}},"credits":{"unlimited":true}}"#.utf8)
+        let plan = try JSONDecoder().decode(CodexProvider.UsageResponse.self, from: unlimited)
+        for remote in [false, true] {
+            _ = try check("codex", CodexProvider().reading(from: plan, now: now), remote: remote)
+        }
+    }
+
     @Test func remoteOfflineOrReset() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -156,7 +223,7 @@ import Testing
             let provider, response: String
             let subscription: String?
             let expected: [String]
-            let amountText: String?
+            let amountText, humanCredits: String?
             let exit: Int32
         }
         struct Report: Decodable {
@@ -207,7 +274,8 @@ import Testing
             let human = try run(nil, exit: row.exit)
             let text = try run("--text", exit: row.exit)
             if let amountText = row.amountText { #expect(text.contains(" \(amountText) age="), "\(text)") }
-            if provider == "codex" { #expect(human.contains("Codex #1  \(expected[0]) credits"), "\(human)") }
+            if provider == "codex" { #expect(human.contains("Codex #1  \(row.humanCredits ?? expected[0]) credits"), "\(human)") }
+            if row.humanCredits != nil { continue } // 两种积分文本分别与样例比，只有 JSON 保留全部小数。
             for value in expected {
                 #expect(human.contains(" \(value) "), "\(provider) \(human)")
                 #expect(text.contains("=\(value) "), "\(provider) \(text)")
