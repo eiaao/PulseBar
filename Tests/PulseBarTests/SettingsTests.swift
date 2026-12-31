@@ -90,7 +90,7 @@ import Testing
     @Test(.serialized, arguments: [[5, 110], [20, 40, 60, 80, 110]]) func draggingARowMovesIt(distances: [Double]) async throws {
         let store = makeStore()
         let ids = try ["claude", "codex", "kimi", "glm"].map { try add($0, used: 10, to: store) }
-        let page = NSHostingView(rootView: SubscriptionsPane(store: store, usage: UsageSourceConfig(), editing: .constant(nil), add: {}).frame(width: 552, height: 600))
+        let page = NSHostingView(rootView: SubscriptionsPane(store: store, usage: UsageSourceConfig(), names: [:], editing: .constant(nil), add: {}).frame(width: 552, height: 600))
         // 窗口放在屏幕外面，不动真的鼠标；没排上去的窗口收不到拖动。
         let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 552, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

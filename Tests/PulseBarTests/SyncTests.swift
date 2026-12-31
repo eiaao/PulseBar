@@ -1172,7 +1172,7 @@ struct MergedQuotaTests {
         let card = try #require(merge([], [remote("r1", "claude", snapshot(97, at: now - 86400, resetsAt: now - 60))]).first)
         #expect(card.state.snapshot?.windows.isEmpty == true)
         #expect(card.merged?.expired.map(\.id) == ["weekly"])
-        #expect(card.tightestRemaining == nil)
+        #expect(card.tightestRemaining(at: now) == nil)
         #expect(card.historyWindows.map(\.id) == ["weekly"]) // 历史还在
         #expect(card.merged?.devices.map(\.isRecent) == [true]) // 额度旧，但机器在线
         #expect(card.staleAt == nil)

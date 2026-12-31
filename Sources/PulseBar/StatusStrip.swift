@@ -168,7 +168,7 @@ extension AppState.QuotaSlot {
     @MainActor private func note(at now: Date, among pins: [QuotaPin]) -> String? {
         var parts: [String] = []
         if let pin {
-            if pins.contains(where: { $0.source != pin.source && $0.provider == pin.provider && $0.label.short == pin.label.short }) { parts.append(String((entry?.title ?? pin.title).prefix(8))) }
+            if pins.contains(where: { $0.source != pin.source && $0.provider == pin.provider && $0.label.short == pin.label.short }) { parts.append(Self.short(name, among: pins.filter { $0.source != pin.source }.map(\.title))) }
             parts.append(pin.label.short.text)
         }
         switch reading?.state {
@@ -180,18 +180,27 @@ extension AppState.QuotaSlot {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    @MainActor var name: String {
-        t("quota.tightestWindow", ["source": entry?.title ?? pin!.title, "window": pin?.label ?? reading!.window.label])
+    /// 状态栏里最多写 8 个字。开头和别的一样：有电脑名就写电脑名，没有就留头尾，编号在后面。
+    private static func short(_ name: String, among others: [String]) -> String {
+        func start(_ name: String) -> String { name.prefix(8).trimmingCharacters(in: CharacterSet(charactersIn: " ·")) }
+        guard name.count > 8, others.contains(where: { start($0) == start(name) }) else { return start(name) }
+        let parts = name.components(separatedBy: " · ")
+        if parts.count > 1 { return short(parts.last!, among: others.map { $0.components(separatedBy: " · ").last! }) }
+        return "\(name.prefix(4).trimmingCharacters(in: .whitespaces))…\(name.suffix(3).trimmingCharacters(in: .whitespaces))"
+    }
+
+    @MainActor var title: String {
+        t("quota.tightestWindow", ["source": name, "window": pin?.label ?? reading!.window.label])
     }
 
     /// 哪个来源的哪个窗口，现在是多少，或者上次是多少。
     @MainActor func summary(at now: Date) -> String {
-        guard let reading else { return t("statusBar.tip.none", ["name": name]) }
+        guard let reading else { return t("statusBar.tip.none", ["name": title]) }
         let ago = QuotaFormat.shortAgo(reading.readAt, now: now), percent = Int(reading.window.remainingPercent.rounded())
         return switch reading.state {
-        case .current: t("statusBar.tip.current", ["name": name, "percent": percent])
-        case .lastKnown: t("statusBar.tip.lastKnown", ["name": name, "percent": percent, "ago": ago])
-        case .awaiting: t("statusBar.tip.awaiting", ["name": name, "ago": ago])
+        case .current: t("statusBar.tip.current", ["name": title, "percent": percent])
+        case .lastKnown: t("statusBar.tip.lastKnown", ["name": title, "percent": percent, "ago": ago])
+        case .awaiting: t("statusBar.tip.awaiting", ["name": title, "ago": ago])
         }
     }
 

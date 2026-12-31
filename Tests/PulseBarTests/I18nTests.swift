@@ -253,7 +253,7 @@ import Testing
         let json = #"{"fetchedAt":0,"windows":[{"id":"MiniMax-M3-5h","label":\#(label),"usedPercent":20,"duration":10800},{"id":"MiniMax-M3-weekly","label":"MiniMax-M3 每周","usedPercent":60,"duration":604800}],"resetCredits":[],"balances":[],"notes":[]}"#
         let snapshot = try JSONDecoder().decode(ProviderSnapshot.self, from: Data(json.utf8))
         #expect(snapshot.windows.map(\.id) == ["MiniMax-M3-5h", "MiniMax-M3-weekly"])
-        let layout = snapshot.windowLayout
+        let layout = snapshot.windowLayout(at: .distantPast)
         guard case .list = layout.mode else {
             Issue.record("Expected list, got \(layout.mode)")
             return
@@ -311,8 +311,8 @@ import Testing
     @Test func legacySnapshotKeepsLayout() throws {
         let json = #"{"fetchedAt":0,"windows":[{"id":"gemini-5h","label":"Gemini 5 小时","usedPercent":1,"duration":18000},{"id":"gemini-weekly","label":"Gemini 每周","usedPercent":2,"duration":604800},{"id":"3p-5h","label":"Claude 池 5 小时","usedPercent":3,"duration":18000},{"id":"3p-weekly","label":"Claude 池每周","usedPercent":4,"duration":604800}],"resetCredits":[],"balances":[],"notes":["旧备注"]}"#
         let snapshot = try JSONDecoder().decode(ProviderSnapshot.self, from: Data(json.utf8))
-        guard case let .multiPool(pools, _) = snapshot.windowLayout.mode else {
-            Issue.record("Expected multiPool, got \(snapshot.windowLayout.mode)")
+        guard case let .multiPool(pools, _) = snapshot.windowLayout(at: .distantPast).mode else {
+            Issue.record("Expected multiPool, got \(snapshot.windowLayout(at: .distantPast).mode)")
             return
         }
         #expect(pools.map { $0.displayPoolName.text(in: "en-US") } == ["Gemini", "Claude"])
@@ -341,7 +341,7 @@ import Testing
             let windows = [hours, 168].map { hours in
                 QuotaWindow(id: "limit-\(Int(hours))", label: WindowNaming.label(forDuration: hours * 3600), usedPercent: 10, resetsAt: nil, duration: hours * 3600)
             }
-            return QuotaWindowLayout.build(from: windows)
+            return QuotaWindowLayout.build(from: windows, at: .distantPast)
         }
         func headings(_ layout: QuotaWindowLayout, _ language: String) -> [[String]] {
             [layout.headings.map { $0.short.text(in: language) }, layout.headings.map { $0.text(in: language) }] // 磁贴、详情
@@ -372,9 +372,9 @@ import Testing
         let json = #"{"base_resp":{"status_code":0},"model_remains":[{"model_name":"MiniMax-M3","current_interval_remaining_percent":80,"start_time":1800000000000,"end_time":1800010800000,"current_weekly_remaining_percent":40}]}"#
         let snapshot = try MiniMaxProvider().parse(Data(json.utf8), now: Date(timeIntervalSince1970: 1_800_000_000))
         #expect(snapshot.windows.map { $0.label.text(in: "en-US") } == ["MiniMax-M3 3-hour", "MiniMax-M3 weekly"])
-        #expect(snapshot.windowLayout.headings.map { $0.short.text(in: "en-US") } == ["M3 3h", "M3 wk"])
-        guard case .list = snapshot.windowLayout.mode else {
-            Issue.record("Expected list, got \(snapshot.windowLayout.mode)")
+        #expect(snapshot.windowLayout(at: .distantPast).headings.map { $0.short.text(in: "en-US") } == ["M3 3h", "M3 wk"])
+        guard case .list = snapshot.windowLayout(at: .distantPast).mode else {
+            Issue.record("Expected list, got \(snapshot.windowLayout(at: .distantPast).mode)")
             return
         }
     }

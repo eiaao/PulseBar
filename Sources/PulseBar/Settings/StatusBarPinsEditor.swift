@@ -26,9 +26,9 @@ struct StatusBarPinsEditor: View {
             ForEach(state.panelEntries.filter { !$0.historyWindows.isEmpty }) { entry in
                 Menu {
                     ForEach(entry.historyWindows) { window in
-                        let pinned = state.statusBarPins.first { entry.contains($0.source, me: state.sync.me) && $0.find(in: entry.historyWindows)?.id == window.id }
-                        Toggle(window.label.text, isOn: Binding(get: { pinned != nil }, set: { _ in
-                            if let pinned { state.statusBarPins.removeAll { $0.id == pinned.id } } else { state.pin(window, of: entry) }
+                        let pins = state.pins(of: window, in: entry)
+                        Toggle(window.label.text, isOn: Binding(get: { !pins.isEmpty }, set: { _ in
+                            if pins.isEmpty { state.pin(window, of: entry) } else { state.unpin(pins) }
                         }))
                     }
                 } label: {
@@ -40,11 +40,9 @@ struct StatusBarPinsEditor: View {
         .disabled(state.panelEntries.allSatisfy(\.historyWindows.isEmpty))
     }
 
-    /// 同一家有几个账号、又没起名字的，加上来自哪台电脑或站点才分得清。
+    /// 重名的再加上站点或套餐，方便认。
     private func name(_ entry: QuotaStore.Entry) -> String {
-        guard state.entries.contains(where: { $0.id != entry.id && $0.title == entry.title }) else { return entry.title }
-        let origin = entry.regionName?.text ?? entry.state.snapshot?.account ?? entry.merged?.deviceNames
-        return [entry.title, origin ?? entry.state.snapshot?.plan].compactMap(\.self).joined(separator: " · ")
+        entry.distinctName == nil ? entry.name : [entry.name, entry.regionName?.text ?? entry.state.snapshot?.plan].compactMap(\.self).joined(separator: " · ")
     }
 
     private func row(_ slot: AppState.QuotaSlot, now: Date) -> some View {
@@ -72,5 +70,5 @@ struct StatusBarPinsEditor: View {
         }
     }
 
-    private func remove(_ pin: QuotaPin) { state.statusBarPins.removeAll { $0.id == pin.id } }
+    private func remove(_ pin: QuotaPin) { state.unpin([pin]) }
 }

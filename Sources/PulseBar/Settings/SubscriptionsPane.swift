@@ -4,6 +4,8 @@ import SwiftUI
 struct SubscriptionsPane: View {
     let store: QuotaStore
     let usage: UsageSourceConfig
+    /// 重名的有编号，和别处写的一样。
+    let names: [UUID: String]
     /// 从“去处理”进来时，直接打开这个来源的编辑框。
     @Binding var editing: UUID?
     let add: () -> Void
@@ -29,7 +31,7 @@ struct SubscriptionsPane: View {
         .sheet(item: $sheet) { QuotaSourceEditor(store: store, usage: usage, descriptor: $0.descriptor, existing: $0.source) }
         .confirmationDialog(t("quotaSources.page.removeTitle"), isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
                             presenting: pendingRemoval) { entry in
-            Button(t("quotaSources.removeAction", ["source": entry.title]), role: .destructive) { store.remove(entry.id) }
+            Button(t("quotaSources.removeAction", ["source": names[entry.id] ?? entry.title]), role: .destructive) { store.remove(entry.id) }
         } message: { entry in
             Text(t(entry.descriptor.readsLocalLogin ? "quotaSources.removeLocalDetail" : "quotaSources.removeKeyDetail"))
         }
@@ -64,7 +66,7 @@ struct SubscriptionsPane: View {
             ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 28)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(entry.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textPrimary).layoutPriority(1)
+                    Text(names[entry.id] ?? entry.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textPrimary).layoutPriority(1)
                     let tags = [entry.state.snapshot?.plan, entry.regionName?.text, entry.source.root.map(QuotaPaths.abbreviate)].compactMap(\.self)
                     if !tags.isEmpty {
                         let text = tags.joined(separator: " · ")
@@ -94,7 +96,7 @@ struct SubscriptionsPane: View {
     private func detail(_ entry: QuotaStore.Entry) -> String {
         if let error = entry.state.error { return error.text }
         guard let snapshot = entry.state.snapshot else { return t("quota.waitingFirstRefresh") }
-        let item = snapshot.tightestWindow.map { t("quota.windowRemaining", ["window": $0.label]) } ?? snapshot.balances.first?.label.text
+        let item = (entry.tightestReading(at: Date())?.window).map { t("quota.windowRemaining", ["window": $0.label]) } ?? snapshot.balances.first?.label.text
         return [item, QuotaFormat.ago(snapshot.fetchedAt)].compactMap(\.self).joined(separator: " · ")
     }
 
@@ -109,11 +111,12 @@ struct SubscriptionsPane: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).fixedSize()
-        } else if let remaining = entry.tightestRemaining {
+        } else if let window = entry.tightestReading(at: Date())?.window {
+            let now = Date(), status = window.status(at: now)
             Capsule().fill(Theme.ink(0.09)).frame(width: 74, height: 5)
-                .overlay(alignment: .leading) { Capsule().fill(QuotaStatus(remaining: remaining).color).frame(width: 74 * remaining / 100) }
+                .overlay(alignment: .leading) { status.map { Capsule().fill($0.color).frame(width: 74 * window.remainingPercent / 100) } }
                 .accessibilityHidden(true)
-            Text(QuotaFormat.percent(remaining)).font(.system(size: 12.5, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.textPrimary)
+            Text(window.percentText(at: now)).font(.system(size: 12.5, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.textPrimary)
                 .frame(width: 38, alignment: .trailing)
         } else if let balance = entry.state.snapshot?.balances.first {
             Text(balance.value.text).font(.system(size: 12.5, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.textPrimary).fixedSize()

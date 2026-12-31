@@ -91,7 +91,7 @@ struct QuotasTabView: View {
                 let window = first.reading.window, status = QuotaStatus(remaining: window.remainingPercent)
                 Image(systemName: status.symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(status.color)
                 Text(t("quota.tightest")).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).fixedSize()
-                Text(t("quota.tightestWindow", ["source": first.entry.title, "window": window.label.short])).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1).minimumScaleFactor(0.8)
+                Text(t("quota.tightestWindow", ["source": first.entry.name, "window": window.label.short])).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1).minimumScaleFactor(0.8)
                 RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent).font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(Theme.textPrimary)
             } else {
                 Image(systemName: "hourglass").font(.system(size: 10.5)).foregroundStyle(Theme.textMuted)
@@ -187,7 +187,7 @@ struct BalanceRow: View {
             ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                    Text(entry.cardName).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
                     if showsOrigin, let merged = entry.merged { OriginLabel(merged: merged).layoutPriority(1) } // 昵称太长时截昵称
                 }
                 Text(subtitle)
@@ -248,6 +248,7 @@ private struct QuotaDetailView: View {
                         if let problem = merged.localProblem {
                             note(t("quota.localProblem", ["reason": problem, "device": merged.resultDevice?.title ?? ""]), symbol: "exclamationmark.triangle.fill", tint: Theme.amber)
                         }
+                        ForEach(Array(merged.otherProblems.enumerated()), id: \.offset) { note("\($0.element.device) · \($0.element.reason.text)", symbol: "exclamationmark.triangle", tint: Theme.textSecondary) }
                         if !merged.expired.isEmpty { note(t("quota.expired", ["device": merged.resultDevice?.title ?? ""]), symbol: "clock.arrow.circlepath", tint: Theme.textSecondary) }
                     }
                     if let snapshot {
@@ -322,7 +323,7 @@ private struct QuotaDetailView: View {
             ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 20)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 5) {
-                    Text(entry.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                    Text(entry.cardName).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                     if let plan = entry.state.snapshot?.plan {
                         Text(plan).font(.system(size: 8.5, weight: .bold, design: .monospaced)).foregroundStyle(Theme.textSecondary)
                             .padding(.horizontal, 4).padding(.vertical, 1)
@@ -378,7 +379,7 @@ private struct QuotaDetailView: View {
 
     /// 左边是圆环，右边每个额度一行。
     private func hero(_ snapshot: ProviderSnapshot) -> some View {
-        let rings = snapshot.windowLayout.ringWindows
+        let rings = snapshot.windowLayout(at: now).ringWindows
         return HStack(spacing: 14) {
             ConcentricRings(windows: rings, brandID: entry.descriptor.brandID, size: rings.count > 2 ? 84 : 74, showPace: true, now: now)
                 .id(entry.id)
@@ -422,15 +423,16 @@ private struct QuotaDetailView: View {
     }
 
     private func errorCard(_ error: LocalizedMessage) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        let source = entry.merged?.problemSource ?? entry.id
+        return HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber).font(.system(size: 12))
             VStack(alignment: .leading, spacing: 6) {
                 Text(error.text).font(.system(size: 11)).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
-                if let wait = QuotaFormat.until(entry.state.retryAt, now: now) {
+                if let wait = QuotaFormat.until(store.states[source]?.retryAt, now: now) {
                     Text(t("quota.retryIn", ["duration": wait])).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                 }
                 if entry.merged?.isRemote != true {
-                    Button(t("quota.handleError")) { SettingsWindow.show(.editSubscription(entry.id)) }
+                    Button(t("quota.handleError")) { SettingsWindow.show(.editSubscription(source)) }
                         .controlSize(.small)
                 }
             }
@@ -483,7 +485,7 @@ private struct QuotaDetailView: View {
         let others = state.entries.filter { $0.id != entry.id && $0.source.providerID == entry.source.providerID }
         return Menu {
             ForEach(others) { other in
-                Button(t("quota.mergeWith", ["source": [other.title, other.merged?.devices.map(\.title).joined(separator: t("common.listSeparator"))].compactMap { $0 }.joined(separator: " · ")])) {
+                Button(t("quota.mergeWith", ["source": [other.cardName, other.merged?.devices.map(\.title).joined(separator: t("common.listSeparator"))].compactMap { $0 }.joined(separator: " · ")])) {
                     state.group(entry, with: other)
                 }
             }

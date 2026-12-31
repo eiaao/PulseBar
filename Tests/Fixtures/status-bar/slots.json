@@ -1522,6 +1522,201 @@
      "remaining": 40
     }
    ]
+  },
+  {
+   "name": "固定的窗口缺了：那个来源不再自动占一格，位置留给另一个账号",
+   "slots": 2,
+   "pins": [
+    {
+     "source": "B",
+     "window": "secondary",
+     "label": "window.weekly",
+     "duration": 604800
+    }
+   ],
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 60,
+     "error": "network",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": 5000,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "primary",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 5000,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "B",
+     "window": "secondary",
+     "state": "windowMissing",
+     "remaining": null
+    },
+    {
+     "source": "A",
+     "window": "5h",
+     "state": "lastKnown",
+     "remaining": 3
+    }
+   ]
+  },
+  {
+   "name": "固定的来源换了账号：也不再自动占一格",
+   "slots": 3,
+   "pins": [
+    {
+     "source": "B",
+     "window": "secondary",
+     "label": "window.weekly",
+     "duration": 604800,
+     "account": "x"
+    }
+   ],
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 60,
+     "error": "network",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": 5000,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "primary",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 5000,
+       "duration": 18000
+      },
+      {
+       "id": "secondary",
+       "label": "window.weekly",
+       "used": 32,
+       "resetsIn": 5000,
+       "duration": 604800
+      }
+     ],
+     "account": "y"
+    }
+   ],
+   "expect": [
+    {
+     "source": "B",
+     "window": "secondary",
+     "state": "accountChanged",
+     "remaining": null
+    },
+    {
+     "source": "A",
+     "window": "5h",
+     "state": "lastKnown",
+     "remaining": 3
+    }
+   ]
+  },
+  {
+   "name": "一个窗口不可用，不影响同一来源另外固定的窗口",
+   "slots": 3,
+   "pins": [
+    {
+     "source": "B",
+     "window": "secondary",
+     "label": "window.weekly",
+     "duration": 604800
+    },
+    {
+     "source": "B",
+     "window": "primary",
+     "label": "window.fiveHour",
+     "duration": 18000
+    }
+   ],
+   "sources": [
+    {
+     "id": "A",
+     "provider": "claude",
+     "readAgo": 60,
+     "error": "network",
+     "windows": [
+      {
+       "id": "5h",
+       "label": "window.fiveHour",
+       "used": 97,
+       "resetsIn": 5000,
+       "duration": 18000
+      }
+     ]
+    },
+    {
+     "id": "B",
+     "provider": "codex",
+     "readAgo": 60,
+     "error": null,
+     "windows": [
+      {
+       "id": "primary",
+       "label": "window.fiveHour",
+       "used": 70,
+       "resetsIn": 5000,
+       "duration": 18000
+      }
+     ]
+    }
+   ],
+   "expect": [
+    {
+     "source": "B",
+     "window": "secondary",
+     "state": "windowMissing",
+     "remaining": null
+    },
+    {
+     "source": "B",
+     "window": "primary",
+     "state": "current",
+     "remaining": 30
+    },
+    {
+     "source": "A",
+     "window": "5h",
+     "state": "lastKnown",
+     "remaining": 3
+    }
+   ]
   }
  ]
 }

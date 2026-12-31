@@ -35,6 +35,13 @@ final class QuotaStore {
             return descriptor.kind
         }
         var title: String { source.nickname?.isEmpty == false ? source.nickname! : descriptor.name }
+        /// 和别的卡重名时的称呼，见 `QuotaNames`；不重名时为 nil。
+        var distinctName: QuotaNames.Name?
+        /// 界面上怎么称呼它。
+        var name: String { Self.numbered(distinctName?.base ?? title, distinctName?.number) }
+        /// 磁贴和详情页的标题：电脑名另有一行，这里不重复。
+        var cardName: String { Self.numbered(title, distinctName?.number) }
+        private static func numbered(_ name: String, _ number: Int?) -> String { number.map { "\(name) \($0)" } ?? name }
         var regionName: LocalizedMessage? { descriptor.regions.isEmpty ? nil : descriptor.region(source.regionID)?.name }
         /// 历史按哪些窗口显示：别的机器离线后，过了重置时间的窗口不再显示当前额度，但历史还在。
         var historyWindows: [QuotaWindow] { (state.snapshot?.windows ?? []) + (merged?.expired ?? []) }
@@ -46,7 +53,8 @@ final class QuotaStore {
             return merged.devices.count > 1 || merged.isRemote || merged.isStale || entries.contains { $0.title == title && $0.merged?.devices.map(\.id) != merged.devices.map(\.id) }
         }
         /// 最紧窗口的剩余百分比；没有窗口（余额类、出错）为 nil。
-        var tightestRemaining: Double? { state.snapshot?.tightestWindow?.remainingPercent }
+        /// 剩得最少的窗口还剩多少；过了重置时间的不算。
+        func tightestRemaining(at now: Date) -> Double? { state.snapshot?.windows.filter { !$0.isOver(at: now) }.map(\.remainingPercent).min() }
     }
 
     static let defaultRefreshKey = "pb.refreshInterval"

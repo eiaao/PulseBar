@@ -108,14 +108,7 @@ struct ProviderSnapshot: Codable, Equatable, Sendable {
         (resetCredits, resetsReadAt) = (previous.resetCredits, previous.resetsReadAt)
     }
 
-    /// 剩余最少的窗口。
-    var tightestWindow: QuotaWindow? {
-        windows.min { $0.remainingPercent < $1.remainingPercent }
-    }
-
-    var windowLayout: QuotaWindowLayout {
-        QuotaWindowLayout.build(from: windows)
-    }
+    func windowLayout(at now: Date) -> QuotaWindowLayout { QuotaWindowLayout.build(from: windows, at: now) }
 }
 
 // MARK: - 5 小时 / 周限额智能配对布局
@@ -157,7 +150,7 @@ struct QuotaWindowLayout: Equatable, Sendable {
 
     private enum Kind { case fiveHour, weekly, other }
 
-    static func build(from windows: [QuotaWindow]) -> QuotaWindowLayout {
+    static func build(from windows: [QuotaWindow], at now: Date) -> QuotaWindowLayout {
         guard !windows.isEmpty else {
             return QuotaWindowLayout(mode: .list(primary: [], extras: []), ringWindows: [])
         }
@@ -204,11 +197,11 @@ struct QuotaWindowLayout: Equatable, Sendable {
                 if let fh = p.fiveHour { unpaired.append(fh) }
                 if let wk = p.weekly { unpaired.append(wk) }
             }
-            let sortedExtras = sortByTightest(unpaired)
+            let sortedExtras = unpaired.sorted { $0.tightness(at: now) < $1.tightness(at: now) }
             let pairWindows = completePairs.flatMap { [$0.fiveHour, $0.weekly].compactMap { $0 } }
             return QuotaWindowLayout(
                 mode: .multiPool(pools: completePairs, extras: sortedExtras),
-                ringWindows: selectRings(from: pairWindows + sortedExtras)
+                ringWindows: selectRings(from: pairWindows + sortedExtras, at: now)
             )
         }
 
@@ -219,7 +212,7 @@ struct QuotaWindowLayout: Equatable, Sendable {
                 if let extraFH = p.fiveHour { unpaired.append(extraFH) }
                 if let extraWK = p.weekly { unpaired.append(extraWK) }
             }
-            let sortedExtras = sortByTightest(unpaired)
+            let sortedExtras = unpaired.sorted { $0.tightness(at: now) < $1.tightness(at: now) }
             let rings = [fh, wk] + Array(sortedExtras.prefix(1))
             return QuotaWindowLayout(
                 mode: .paired(
@@ -235,10 +228,10 @@ struct QuotaWindowLayout: Equatable, Sendable {
         // 3. 没有同池的 5h+周 成对：保留原顺序前两项为主展示，其余按紧迫度排入 extras
         let primary = Array(windows.prefix(2))
         let primaryIDs = Set(primary.map(\.id))
-        let extras = sortByTightest(windows.filter { !primaryIDs.contains($0.id) })
+        let extras = windows.filter { !primaryIDs.contains($0.id) }.sorted { $0.tightness(at: now) < $1.tightness(at: now) }
         return QuotaWindowLayout(
             mode: .list(primary: primary, extras: extras),
-            ringWindows: selectRings(from: primary + extras)
+            ringWindows: selectRings(from: primary + extras, at: now)
         )
     }
 
@@ -281,13 +274,9 @@ struct QuotaWindowLayout: Equatable, Sendable {
         return name.lowercased().hasPrefix(prefix) && name.count > prefix.count ? String(name.dropFirst(prefix.count)) : name
     }
 
-    private static func sortByTightest(_ list: [QuotaWindow]) -> [QuotaWindow] {
-        list.sorted { $0.remainingPercent < $1.remainingPercent }
-    }
-
-    private static func selectRings(from windows: [QuotaWindow]) -> [QuotaWindow] {
+    private static func selectRings(from windows: [QuotaWindow], at now: Date) -> [QuotaWindow] {
         guard windows.count > 3 else { return windows }
-        let keep = Set(windows.sorted { $0.remainingPercent < $1.remainingPercent }.prefix(3).map(\.id))
+        let keep = Set(windows.sorted { $0.tightness(at: now) < $1.tightness(at: now) }.prefix(3).map(\.id))
         return windows.filter { keep.contains($0.id) }
     }
 }

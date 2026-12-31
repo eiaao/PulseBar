@@ -25,13 +25,14 @@ struct QuotaPin: Codable, Equatable, Identifiable {
     let window: String
     let label: LocalizedMessage
     let duration: TimeInterval?
-    /// 固定时登录的账号（哈希）；读不到时为 nil。
-    let account: String?
+    /// 固定的那个来源登录的账号（哈希）；还没读到过时为 nil，读到了再补上。
+    var account: String?
     let provider: String
-    /// 来源最近一次还在时的名字，删掉以后靠它说明是哪个。
+    /// 来源最近一次还在时的称呼，删掉以后靠它说明是哪个。
     var title: String
 
-    var id: String { "\(source) \(window)" }
+    /// 编号会换含义，所以带上名称和长短：先固定的每周、后固定的 5 小时，可能都记着 `primary`。
+    var id: String { "\(source) \(window) \(label.key) \(duration ?? 0)" }
 
     /// 还是不是同一个窗口。编号可能换了含义：Codex 的 `primary` 从每周变成过 5 小时，所以长短也要对得上；
     /// 编号变了的，名称和长短都相同、而且只有一个，才认作同一个。
@@ -60,7 +61,14 @@ struct QuotaPin: Codable, Equatable, Identifiable {
 
 extension QuotaStore.Entry {
     /// 这张卡是不是（或者合进了）那个来源。几台电脑的合成一张时，卡的 ID 可能是另一个来源的。
-    @MainActor func contains(_ source: UUID, me: String) -> Bool {
-        id == source || merged?.members.contains { $0 == SyncMember(device: me, ref: SyncID.source(device: me, local: source.uuidString)) || QuotaMerger.id($0) == source } == true
+    @MainActor func contains(_ source: UUID, me: String) -> Bool { id == source || member(source, me: me) != nil }
+
+    /// 那个来源自己登录的账号，不管卡上显示的是哪个来源的结果；读不到时为 nil。
+    @MainActor func account(of source: UUID, me: String) -> String? {
+        merged == nil ? state.snapshot?.accountKey : member(source, me: me).flatMap { merged!.accounts[$0] }
+    }
+
+    @MainActor private func member(_ source: UUID, me: String) -> SyncMember? {
+        merged?.members.first { $0 == SyncMember(device: me, ref: SyncID.source(device: me, local: source.uuidString)) || QuotaMerger.id($0) == source }
     }
 }

@@ -93,6 +93,8 @@ final class AppState {
             onMenuBarNeedsUpdate?()
         }
     }
+    /// 重名的来源给过的编号。
+    private var quotaNames: QuotaNames
     /// 状态栏的用量只算本机；默认合计各台机器。
     var statusBarLocalOnly: Bool {
         didSet {
@@ -199,6 +201,7 @@ final class AppState {
         timeZoneID = defaults.string(forKey: Self.timeZoneKey).flatMap { TimeZone(identifier: $0) == nil ? nil : $0 }
         statusBarItems = StatusBarItem.load(from: defaults)
         statusBarPins = QuotaPin.load(from: defaults)
+        quotaNames = QuotaNames.load(from: defaults)
         appearanceMode = defaults.string(forKey: "pb.appearance").flatMap(AppearanceMode.init) ?? .system
         // 清除后存的是 JSON 的 null，和“从没设置过”区分开。
         hotKey = defaults.data(forKey: Self.hotKeyKey).map { try? JSONDecoder().decode(HotKey?.self, from: $0) } ?? .standard
@@ -211,7 +214,7 @@ final class AppState {
         self.carouselIntervalSeconds = savedCarousel > 0 ? savedCarousel : 6
 
         quotaStore.onChange = { [weak self] in
-            self?.rememberPinTitles()
+            self?.rememberNames()
             self?.onMenuBarNeedsUpdate?()
             self?.updateStatusFile()
         }
@@ -428,6 +431,8 @@ final class AppState {
         }
         // 正在看的那台被移除了，或者退出了同步。
         if case let .device(id) = usageScope, id != sync.me || !sync.isOn, !sync.devices.contains(where: { $0.id == id }) { usageScope = .all }
+        rememberNames()
+        onMenuBarNeedsUpdate?()
         reloadUsageSoon()
     }
 
@@ -451,7 +456,12 @@ final class AppState {
     }
 
     /// 额度页的卡片，按订阅页上的顺序：同一账号只有一张，不管在几台机器上。没打开同步时就是本机的来源。
-    var entries: [QuotaStore.Entry] { merged(quotaStore.displayEntries) }
+    var entries: [QuotaStore.Entry] {
+        var entries = merged(quotaStore.displayEntries), names = quotaNames
+        let distinct = names.names(for: entries, order: quotaStore.sources.map(\.id))
+        for index in entries.indices { entries[index].distinctName = distinct[entries[index].id] }
+        return entries
+    }
 
     /// 打开同步时，和别的电脑上同一账号的合成一张。
     private func merged(_ local: [QuotaStore.Entry]) -> [QuotaStore.Entry] {
@@ -462,8 +472,8 @@ final class AppState {
 
     /// 用户没拖动过顺序时，剩余最少的在前；拖动过就完全按用户的。
     var subscriptionEntries: [QuotaStore.Entry] {
-        let entries = entries.filter { $0.kind == .subscription }
-        return quotaStore.displayOrder.isEmpty ? entries.sorted { ($0.tightestRemaining ?? 101) < ($1.tightestRemaining ?? 101) } : entries
+        let entries = entries.filter { $0.kind == .subscription }, now = Date()
+        return quotaStore.displayOrder.isEmpty ? entries.sorted { ($0.tightestRemaining(at: now) ?? 101) < ($1.tightestRemaining(at: now) ?? 101) } : entries
     }
     /// 余额和花费：各占一行，排在有窗口的后面。
     var moneyEntries: [QuotaStore.Entry] { entries.filter { $0.kind != .subscription } }
@@ -701,6 +711,8 @@ final class AppState {
 
     /// 状态栏里的一个额度位。
     struct QuotaSlot {
+        /// 来源的称呼；不在了的用最近一次的。
+        var name: String { entry?.name ?? pin!.title }
         /// 只有固定的窗口才可能没有：来源不在了。
         let entry: QuotaStore.Entry?
         /// 还没读到过，或者固定的窗口现在给不出来时为 nil。
@@ -711,10 +723,21 @@ final class AppState {
 
     // MARK: 固定的窗口
 
+    /// 这个窗口固定了没有：编号变了、卡合并过，认的都是同一个。菜单打勾、新增、取消都看它。
+    func pins(of window: QuotaWindow, in entry: QuotaStore.Entry) -> [QuotaPin] {
+        statusBarPins.filter { entry.contains($0.source, me: sync.me) && $0.find(in: entry.historyWindows)?.id == window.id }
+    }
+
+    func unpin(_ pins: [QuotaPin]) {
+        let ids = Set(pins.map(\.id))
+        statusBarPins.removeAll { ids.contains($0.id) }
+    }
+
     func pin(_ window: QuotaWindow, of entry: QuotaStore.Entry) {
-        let pin = QuotaPin(source: entry.id, window: window.id, label: window.label, duration: window.duration, account: account(of: entry, source: entry.id),
-                           provider: entry.source.providerID, title: entry.title)
-        if !statusBarPins.contains(where: { $0.id == pin.id }) { statusBarPins.append(pin) }
+        guard pins(of: window, in: entry).isEmpty else { return }
+        statusBarPins.append(QuotaPin(source: entry.id, window: window.id, label: window.label, duration: window.duration, account: account(of: entry, source: entry.id),
+                                      provider: entry.source.providerID, title: entry.name))
+        rememberNames()
     }
 
     func movePin(_ id: String, by step: Int) {
@@ -724,18 +747,26 @@ final class AppState {
 
     /// 只有读本机登录的才比：填 key 的，标识是从 key 算的，换一把 key 还是同一个账号。
     private func account(of entry: QuotaStore.Entry, source: UUID) -> String? {
-        entry.descriptor.readsLocalLogin ? (quotaStore.states[source]?.snapshot ?? entry.state.snapshot)?.accountKey : nil
+        entry.descriptor.readsLocalLogin ? entry.account(of: source, me: sync.me) : nil
     }
 
-    /// 改过名的跟着改，以后来源删掉了还说得清是哪个。
-    private func rememberPinTitles() {
-        guard !statusBarPins.isEmpty else { return }
-        let entries = entries, renamed = statusBarPins.map { pin in
+    /// 记住给过的编号；固定的跟着改名，以后来源删掉了还说得清是哪个。固定时还不知道账号的，知道了就补上。
+    private func rememberNames() {
+        var names = quotaNames
+        let entries = entries
+        _ = names.names(for: entries, order: quotaStore.sources.map(\.id))
+        if names != quotaNames {
+            quotaNames = names
+            names.save(to: defaults)
+        }
+        let updated = statusBarPins.map { pin in
+            guard let entry = entries.first(where: { $0.contains(pin.source, me: sync.me) }) else { return pin }
             var pin = pin
-            pin.title = entries.first { $0.contains(pin.source, me: sync.me) }?.title ?? pin.title
+            pin.title = entry.name
+            pin.account = pin.account ?? account(of: entry, source: pin.source)
             return pin
         }
-        if renamed != statusBarPins { statusBarPins = renamed }
+        if updated != statusBarPins { statusBarPins = updated }
     }
 
     /// 固定的窗口现在的情况，和 `statusBarPins` 一一对应。
@@ -763,10 +794,10 @@ final class AppState {
     var menuBarEligibleEntries: [QuotaStore.Entry] { menuBarCandidates().map(\.entry) }
 
     /// 状态栏现在显示的额度位，和还有多少个在后面轮换。固定的先占位置，然后是现在的值，旧的只用剩下的：
-    /// 刷新失败留下来的 3% 不能挤掉现在的 30%。固定过窗口的来源不再另占一格。
+    /// 刷新失败留下来的 3% 不能挤掉现在的 30%。固定过窗口的来源不再另占一格，那个窗口现在给不出数也一样。
     /// `size`、`start`：几个位置、轮换到第几个，不写就按设置。
     func quotaSlots(at now: Date = Date(), size: Int? = nil, start: Int? = nil) -> (shown: [QuotaSlot], rotating: (total: Int, size: Int)?) {
-        let pinned = pinnedSlots(at: now), taken = Set(pinned.filter { $0.problem == nil }.compactMap { $0.entry?.id })
+        let pinned = pinnedSlots(at: now), taken = Set(pinned.compactMap { $0.entry?.id })
         let candidates = menuBarCandidates(at: now).filter { !taken.contains($0.entry.id) }.map { QuotaSlot(entry: $0.entry, reading: $0.reading) }
         let groups = [pinned, candidates.filter { $0.reading?.state == .current }, candidates.filter { $0.reading?.state != .current }]
         let filled = MenuBarWindow.fill(groups.map(\.count), size: size ?? menuBarCount, start: start ?? (menuBarRotates ? carouselIndex : 0))

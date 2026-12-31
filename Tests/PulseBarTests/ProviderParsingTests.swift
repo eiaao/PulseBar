@@ -704,7 +704,7 @@ private extension LocalizedMessage {
     /// 按字段说明写的 Coding Plan：只有百分比，5 小时那一项叫 session，还没用过的周期没有重置时间。
     @Test func bothPlansAreTwoPools() throws {
         let s = try parse(Self.agentPlan, #"{"product":"coding-plan","edition":"personal","subscribed":true,"periods":[{"label":"session","percent":0},{"label":"weekly","percent":60,"reset_at":"2024-06-03T00:00:00+08:00"}]}"#).0
-        guard case let .multiPool(pools, _) = s.windowLayout.mode else { Issue.record("没有分成两个池"); return }
+        guard case let .multiPool(pools, _) = s.windowLayout(at: .distantPast).mode else { Issue.record("没有分成两个池"); return }
         #expect(pools.map(\.displayPoolName.zh) == ["Agent Plan", "Coding Plan"])
         #expect(pools[1].fiveHour?.remainingPercent == 100 && pools[1].weekly?.remainingPercent == 40)
     }
@@ -810,7 +810,7 @@ private extension LocalizedMessage {
           {"type":"CREDIT_LIMIT","unit":7,"percentage":90}
         ]}}
         """), now: now)
-        let layout = glm.windowLayout
+        let layout = glm.windowLayout(at: .distantPast)
         guard case let .paired(fh, wk, poolName, extras) = layout.mode else {
             Issue.record("Expected paired mode, got \(layout.mode)")
             return
@@ -830,7 +830,7 @@ private extension LocalizedMessage {
          "limits":[{"kind":"weekly_scoped","percent":85,"scope":{"model":{"display_name":"Opus 4"}}}]}
         """), what: .verbatim("t"))
         let windows = ClaudeProvider().windows(from: usage)
-        let layout = QuotaWindowLayout.build(from: windows)
+        let layout = QuotaWindowLayout.build(from: windows, at: .distantPast)
         guard case let .paired(fh, wk, poolName, extras) = layout.mode else {
             Issue.record("Expected paired mode")
             return
@@ -846,7 +846,7 @@ private extension LocalizedMessage {
             #"{"status":"OK","command":{"data":{"groups":[{"buckets":[{"bucketId":"gemini-5h","remainingFraction":0.75},{"bucketId":"gemini-weekly","remainingFraction":0.90},{"bucketId":"3p-5h","remainingFraction":0.45},{"bucketId":"3p-weekly","remainingFraction":0.68},{"bucketId":"gemini-argon-wtu-weekly","remainingFraction":0.80}]}]}}}"#,
             now: now
         )
-        guard case let .multiPool(pools, extras) = agy.windowLayout.mode else {
+        guard case let .multiPool(pools, extras) = agy.windowLayout(at: .distantPast).mode else {
             Issue.record("Expected multiPool mode")
             return
         }
@@ -863,7 +863,7 @@ private extension LocalizedMessage {
           {"model_name":"MiniMax-M2.5","current_interval_remaining_percent":95,"current_weekly_remaining_percent":70}
         ]}
         """), now: now)
-        guard case let .multiPool(mmPools, mmExtras) = mm.windowLayout.mode else {
+        guard case let .multiPool(mmPools, mmExtras) = mm.windowLayout(at: .distantPast).mode else {
             Issue.record("Expected MiniMax multiPool mode")
             return
         }
@@ -879,7 +879,7 @@ private extension LocalizedMessage {
          "additional_rate_limits":[{"limit_name":"codex_spark","rate_limit":{"primary_window":{"used_percent":55}}}]}
         """), what: .verbatim("t"))
         let windows = CodexProvider().windows(from: usage, now: now)
-        let layout = QuotaWindowLayout.build(from: windows)
+        let layout = QuotaWindowLayout.build(from: windows, at: .distantPast)
         guard case let .list(primary, extras) = layout.mode else {
             Issue.record("Expected list mode, got \(layout.mode)")
             return
@@ -1183,7 +1183,7 @@ extension QuotaHistoryStore {
         // 5 小时、每周提醒靠这两个判断
         #expect(s.windows.map(\.isFiveHour) == [true, false, false, true, false, false])
         #expect(s.windows.map(\.isWeekly) == [false, true, false, false, true, false])
-        guard case let .multiPool(pools, _) = s.windowLayout.mode else { Issue.record("expected two pools"); return }
+        guard case let .multiPool(pools, _) = s.windowLayout(at: .distantPast).mode else { Issue.record("expected two pools"); return }
         #expect(pools.map(\.displayPoolName.zh) == ["标准模型", "Droid Core"])
         #expect(s.balances.map(\.value.zh) == ["$12.34"])
     }
@@ -1612,7 +1612,7 @@ extension QuotaHistoryStore {
 
     @Test func bothPlansAreTwoPools() throws {
         let s = try p.parse(coding: ok(coding), token: ok(token), now: now)
-        guard case let .multiPool(pools, _) = s.windowLayout.mode else { Issue.record("没有分成两个池"); return }
+        guard case let .multiPool(pools, _) = s.windowLayout(at: .distantPast).mode else { Issue.record("没有分成两个池"); return }
         #expect(pools.map(\.displayPoolName.zh) == ["Coding Plan", "Token Plan"])
         #expect(pools[1].fiveHour?.usedPercent == 43 && pools[1].weekly?.usedPercent == 13)
     }
@@ -1924,7 +1924,7 @@ extension QuotaHistoryStore {
         snapshot.balances = [Balance(label: LocalizedMessage("provider.spending.month", ["year": 2026, "month": 12]), value: .verbatim("$12.34"), detail: LocalizedMessage("provider.spending.utcMonth"))]
         let entry = QuotaStore.Entry(source: QuotaSource(id: UUID(), providerID: "stub", options: [:], addedAt: now), provider: Stub(), state: .init(snapshot: snapshot), effectiveRefreshMinutes: 2)
         #expect(entry.kind == .spending)
-        #expect(entry.tightestRemaining == nil)
+        #expect(entry.tightestRemaining(at: now) == nil)
         #expect(snapshot.readings.isEmpty)
     }
 }

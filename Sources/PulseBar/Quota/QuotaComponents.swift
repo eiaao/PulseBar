@@ -48,7 +48,7 @@ struct StatusChip: View {
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: status.symbol).font(.system(size: 7.5, weight: .bold))
-            Text(status.label).font(.system(size: 9, weight: .semibold))
+            Text(status.label).font(.system(size: 9, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
         }
         .foregroundStyle(status.color)
     }
@@ -133,7 +133,7 @@ struct ConcentricRings: View {
     /// 窗口太多（MiniMax 每个模型两个）时只画最紧的 3 个。
     private var shown: [QuotaWindow] {
         guard windows.count > 3 else { return windows }
-        let keep = Set(windows.sorted { $0.remainingPercent < $1.remainingPercent }.prefix(3).map(\.id))
+        let keep = Set(windows.sorted { $0.tightness(at: now) < $1.tightness(at: now) }.prefix(3).map(\.id))
         return windows.filter { keep.contains($0.id) }
     }
 
@@ -143,15 +143,16 @@ struct ConcentricRings: View {
         ZStack {
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, window in
                 let inset = CGFloat(index) * (line + gap) + line / 2
-                let status = QuotaStatus(remaining: window.remainingPercent)
                 Circle().inset(by: inset).stroke(Theme.ink(0.07), lineWidth: line)
-                Circle().inset(by: inset)
-                    .trim(from: 0, to: appeared ? max(0.004, window.remainingPercent / 100) : 0)
-                    .stroke(status.color, style: StrokeStyle(lineWidth: line, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .shadow(color: status.color.opacity(0.45), radius: showPace ? 4 : 2)
-                    .animation(.easeOut(duration: 1.1).delay(0.1 * Double(index)), value: appeared)
-                    .dataAnimation(value: window.remainingPercent)
+                if let status = window.status(at: now) {
+                    Circle().inset(by: inset)
+                        .trim(from: 0, to: appeared ? max(0.004, window.remainingPercent / 100) : 0)
+                        .stroke(status.color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .shadow(color: status.color.opacity(0.45), radius: showPace ? 4 : 2)
+                        .animation(.easeOut(duration: 1.1).delay(0.1 * Double(index)), value: appeared)
+                        .dataAnimation(value: window.remainingPercent)
+                }
                 if showPace, let pace = window.pace(now: now) {
                     // 刻度：按时间进度应该剩多少。
                     Capsule().fill(Theme.ink())
@@ -177,7 +178,8 @@ struct WindowBar: View {
     let now: Date
     @State private var appeared = false
 
-    private var status: QuotaStatus { QuotaStatus(remaining: window.remainingPercent) }
+    private var status: QuotaStatus? { window.status(at: now) }
+    private var tint: Color { status?.color ?? Theme.textMuted }
 
     var body: some View {
         let pace = window.pace(now: now)
@@ -190,12 +192,12 @@ struct WindowBar: View {
                     VStack(alignment: .leading, spacing: 1) { name; reset(.long) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent)
+                RollingText(window.percentText(at: now), value: window.remainingPercent)
                     .font(.system(size: 15, weight: .bold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(status == .good ? Theme.textPrimary : status.color)
+                    .foregroundStyle(status == .good ? Theme.textPrimary : tint)
                     .fixedSize()
                     // 状态在界面上只用颜色表示，旁白要念出来。
-                    .accessibilityLabel([QuotaFormat.percent(window.remainingPercent) + " " + t("quota.remaining"), status.label].joined(separator: t("common.listSeparator")))
+                    .accessibilityLabel(status.map { [QuotaFormat.percent(window.remainingPercent) + " " + t("quota.remaining"), $0.label].joined(separator: t("common.listSeparator")) } ?? t("statusBar.awaiting"))
             }
             bar(pace)
             if let pace, pace.deltaPercent > 0 {
@@ -230,12 +232,14 @@ struct WindowBar: View {
             // 刻度线比进度条高，要用 overlay：放进 ZStack 会把进度条一起撑高。
             Capsule().fill(Theme.ink(0.07))
                 .overlay(alignment: .leading) {
-                    Capsule()
-                        .fill(LinearGradient(colors: [status.color.opacity(0.75), status.color], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: appeared ? max(window.remainingPercent > 0 ? 5 : 0, w * window.remainingPercent / 100) : 0)
-                        .shadow(color: status.color.opacity(0.4), radius: 3)
-                        .animation(.easeOut(duration: 1.0), value: appeared)
-                        .dataAnimation(value: window.remainingPercent)
+                    if status != nil {
+                        Capsule()
+                            .fill(LinearGradient(colors: [tint.opacity(0.75), tint], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: appeared ? max(window.remainingPercent > 0 ? 5 : 0, w * window.remainingPercent / 100) : 0)
+                            .shadow(color: tint.opacity(0.4), radius: 3)
+                            .animation(.easeOut(duration: 1.0), value: appeared)
+                            .dataAnimation(value: window.remainingPercent)
+                    }
                 }
                 .overlay(alignment: .leading) {
                     if let pace {
@@ -258,7 +262,7 @@ struct WindowBar: View {
         let rate = window.usedPercent / max(1, duration - reset.timeIntervalSince(now))
         let end = now.addingTimeInterval(window.remainingPercent / rate)
         guard end < reset, let left = QuotaFormat.until(end, now: now) else { return nil }
-        return Text(t("quota.pace.exhaustIn", ["duration": left])).font(.system(size: 10)).foregroundStyle(status == .good ? Theme.textMuted : status.color)
+        return Text(t("quota.pace.exhaustIn", ["duration": left])).font(.system(size: 10)).foregroundStyle(status == .good ? Theme.textMuted : tint)
     }
 
     private func overBadge(_ points: Double) -> some View {
@@ -349,13 +353,12 @@ struct QuotaTile: View {
 
     var body: some View {
         let snapshot = entry.state.snapshot
-        let tight = snapshot?.tightestWindow
-        let status = tight.map { QuotaStatus(remaining: $0.remainingPercent) }
-        // 旧额度不再告警，和状态栏一致。
-        let isCurrent = entry.isCurrent(at: now)
-        let alert = isCurrent ? status.flatMap { $0 == .serious || $0 == .critical ? $0.color : nil } : nil
+        let tight = entry.tightestReading(at: now)?.window
+        // 旧额度、过了重置时间的窗口都不告警，和状态栏一致。
+        let status = entry.status(at: now), isCurrent = entry.isCurrent(at: now)
+        let alert = status.flatMap { $0 == .serious || $0 == .critical ? $0.color : nil }
         VStack(alignment: .leading, spacing: 8) {
-            header(snapshot: snapshot, status: status)
+            header(snapshot: snapshot, status: status, isAwaiting: tight != nil && status == nil)
             Group { content(snapshot: snapshot, tight: tight) }.staleDimmed(snapshot != nil && !isCurrent)
             Spacer(minLength: 0)
             footer(snapshot)
@@ -371,7 +374,7 @@ struct QuotaTile: View {
     @ViewBuilder
     private func content(snapshot: ProviderSnapshot?, tight: QuotaWindow?) -> some View {
         if let snapshot, !snapshot.windows.isEmpty {
-            let layout = snapshot.windowLayout
+            let layout = snapshot.windowLayout(at: now)
             HStack(alignment: .center, spacing: 8) {
                 ConcentricRings(windows: layout.ringWindows, brandID: entry.descriptor.brandID, size: 48, now: now)
                 metricsColumn(layout: layout)
@@ -402,9 +405,9 @@ struct QuotaTile: View {
         }
     }
 
-    private func header(snapshot: ProviderSnapshot?, status: QuotaStatus?) -> some View {
+    private func header(snapshot: ProviderSnapshot?, status: QuotaStatus?, isAwaiting: Bool) -> some View {
         HStack(spacing: 5) {
-            Text(entry.title)
+            Text(entry.cardName)
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
@@ -429,6 +432,8 @@ struct QuotaTile: View {
                         .hoverTip(QuotaFormat.ago(snapshot.fetchedAt, now: now))
                 } else if entry.readingProblem == nil, let status {
                     StatusChip(status: status)
+                } else if entry.readingProblem == nil, isAwaiting {
+                    Text(t("statusBar.awaiting")).font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.textSecondary).lineLimit(1).fixedSize()
                 }
             }
         }
@@ -487,7 +492,7 @@ struct QuotaTile: View {
         case let .list(primary, extras):
             if primary.count == 1, extras.isEmpty, let only = primary.first {
                 VStack(alignment: .leading, spacing: 2) {
-                    RollingText(QuotaFormat.percent(only.remainingPercent), value: only.remainingPercent)
+                    RollingText(only.percentText(at: now), value: only.remainingPercent)
                         .font(.system(size: 21, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(Theme.textPrimary)
@@ -503,15 +508,14 @@ struct QuotaTile: View {
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(primary) { w in
-                        let st = QuotaStatus(remaining: w.remainingPercent)
                         HStack(spacing: 4) {
-                            Circle().fill(st.color).frame(width: 5.5, height: 5.5)
+                            Circle().fill(w.status(at: now)?.color ?? Theme.textMuted).frame(width: 5.5, height: 5.5)
                             Text(w.label.short.text)
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(Theme.textSecondary)
                                 .lineLimit(1)
                             Spacer(minLength: 2)
-                            RollingText(QuotaFormat.percent(w.remainingPercent), value: w.remainingPercent)
+                            RollingText(w.percentText(at: now), value: w.remainingPercent)
                                 .font(.system(size: 12, weight: .bold, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(Theme.textPrimary)
@@ -527,10 +531,9 @@ struct QuotaTile: View {
     }
 
     private func pairedMetricRow(tag: String, window: QuotaWindow) -> some View {
-        let st = QuotaStatus(remaining: window.remainingPercent)
-        return HStack(spacing: 4) {
+        HStack(spacing: 4) {
             Circle()
-                .fill(st.color)
+                .fill(window.status(at: now)?.color ?? Theme.textMuted)
                 .frame(width: 5.5, height: 5.5)
             Text(tag)
                 .font(.system(size: 10.5, weight: .semibold))
@@ -538,13 +541,13 @@ struct QuotaTile: View {
                 .lineLimit(1)
                 .fixedSize()
                 .frame(minWidth: 17, alignment: .leading)
-            RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent)
+            RollingText(window.percentText(at: now), value: window.remainingPercent)
                 .font(.system(size: 13, weight: .bold, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(Theme.textPrimary)
                 .layoutPriority(1)
             Spacer(minLength: 2)
-            if let short = QuotaFormat.shortReset(window.resetsAt, now: now) {
+            if let short = window.isOver(at: now) ? t("statusBar.awaiting") : QuotaFormat.shortReset(window.resetsAt, now: now) {
                 Text(short)
                     .font(.system(size: 9, weight: .medium, design: .monospaced))
                     .monospacedDigit()
@@ -558,11 +561,11 @@ struct QuotaTile: View {
     private func poolPercentCell(_ window: QuotaWindow?) -> some View {
         Group {
             if let window {
-                let st = QuotaStatus(remaining: window.remainingPercent)
-                RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent)
+                let st = window.status(at: now)
+                RollingText(window.percentText(at: now), value: window.remainingPercent)
                     .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(st == .good ? Theme.textPrimary : st.color)
+                    .foregroundStyle(st == .good ? Theme.textPrimary : st?.color ?? Theme.textMuted)
             } else {
                 Text("—")
                     .font(.system(size: 10, design: .monospaced))
@@ -573,20 +576,20 @@ struct QuotaTile: View {
     }
 
     private func extraMetricRow(_ window: QuotaWindow, moreCount: Int) -> some View {
-        let st = QuotaStatus(remaining: window.remainingPercent)
+        let st = window.status(at: now)
         return HStack(spacing: 3.5) {
             Circle()
-                .fill(st.color.opacity(0.85))
+                .fill((st?.color ?? Theme.textMuted).opacity(0.85))
                 .frame(width: 4.5, height: 4.5)
             Text(window.label.short.text)
                 .font(.system(size: 9.5))
                 .foregroundStyle(Theme.textMuted)
                 .lineLimit(1)
             Spacer(minLength: 2)
-            RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent)
+            RollingText(window.percentText(at: now), value: window.remainingPercent)
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(st == .good ? Theme.textSecondary : st.color)
+                .foregroundStyle(st == .good ? Theme.textSecondary : st?.color ?? Theme.textMuted)
             if moreCount > 0 {
                 Text("+\(moreCount)")
                     .font(.system(size: 8.5, weight: .medium, design: .monospaced))

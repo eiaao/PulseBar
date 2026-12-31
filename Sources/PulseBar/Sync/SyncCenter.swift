@@ -190,7 +190,7 @@ final class SyncCenter {
     }
 
     /// `hasNews`：只是又同步了一次、内容没变时为 false，不用重新合计用量。
-    private func show(_ list: (devices: [SyncDevice], removed: [String: String]), hasNews: Bool) {
+    func show(_ list: (devices: [SyncDevice], removed: [String: String]), hasNews: Bool) {
         (devices, removed) = list
         if hasNews { onChange?() }
     }

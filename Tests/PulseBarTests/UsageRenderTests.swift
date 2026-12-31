@@ -86,4 +86,63 @@ import Testing
             }
         }
     }
+
+    /// 重名的两个 Codex、过了重置时间的磁贴、窗口不在了和换了账号的固定。
+    @Test func rendersIdentities() throws {
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        func window(_ id: String, _ label: String, _ used: Double, _ hours: Double, _ length: Double) -> QuotaWindow {
+            QuotaWindow(id: id, label: LocalizedMessage(label), usedPercent: used, resetsAt: now + hours * 3600, duration: length * 3600)
+        }
+        func open(_ name: String, _ locals: [(String, String?, [QuotaWindow])], syncs: Bool = false) throws -> AppState {
+            let folder = home.appending(path: name), defaults = UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")!, encoder = JSONEncoder()
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            encoder.dateEncodingStrategy = .iso8601
+            let sources = locals.map { QuotaSource(id: UUID(), providerID: $0.0, nickname: nil, options: [:], addedAt: now) }
+            let states = Dictionary(uniqueKeysWithValues: zip(sources, locals).map { source, local in
+                var snapshot = ProviderSnapshot(plan: local.1, windows: local.2, fetchedAt: now - 60)
+                snapshot.accountKey = source.id.uuidString
+                return (source.id, QuotaStore.SourceState(snapshot: snapshot, lastAttempt: now))
+            })
+            try encoder.encode(sources).write(to: folder.appending(path: "quota-sources.json"))
+            try encoder.encode(states).write(to: folder.appending(path: "quota-cache.json"))
+            defaults.set(syncs, forKey: "pb.sync.enabled")
+            defaults.set("Mac", forKey: "pb.sync.name")
+            let store = QuotaStore(defaults: defaults, directory: folder), usage = folder.appending(path: "usage.sqlite")
+            let sync = SyncCenter(me: String(repeating: "a", count: 32), defaults: defaults, usageURL: usage, devicesURL: folder.appending(path: "devices.sqlite"), history: store.historyStore, discovers: false)
+            return AppState(defaults: defaults, quotaStore: store, usageSources: UsageSourceConfig(), usageDatabaseURL: usage, sync: sync)
+        }
+        let weekly = window("secondary", "window.weekly", 68, 70, 168)
+        let twins = try open("twins", [
+            ("codex", "PLUS", [weekly]), ("codex", "PLUS", [window("secondary", "window.weekly", 43, 90, 168)]), ("claude", "MAX", [window("weekly", "window.weekly", 97, -1, 168)]),
+            ("glm", nil, [window("5h", "window.fiveHour", 97, -1, 5), window("weekly", "window.weekly", 88, 50, 168)]),
+        ])
+        for entry in twins.entries.prefix(2) { twins.pin(entry.historyWindows[0], of: entry) }
+        func remote(_ account: String, _ used: Double) -> SyncDevice {
+            let snapshot = ProviderSnapshot(windows: [window("secondary", "window.weekly", used, 60, 168)], fetchedAt: now - 10)
+            let source = SyncState.Source(ref: "stable", provider: "codex", site: "", account: account, title: nil, links: [], error: nil, snapshot: .init(snapshot))
+            return SyncDevice(id: String(repeating: "c", count: 32), name: "Office", os: "windows", app: "1", syncedAt: now - 2, clockOffset: 0, state: SyncState(scannedAt: nil, sources: [source], usage: []))
+        }
+        // 缺窗口的占位、没固定的另一家、别的电脑换了账号。
+        let lost = try open("lost", [("codex", "PLUS", [weekly]), ("claude", "MAX", [window("weekly", "window.weekly", 40, 70, 168)])], syncs: true)
+        lost.sync.show(([remote("A", 97)], [:]), hasNews: false)
+        let codex = lost.entries.first { $0.source.providerID == "codex" && $0.merged?.isRemote != true }!
+        lost.pin(window("gone", "window.fiveHour", 10, 3, 5), of: codex)
+        let office = lost.entries.first { $0.merged?.isRemote == true }!
+        lost.pin(office.historyWindows[0], of: office)
+        lost.sync.show(([remote("B", 16)], [:]), hasNews: false)
+        lost.menuBarCount = 3
+        for language in ProcessInfo.processInfo.environment["PB_RENDER_LANGS"].map({ $0.split(separator: ",").map(String.init) }) ?? Catalog.languages {
+            I18n.shared.preview(language)
+            defer { I18n.shared.preview(nil) }
+            for (name, state) in [("twins", twins), ("lost", lost)] {
+                for dark in [true, false] {
+                    let suffix = "\(name)-\(language)-\(dark ? "dark" : "light")"
+                    try save(QuotasTabView(state: state), "quotas-\(suffix)", NSSize(width: 408, height: 420), dark: dark)
+                    try save(StatusBarPane(state: state) {}, "statusbar-\(suffix)", NSSize(width: 540, height: 860), dark: dark)
+                    try save(Image(nsImage: StatusStrip.draw(state.statusStrip, onDark: dark)).padding(8), "strip-\(suffix)", NSSize(width: 408, height: 40), dark: dark)
+                }
+            }
+        }
+    }
 }
