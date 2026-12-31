@@ -26,7 +26,7 @@ enum SyncLimits {
     static let usagePage = 5000
     static let historyPage = 2000
     static let maxTokens = 1_000_000_000_000
-    private static let maxTime: Int64 = 4_102_444_800_000
+    static let maxTime: Int64 = 4_102_444_800_000
 
     static func time(_ value: Int64?) -> Bool { value.map { (0...maxTime).contains($0) } ?? true }
     static func id(_ value: String?) -> Bool { (value?.unicodeScalars.count ?? 0) <= 200 }
@@ -162,6 +162,8 @@ struct SyncState: Codable, Equatable, Sendable {
         let used: Double
         @Nullable var resetsAt: Int64?
         @Nullable var duration: Double?
+        /// 到期作废的时间；没有就不写，旧版也没有。
+        var expiresAt: Int64?
     }
 
     struct Reset: Codable, Equatable, Sendable {
@@ -188,7 +190,7 @@ struct SyncState: Codable, Equatable, Sendable {
 
         var isValid: Bool {
             SyncLimits.time(at) && SyncLimits.name(plan) && SyncLimits.time(resetsAt) && notes.allSatisfy(SyncLimits.label)
-                && windows.allSatisfy { SyncLimits.id($0.id) && SyncLimits.label($0.label) && SyncLimits.number($0.used) && SyncLimits.time($0.resetsAt) && SyncLimits.number($0.duration) }
+                && windows.allSatisfy { SyncLimits.id($0.id) && SyncLimits.label($0.label) && SyncLimits.number($0.used) && SyncLimits.time($0.resetsAt) && SyncLimits.number($0.duration) && SyncLimits.time($0.expiresAt) }
                 && resets.allSatisfy { SyncLimits.label($0.label) && $0.count >= 0 && SyncLimits.time($0.expiresAt) && SyncLimits.label($0.refills) }
                 && balances.allSatisfy { SyncLimits.label($0.label) && SyncLimits.label($0.value) && SyncLimits.label($0.detail) }
         }

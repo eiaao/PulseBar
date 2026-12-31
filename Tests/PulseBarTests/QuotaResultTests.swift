@@ -122,6 +122,34 @@ import Testing
         }
     }
 
+    /// 界面和命令对期限的判断一样：本机、远端，到期前后，以及旧版没传到期时间。
+    @Test func expiryAgreesWithTheApp() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let expiries: [TimeInterval?] = [3600, 0, -35, nil]
+        for (provider, id) in [("stepfun", "subscription"), ("qoder", "plan")] {
+            for (index, isRemote) in expiries.indices.flatMap({ [($0, false), ($0, true)] }) where expiries[index] != nil || provider == "stepfun" && isRemote {
+                let window = QuotaWindow(id: id, label: .init("window.plan"), usedPercent: 75, resetsAt: nil, duration: nil, expiresAt: expiries[index].map(now.addingTimeInterval))
+                let member = try entry(UUID(), provider, ProviderSnapshot(windows: [window], fetchedAt: now.addingTimeInterval(-75)))
+                let state = SyncState(me: "r", scannedAt: nil, sources: [member.source], states: [member.id: member.state], links: [:], usage: .init(), asOf: [:])
+                let device = SyncDevice(id: "r", name: "private", os: "windows", app: "1", syncedAt: now, clockOffset: 0, state: state)
+                let merger = QuotaMerger(me: "local", localName: "private", devices: isRemote ? [device] : [], links: [:], overrides: [:], now: now)
+                let card = try #require(merger.entries(isRemote ? [] : [member], usageLinks: [:]).first), reading = try #require(card.tightestReading(at: now))
+                _ = try export([card])
+                let expected = switch expiries[index] {
+                case nil: "unknown"
+                case let time?: time > 0 ? "ok" : "stale"
+                }
+                let result = try run("--json", exit: expected == "ok" && !isRemote ? 0 : 1)
+                let report = try #require(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
+                let row = try #require((report["subscriptions"] as? [[String: Any]])?.first), shown = try #require((row["windows"] as? [[String: Any]])?.first)
+                #expect(shown["status"] as? String == expected, "\(provider) \(isRemote) \(index)")
+                #expect((shown["remainingPercent"] as? Int) == (expected == "ok" ? 25 : nil))
+                #expect((reading.state == .current) == (expected == "ok"), "\(provider) \(isRemote) \(index)")
+            }
+        }
+    }
+
     @Test func decimalAmountsAfterCacheReload() throws {
         struct Case: Decodable {
             // 保留服务响应原文。中途经 JSONSerialization 会把小数改写成 Double。

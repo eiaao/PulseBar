@@ -101,11 +101,20 @@ struct QuotaMerger {
             .enumerated().sorted { (order[$0.element.id] ?? .max, $0.offset) < (order[$1.element.id] ?? .max, $1.offset) }.map(\.element)
     }
 
+    /// 旧版不传到期时间：这家的额度都会到期的，标出来，不能当成现在的。
+    private func received(_ source: SyncState.Source) -> ProviderSnapshot? {
+        var snapshot = source.snapshot?.local
+        if ProviderRegistry.provider(source.provider)?.descriptor.grantsExpire == true {
+            for index in snapshot?.windows.indices ?? 0..<0 where snapshot!.windows[index].resetsAt == nil && snapshot!.windows[index].expiresAt == nil { snapshot!.windows[index].expiryUnknown = true }
+        }
+        return snapshot
+    }
+
     private func entry(_ card: AccountMerge.Card, key: String, accounts: [SyncMember: String], _ locals: [SyncMember: QuotaStore.Entry], _ remotes: [SyncMember: SyncState.Source],
                        _ chosen: [SyncMember: [SyncMember]]) -> QuotaStore.Entry {
         func failure(_ member: SyncMember) -> SyncState.Failure? { locals[member].map { $0.state.error == nil ? nil : $0.state.failure ?? .other } ?? remotes[member]?.error }
         func problem(_ member: SyncMember) -> LocalizedMessage? { locals[member]?.state.error ?? remotes[member]?.error.map { LocalizedMessage("sync.failure.\($0.rawValue)") } }
-        func snapshot(_ member: SyncMember?) -> ProviderSnapshot? { member.flatMap { locals[$0]?.state.snapshot ?? remotes[$0]?.snapshot?.local } }
+        func snapshot(_ member: SyncMember?) -> ProviderSnapshot? { member.flatMap { locals[$0]?.state.snapshot ?? remotes[$0].flatMap(received) } }
         let local = card.members.lazy.compactMap { locals[$0] }.first
         var state = local?.state ?? QuotaStore.SourceState()
         let ids = card.members.reduce(into: [String]()) { if !$0.contains($1.device) { $0.append($1.device) } }
@@ -116,7 +125,7 @@ struct QuotaMerger {
         merged?.account = local?.state.snapshot?.account
         var expired: [QuotaWindow] = []
         if resultDevice != nil, let windows = merged?.windows {
-            expired = windows.filter { $0.resetsAt.map { $0 <= now } ?? false }
+            expired = windows.filter { $0.isOver(at: now) && !$0.isExpired(at: now) } // 到期的留在卡上写明，等不到重置
             merged!.windows = windows.filter { !expired.contains($0) }
         }
         state.snapshot = merged

@@ -16,7 +16,8 @@ struct StepFunProvider: QuotaProvider {
         options: [],
         toolCandidates: [],
         apiHost: "api.stepfun.com",
-        keywords: ["阶跃星辰", "Step Plan"] // i18n:allow
+        keywords: ["阶跃星辰", "Step Plan"], // i18n:allow
+        grantsExpire: true
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {

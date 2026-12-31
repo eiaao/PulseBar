@@ -53,8 +53,8 @@ final class QuotaStore {
             return merged.devices.count > 1 || merged.isRemote || merged.isStale || entries.contains { $0.title == title && $0.merged?.devices.map(\.id) != merged.devices.map(\.id) }
         }
         /// 最紧窗口的剩余百分比；没有窗口（余额类、出错）为 nil。
-        /// 剩得最少的窗口还剩多少；过了重置时间的不算。
-        func tightestRemaining(at now: Date) -> Double? { state.snapshot?.windows.filter { !$0.isOver(at: now) }.map(\.remainingPercent).min() }
+        /// 剩得最少的窗口还剩多少；过了重置或到期时间的不算。
+        func tightestRemaining(at now: Date) -> Double? { state.snapshot?.windows.filter { $0.status(at: now) != nil }.map(\.remainingPercent).min() }
     }
 
     static let defaultRefreshKey = "pb.refreshInterval"

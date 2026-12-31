@@ -148,10 +148,23 @@ import Testing
         try clash.quotaStore.add(named, secret: nil, snapshot: ProviderSnapshot(plan: "PLUS", windows: [window("secondary", "window.weekly", 59, 50, 168)], fetchedAt: now - 30))
         let entry = clash.entries.first { $0.id == named.id }!
         clash.pin(entry.historyWindows[0], of: entry)
+        // 到期：本机的 Qoder 套餐，别的电脑上的阶跃点数，都在刚过期的时候；现在的 30% 应该在前。
+        func grant(_ provider: String, _ id: String, _ used: Double) -> ProviderSnapshot {
+            ProviderSnapshot(windows: [QuotaWindow(id: id, label: LocalizedMessage("window.plan"), usedPercent: used, resetsAt: nil, duration: nil, expiresAt: now - 35, renews: provider == "qoder" ? true : nil)], fetchedAt: now - 70)
+        }
+        let expired = try open("expired", [("qoder", nil, grant("qoder", "plan", 75).windows), ("codex", "PLUS", [window("secondary", "window.weekly", 70, 70, 168)])], syncs: true)
+        let step = SyncState.Source(ref: "step", provider: "stepfun", site: "", account: nil, title: nil, links: [], error: nil, snapshot: .init(grant("stepfun", "subscription", 97)))
+        expired.sync.show(([SyncDevice(id: String(repeating: "c", count: 32), name: "Office", os: "windows", app: "1", syncedAt: now - 2, clockOffset: 0, state: SyncState(scannedAt: nil, sources: [step], usage: []))], [:]), hasNews: false)
+        for entry in expired.entries where entry.source.providerID != "codex" { expired.pin(entry.historyWindows[0], of: entry) }
         for language in ProcessInfo.processInfo.environment["PB_RENDER_LANGS"].map({ $0.split(separator: ",").map(String.init) }) ?? Catalog.languages {
             I18n.shared.preview(language)
             defer { I18n.shared.preview(nil) }
-            for (name, state) in [("twins", twins), ("lost", lost), ("clash", clash)] {
+            for dark in [true, false] {
+                for entry in expired.entries where entry.source.providerID != "codex" {
+                    try save(QuotasTabView(state: expired, selectedID: entry.id), "expired-\(entry.source.providerID)-\(language)-\(dark ? "dark" : "light")", NSSize(width: 408, height: 300), dark: dark)
+                }
+            }
+            for (name, state) in [("expired", expired), ("twins", twins), ("lost", lost), ("clash", clash)] {
                 for dark in [true, false] {
                     let suffix = "\(name)-\(language)-\(dark ? "dark" : "light")"
                     try save(QuotasTabView(state: state), "quotas-\(suffix)", NSSize(width: 408, height: 420), dark: dark)
@@ -163,7 +176,6 @@ import Testing
                 let steps: [(String, SyncState.Failure?, [QuotaWindow])] = [("1-good", nil, low), ("2-auth", .auth, low), ("3-recovered", nil, low), ("4-mixed-low", nil, mixed), ("5-mixed-auth", .auth, mixed)]
                 for dark in [true, false] {
                     state.sync.show(([far(steps[0].1, steps[0].2)], [:]), hasNews: false)
-                    let isLive = language == "zh-CN" // 中文的页面一直开着，等动画播完再截；其余语种只看排版，每次重新打开
                     let page = QuotasTabView(state: state, selectedID: state.entries[0].id).usesInterfaceTypesetting().environment(\.colorScheme, dark ? .dark : .light)
                     func open() -> NSView {
                         let hosting = NSHostingView(rootView: page.frame(width: 408, height: 300, alignment: .top).background(Theme.canvasTop))
@@ -171,20 +183,11 @@ import Testing
                         hosting.frame = NSRect(x: 0, y: 0, width: 408, height: 300)
                         return hosting
                     }
-                    var hosting = open()
-                    // 视图在窗口里才会播动画；窗口放在屏幕外，不抢焦点。
-                    let panel = NSPanel(contentRect: NSRect(x: -12000, y: -9000, width: 408, height: 300), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-                    panel.isReleasedWhenClosed = false
-                    defer { panel.close() }
-                    if isLive {
-                        panel.contentView = hosting
-                        panel.orderFrontRegardless()
-                    }
-                    for (step, error, windows) in steps {
+                                        for (step, error, windows) in steps {
                         state.sync.show(([far(error, windows)], [:]), hasNews: false)
-                        if !isLive { hosting = open() }
+                        let hosting = open()
                         hosting.layoutSubtreeIfNeeded()
-                        try await Task.sleep(for: .milliseconds(isLive ? 1500 : 10))
+                        try await Task.sleep(for: .milliseconds(10))
                         hosting.layoutSubtreeIfNeeded()
                         let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
                         hosting.cacheDisplay(in: hosting.bounds, to: rep)

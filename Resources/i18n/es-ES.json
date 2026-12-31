@@ -351,6 +351,7 @@
   "statusBar.tip.current": "{name}: queda {percent}%",
   "statusBar.tip.lastKnown": "{name}: última lectura {percent}% ({ago}), sin cambios desde entonces",
   "statusBar.tip.awaiting": "{name}: ya pasó el reinicio, aún sin leer la nueva cuota (última lectura {ago})",
+  "statusBar.tip.expired": "{name}: caducado (última lectura {ago})",
   "statusBar.tip.none": "{name}: no disponible ahora",
   "statusBar.pin.removed": "Esta fuente se eliminó o su equipo ya no se sincroniza. El hueco se mantiene hasta que la dejes de fijar",
   "statusBar.pin.accountChanged": "Esta fuente tiene ahora otra cuenta distinta de la que fijaste. Fíjala de nuevo para ver la nueva",

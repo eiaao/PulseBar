@@ -351,6 +351,7 @@
   "statusBar.tip.current": "{name} : {percent} % restants",
   "statusBar.tip.lastKnown": "{name} : dernière lecture {percent} % ({ago}), pas de mise à jour depuis",
   "statusBar.tip.awaiting": "{name} : réinitialisation passée, nouveau quota pas encore lu (dernière lecture {ago})",
+  "statusBar.tip.expired": "{name} : expiré (dernière lecture {ago})",
   "statusBar.tip.none": "{name} : indisponible pour le moment",
   "statusBar.pin.removed": "Cette source a été supprimée ou son ordinateur ne se synchronise plus. L’emplacement est gardé jusqu’à ce que vous la détachiez",
   "statusBar.pin.accountChanged": "Cette source est connectée à un autre compte que celui épinglé. Épinglez-la à nouveau pour suivre le nouveau",

@@ -351,6 +351,7 @@
   "statusBar.tip.current": "{name}：残り {percent}%",
   "statusBar.tip.lastKnown": "{name}：最後に取得した値は {percent}%（{ago}）。その後は未更新",
   "statusBar.tip.awaiting": "{name}：リセット時刻を過ぎましたが、新しい値は未取得です（最終取得：{ago}）",
+  "statusBar.tip.expired": "{name}：失効済み（最終取得：{ago}）",
   "statusBar.tip.none": "{name}：現在は取得できません",
   "statusBar.pin.removed": "このソースは削除されたか、そのコンピュータが同期されていません。固定を解除するまで枠は残ります",
   "statusBar.pin.accountChanged": "このソースは固定した時とは別のアカウントでサインインしています。新しいアカウントを表示するには固定し直してください",

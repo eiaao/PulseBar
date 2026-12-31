@@ -351,6 +351,7 @@
   "statusBar.tip.current": "{name}: {percent}% left",
   "statusBar.tip.lastKnown": "{name}: last read {percent}% ({ago}), not updated since",
   "statusBar.tip.awaiting": "{name}: past its reset time, new quota not read yet (last read {ago})",
+  "statusBar.tip.expired": "{name}: expired (last read {ago})",
   "statusBar.tip.none": "{name}: not available now",
   "statusBar.pin.removed": "This source was removed, or its computer no longer syncs. The slot is kept until you unpin it",
   "statusBar.pin.accountChanged": "This source is now signed in to another account than the one you pinned. Pin it again to follow the new one",

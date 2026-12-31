@@ -155,7 +155,12 @@ keys = HKDF-SHA256(ikm = 组密钥, salt = Rc ‖ Rs, info = "pulsebar-session-v
  "usage":[{"ref":"claude","kind":"claude","name":"Claude Code","brand":"claude","enabled":true,"builtIn":true,"wsl":false,"asOf":1800000000000}]}
 ```
 
-- 示例里的字段都必须出现。例外是来源的 `linksChosen`（2026-12-30 加）：`links` 是用户明确选过的才写 `true`，默认的和旧版都没有。可以为 `null` 的只有：`scannedAt`、`account`、`title`、`error`、`snapshot`、`plan`、窗口的 `resetsAt` 和 `duration`、`expiresAt`、`refills`、`detail`、`snapshot.resetsAt`、`asOf`、模型。
+- 示例里的字段都必须出现。例外是窗口的 `expiresAt`（见下），和来源的 `linksChosen`（2026-12-30 加）：`links` 是用户明确选过的才写 `true`，默认的和旧版都没有。可以为 `null` 的只有：`scannedAt`、`account`、`title`、`error`、`snapshot`、`plan`、窗口的 `resetsAt` 和 `duration`、`expiresAt`、`refills`、`detail`、`snapshot.resetsAt`、`asOf`、模型。
+- 窗口另有可选的 `expiresAt`（2026-12-31 加，UTC 毫秒）：到了这个时刻，读到的余量就作废，不会补满，和重置是两回事。只写厂商明确给出的，没有就不写；收到 `null` 和没有一样，超出时间范围的整个消息不收，规则和 `resetsAt` 相同。晚于 2100 年的写成上限 `4102444800000`。
+  - 旧版会忽略它，不影响其他内容。旧版发来的没有：阶跃的窗口如果也没有重置时间，说明是旧版没传，不能当成现在的余量（见 `docs/status-bar-quota.md` 第一节）；其他厂商没有就是没有期限。不要从余额的说明文字里猜。
+  - 接收方升级前存下的状态里没有它。`stateHash` 没变时对方不会重发，要等对方下一次读到额度后才补上。
+  - 只影响现在能不能用，不进 `history`：一次发放的点数照旧不记历史，Qoder 套餐的历史照记。
+  - 样例 `Tests/Fixtures/sync/window-expiry.json`，由 `reference.mjs` 生成。
 - `title` 是用户起的名字，没起为 `null`。`links` 是关联的用量来源编号。
 - `snapshot.at` 是**收到主额度回复的时刻**，不是开始请求的时刻；写历史也用这个时刻。
 - `snapshot.resetsAt` 是上次**成功**读到重置卡的时刻，读到零张也算；没读过为 `null`。查询被拒、或回复里没有重置卡而沿用旧结果时，它不变。两边现有的 `resetsFetchedAt` 是上次查询的时刻，失败也会更新，只能用来限频，所以要另存一个成功时刻，和重置卡列表一起更新。

@@ -351,6 +351,7 @@
   "statusBar.tip.current": "{name}: residuo {percent}%",
   "statusBar.tip.lastKnown": "{name}: ultima lettura {percent}% ({ago}), poi nessun aggiornamento",
   "statusBar.tip.awaiting": "{name}: reset superato, nuova quota non ancora letta (ultima lettura {ago})",
+  "statusBar.tip.expired": "{name}: scaduto (ultima lettura {ago})",
   "statusBar.tip.none": "{name}: non disponibile ora",
   "statusBar.pin.removed": "Questa fonte è stata rimossa o il suo computer non si sincronizza più. Lo spazio resta finché non la sblocchi",
   "statusBar.pin.accountChanged": "Questa fonte ora usa un account diverso da quello fissato. Fissala di nuovo per seguire quello nuovo",

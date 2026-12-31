@@ -351,6 +351,7 @@
   "statusBar.tip.current": "{name}: resta {percent}%",
   "statusBar.tip.lastKnown": "{name}: última leitura {percent}% ({ago}), sem atualização desde então",
   "statusBar.tip.awaiting": "{name}: a renovação passou, nova cota ainda não lida (última leitura {ago})",
+  "statusBar.tip.expired": "{name}: expirado (última leitura {ago})",
   "statusBar.tip.none": "{name}: indisponível agora",
   "statusBar.pin.removed": "Esta fonte foi removida ou o computador dela não sincroniza mais. O espaço é mantido até você desafixar",
   "statusBar.pin.accountChanged": "Esta fonte agora usa outra conta, diferente da que você fixou. Fixe de novo para acompanhar a nova",

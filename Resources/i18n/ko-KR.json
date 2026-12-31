@@ -351,6 +351,7 @@
   "statusBar.tip.current": "{name}: {percent}% 남음",
   "statusBar.tip.lastKnown": "{name}: 마지막으로 읽은 값 {percent}%({ago}), 이후 업데이트 없음",
   "statusBar.tip.awaiting": "{name}: 초기화 시간이 지났지만 새 한도를 아직 읽지 못함(마지막 읽기: {ago})",
+  "statusBar.tip.expired": "{name}: 만료됨(마지막 읽기: {ago})",
   "statusBar.tip.none": "{name}: 지금은 읽을 수 없음",
   "statusBar.pin.removed": "이 소스가 삭제되었거나 해당 컴퓨터가 더 이상 동기화되지 않습니다. 고정을 해제할 때까지 자리는 유지됩니다",
   "statusBar.pin.accountChanged": "이 소스는 고정했을 때와 다른 계정으로 로그인되어 있습니다. 새 계정을 보려면 다시 고정하세요",

@@ -174,7 +174,7 @@ extension AppState.QuotaSlot {
         switch reading?.state {
         case .current: break
         case .lastKnown: parts.append(QuotaFormat.shortAgo(reading!.readAt, now: now))
-        case .awaiting: parts.append(t("statusBar.awaiting"))
+        case .awaiting: parts.append(reading!.window.overText(at: now))
         case nil: parts.append(t(problem == nil ? "statusBar.awaiting" : "statusBar.unavailable"))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -200,12 +200,12 @@ extension AppState.QuotaSlot {
         return switch reading.state {
         case .current: t("statusBar.tip.current", ["name": title, "percent": percent])
         case .lastKnown: t("statusBar.tip.lastKnown", ["name": title, "percent": percent, "ago": ago])
-        case .awaiting: t("statusBar.tip.awaiting", ["name": title, "ago": ago])
+        case .awaiting: t(reading.window.isExpired(at: now) ? "statusBar.tip.expired" : "statusBar.tip.awaiting", ["name": title, "ago": ago])
         }
     }
 
     /// 不是现在的值时，原因是什么。
-    @MainActor var reason: String? { reading?.state == .current ? nil : problem?.text ?? entry?.readingProblem?.text }
+    @MainActor var reason: String? { reading?.state == .current ? nil : problem?.text ?? entry?.readingProblem?.text ?? (reading?.window.expiryUnknown == true ? t("quota.credit.expiryUnknown") : nil) }
 
     /// 旧的另起一行写没更新的原因。
     @MainActor func tip(at now: Date) -> String { [summary(at: now), reason.map { "    " + $0 }].compactMap(\.self).joined(separator: "\n") }

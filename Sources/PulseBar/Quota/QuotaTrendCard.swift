@@ -65,7 +65,7 @@ struct QuotaTrendCard: View {
         }
     }
 
-    /// 能画趋势的窗口。到期作废的点数不记历史；从别的电脑同步来的没有到期时间，靠“没有记录，也没有重置时间和周期长度”认出来。
+    /// 能画趋势的窗口。到期作废的点数不记历史；旧版的电脑同步来的没有到期时间，靠“没有记录，也没有重置时间和周期长度”认出来。
     static func windows(_ entry: QuotaStore.Entry, _ data: QuotaTrendData) -> [QuotaWindow] {
         UsageLink.trendWindows(entry.historyWindows, providerID: entry.source.providerID)
             .filter { data.windows[$0.id] != nil || $0.isRecorded && ($0.resetsAt != nil || $0.duration != nil) }

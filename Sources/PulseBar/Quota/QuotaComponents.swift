@@ -87,10 +87,11 @@ enum QuotaFormat {
 
     /// 不重置、只会到期的额度写到期时间。
     static func resetText(_ window: QuotaWindow, now: Date = Date(), style: Style = .long) -> String {
+        if window.isExpired(at: now) { return t("quota.credit.expired") }
         if window.resetsAt != nil {
             return countdown(window.resetsAt, now: now, style: style).map { t("quota.reset.in", ["duration": $0]) } ?? t("quota.reset.due")
         }
-        guard window.expiresAt != nil else { return t("quota.reset.unknown") }
+        guard window.expiresAt != nil else { return t(window.expiryUnknown == true ? "quota.credit.expiryUnknown" : "quota.reset.unknown") }
         return countdown(window.expiresAt, now: now, style: style).map { t("quota.credit.expiresIn", ["duration": $0]) } ?? t("quota.credit.expired")
     }
 
@@ -199,7 +200,7 @@ struct WindowBar: View {
                     .foregroundStyle(status == .good || !isCurrent ? Theme.textPrimary : tint)
                     .fixedSize()
                     // 状态在界面上只用颜色表示，旁白要念出来。
-                    .accessibilityLabel(status.map { [QuotaFormat.percent(window.remainingPercent) + " " + t("quota.remaining"), isCurrent ? $0.label : nil].compactMap(\.self).joined(separator: t("common.listSeparator")) } ?? t("statusBar.awaiting"))
+                    .accessibilityLabel(window.isOver(at: now) ? window.overText(at: now) : [QuotaFormat.percent(window.remainingPercent) + " " + t("quota.remaining"), isCurrent ? status?.label : nil].compactMap(\.self).joined(separator: t("common.listSeparator")))
             }
             bar(pace)
             if let pace, pace.deltaPercent > 0 {
@@ -360,7 +361,7 @@ struct QuotaTile: View {
         let status = entry.status(at: now), isCurrent = entry.isCurrent(at: now)
         let alert = status.flatMap { $0 == .serious || $0 == .critical ? $0.color : nil }
         VStack(alignment: .leading, spacing: 8) {
-            header(snapshot: snapshot, status: status, isAwaiting: tight != nil && status == nil)
+            header(snapshot: snapshot, status: status, over: tight.flatMap { $0.isOver(at: now) ? $0.overText(at: now) : nil })
             Group { content(snapshot: snapshot, tight: tight) }.staleDimmed(snapshot != nil && !isCurrent)
             Spacer(minLength: 0)
             footer(snapshot)
@@ -407,7 +408,7 @@ struct QuotaTile: View {
         }
     }
 
-    private func header(snapshot: ProviderSnapshot?, status: QuotaStatus?, isAwaiting: Bool) -> some View {
+    private func header(snapshot: ProviderSnapshot?, status: QuotaStatus?, over: String?) -> some View {
         HStack(spacing: 5) {
             Text(entry.cardName)
                 .font(.system(size: 12.5, weight: .semibold))
@@ -434,8 +435,8 @@ struct QuotaTile: View {
                         .hoverTip(QuotaFormat.ago(snapshot.fetchedAt, now: now))
                 } else if entry.readingProblem == nil, let status {
                     StatusChip(status: status)
-                } else if entry.readingProblem == nil, isAwaiting {
-                    Text(t("statusBar.awaiting")).font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.textSecondary).lineLimit(1).fixedSize()
+                } else if entry.readingProblem == nil, let over {
+                    Text(over).font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.textSecondary).lineLimit(1).fixedSize()
                 }
             }
         }
@@ -549,7 +550,7 @@ struct QuotaTile: View {
                 .foregroundStyle(Theme.textPrimary)
                 .layoutPriority(1)
             Spacer(minLength: 2)
-            if let short = window.isOver(at: now) ? t("statusBar.awaiting") : QuotaFormat.shortReset(window.resetsAt, now: now) {
+            if let short = window.isOver(at: now) ? window.overText(at: now) : QuotaFormat.shortReset(window.resetsAt, now: now) {
                 Text(short)
                     .font(.system(size: 9, weight: .medium, design: .monospaced))
                     .monospacedDigit()

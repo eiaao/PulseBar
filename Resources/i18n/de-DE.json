@@ -351,6 +351,7 @@
   "statusBar.tip.current": "{name}: {percent} % übrig",
   "statusBar.tip.lastKnown": "{name}: zuletzt gelesen {percent} % ({ago}), seitdem nicht aktualisiert",
   "statusBar.tip.awaiting": "{name}: Reset vorbei, neues Kontingent noch nicht gelesen (zuletzt {ago})",
+  "statusBar.tip.expired": "{name}: abgelaufen (zuletzt gelesen {ago})",
   "statusBar.tip.none": "{name}: derzeit nicht verfügbar",
   "statusBar.pin.removed": "Diese Quelle wurde entfernt oder ihr Computer synchronisiert nicht mehr. Der Platz bleibt, bis du die Fixierung löst",
   "statusBar.pin.accountChanged": "Diese Quelle ist jetzt mit einem anderen Account angemeldet als beim Fixieren. Fixiere sie neu, um dem neuen zu folgen",

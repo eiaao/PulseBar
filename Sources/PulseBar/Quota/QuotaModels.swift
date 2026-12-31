@@ -11,13 +11,17 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
     let resetsAt: Date?
     /// 窗口长度（秒），用来算“是否超速”。厂商没给就留空，不猜。
     let duration: TimeInterval?
-    /// 额度到期作废的时间，和重置是两回事：到期后不会自动补满（阶跃 Step Plan）。只在本机显示，不同步。
+    /// 过了这个时间，读到的余量就作废，和重置是两回事：到期后不会自动补满。阶跃的点数、Qoder 的套餐有。
     var expiresAt: Date? = nil
+    /// 到期的是套餐，续费后还是这个窗口：历史照常记。一次发放的点数没有下一期，为 nil。
+    var renews: Bool? = nil
+    /// 这家的额度都会到期，但旧版的电脑没有把时间传过来：不能确认现在还能不能用。
+    var expiryUnknown: Bool? = nil
     /// 分母为零时界面仍有占位值。脚本要能把它和真的用完区分开。
     var measured: Bool? = nil
 
     /// 按周期重置的才记历史。一次发放、到期作废的点数没有下一期，只显示剩余和到期时间。
-    var isRecorded: Bool { resetsAt != nil || expiresAt == nil }
+    var isRecorded: Bool { resetsAt != nil || expiresAt == nil || renews == true }
 
     var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
 
@@ -50,6 +54,7 @@ extension QuotaWindow {
             resetsAt: c.decodeIfPresent(Date.self, forKey: .resetsAt),
             duration: duration,
             expiresAt: c.decodeIfPresent(Date.self, forKey: .expiresAt),
+            renews: c.decodeIfPresent(Bool.self, forKey: .renews),
             measured: c.decodeIfPresent(Bool.self, forKey: .measured)
         )
     }
@@ -441,6 +446,8 @@ struct ProviderDescriptor: Sendable {
     var keywords: [String] = []
     /// 添加时预先填好的刷新间隔（分钟），用户可以改；nil 表示跟随全局。
     var suggestedRefreshMinutes: Int? = nil
+    /// 每个不重置的窗口都有到期时间；没有就是旧版的电脑没传。
+    var grantsExpire = false
 
     var readsLocalLogin: Bool {
         if case .localCredential = access { return true }

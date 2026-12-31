@@ -88,7 +88,7 @@ struct QoderProvider: QuotaProvider {
         let response: Response
     }
 
-    /// 第二项是用户编号。没有重置时间，`expiresAt` 是套餐到期，不能当成重置。
+    /// 第二项是用户编号。没有重置时间，`expiresAt` 是套餐到期，不能当成重置；到期后余量作废，历史照记。
     func parse(_ data: Data, now: Date) throws -> (ProviderSnapshot, user: String?) {
         let reply = try QuotaJSON.decode(Reply.self, from: data, what: LocalizedMessage("provider.payload.quota", ["provider": "Qoder"])).response
         if let reason = reply.error ?? reply.response?.usage_error {
@@ -116,7 +116,7 @@ struct QoderProvider: QuotaProvider {
             let expiry = quota.ring == "plan" ? QuotaDates.epochMillis(usage?.expiresAt?.value) : nil
             if let id = quota.ring {
                 snapshot.windows.append(QuotaWindow(id: id, label: quota.name, usedPercent: NSDecimalNumber(decimal: used / quota.total * 100).doubleValue,
-                                                    resetsAt: nil, duration: nil))
+                                                    resetsAt: nil, duration: nil, expiresAt: expiry, renews: expiry == nil ? nil : true))
             }
             snapshot.quotaBalances?.append(.init(kind: quota.ring == "plan" ? .included : .total, unit: "credits", value: quota.left, expiresAt: expiry))
             snapshot.balances.append(Balance(label: LocalizedMessage("provider.copilot.used", ["name": quota.name]),

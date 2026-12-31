@@ -381,7 +381,7 @@ private struct QuotaDetailView: View {
     private func hero(_ snapshot: ProviderSnapshot) -> some View {
         let rings = snapshot.windowLayout(at: now).ringWindows, isCurrent = entry.isCurrent(at: now)
         return VStack(alignment: .leading, spacing: 9) {
-            if snapshot.windows.contains(where: { entry.reading(of: $0, at: now)?.state == .lastKnown }) {
+            if !isCurrent, snapshot.windows.contains(where: { entry.reading(of: $0, at: now)?.state == .lastKnown }) {
                 note(t("quota.lastKnown", ["ago": QuotaFormat.shortAgo(snapshot.fetchedAt, now: now)]), symbol: "clock.arrow.circlepath", tint: Theme.textSecondary)
             }
             windows(snapshot, rings: rings, isCurrent: isCurrent).staleDimmed(!isCurrent)
