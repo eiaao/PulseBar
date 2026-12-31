@@ -330,16 +330,17 @@ actor UsageReader {
         return result
     }
 
-    /// `project`：每日、模型和速率只算这一个项目；各项目的合计不受它影响。
-    func summary(_ fleet: UsageFleet, scope: UsageMerge.Scope = .all, project: UsageProject? = nil, scannedAt: Date?, now: Date, calendar: Calendar) throws -> UsageSummary {
-        let days = UsageSummary.days(endingAt: now, calendar: calendar), starts = days.map(\.milliseconds)
+    /// `project`：每日、模型和速率只算这一个项目；各项目的合计不受它影响。`period` 为 nil 时算近 18 周，其中项目只算近 30 天。
+    func summary(_ fleet: UsageFleet, scope: UsageMerge.Scope = .all, project: UsageProject? = nil, period: UsagePeriod? = nil, scannedAt: Date?, now: Date, calendar: Calendar) throws -> UsageSummary {
+        let (days, end) = period?.days(now: now, calendar: calendar) ?? (UsageSummary.days(endingAt: now, calendar: calendar), nil)
+        let starts = days.map(\.milliseconds), projectDays = period == nil ? UsageSummary.projectDays : days.count
         var cells: [UsageSummary.Key: UsageTotals] = [:], projectCells: [UsageSummary.ProjectKey: UsageTotals] = [:]
         var rates = scannedAt.map(UsageRates.init(asOf:))
         try reading {
-            try forEachPart(fleet, scope, from: starts[0], edges: starts) { part in
+            try forEachPart(fleet, scope, from: starts[0], to: end?.milliseconds ?? .max, edges: starts) { part in
                 // 按每天真实的零点划分，夏令时切换日的 23 或 25 小时也正确；时钟回拨等造成的“未来”记录归今天。
                 let day = starts.partitioningIndex { $0 > part.ts } - 1
-                if day >= starts.count - UsageSummary.projectDays { projectCells[UsageSummary.ProjectKey(day: day, project: part.project), default: UsageTotals()] += part.totals }
+                if day >= starts.count - projectDays { projectCells[UsageSummary.ProjectKey(day: day, project: part.project), default: UsageTotals()] += part.totals }
                 guard project == nil || project == part.project else { return }
                 cells[UsageSummary.Key(day: day, source: fleet.sources[part.member]!.display, model: part.model, channel: fleet.channel(part.channel, of: part.member)), default: UsageTotals()] += part.totals
             }
@@ -368,20 +369,23 @@ actor UsageReader {
                            earlier: earlier.filter { $0.value.tokens != 0 }, earliest: tokens.filter { $0.value != 0 }.keys.min().map { Date(milliseconds: Int($0)) })
     }
 
-    /// `days` 里最后 `count` 天，每天、每个来源、每种模型、每个项目一行，分天和去重与 `summary` 相同。`names`：设备 ID → 名字。
-    func export(_ fleet: UsageFleet, scope: UsageMerge.Scope, project: UsageProject?, days: [Date], last count: Int, names: [String: String]) throws -> [UsageExportRow] {
+    /// 每天、每个来源、每种模型、每个项目一行，分天和去重与 `summary` 相同。`names`：设备 ID → 名字。
+    /// 近几天的，项目短名按 30 天里的全部项目起；别的按这段时间里的。都和界面一样。
+    func export(_ fleet: UsageFleet, scope: UsageMerge.Scope, project: UsageProject?, period: UsagePeriod, now: Date, calendar: Calendar, names: [String: String]) throws -> [UsageExportRow] {
         struct Key: Hashable { let day: Int, member: SyncMember, model: String?, project: UsageProject }
-        let days = Array(days.suffix(UsageSummary.projectDays)), starts = days.map(\.milliseconds)
+        var (days, end) = period.days(now: now, calendar: calendar), count = days.count
+        if case .recent = period { days = QuotaTrend.days(endingAt: now, count: UsageSummary.projectDays, calendar: calendar) }
+        let starts = days.map(\.milliseconds)
         var cells: [Key: UsageTotals] = [:], paths = Set<String>()
         try reading {
-            try forEachPart(fleet, scope, from: starts[0], edges: starts) { part in
+            try forEachPart(fleet, scope, from: starts[0], to: end?.milliseconds ?? .max, edges: starts) { part in
                 if let path = part.project.path { paths.insert(path) }
                 let day = starts.partitioningIndex { $0 > part.ts } - 1
                 guard day >= days.count - count, project == nil || project == part.project else { return }
                 cells[Key(day: day, member: part.member, model: part.model, project: part.project), default: UsageTotals()] += part.totals
             }
         }
-        let projectNames = UsageProject.exportNames(Array(paths)) // 和界面一样按 30 天里的全部项目起短名
+        let projectNames = UsageProject.exportNames(Array(paths))
         return cells.filter { $0.value.tokens != 0 }.map { key, totals in
             UsageExportRow(day: days[key.day], device: names[key.member.device]!, source: fleet.sources[key.member]!.display.name, model: key.model,
                            project: key.project.path.map { projectNames[$0]! }, totals: totals)

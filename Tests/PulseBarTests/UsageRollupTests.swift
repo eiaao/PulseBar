@@ -142,12 +142,27 @@ struct UsageRollupTests {
         let names = Dictionary(uniqueKeysWithValues: fleet.devices.map { ($0, $0) })
         for (count, picked) in [(1, nil), (7, nil), (30, nil), (30, summary.projects(last: 30).last?.project)] as [(Int, UsageProject?)] {
             let shown = picked == nil ? summary : try await box.reader.summary(fleet, scope: scope, project: picked, scannedAt: nil, now: now, calendar: calendar)
-            let exported = try await box.reader.export(fleet, scope: scope, project: picked, days: summary.days, last: count, names: names)
+            let exported = try await box.reader.export(fleet, scope: scope, project: picked, period: .recent(count == 1 ? .today : count == 7 ? .sevenDays : .thirtyDays), now: now, calendar: calendar, names: names)
             func byModel<S: Sequence<(String, UsageTotals)>>(_ rows: S) -> [String: UsageTotals] { Dictionary(rows) { $0 + $1 } }
             let a = byModel(exported.map { ("\($0.source) \($0.model ?? "")", $0.totals) }), b = byModel(shown.models(last: count).map { ("\($0.source.name) \($0.model ?? "")", $0.totals) })
             #expect(a.keys == b.keys && a.allSatisfy { same($0.value, b[$0.key]!) }, "\(note) \(count)")
             #expect(exported.allSatisfy { $0.totals.unpricedTokens == 0 || $0.totals.unpricedTokens == $0.totals.tokens && $0.totals.cost == 0 }) // 一行里不会有的有价格、有的没有
             #expect(exported.allSatisfy { $0.project?.contains("/") != true && ($0.device == fleet.me || $0.project == nil || scope != .device($0.device)) })
+        }
+
+        // 自选一段过去的日子：总数、模型、项目和导出都等于明细里首尾两天之间的，含首尾。
+        let period = UsagePeriod.custom(CalendarDay(now.addingTimeInterval(-90 * 86400), calendar), CalendarDay(now.addingTimeInterval(-20 * 86400), calendar))
+        let bounds = period.days(now: now, calendar: calendar), inside = all.filter { $0.event.ts >= bounds.starts[0].milliseconds && $0.event.ts < bounds.end!.milliseconds }
+        let past = try await box.reader.summary(fleet, scope: scope, period: period, scannedAt: nil, now: now, calendar: calendar)
+        for picked in [nil, past.projects(last: 71).last?.project] {
+            let shown = try await box.reader.summary(fleet, scope: scope, project: picked, period: period, scannedAt: nil, now: now, calendar: calendar)
+            let expected = inside.filter { picked == nil || project($0.member, $0.event) == picked }.reduce(into: UsageTotals()) { $0 += pricer.totals(of: $1.event) }
+            let exported = try await box.reader.export(fleet, scope: scope, project: picked, period: period, now: now, calendar: calendar, names: names)
+            #expect(shown.days.count == 71 && same(shown.totals(last: 71), expected), "\(note)")
+            #expect(same(exported.reduce(into: UsageTotals()) { $0 += $1.totals }, expected), "\(note)")
+            #expect(same(shown.groups(last: 71).reduce(into: UsageTotals()) { $0 += $1.totals }, expected), "\(note)")
+            #expect(same(UsageBar.bars(shown.daily(last: 71), calendar: calendar).reduce(into: UsageTotals()) { $0 += $1.totals }, expected), "\(note)")
+            #expect(shown.projectCells == past.projectCells && Set(exported.map(\.day)).isSubset(of: shown.days), "\(note)")
         }
 
         let expected = Dictionary(recent.map { (project($0.member, $0.event), pricer.totals(of: $0.event)) }) { $0 + $1 }.filter { $0.value.tokens > 0 }
@@ -318,7 +333,7 @@ struct UsageRollupTests {
             .init(day: 125, project: .path("/a/web")): UsageTotals(input: 123_400_000, cost: 1234), .init(day: 125, project: .remote): UsageTotals(input: 91_200_000, cost: 912, unpricedTokens: 5),
             .init(day: 125, project: .unknown): UsageTotals(input: 700_000, cost: 1),
         ])
-        state.selectedRange = .today
+        state.usagePeriod = .recent(.today)
         state.usageProject = .path("/a/web")
         let hosting = NSHostingView(rootView: UsageTabView(state: state).background(Theme.canvasTop).environment(\.colorScheme, .dark).frame(width: 408, height: 860))
         hosting.frame = NSRect(x: 0, y: 0, width: 408, height: 860)

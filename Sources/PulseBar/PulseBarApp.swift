@@ -157,16 +157,16 @@ enum Snapshotter {
         save(UsageSourceEditor(state: state, existing: nil), to: outputDirectory.appendingPathComponent("usage_source_add.png"),
              size: NSSize(width: 440, height: 350))
         state.selectedTab = .usage
-        state.selectedRange = .today
+        state.usagePeriod = .recent(.today)
         save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("usage_today.png"))
-        state.selectedRange = .sevenDays
+        state.usagePeriod = .recent(.sevenDays)
         save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("usage_7d.png"))
         // 弹窗高度固定，下半部分单独截全。
         save(UsageTabView(state: state).background(Theme.canvasTop), to: outputDirectory.appendingPathComponent("usage_7d_full.png"),
              size: NSSize(width: 408, height: 1560))
 
         // 3. 用量页：30 天
-        state.selectedRange = .thirtyDays
+        state.usagePeriod = .recent(.thirtyDays)
         save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("usage_30d.png"))
         // 只看用量最多的那个项目
         if let project = state.usage.projects(last: 30).first?.project {

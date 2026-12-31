@@ -36,7 +36,17 @@ final class AppState {
 
     // MARK: - 界面状态
     var selectedTab: AppTab = .quotas
-    var selectedRange: UsageRange = .sevenDays
+    /// 用量页看哪段时间。
+    var usagePeriod: UsagePeriod = .recent(.sevenDays) {
+        didSet { if usagePeriod != oldValue { reloadPeriodSoon() } }
+    }
+    /// 近 18 周以外、或者不是到今天为止的，另外合计一份；`period` 说明是哪段的。
+    private var periodUsage: (period: UsagePeriod, summary: UsageSummary)?
+    /// 用量页显示的合计，和其中最后几天算在内。换了时间还没算好时为 nil。
+    var shownUsage: (summary: UsageSummary, days: Int)? {
+        if case let .recent(range) = usagePeriod { return (usage, range.dayCount) }
+        return periodUsage?.period == usagePeriod ? periodUsage.map { ($0.summary, $0.summary.days.count) } : nil
+    }
     /// 订阅详情里的用量看多久，切换订阅时不变。
     var detailRange: LinkedUsage.Range = .sevenDays
     /// 轮换到第几个来源，从它开始显示。
@@ -333,6 +343,7 @@ final class AppState {
         let calendar = calendar ?? self.calendar
         let fleet = fleet, scope = usageScope, project = usageProject, statusScope: UsageMerge.Scope = statusBarLocalOnly && fleet.isSyncing ? .device(sync.me) : .all
         usageStatus = try await reader.status()
+        try await loadPeriod(reader, now: now, calendar: calendar)
         let shown = try await reader.summary(fleet, scope: scope, project: project, scannedAt: scannedAt(scope), now: now, calendar: calendar)
         let status = scope == statusScope && project == nil ? shown : try await reader.summary(fleet, scope: statusScope, scannedAt: scannedAt(statusScope), now: now, calendar: calendar)
         guard fleet.devices == self.fleet.devices else { return } // 期间移除了机器，后面那次会更新
@@ -341,6 +352,26 @@ final class AppState {
         usageRevision &+= 1
         onMenuBarNeedsUpdate?()
         updateStatusFile()
+    }
+
+    /// 选了本月、上月或自选日期时，按同样的电脑和项目合计那段时间。
+    private func loadPeriod(_ reader: UsageReader, now: Date, calendar: Calendar) async throws {
+        let period = usagePeriod, fleet = fleet, scope = usageScope, project = usageProject
+        if case .recent = period { return }
+        let summary = try await reader.summary(fleet, scope: scope, project: project, period: period, scannedAt: nil, now: now, calendar: calendar)
+        // 期间又切换了的话，后面那次会更新。
+        guard period == usagePeriod, scope == usageScope, project == usageProject, calendar.timeZone == self.calendar.timeZone, fleet.devices == self.fleet.devices else { return }
+        periodUsage = (period, summary)
+    }
+
+    private func reloadPeriodSoon() {
+        Task {
+            do {
+                try await loadPeriod(usageEngine().reader, now: Date(), calendar: calendar)
+            } catch {
+                lastError = LocalizedMessage("usage.updateFailed", ["reason": LocalizedMessage(error)])
+            }
+        }
     }
 
     /// 切换范围、收到别的机器的数据后，不重新扫描，只重新合计。
@@ -358,17 +389,18 @@ final class AppState {
     func usageCSV() async throws -> (name: String, data: Data) {
         // 先重新合计一遍，免得从上次刷新到现在的用量只出现在文件里、不在界面上。
         let reader = try usageEngine().reader
-        try await reloadUsage(reader)
-        let days = usage.days, count = selectedRange.dayCount, zone = calendar.timeZone
+        let now = Date(), calendar = calendar, period = usagePeriod, zone = calendar.timeZone
+        try await reloadUsage(reader, now: now, calendar: calendar)
         let devices = [(id: sync.me, name: sync.deviceName)] + sync.devices.map { (id: $0.id, name: $0.title) }
         let names = Dictionary(uniqueKeysWithValues: devices.map { device in
             let isUnique = devices.count { $0.name == device.name } == 1
             return (device.id, isUnique ? device.name : "\(device.name) (\(device.id.prefix(4)))")
         })
-        let rows = try await reader.export(fleet, scope: usageScope, project: usageProject, days: days, last: count, names: names)
+        let rows = try await reader.export(fleet, scope: usageScope, project: usageProject, period: period, now: now, calendar: calendar, names: names)
         let style = Date.ISO8601FormatStyle(timeZone: zone).year().month().day()
-        let period = Set([days[days.count - count], days.last!].map { $0.formatted(style) }).sorted().joined(separator: "_")
-        return ("PulseBar-\(period).csv", UsageExport.csv(rows, header: UsageExport.header, timeZone: zone))
+        let bounds = period.bounds(now: now, calendar: calendar)
+        let dates = Set([bounds.first, bounds.last].map { $0.noon(calendar).formatted(style) }).sorted().joined(separator: "_")
+        return ("PulseBar-\(dates).csv", UsageExport.csv(rows, header: UsageExport.header, timeZone: zone))
     }
 
     // MARK: - 几台机器
@@ -381,7 +413,7 @@ final class AppState {
     private func devicesChanged() {
         // 有机器移除了：算好的数据里有它的，不能再显示。
         let devices = Set(sync.devices.map(\.id)), known = devices.union([sync.me])
-        if !shownDevices.isSubset(of: devices) { (trends, usage, statusUsage) = ([:], .empty, .empty) }
+        if !shownDevices.isSubset(of: devices) { (trends, usage, statusUsage, periodUsage) = ([:], .empty, .empty, nil) }
         shownDevices = devices
         if sync.isOn { quotaStore.identifyAccounts() }
         // 移除的机器、退出以后的全部手动归卡都不留。
