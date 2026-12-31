@@ -33,7 +33,7 @@ extension SyncState.Snapshot {
         self.init(
             at: s.fetchedAt.milliseconds, plan: s.plan,
             windows: s.windows.map { .init(id: $0.id, label: $0.label, used: $0.usedPercent, resetsAt: $0.resetsAt?.milliseconds, duration: $0.duration,
-                                          expiresAt: ($0.expiresAt?.milliseconds).map { min($0, SyncLimits.maxTime) }) },
+                                          expiresAt: ($0.expiresAt?.milliseconds).map { min($0, SyncLimits.maxTime) }, measured: $0.measured) },
             resets: s.resetCredits.map { .init(label: $0.label, count: $0.count, expiresAt: $0.expiresAt?.milliseconds, refills: $0.refills) },
             resetsAt: s.resetsReadAt?.milliseconds,
             balances: s.balances.map { .init(label: $0.label, value: $0.value, detail: $0.detail) },
@@ -48,7 +48,7 @@ extension SyncState.Snapshot {
             plan: plan,
             windows: windows.map {
                 QuotaWindow(id: $0.id, label: $0.label.isKnown ? $0.label : WindowNaming.label(forDuration: $0.duration), usedPercent: $0.used, resetsAt: date($0.resetsAt), duration: $0.duration,
-                            expiresAt: date($0.expiresAt))
+                            expiresAt: date($0.expiresAt), measured: $0.measured)
             },
             resetCredits: resets.map { ResetCredit(label: $0.label.orUnknown, count: $0.count, expiresAt: date($0.expiresAt), refills: $0.refills?.orUnknown) },
             balances: balances.map { Balance(label: $0.label.orUnknown, value: $0.value.orUnknown, detail: $0.detail?.orUnknown) },

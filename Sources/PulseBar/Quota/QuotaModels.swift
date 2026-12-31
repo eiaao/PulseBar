@@ -15,13 +15,13 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
     var expiresAt: Date? = nil
     /// 到期的是套餐，续费后还是这个窗口：历史照常记。一次发放的点数没有下一期，为 nil。
     var renews: Bool? = nil
-    /// 这家的额度都会到期，但旧版的电脑没有把时间传过来：不能确认现在还能不能用。
+    /// 该有到期时间却没有（厂商没给，或者旧版的电脑没传）：不能确认现在还能不能用。
     var expiryUnknown: Bool? = nil
-    /// 分母为零时界面仍有占位值。脚本要能把它和真的用完区分开。
+    /// 没有有效的总量时为 false，百分比只是占位：不当成读数，也不记历史。MiMo 会写，其他厂商为 nil。
     var measured: Bool? = nil
 
     /// 按周期重置的才记历史。一次发放、到期作废的点数没有下一期，只显示剩余和到期时间。
-    var isRecorded: Bool { resetsAt != nil || expiresAt == nil || renews == true }
+    var isRecorded: Bool { measured != false && (resetsAt != nil || expiresAt == nil || renews == true) }
 
     var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
 
@@ -34,7 +34,7 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
     var isFiveHour: Bool { label.key.hasSuffix(".fiveHour") && duration.map(WindowNaming.isFiveHours) == true }
 
     func pace(now: Date = Date()) -> PaceInfo? {
-        guard let duration, duration > 0, let resetsAt else { return nil }
+        guard measured != false, let duration, duration > 0, let resetsAt else { return nil }
         let left = resetsAt.timeIntervalSince(now)
         guard left > 0, left <= duration else { return nil }
         let expected = (duration - left) / duration * 100
@@ -55,6 +55,7 @@ extension QuotaWindow {
             duration: duration,
             expiresAt: c.decodeIfPresent(Date.self, forKey: .expiresAt),
             renews: c.decodeIfPresent(Bool.self, forKey: .renews),
+            expiryUnknown: c.decodeIfPresent(Bool.self, forKey: .expiryUnknown),
             measured: c.decodeIfPresent(Bool.self, forKey: .measured)
         )
     }
@@ -446,8 +447,10 @@ struct ProviderDescriptor: Sendable {
     var keywords: [String] = []
     /// 添加时预先填好的刷新间隔（分钟），用户可以改；nil 表示跟随全局。
     var suggestedRefreshMinutes: Int? = nil
-    /// 每个不重置的窗口都有到期时间；没有就是旧版的电脑没传。
-    var grantsExpire = false
+    /// 哪些不重置的窗口该有到期时间；没有就不能当成现在的余量。
+    var needsExpiry: @Sendable (QuotaWindow) -> Bool = { _ in false }
+    /// 会写明百分比是不是占位；剩 0% 又没写的，是旧版的电脑传来的。
+    var marksMeasured = false
 
     var readsLocalLogin: Bool {
         if case .localCredential = access { return true }

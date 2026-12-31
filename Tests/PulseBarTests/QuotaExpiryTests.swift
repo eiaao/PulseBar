@@ -80,6 +80,7 @@ import Testing
             case "expired": #expect(reset == t("quota.credit.expired"), "\(name)")
             case "reset": #expect(reset == t("quota.reset.due"), "\(name)")
             case "unknown": #expect(reset == t("quota.credit.expiryUnknown"), "\(name)")
+            case "unmeasured": #expect(reading.remaining == nil && reading.window.percentText(at: time) == "—", "\(name)")
             default: #expect(![t("quota.credit.expired"), t("quota.reset.due"), t("quota.credit.expiryUnknown")].contains(reset), "\(name)")
             }
         }
@@ -157,6 +158,36 @@ import Testing
 
         // 续费后读到新的：马上恢复。
         #expect(entry("qoder", try qoder(remaining: 2000, expiresIn: 86400)).tightestReading(at: now)?.remaining == 100)
+    }
+
+    /// 套餐没给到期时间：25% 只算上次的，不挤掉现在的 30%；历史照记，重启后一样。
+    @Test func aPlanWithoutAnEndIsNotTrusted() throws {
+        let data = Data(#"{"response":{"response":{"usage":{"userId":"u","userQuota":{"total":2000,"remaining":500}}}}}"#.utf8)
+        let snapshot = try QoderProvider().parse(data, now: now - 70).0
+        #expect(snapshot.recordedWindows.map(\.id) == ["plan"])
+        for state in [try open([entry("qoder", snapshot), current]), try open([current], remotes: [device("qoder", snapshot)])] {
+            #expect(state.quotaSlots(at: now, size: 1, start: 0).shown.first?.reading?.remaining == 30)
+            #expect(state.entries.first { $0.source.providerID == "qoder" }?.tightestReading(at: now)?.state == .lastKnown)
+        }
+    }
+
+    // MARK: 占位的百分比
+
+    /// MiMo 没给有效总量时 0% 是占位：不排在前面、不记历史。真的用完了照常是 0%。
+    @Test func aPlaceholderIsNotAReading() throws {
+        func plan(_ total: Int) throws -> ProviderSnapshot {
+            func text(_ date: Date) -> String { String(date.formatted(.iso8601).dropLast()).replacingOccurrences(of: "T", with: " ") }
+            let data = Data(#"{"plan_code":"pro","period":{"start_at":"\#(text(now - 864_000))","end_at":"\#(text(now + 864_000))"},"auto_renew":true,"quota":{"total_credits":\#(total),"used_credits":\#(total),"remaining_credits":0}}"#.utf8)
+            return try MiMoProvider().parsePlan(data, now: now - 70)
+        }
+        for (total, first) in [(0, 30.0), (1000, 0)] {
+            let snapshot = try plan(total)
+            #expect(snapshot.recordedWindows.isEmpty == (total == 0))
+            for state in [try open([entry("mimo", snapshot), current]), try open([current], remotes: [device("mimo", snapshot)])] {
+                #expect(state.quotaSlots(at: now, size: 1, start: 0).shown.first?.reading?.remaining == first, "\(total)")
+                #expect(state.entries.first { $0.source.providerID == "mimo" }?.status(at: now) == (total == 0 ? nil : .critical))
+            }
+        }
     }
 
     /// 一次性额度仍然不记历史。

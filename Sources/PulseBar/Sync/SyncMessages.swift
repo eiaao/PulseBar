@@ -164,6 +164,8 @@ struct SyncState: Codable, Equatable, Sendable {
         @Nullable var duration: Double?
         /// 到期作废的时间；没有就不写，旧版也没有。
         var expiresAt: Int64?
+        /// 百分比是量出来的，还是没有有效总量时的占位；只有会区分的厂商写。
+        var measured: Bool?
     }
 
     struct Reset: Codable, Equatable, Sendable {

@@ -7,7 +7,7 @@ struct WindowReading: Equatable {
         case current
         /// 之后没再读到，或者不知道什么时候到期：只能说上次是多少。
         case lastKnown
-        /// 已经过了重置或到期时间，还没读到新的：旧的百分比不能再写；也不猜是满的。
+        /// 没有可以写的百分比：过了重置或到期时间、还没读到新的，或者厂商没给有效的总量。不猜是满的，也不猜用完了。
         case awaiting
 
         static func < (a: State, b: State) -> Bool { a.rawValue < b.rawValue }
@@ -26,11 +26,11 @@ extension QuotaWindow {
     /// 已经到期作废。重置时间还没到、或者也过了，都一样：等不到补满。
     func isExpired(at now: Date) -> Bool { expiresAt.map { $0 <= now } ?? false }
 
-    /// 过了重置或到期时间：百分比不能再写，也不能拿来告急。
-    func isOver(at now: Date) -> Bool { isExpired(at: now) || (resetsAt.map { $0 <= now } ?? false) }
+    /// 过了重置或到期时间，或者百分比只是占位：不能写，也不能拿来告急。
+    func isOver(at now: Date) -> Bool { measured == false || isExpired(at: now) || (resetsAt.map { $0 <= now } ?? false) }
 
     /// 为什么没有数。
-    @MainActor func overText(at now: Date) -> String { t(isExpired(at: now) ? "quota.credit.expired" : "statusBar.awaiting") }
+    @MainActor func overText(at now: Date) -> String { t(isExpired(at: now) ? "quota.credit.expired" : measured == false ? "statusBar.unavailable" : "statusBar.awaiting") }
 
     /// 能不能拿来排序、告急：没过期限，期限也不是不清楚的。
     private func counts(at now: Date) -> Bool { !isOver(at: now) && expiryUnknown != true }
@@ -43,6 +43,17 @@ extension QuotaWindow {
 
     /// 过了重置或到期时间的写“—”。
     @MainActor func percentText(at now: Date) -> String { isOver(at: now) ? "—" : QuotaFormat.percent(remainingPercent) }
+}
+
+extension ProviderSnapshot {
+    /// 标出靠不住的窗口：该有到期时间却没有的，和没写明是不是占位的 0%。
+    mutating func markUnreliable(_ descriptor: ProviderDescriptor) {
+        for index in windows.indices {
+            let window = windows[index]
+            if window.resetsAt == nil, window.expiresAt == nil, descriptor.needsExpiry(window) { windows[index].expiryUnknown = true }
+            if window.measured == nil, window.remainingPercent == 0, descriptor.marksMeasured { windows[index].measured = false }
+        }
+    }
 }
 
 extension QuotaStore.Entry {

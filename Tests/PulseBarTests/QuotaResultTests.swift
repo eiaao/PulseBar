@@ -128,7 +128,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let expiries: [TimeInterval?] = [3600, 0, -35, nil]
         for (provider, id) in [("stepfun", "subscription"), ("qoder", "plan")] {
-            for (index, isRemote) in expiries.indices.flatMap({ [($0, false), ($0, true)] }) where expiries[index] != nil || provider == "stepfun" && isRemote {
+            for (index, isRemote) in expiries.indices.flatMap({ [($0, false), ($0, true)] }) where expiries[index] != nil || isRemote {
                 let window = QuotaWindow(id: id, label: .init("window.plan"), usedPercent: 75, resetsAt: nil, duration: nil, expiresAt: expiries[index].map(now.addingTimeInterval))
                 let member = try entry(UUID(), provider, ProviderSnapshot(windows: [window], fetchedAt: now.addingTimeInterval(-75)))
                 let state = SyncState(me: "r", scannedAt: nil, sources: [member.source], states: [member.id: member.state], links: [:], usage: .init(), asOf: [:])

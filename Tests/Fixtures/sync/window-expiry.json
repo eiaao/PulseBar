@@ -145,7 +145,7 @@
    "until": "expired"
   },
   {
-   "name": "套餐没有给到期时间：普通的无期限窗口",
+   "name": "套餐没有给到期时间",
    "provider": "qoder",
    "window": {
     "id": "plan",
@@ -155,6 +155,93 @@
     },
     "used": 97,
     "resetsAt": null,
+    "duration": null
+   },
+   "valid": true,
+   "state": "lastKnown",
+   "until": "unknown"
+  },
+  {
+   "name": "同一家的团队额度本来就没有期限",
+   "provider": "qoder",
+   "window": {
+    "id": "organization",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null
+   },
+   "valid": true,
+   "state": "current",
+   "until": null
+  },
+  {
+   "name": "真的用完了",
+   "provider": "mimo",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 100,
+    "resetsAt": 1800000001000,
+    "duration": null,
+    "measured": true
+   },
+   "valid": true,
+   "state": "current",
+   "until": null
+  },
+  {
+   "name": "没有有效的总量，100 是占位",
+   "provider": "mimo",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 100,
+    "resetsAt": 1800000001000,
+    "duration": null,
+    "measured": false
+   },
+   "valid": true,
+   "state": "awaiting",
+   "until": "unmeasured"
+  },
+  {
+   "name": "旧版没有写是不是占位",
+   "provider": "mimo",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 100,
+    "resetsAt": 1800000001000,
+    "duration": null
+   },
+   "valid": true,
+   "state": "awaiting",
+   "until": "unmeasured"
+  },
+  {
+   "name": "旧版没有写，但还有剩余，不会是占位",
+   "provider": "mimo",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": 1800000001000,
     "duration": null
    },
    "valid": true,

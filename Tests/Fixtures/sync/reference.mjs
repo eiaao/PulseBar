@@ -348,13 +348,14 @@ const accountCases = [
 files['accounts-merge.json'] = accountCases.map(([name, local, sources]) => ({ name, local, sources, cards: mergeAccounts(local, sources) }))
 
 // 窗口的期限：到了哪个时刻就不能再当成现在的余量。都在 70 秒前读到，那次成功。
-// until：不能用的原因，expired 是到期作废，reset 是过了重置时间，unknown 是该有到期时间却没有传来。
-const expiring = ['stepfun'], NOW = 1800000000000
+// until：不能用的原因，expired 是到期作废，reset 是过了重置时间，unknown 是该有到期时间却没有，unmeasured 是没有有效的总量、百分比只是占位。
+const expiring = (provider, w) => provider === 'stepfun' || provider === 'qoder' && w.id === 'plan', NOW = 1800000000000
 const windowState = (provider, w) => {
   const past = t => t != null && t <= NOW
   if (past(w.expiresAt)) return { state: 'awaiting', until: 'expired' }
   if (past(w.resetsAt)) return { state: 'awaiting', until: 'reset' }
-  if (expiring.includes(provider) && w.expiresAt == null && w.resetsAt === null) return { state: 'lastKnown', until: 'unknown' }
+  if (w.measured === false || provider === 'mimo' && w.measured == null && w.used >= 100) return { state: 'awaiting', until: 'unmeasured' }
+  if (expiring(provider, w) && w.expiresAt == null && w.resetsAt === null) return { state: 'lastKnown', until: 'unknown' }
   return { state: 'current', until: null }
 }
 const windowValid = w => w.expiresAt == null || Number.isInteger(w.expiresAt) && w.expiresAt >= 0 && w.expiresAt <= 4102444800000
@@ -369,7 +370,12 @@ files['window-expiry.json'] = { now: NOW, readAt: NOW - 70_000, cases: [
   ['一次性额度的厂商，但这个窗口会重置', 'stepfun', win({ resetsAt: NOW + 1000 })],
   ['套餐有效期内', 'qoder', win({ expiresAt: NOW + 1 })],
   ['套餐已经到期', 'qoder', win({ expiresAt: NOW })],
-  ['套餐没有给到期时间：普通的无期限窗口', 'qoder', win()],
+  ['套餐没有给到期时间', 'qoder', win()],
+  ['同一家的团队额度本来就没有期限', 'qoder', win({ id: 'organization' })],
+  ['真的用完了', 'mimo', win({ used: 100, resetsAt: NOW + 1000, measured: true })],
+  ['没有有效的总量，100 是占位', 'mimo', win({ used: 100, resetsAt: NOW + 1000, measured: false })],
+  ['旧版没有写是不是占位', 'mimo', win({ used: 100, resetsAt: NOW + 1000 })],
+  ['旧版没有写，但还有剩余，不会是占位', 'mimo', win({ used: 97, resetsAt: NOW + 1000 })],
   ['普通周期', 'codex', weekly()],
   ['普通周期，正好到重置时间', 'codex', weekly({ resetsAt: NOW })],
   ['普通窗口没有重置时间', 'codex', weekly({ resetsAt: null })],

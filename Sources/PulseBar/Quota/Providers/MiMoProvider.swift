@@ -21,7 +21,8 @@ struct MiMoProvider: QuotaProvider {
         toolCandidates: [],
         // 套餐 key 发到所选站点，按量付费的 key 发到 api.xiaomimimo.com：写两者共同的域名。
         apiHost: "xiaomimimo.com",
-        keywords: ["小米"] // i18n:allow
+        keywords: ["小米"], // i18n:allow
+        marksMeasured: true
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {

@@ -101,12 +101,10 @@ struct QuotaMerger {
             .enumerated().sorted { (order[$0.element.id] ?? .max, $0.offset) < (order[$1.element.id] ?? .max, $1.offset) }.map(\.element)
     }
 
-    /// 旧版不传到期时间：这家的额度都会到期的，标出来，不能当成现在的。
+    /// 旧版不传到期时间，也不说明百分比是不是占位。
     private func received(_ source: SyncState.Source) -> ProviderSnapshot? {
         var snapshot = source.snapshot?.local
-        if ProviderRegistry.provider(source.provider)?.descriptor.grantsExpire == true {
-            for index in snapshot?.windows.indices ?? 0..<0 where snapshot!.windows[index].resetsAt == nil && snapshot!.windows[index].expiresAt == nil { snapshot!.windows[index].expiryUnknown = true }
-        }
+        if let provider = ProviderRegistry.provider(source.provider) { snapshot?.markUnreliable(provider.descriptor) }
         return snapshot
     }
 
@@ -125,7 +123,7 @@ struct QuotaMerger {
         merged?.account = local?.state.snapshot?.account
         var expired: [QuotaWindow] = []
         if resultDevice != nil, let windows = merged?.windows {
-            expired = windows.filter { $0.isOver(at: now) && !$0.isExpired(at: now) } // 到期的留在卡上写明，等不到重置
+            expired = windows.filter { !$0.isExpired(at: now) && $0.resetsAt.map { $0 <= now } ?? false } // 到期的留在卡上写明，等不到重置
             merged!.windows = windows.filter { !expired.contains($0) }
         }
         state.snapshot = merged

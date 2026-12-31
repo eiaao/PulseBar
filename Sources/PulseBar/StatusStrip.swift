@@ -200,7 +200,10 @@ extension AppState.QuotaSlot {
         return switch reading.state {
         case .current: t("statusBar.tip.current", ["name": title, "percent": percent])
         case .lastKnown: t("statusBar.tip.lastKnown", ["name": title, "percent": percent, "ago": ago])
-        case .awaiting: t(reading.window.isExpired(at: now) ? "statusBar.tip.expired" : "statusBar.tip.awaiting", ["name": title, "ago": ago])
+        case .awaiting:
+            if reading.window.isExpired(at: now) { t("statusBar.tip.expired", ["name": title, "ago": ago]) }
+            else if reading.window.measured == false { t("statusBar.tip.none", ["name": title]) }
+            else { t("statusBar.tip.awaiting", ["name": title, "ago": ago]) }
         }
     }
 

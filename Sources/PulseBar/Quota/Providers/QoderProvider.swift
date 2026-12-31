@@ -20,7 +20,8 @@ struct QoderProvider: QuotaProvider {
         options: [],
         toolCandidates: QoderProvider.candidates,
         keywords: ["qodercli"],
-        suggestedRefreshMinutes: 10
+        suggestedRefreshMinutes: 10,
+        needsExpiry: { $0.id == "plan" }
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {
@@ -122,6 +123,7 @@ struct QoderProvider: QuotaProvider {
             snapshot.balances.append(Balance(label: LocalizedMessage("provider.copilot.used", ["name": quota.name]),
                                              value: .verbatim("\(MoneyFormat.credits(used)) / \(MoneyFormat.credits(quota.total)) Credits"), detail: nil))
         }
+        snapshot.markUnreliable(descriptor)
         if snapshot.balances.isEmpty { throw ProviderError.vendor(LocalizedMessage("provider.cli.noQuota", ["provider": "Qoder"])) }
         return (snapshot, usage?.userId)
     }
