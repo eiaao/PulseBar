@@ -11,6 +11,7 @@ struct StatusBarPane: View {
         } content: {
             StatusBarItemsEditor(state: state, addSubscription: addSubscription)
             if state.statusBarItems.contains(where: { $0.kind == .quota && $0.isOn }) {
+                StatusBarPinsEditor(state: state)
                 SettingsGroup(title: t("settings.rings.group")) {
                     SettingsRow(title: t("settings.rings.count"), detail: t("settings.rings.countDetail")) {
                         picker($state.menuBarCount, options: Array(MenuBarWindow.sizes)) { "\($0)" }

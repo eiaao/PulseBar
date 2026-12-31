@@ -76,6 +76,13 @@ final class AppState {
             onMenuBarNeedsUpdate?()
         }
     }
+    /// 固定在状态栏里的窗口，按显示的先后。
+    var statusBarPins: [QuotaPin] {
+        didSet {
+            QuotaPin.save(statusBarPins, to: defaults)
+            onMenuBarNeedsUpdate?()
+        }
+    }
     /// 状态栏的用量只算本机；默认合计各台机器。
     var statusBarLocalOnly: Bool {
         didSet {
@@ -181,6 +188,7 @@ final class AppState {
         // 这台系统不认识的时区按跟随系统处理。
         timeZoneID = defaults.string(forKey: Self.timeZoneKey).flatMap { TimeZone(identifier: $0) == nil ? nil : $0 }
         statusBarItems = StatusBarItem.load(from: defaults)
+        statusBarPins = QuotaPin.load(from: defaults)
         appearanceMode = defaults.string(forKey: "pb.appearance").flatMap(AppearanceMode.init) ?? .system
         // 清除后存的是 JSON 的 null，和“从没设置过”区分开。
         hotKey = defaults.data(forKey: Self.hotKeyKey).map { try? JSONDecoder().decode(HotKey?.self, from: $0) } ?? .standard
@@ -193,6 +201,7 @@ final class AppState {
         self.carouselIntervalSeconds = savedCarousel > 0 ? savedCarousel : 6
 
         quotaStore.onChange = { [weak self] in
+            self?.rememberPinTitles()
             self?.onMenuBarNeedsUpdate?()
             self?.updateStatusFile()
         }
@@ -651,27 +660,74 @@ final class AppState {
 
     /// 状态栏里的一个额度位。
     struct QuotaSlot {
-        let entry: QuotaStore.Entry
-        let reading: WindowReading
+        /// 只有固定的窗口才可能没有：来源不在了。
+        let entry: QuotaStore.Entry?
+        /// 还没读到过，或者固定的窗口现在给不出来时为 nil。
+        let reading: WindowReading?
+        var pin: QuotaPin?
+        var problem: QuotaPin.Problem?
     }
 
+    // MARK: 固定的窗口
+
+    func pin(_ window: QuotaWindow, of entry: QuotaStore.Entry) {
+        let pin = QuotaPin(source: entry.id, window: window.id, label: window.label, duration: window.duration, account: account(of: entry, source: entry.id),
+                           provider: entry.source.providerID, title: entry.title)
+        if !statusBarPins.contains(where: { $0.id == pin.id }) { statusBarPins.append(pin) }
+    }
+
+    func movePin(_ id: String, by step: Int) {
+        guard let from = statusBarPins.firstIndex(where: { $0.id == id }), statusBarPins.indices.contains(from + step) else { return }
+        statusBarPins.swapAt(from, from + step)
+    }
+
+    /// 只有读本机登录的才比：填 key 的，标识是从 key 算的，换一把 key 还是同一个账号。
+    private func account(of entry: QuotaStore.Entry, source: UUID) -> String? {
+        entry.descriptor.readsLocalLogin ? (quotaStore.states[source]?.snapshot ?? entry.state.snapshot)?.accountKey : nil
+    }
+
+    /// 改过名的跟着改，以后来源删掉了还说得清是哪个。
+    private func rememberPinTitles() {
+        guard !statusBarPins.isEmpty else { return }
+        let entries = entries, renamed = statusBarPins.map { pin in
+            var pin = pin
+            pin.title = entries.first { $0.contains(pin.source, me: sync.me) }?.title ?? pin.title
+            return pin
+        }
+        if renamed != statusBarPins { statusBarPins = renamed }
+    }
+
+    /// 固定的窗口现在的情况，和 `statusBarPins` 一一对应。
+    func pinnedSlots(at now: Date = Date()) -> [QuotaSlot] {
+        let entries = entries
+        return statusBarPins.map { pin in
+            guard let entry = entries.first(where: { $0.contains(pin.source, me: sync.me) }) else { return QuotaSlot(entry: nil, reading: nil, pin: pin, problem: .removed) }
+            if let old = pin.account, let new = account(of: entry, source: pin.source), old != new { return QuotaSlot(entry: entry, reading: nil, pin: pin, problem: .accountChanged) }
+            let window = pin.find(in: entry.historyWindows)
+            return QuotaSlot(entry: entry, reading: window.flatMap { entry.reading(of: $0, at: now) }, pin: pin, problem: window == nil && entry.state.snapshot != nil ? .windowMissing : nil)
+        }
+    }
+
+    // MARK: 自动挑选的
+
     /// 读到过额度的订阅来源：现在的值在前，最紧的在前；上次的值、待刷新的依次排在后面。
-    func menuBarCandidates(at now: Date = Date()) -> [QuotaSlot] {
-        subscriptionEntries.compactMap { entry -> QuotaSlot? in
+    func menuBarCandidates(at now: Date = Date()) -> [(entry: QuotaStore.Entry, reading: WindowReading)] {
+        subscriptionEntries.compactMap { entry in
             // 所属机器早就离线的，旧的低额度不能一直占着位置。
             if let merged = entry.merged, merged.isRemote, !merged.devices.contains(where: \.isRecent) { return nil }
-            return entry.tightestReading(at: now).map { QuotaSlot(entry: entry, reading: $0) }
+            return entry.tightestReading(at: now).map { (entry, $0) }
         }.sorted { ($0.reading.state, $0.reading.window.remainingPercent) < ($1.reading.state, $1.reading.window.remainingPercent) }
     }
 
     var menuBarEligibleEntries: [QuotaStore.Entry] { menuBarCandidates().map(\.entry) }
 
-    /// 状态栏现在显示的额度位，和还有多少个在后面轮换。现在的值先占位置，旧的只用剩下的：
-    /// 刷新失败留下来的 3% 不能挤掉现在的 30%。
+    /// 状态栏现在显示的额度位，和还有多少个在后面轮换。固定的先占位置，然后是现在的值，旧的只用剩下的：
+    /// 刷新失败留下来的 3% 不能挤掉现在的 30%。固定过窗口的来源不再另占一格。
     /// `size`、`start`：几个位置、轮换到第几个，不写就按设置。
     func quotaSlots(at now: Date = Date(), size: Int? = nil, start: Int? = nil) -> (shown: [QuotaSlot], rotating: (total: Int, size: Int)?) {
-        let candidates = menuBarCandidates(at: now)
-        let groups = [candidates.filter { $0.reading.state == .current }, candidates.filter { $0.reading.state != .current }]
+        let pinned = pinnedSlots(at: now), taken = Set(pinned.filter { $0.problem == nil }.compactMap { $0.entry?.id })
+        let candidates = menuBarCandidates(at: now).filter { !taken.contains($0.entry.id) }.map { QuotaSlot(entry: $0.entry, reading: $0.reading) }
+        let groups = [pinned, candidates.filter { $0.reading?.state == .current }, candidates.filter { $0.reading?.state != .current }]
         let filled = MenuBarWindow.fill(groups.map(\.count), size: size ?? menuBarCount, start: start ?? (menuBarRotates ? carouselIndex : 0))
         return (filled.picked.map { groups[$0.group][$0.index] }, filled.rotating)
     }
@@ -682,7 +738,7 @@ final class AppState {
             switch item.kind {
             case .quota:
                 let now = Date()
-                return quotaSlots(at: now).shown.map { $0.segment(at: now) }
+                return quotaSlots(at: now).shown.map { $0.segment(at: now, among: statusBarPins) }
             case .tokens: return [.metric(value: statusBarMetric(.tokens), name: t("statusBar.today"))]
             case .tpm, .rpm: return [.metric(value: statusBarMetric(item.kind), name: item.kind.title)]
             }

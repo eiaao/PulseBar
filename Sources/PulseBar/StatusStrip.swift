@@ -157,31 +157,47 @@ enum StatusStrip {
 }
 
 extension AppState.QuotaSlot {
-    @MainActor func segment(at now: Date) -> StatusStrip.Segment {
-        .quota(providerID: entry.descriptor.brandID, remaining: reading.remaining, note: note(at: now), isCurrent: reading.state == .current)
+    /// `pins`：全部固定的窗口，用来看两格写出来会不会一样。
+    @MainActor func segment(at now: Date, among pins: [QuotaPin]) -> StatusStrip.Segment {
+        let provider = pin?.provider ?? entry!.source.providerID // 没有固定的，来源一定在
+        return .quota(providerID: ProviderRegistry.provider(provider)?.descriptor.brandID ?? provider, remaining: reading?.remaining,
+                      note: note(at: now, among: pins), isCurrent: reading?.state == .current)
     }
 
-    @MainActor private func note(at now: Date) -> String? {
-        switch reading.state {
-        case .current: nil
-        case .lastKnown: QuotaFormat.shortAgo(reading.readAt, now: now)
-        case .awaiting: t("statusBar.awaiting")
+    /// 固定的写明是哪个窗口；同一家有两个账号固定了同一种窗口时，再加上来源名。
+    @MainActor private func note(at now: Date, among pins: [QuotaPin]) -> String? {
+        var parts: [String] = []
+        if let pin {
+            if pins.contains(where: { $0.source != pin.source && $0.provider == pin.provider && $0.label.short == pin.label.short }) { parts.append(String((entry?.title ?? pin.title).prefix(8))) }
+            parts.append(pin.label.short.text)
         }
+        switch reading?.state {
+        case .current: break
+        case .lastKnown: parts.append(QuotaFormat.shortAgo(reading!.readAt, now: now))
+        case .awaiting: parts.append(t("statusBar.awaiting"))
+        case nil: parts.append(t(problem == nil ? "statusBar.awaiting" : "statusBar.unavailable"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    @MainActor var name: String {
+        t("quota.tightestWindow", ["source": entry?.title ?? pin!.title, "window": pin?.label ?? reading!.window.label])
     }
 
     /// 哪个来源的哪个窗口，现在是多少，或者上次是多少。
     @MainActor func summary(at now: Date) -> String {
-        let name = t("quota.tightestWindow", ["source": entry.title, "window": reading.window.label]), ago = QuotaFormat.shortAgo(reading.readAt, now: now)
+        guard let reading else { return t("statusBar.tip.none", ["name": name]) }
+        let ago = QuotaFormat.shortAgo(reading.readAt, now: now), percent = Int(reading.window.remainingPercent.rounded())
         return switch reading.state {
-        case .current: t("statusBar.tip.current", ["name": name, "percent": Int(reading.window.remainingPercent.rounded())])
-        case .lastKnown: t("statusBar.tip.lastKnown", ["name": name, "percent": Int(reading.window.remainingPercent.rounded()), "ago": ago])
+        case .current: t("statusBar.tip.current", ["name": name, "percent": percent])
+        case .lastKnown: t("statusBar.tip.lastKnown", ["name": name, "percent": percent, "ago": ago])
         case .awaiting: t("statusBar.tip.awaiting", ["name": name, "ago": ago])
         }
     }
 
+    /// 不是现在的值时，原因是什么。
+    @MainActor var reason: String? { reading?.state == .current ? nil : problem?.text ?? entry?.readingProblem?.text }
+
     /// 旧的另起一行写没更新的原因。
-    @MainActor func tip(at now: Date) -> String {
-        guard reading.state != .current, let problem = entry.readingProblem else { return summary(at: now) }
-        return summary(at: now) + "\n    " + problem.text
-    }
+    @MainActor func tip(at now: Date) -> String { [summary(at: now), reason.map { "    " + $0 }].compactMap(\.self).joined(separator: "\n") }
 }
