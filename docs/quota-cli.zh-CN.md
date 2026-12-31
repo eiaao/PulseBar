@@ -97,6 +97,16 @@ stdout 使用 UTF-8，末尾换行。[JSON 样例](../Tests/Fixtures/quota-cli/c
 
 ## 双端验收
 
+两端的 `pulsebar --help` 和 `pulsebar quota --help` 共用以下说明，均保留 Agent 优先用 `--text` 的建议。订阅上次成功读取和整份快照写入是两个时刻，窗口重置和套餐到期也要分开。
+
+```text
+Time fields
+  age=38s          This subscription was last read successfully 38 seconds ago.
+  reset=4h32m      This quota window resets in 4 hours 32 minutes.
+  expires=2d0h     This plan or balance expires in 2 days.
+  snapshot 5s ago  The status file was written 5 seconds ago.
+```
+
 输入沿用 v1，时间为 Unix 秒，无值省略。[快照扩展字段](status-file.md)均可选。Windows 后续使用独立目录内的控制台程序，避免与不区分大小写的 GUI `PulseBar.exe` 冲突。保留同一命令、用户级注册方式、快照语义和输出，读取 Windows 应用的状态目录，避免把 GUI 目录加入 PATH。
 
 每个 `*.status.json` 统一在 Unix 秒 **1800000000** 时判定。JSON 解析后与同名 `*.json` 比较，Agent 文本与 `*.txt` 逐行比较。`current` 应返回 0，`mixed`、`legacy`、`edges` 应返回 1。生产命令没有修改时钟的参数。

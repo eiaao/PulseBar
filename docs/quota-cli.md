@@ -97,6 +97,16 @@ All stdout is UTF-8 with a trailing newline. [Example JSON](../Tests/Fixtures/qu
 
 ## Porting and verification
 
+On both platforms, keep the recommendation for agents to use `--text` and include the same time guide in `pulsebar --help` and `pulsebar quota --help`.
+
+```text
+Time fields
+  age=38s          This subscription was last read successfully 38 seconds ago.
+  reset=4h32m      This quota window resets in 4 hours 32 minutes.
+  expires=2d0h     This plan or balance expires in 2 days.
+  snapshot 5s ago  The status file was written 5 seconds ago.
+```
+
 The input remains v1, with Unix seconds and absent optional fields. [Input extensions](status-file.md) are additive. On Windows use a separate console binary in a dedicated directory to avoid the case-insensitive GUI name `PulseBar.exe`. Keep the same command, per-user registration, snapshot semantics and output. Use the Windows app's status directory. Do not put the GUI directory on PATH.
 
 Evaluate each `*.status.json` at **1800000000** Unix seconds. Compare parsed JSON to `*.json` and exact agent lines to `*.txt`. Expect exit 0 for `current`, 1 for `mixed`, `legacy` and `edges`. The production CLI has no clock override. [merge.json](../Tests/Fixtures/quota-cli/merge.json) tests the producer before serialization. Use two Codex members of one account with sync enabled. A comes first among local peers, has 30% left and was read 150 seconds ago. B has 3% left and was read 75 seconds ago. Both reset in 6,000 seconds. `a` and `b` specify devices, `errorA/B` specify subsequent failures. Always select B. A failed B masks the percentage and emits its error. A healthy B retains 3%, with partial status if remote. Check `status` and `exit` for each case. [amounts.json](../Tests/Fixtures/quota-cli/amounts.json) tests exact amounts and credits. Decode the raw JSON strings in `response` and optional `subscription` directly, with no intermediate binary floats. Reload the resulting cache, enable balances, then compare the ordered JSON numbers as decimals against the `expected` strings, both text formats and the exit code. When supplied, compare `amountText` to the exact sequence of text fields. In particular, the purchased Ollama amount and the OpenRouter grant must each satisfy `value >= 0.07`. MiMo reports partial due to a note about frozen funds. Run from the project root after an isolated build.

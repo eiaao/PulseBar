@@ -25,6 +25,12 @@ enum Command {
     Agents: prefer --text to reduce token use (one English line per subscription).
     Programs: use --json for field-by-field parsing (schema v1, UTC).
 
+    Time fields
+      age=38s          This subscription was last read successfully 38 seconds ago.
+      reset=4h32m      This quota window resets in 4 hours 32 minutes.
+      expires=2d0h     This plan or balance expires in 2 days.
+      snapshot 5s ago  The status file was written 5 seconds ago.
+
     Examples:
       pulsebar quota
       pulsebar quota codex
@@ -41,8 +47,7 @@ enum Command {
       codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s
       deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY age=38s
 
-    left means remaining. reset and expires count down from now. Missing times
-    are unknown. age is time since the source was read. No status means ok.
+    left means remaining quota. Missing times are unknown. No status means ok.
     DeepSeek totals already include the listed parts of the same currency.
     Missing credits or balances? Check the Write status.json scope in Settings.
     Older opt-ins need off then on to share amounts. A local reading must
