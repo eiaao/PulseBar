@@ -17,11 +17,13 @@ sealed partial record Subscription
         return rounded.ToString(compact ? "0.##" : "#,##0.##", CultureInfo.InvariantCulture);
     }
 
+    static string CreditAge(DateTime readAt, DateTime now) => Duration(readAt <= now ? (long)(now - readAt).TotalSeconds : null);
+
     public string Text(DateTime now)
     {
         List<string> words = [Id];
         if (Error != null) words.Add("error=" + Error);
-        else if (Status != "ok") words.Add(Reason == null ? Status : $"partial={Reason}");
+        else if (Status != "ok") words.Add(Reason == null ? Status : $"{Status}={Reason}");
         if (Windows.Any(w => w.RemainingPercent != null)) words.Add("left");
         foreach (var w in Windows)
         {
@@ -32,6 +34,7 @@ sealed partial record Subscription
         {
             var key = Service.AmountKey(b);
             words.Add($"{key}={Value(b, compact: true)}" + (key == "credits" ? "" : " " + b.Unit));
+            if (b.ReadAt is { } at) words.Add("credits_age=" + CreditAge(at, now));
             words.AddRange(Timing(now, b.ResetsAt, b.ExpiresAt, compact: true));
         }
         words.Add("age=" + Duration(AgeSeconds));
@@ -43,13 +46,21 @@ sealed partial record Subscription
         List<string> header = [$"{Service.Title} #{Id[(Provider.Length + 1)..]}"];
         if (Error != null) header.Add("ERROR " + Error);
         else if (Status != "ok") header.Add(Status);
+        string? creditStatus = null;
         List<(string Label, Amount Amount)> amounts = [];
         foreach (var b in Balances)
         {
             var key = Service.AmountKey(b);
             // Codex 的独立积分放在账号旁边。有期限的金额保留在明细里，以免丢失时间。
-            if (key == "credits" && Balances.Count == 1 && b.Value != null && b.ResetsAt == null && b.ExpiresAt == null)
-                header.Add($"{Value(b, compact: false)} credits");
+            if (key == "credits" && Balances.Count == 1 && b.ResetsAt == null && b.ExpiresAt == null)
+            {
+                if (b.Value == null) creditStatus = b.Status;
+                else
+                {
+                    header.Add($"{Value(b, compact: false)} credits");
+                    if (b.ReadAt is { } at) header.Add($"({CreditAge(at, display.Now)} ago)");
+                }
+            }
             else
                 amounts.Add((key switch
                 {
@@ -57,8 +68,10 @@ sealed partial record Subscription
                     "included" => "Included", "credits" => "Total", _ => "Balance",
                 }, b));
         }
-        header.Add(AgeSeconds is null ? "read time unknown" : $"read {Duration(AgeSeconds)} ago");
+        var subject = Balances.FirstOrDefault()?.ReadAt == null ? "" : "windows ";
+        header.Add(subject + (AgeSeconds is null ? "read time unknown" : $"read {Duration(AgeSeconds)} ago"));
         yield return display.Group(header, Status);
+        if (creditStatus != null) yield return display.Row("Credits", "Credits".Length, creditStatus, null, null, gap: 2);
 
         int windowWidth = Windows.Select(w => w.Title.Length).DefaultIfEmpty().Max();
         foreach (var w in Windows)
@@ -69,7 +82,7 @@ sealed partial record Subscription
         int labelWidth = amounts.Select(a => a.Label.Length).DefaultIfEmpty().Max();
         foreach (var (label, b) in amounts)
             yield return display.Row(label, labelWidth, $"{Value(b, compact: false)} {b.Unit}", b.ResetsAt, b.ExpiresAt, gap: 2);
-        if (Reason != null) yield return display.Explain(Reason, Provider);
+        if (Reason != null) yield return display.Explain(Reason, Provider == "codex" && Balances.Count == 0);
     }
 }
 
@@ -119,7 +132,7 @@ readonly record struct QuotaDisplay(DateTime Now, int Width, bool Color)
         return Color ? $"\x1b[1;{(status == "ok" ? 36 : 33)}m{text}\x1b[0m" : text;
     }
 
-    internal string Explain(string reason, string provider)
+    internal string Explain(string reason, bool missingCredits)
     {
         var detail = reason switch
         {
@@ -141,7 +154,7 @@ readonly record struct QuotaDisplay(DateTime Now, int Width, bool Color)
             detail = detail[(split + 1)..];
         }
         parts.Add(detail);
-        if (reason is "remote_amounts" or "amount_scope" || reason == "unspecified" && provider == "codex")
+        if (missingCredits && reason is "remote_amounts" or "amount_scope" or "display" or "amount" or "unspecified")
             parts.Add("See quota --help");
         return Wrap(parts, 2);
     }

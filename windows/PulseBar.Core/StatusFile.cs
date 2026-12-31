@@ -9,7 +9,8 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
 {
     public bool ResultScoped => true;
     public sealed record Source(string Id, string Provider, string Name, long? ReadAt, SyncFailure? Error, List<Window> Windows,
-        bool Partial, bool? LastKnown, List<Amount>? Balances, string? PartialReason = null);
+        bool Partial, bool? LastKnown, List<Amount>? Balances, string? PartialReason = null, LocalCredits? LocalCredits = null);
+    public sealed record LocalCredits(long ReadAt, decimal Value);
     public sealed record Window(string Id, string Name, int Remaining, long? ResetsAt, string? Period, long? ExpiresAt, bool? Measured);
     public sealed record Amount(string Kind, string Unit, decimal Value, long? ResetsAt, long? ExpiresAt);
     public sealed record TodayUsage(string Date, long Tokens, long ReadAt);
@@ -30,28 +31,42 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
         var s = e.State.Snapshot;
         var provider = e.Source.Info;
         var remote = e.Merged?.ResultDevice != null;
-        List<QuotaBalance> known = s?.QuotaBalances ?? [];
+        bool unlimited = provider.Id == "codex" && s?.Balances is [{ Value.Key: "provider.codex.creditsUnlimited" }];
+        var local = remote && !unlimited && e.State.Error == null ? LocalAmounts(e, now) : null;
+        LocalCredits? credits = null;
+        if (includeBalances && local != null && s != null)
+        {
+            // 尽量整条取本机结果。缺有效窗口时只另记积分，旧版命令不会误用远端时间。
+            if (provider.Id == "codex" && !CoversWindows(local, s.Windows, now))
+                credits = new(local.FetchedAt.ToUnixTimeSeconds(), local.QuotaBalances[0].Value);
+            else
+            {
+                s = local;
+                remote = false;
+            }
+        }
+        List<QuotaBalance> known = local?.QuotaBalances ?? (remote ? null : s?.QuotaBalances) ?? [];
         // 旧版 Ollama 只记录另购金额。月套餐的金额不能从百分比或显示文字倒算。
-        if (provider.Id == "ollama" && s != null && known.Count == 0 && s.Amounts.FirstOrDefault(a => a is { Kind: "topped_up", Currency: "USD" }) is { } paid)
+        if (!remote && provider.Id == "ollama" && s != null && known.Count == 0 && s.Amounts.FirstOrDefault(a => a is { Kind: "topped_up", Currency: "USD" }) is { } paid)
             known = [new("topped_up", "USD", (decimal)paid.Value)];
-        List<Amount> amounts = !includeBalances || remote ? [] :
-            [.. known.Where(a => a.Unit is "USD" or "CNY" or "EUR" or "credits" && a.Kind is "total" or "included" or "topped_up" or "granted")
+        List<Amount> amounts = !includeBalances ? [] :
+            [.. known.Where(Exportable)
                 .Select(a => new Amount(a.Kind, a.Unit, a.Value, a.ResetsAt?.ToUnixTimeSeconds(), a.ExpiresAt?.ToUnixTimeSeconds()))];
-        // 读数和详情同源。保留待刷新窗口的原始位置与期限，让离线命令在查询时重新判断时效。
-        var windows = e.Readings(now);
+        // 保留原始顺序与期限，让离线命令在查询时重新判断时效。
+        var windows = s?.Windows ?? [];
         var reason = Omission();
 
         return new(SyncId.Source(me, e.Id), provider.Id, provider.Name, s?.FetchedAt.ToUnixTimeSeconds(),
             e.State.Error is null ? null : e.State.Failure ?? SyncFailure.Other, [.. windows.Select(w => ExportWindow(provider.Id, w))],
-            reason != null, e.Merged?.IsStale == true ? true : null, amounts.Count > 0 ? amounts : null, e.State.Error == null ? reason : null);
+            reason != null, remote && e.Merged?.IsStale == true ? true : null, credits == null && amounts.Count > 0 ? amounts : null,
+            e.State.Error == null ? reason : null, credits);
 
         string? Omission()
         {
             if (s == null) return null;
             // 同步没有金额数值。只查窗口的服务和明确不限额的 Codex 无需等待本机补金额。
-            bool unlimited = provider.Id == "codex" && s.Balances is [{ Value.Key: "provider.codex.creditsUnlimited" }];
-            if (remote && provider.Id is not ("claude" or "minimax" or "antigravity") && !unlimited) return "remote_amounts";
             if (!includeBalances && known.Count > 0) return "amount_scope";
+            if (remote && local == null && provider.Id is not ("claude" or "minimax" or "antigravity") && !unlimited) return "remote_amounts";
             if (provider.Id == "ollama" && windows.Any(w => w.Id == "monthly") && !amounts.Any(a => a.Kind == "included")) return "included";
             if (amounts.Count < known.Count) return "amount";
 
@@ -66,14 +81,40 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
         }
     }
 
-    static Window ExportWindow(string provider, QuotaWindow w)
+    static bool Exportable(QuotaBalance a) => a.Unit is "USD" or "CNY" or "EUR" or "credits" &&
+        a.Kind is "total" or "included" or "topped_up" or "granted";
+
+    static ProviderSnapshot? LocalAmounts(QuotaEntry entry, DateTimeOffset now)
     {
-        var period = w.Label.Key?.Split('.').Last() switch
+        if (entry.Merged?.LocalReading is not { } local) return null;
+        var age = now.ToUnixTimeSeconds() - local.FetchedAt.ToUnixTimeSeconds();
+        if (age < 0 || age > QuotaReadings.Fresh.TotalSeconds) return null;
+        var amounts = local.QuotaBalances;
+        if (amounts.Any(a => a.ResetsAt != null || a.ExpiresAt != null)) return null;
+        return entry.Source.Provider switch
         {
-            "fiveHour" => "5h", "weekly" => "week", "monthly" => "month", "daily" => "day", "plan" => "plan",
-            "hours" when w.DurationSeconds is > 0 and var seconds && Math.Round(seconds / 3600, MidpointRounding.AwayFromZero) is >= 1 and <= 23 and var h => $"{h}h",
+            "codex" when amounts is [{ Kind: "total", Unit: "credits" }] => local,
+            "deepseek" when amounts.Any(Exportable) => local,
             _ => null,
         };
+    }
+
+    static bool CoversWindows(ProviderSnapshot local, List<QuotaWindow> remote, DateTimeOffset now)
+    {
+        bool Active(QuotaWindow w) => QuotaReadings.LimitOf("codex", w, now) == ReadingLimit.None;
+        return remote.Where(Active).All(w => local.Windows.Any(l => l.Id == w.Id && Period(l) == Period(w) && Active(l)));
+    }
+
+    static string? Period(QuotaWindow w) => w.Label.Key?.Split('.').Last() switch
+    {
+        "fiveHour" => "5h", "weekly" => "week", "monthly" => "month", "daily" => "day", "plan" => "plan",
+        "hours" when w.DurationSeconds is > 0 and var seconds && Math.Round(seconds / 3600, MidpointRounding.AwayFromZero) is >= 1 and <= 23 and var h => $"{h}h",
+        _ => null,
+    };
+
+    static Window ExportWindow(string provider, QuotaWindow w)
+    {
+        var period = Period(w);
         // 自定义额度池、对方机器传来的原文都不透传。固定窗口保留脚本所用的老编号及本地化短名。
         var id = w.Id switch
         {

@@ -66,6 +66,8 @@ public sealed class QuotaCommandTests : ChineseTests
         }
         foreach (var reason in new[] { "reset_credits", "remote_amounts", "amount_scope", "unspecified" })
             Assert.Contains("partial=" + reason, Run("quota", "--help").Output);
+        Assert.Contains("credits_age", Run("quota", "--help").Output);
+        Assert.Contains("unknown=remote_amounts", Run("quota", "--help").Output);
         Assert.Equal((0, "pulsebar 1.2.3"), Run("--version"));
         foreach (var args in new string[][] { [], ["--refresh"], ["quota", "CODEX"], ["quota", ""], ["quota", "new-service"],
             ["quota", "--text", "--text"], ["quota", "--json", "--text"], ["quota", "a", "b"], ["quota", "--refresh"], ["quota", "中文"] })
@@ -151,6 +153,21 @@ public sealed class QuotaCommandTests : ChineseTests
         Assert.Equal(5, Query(FileText, "123").Code);
         Assert.Equal(5, Query(FileText, "newservice").Code);
         Assert.Equal(3, QuotaCommand.Run(["quota"], () => throw new UnauthorizedAccessException(), 0, "0", false).Code);
+    }
+
+    [Fact] public void ValidateSeparateCreditsBeforeFiltering()
+    {
+        var file = FileText.Replace("\"windows\":", """
+            "localCredits":{"readAt":1799999980,"value":0},"windows":
+            """);
+        Assert.Equal((0, "codex-1 left week=0% credits=0 credits_age=20s age=20m0s"), Query(file, "--text"));
+        foreach (var bad in new[] { file.Replace("codex", "deepseek"), file.Replace("\"readAt\":1799999980,", ""),
+            file.Replace("\"windows\":", """
+                "balances":[{"kind":"total","unit":"credits","value":1}],"windows":
+                """) })
+            Assert.Equal(4, Query(bad, "claude").Code);
+        Assert.Contains("week=stale credits=0", Query(file.Replace("\"partial\":", "\"lastKnown\":true,\"partial\":"), "--text").Output);
+        Assert.Contains("week=unknown credits=unknown", Query(file.Replace("\"resultScoped\":true,", ""), "--text").Output);
     }
 
     [Fact] public void UnknownAndStaleAreDistinct()

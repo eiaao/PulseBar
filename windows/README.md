@@ -110,7 +110,11 @@ deepseek-1 total=12.5 USD topped_up=10 USD granted=2.5 USD age=38s
 
 只有 Codex 可用积分总额在两种文本中四舍五入到最多两位小数。默认显示 `12,345.22 credits`，极小正数若舍入到零则写 `<0.01`。用 `--json` 取得原值，例如 `12345.2229399995`。MiniMax 的匿名池编号只在本条订阅内有效。Antigravity 用 Gemini、Claude pool 和 Argon 区分额度池。JSON v1 仍按原顺序用 `week`、`week-2` 等短名。
 
-若看到 `partial=amount_scope`，表示当前授权未包含金额。确实需要导出金额时才关闭再开启“写出 status.json”。`remote_amounts` 表示选中的远端结果不提供数值余额，`reset_credits` 表示缺少重置卡信息，不影响已读到的窗口重置时间。旧快照未说明原因时显示 `unspecified`，没有完整性标志时显示 `unverified`。
+合卡选中远端时，面板仍显示该结果。若本机和远端都读取成功、账号匹配，且本机有已授权、读取不超过 20 分钟的数值金额，Codex 和 DeepSeek 优先导出本机整条读数，包含窗口、金额和读取时间。若本机缺少同编号、同周期的有效 Codex 窗口，则保留远端窗口，分别用 `age` 和 `credits_age` 表示窗口与积分的读取时间距今多久。此时 JSON v1 的积分项另有 `readAt`，窗口和积分各自判断失效。
+
+`amount_scope` 表示当前授权未包含金额。确实需要导出金额时才关闭再开启“写出 status.json”。`remote_amounts` 表示同步不带数值金额，本机也没有可用的对应读数。Codex 仍有有效窗口时显示 `partial=remote_amounts`，DeepSeek 无可用项时显示 `unknown=remote_amounts`，均退出 1。Codex 和 DeepSeek 没有窗口和金额时，若快照给出已知原因，CLI JSON v1 会提供 `unknownReason`。
+
+`reset_credits` 表示缺少重置卡信息，不影响已读到的窗口重置时间。旧快照未说明原因时显示 `unspecified`，没有完整性标志时显示 `unverified`。
 
 | 退出码 | 含义 | 输出 |
 | --- | --- | --- |
@@ -126,13 +130,13 @@ deepseek-1 total=12.5 USD topped_up=10 USD granted=2.5 USD age=38s
 ### Windows 接入和自测
 
 - `Scripts/build_windows.ps1` 在 GUI 目录下单独发布 `cli/pulsebar.exe`。只把 `cli` 加入 PATH，Windows 不区分 `PulseBar.exe` 与 `pulsebar.exe` 的大小写。`--demo` 和 `--data` 实例不写真实的用户 PATH。
-- `StatusFile.Build` 按添加顺序导出，保留 v1 `today` 和原始百分比。新字段含根 `resultScoped`、来源 `partial`、`partialReason`、`lastKnown` 和 `balances`、窗口 `period`、`expiresAt` 和 `measured`。可选的 `partialReason` 只在快照中提供原因码，不加入 CLI JSON v1。设置的 `StatusBalances` 单独控制余额授权。余额用原始十进制数，历史趋势数据和界面文字不用于推算可用数值。旧 Ollama 缓存只保留已知另购金额，漏月套餐时降级。
+- `StatusFile.Build` 按添加顺序导出，保留 v1 `today` 和原始百分比。新字段含根 `resultScoped`、来源 `partial`、`partialReason`、`lastKnown`、`balances` 和 `localCredits`、窗口 `period`、`expiresAt` 和 `measured`。可选的 `partialReason` 只在快照中提供原因码，不加入 CLI JSON v1。设置的 `StatusBalances` 单独控制余额授权。余额用原始十进制数，历史趋势数据和界面文字不用于推算可用数值。旧 Ollama 缓存只保留已知另购金额，漏月套餐时降级。
 - `QuotaMerger.Entry` 按 `AccountMerge.Card.Result` 取同一成员的快照、读取时间和错误。卡片编号和排序保持不变。本机“去处理”打开 `MergedQuota.ErrorSource` 指向的来源，远端错误只提示 `ErrorDevice` 对应的设备。总览按本机可处理的来源计数。
-- 常驻、详情和导出共用 `QuotaEntry.Readings(now)`。已经重置的窗口在界面显示为待刷新，到期的写“已到期”，MiMo 的占位百分比写“不可用”，快照保留原始顺序和时间，CLI 查询时再判断时效。远端读数由 `MergedQuota.ResultDevice` 标识，不从远端展示文字推算余额。
-- 以下测试使用临时目录、替身 PATH 和合成响应。默认读取 `Tests/Fixtures/quota-cli` 中的双端样本。独立验收 Windows 补丁时，设置 `PB_QUOTA_FIXTURES` 指向同一份样本目录（含 `amounts.json`），否则依赖这些文件的四项会跳过。可用 `PB_CLI_SCREENSHOTS` 指定离屏 WPF 截图输出目录。
+- 常驻和详情使用 `QuotaEntry.Readings(now)`。导出时只从合卡中核对过的 `MergedQuota.LocalReading` 补充金额，单独计时的积分只写入 `localCredits`，不写入 `balances`。已经重置的窗口在界面显示为待刷新，到期的写“已到期”，MiMo 的占位百分比写“不可用”，快照保留原始顺序和时间，CLI 查询时再判断时效。远端读数由 `MergedQuota.ResultDevice` 标识，不从远端展示文字推算余额。
+- 以下测试使用临时目录、替身 PATH 和合成响应。默认读取 `Tests/Fixtures/quota-cli` 中的双端样本。独立验收 Windows 补丁时，设置 `PB_QUOTA_FIXTURES` 指向同一份样本目录（含 `amounts.json` 和 `merged-amounts.json`）。缺少样本目录时，依赖这些文件的测试会跳过。可用 `PB_CLI_SCREENSHOTS` 指定离屏 WPF 截图输出目录。
 
 ```powershell
-dotnet test windows/PulseBar.Tests -c Release --filter 'FullyQualifiedName~QuotaCommandTests|FullyQualifiedName~QuotaResultTests|FullyQualifiedName~StatusExportTests|FullyQualifiedName~CliRegistrationTests|FullyQualifiedName~AppStateTests.StatusFile|FullyQualifiedName~MergedQuotaTests|FullyQualifiedName~MsgTests'
+dotnet test windows/PulseBar.Tests -c Release --filter 'FullyQualifiedName~QuotaCommandTests|FullyQualifiedName~QuotaResultTests|FullyQualifiedName~MergedAmountTests|FullyQualifiedName~StatusExportTests|FullyQualifiedName~CliRegistrationTests|FullyQualifiedName~AppStateTests.StatusFile|FullyQualifiedName~MergedQuotaTests|FullyQualifiedName~MsgTests'
 ```
 
 ## 局域网同步

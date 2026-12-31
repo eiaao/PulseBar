@@ -16,6 +16,9 @@ public sealed record MergedQuota(List<SyncMember> Members, List<MergedQuota.Devi
     /// 卡上的错误是哪台别的电脑的。
     public Device? ErrorDevice { get; init; }
 
+    /// 远端结果同账号的本机成功读数。只供授权导出，面板和同步仍用原来的结果。
+    internal ProviderSnapshot? LocalReading { get; init; }
+
     /// `IsRecent`：在线，或者上次同步还不到 30 分钟。
     public sealed record Device(string Id, string Title, string Os, bool IsLocal, bool IsRecent);
 
@@ -81,8 +84,17 @@ public sealed class QuotaMerger(string me, string localName, IReadOnlyList<SyncD
         // 限流和刷新的状态是本机的：刷新按钮只管本机的来源。
         QuotaState state = new() { Snapshot = merged, Error = error, Failure = kind, LastAttempt = local?.State.LastAttempt, RetryAt = locals.All(e => e.State.RetryAt is not null) ? locals.Min(e => e.State.RetryAt) : null, Fetching = locals.Any(e => e.State.Fetching), RecordError = local?.State.RecordError };
         var accounts = card.Members.ToDictionary(m => mine.TryGetValue(m, out var e) ? e.Id : $"{m.Device}/{m.Ref}", m => mine.TryGetValue(m, out var e) ? e.State.Snapshot?.AccountKey : theirs[m].Account);
+        // 同一张卡也可能是手动归组的。逐项核对账号，不能默认用第一条本机来源。
+        ProviderSnapshot? localReading = null;
+        if (card.Result is { } winner && theirs.TryGetValue(winner, out var peer) &&
+            peer.Provider is "codex" or "deepseek" && peer.Provider == local?.Source.Provider && !string.IsNullOrEmpty(peer.Account))
+            localReading = locals.Where(e => e.Source.Provider == peer.Provider && e.State.Error == null)
+                .Select(e => e.State.Snapshot).OfType<ProviderSnapshot>().Where(s => s.AccountKey == peer.Account)
+                .MaxBy(s => s.FetchedAt);
+
         MergedQuota origin = new(card.Members, [.. card.Members.Select(m => m.Device).Distinct().Select(Device)], result, problem, problems, accounts, card.Links, card.Chosen, key)
         {
+            LocalReading = localReading,
             ErrorSource = from is { } x && mine.TryGetValue(x, out var failing) && error is not null ? failing.Id : null,
             ErrorDevice = from is { } y && y.Device != me && error is not null ? Device(y.Device) : null,
         };

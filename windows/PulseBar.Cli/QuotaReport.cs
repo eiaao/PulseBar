@@ -7,7 +7,8 @@ namespace PulseBar.QuotaCli;
 // 只解码公开的 v1 字段。来源编号、显示名和错误原文不进入输出模型。
 sealed record Snapshot(int Version, long WrittenAt, Source[] Sources, bool? ResultScoped = null);
 sealed record Source(string Id, string Provider, string Name, Window[] Windows, long? ReadAt = null, string? Error = null,
-    bool? LastKnown = null, bool? Partial = null, Balance[]? Balances = null, string? PartialReason = null);
+    bool? LastKnown = null, bool? Partial = null, Balance[]? Balances = null, string? PartialReason = null, LocalCredits? LocalCredits = null);
+sealed record LocalCredits(long ReadAt, decimal Value);
 sealed record Window(string Id, string Name, int Remaining, long? ResetsAt = null, long? ExpiresAt = null, string? Period = null, bool? Measured = null);
 sealed record Balance(string Kind, string Unit, decimal Value, long? ResetsAt = null, long? ExpiresAt = null);
 
@@ -21,13 +22,15 @@ sealed record Limit(string Name, int? RemainingPercent, string Status, DateTime?
     [JsonIgnore] public string Title { get; init; } = Name;
     [JsonIgnore] public string TextKey => Title.ToLowerInvariant().Replace(' ', '-');
 }
-sealed record Amount(string Kind, decimal? Value, string Unit, string Status, DateTime? ResetsAt, DateTime? ExpiresAt);
+sealed record Amount(string Kind, decimal? Value, string Unit, string Status, DateTime? ResetsAt, DateTime? ExpiresAt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTime? ReadAt = null);
 
 // 这也是 JSON v1 的订阅行。两种文本只看已经匿名、屏蔽过期值的这一行。
 sealed partial record Subscription(string Id, string Provider, DateTime? ReadAt, long? AgeSeconds, string Status, string? Error,
     List<Limit> Windows, List<Amount> Balances)
 {
     [JsonIgnore] public string? Reason { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? UnknownReason => Status == "unknown" ? Reason : null;
 }
 
 sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? AgeSeconds, string Status, List<Subscription> Subscriptions)
@@ -65,7 +68,7 @@ sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? 
         var snapshot = JsonSerializer.Deserialize(bytes, QuotaJson.Default.Snapshot);
         if (snapshot is not { Version: 1 }) throw new JsonException();
         var written = Time(snapshot.WrittenAt)!.Value;
-        long? Age(long? time) => time <= now ? now - time : null;
+        long? Age(long? time) => time <= snapshot.WrittenAt && snapshot.WrittenAt <= now ? now - time : null;
         Dictionary<string, int> counts = [];
         List<Subscription> subscriptions = [];
         // 先验证所有来源（包括未匹配的），再给筛选结果编号。
@@ -77,11 +80,11 @@ sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? 
             var read = Time(source.ReadAt);
             var age = Age(source.ReadAt);
             var error = source.Error switch { null or "auth" or "setup" or "limited" or "network" or "changed" => source.Error, _ => "other" };
-            string State(long? reset, long? expiry, bool unknown)
+            string State(long? reset, long? expiry, bool unknown, long? creditRead = null)
             {
                 if (error != null) return "error";
-                if (read == null || source.ReadAt > snapshot.WrittenAt || snapshot.WrittenAt > now) return "unknown";
-                if (source.LastKnown == true || age > 1200 || reset <= now || expiry <= now) return "stale";
+                if (Age(creditRead ?? source.ReadAt) is not { } itemAge) return "unknown";
+                if ((creditRead == null && source.LastKnown == true) || itemAge > 1200 || reset <= now || expiry <= now) return "stale";
                 return snapshot.ResultScoped != true || provider == "other" || unknown ? "unknown" : "ok";
             }
 
@@ -103,17 +106,25 @@ sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? 
                 var status = State(b.ResetsAt, b.ExpiresAt, service.Unknown(b));
                 balances.Add(new(b.Kind, status == "ok" ? b.Value : null, b.Unit, status, Time(b.ResetsAt), Time(b.ExpiresAt)));
             }
+            if (source.LocalCredits is { } credits)
+            {
+                if (provider != "codex" || balances.Count != 0) throw new JsonException();
+                var status = State(null, null, false, credits.ReadAt);
+                balances.Add(new("total", status == "ok" ? credits.Value : null, "credits", status, null, null, Time(credits.ReadAt)));
+            }
             if (filter != null && provider != filter) continue;
             var number = counts[provider] = counts.GetValueOrDefault(provider) + 1;
             var overall = error is not null ? "error" : Summary(windows.Select(w => w.Status).Concat(balances.Select(b => b.Status)), source.Partial != false);
+            var reason = source.PartialReason is "remote_amounts" or "amount_scope" or "included" or "amount" or
+                "reset_credits" or "reset_expiry" or "note" or "display" ? source.PartialReason : null;
             subscriptions.Add(new($"{provider}-{number}", provider, read, age, overall, error, windows, balances)
             {
-                Reason = overall != "partial" ? null : source.Partial switch
+                Reason = (overall, source.Partial) switch
                 {
-                    false => null, // 失效原因已标在单项上。
-                    null => "unverified",
-                    true => source.PartialReason is "remote_amounts" or "amount_scope" or "included" or "amount" or
-                        "reset_credits" or "reset_expiry" or "note" or "display" ? source.PartialReason : "unspecified",
+                    ("partial", null) => "unverified",
+                    ("partial", true) => reason ?? "unspecified",
+                    ("unknown", true) when windows.Count == 0 && balances.Count == 0 && provider is "codex" or "deepseek" => reason,
+                    _ => null, // 失效原因已标在单项上。
                 },
             });
         }
