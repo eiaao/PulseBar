@@ -53,7 +53,10 @@ CREATE TABLE scan_logs (
 - `log_id`：Codex 用去掉 `.jsonl`、`.jsonl.zst` 的文件名，压缩和归档后不变；Claude 用相对 `projects` 的路径；agy 用数据库文件名；OpenCode 只有一个库，固定是 `opencode.db`。
 - **跨日志去重**：同一 `(source, event_id)` 选 token 总数最大的一行，相同则按 `log_id` 排序取第一行。
 - **同一日志内**同一 ID 有多行：用量取最后一行，时间取第一行。
-- 最后两列是 2026-12-30 加的。旧库打开时用 `ALTER TABLE … ADD COLUMN` 补上，已有的行为空；OpenCode、Kimi Code、Copilot CLI 的 `parser_version` 改成 2，下次扫描从头读一遍补齐。OpenCode 只追加，已经删掉的会话留着，但渠道补不回来。补过列的库，旧版应用打开后写不进新用量（它按 14 列写），要退回旧版先删掉 `usage.sqlite`。
+- 最后两列是 2026-12-30 加的。旧库打开时用 `ALTER TABLE … ADD COLUMN` 补上，已有的行为空；OpenCode、Kimi Code、Copilot CLI 的 `parser_version` 改成 2，下次扫描从头读一遍补齐。OpenCode 只追加，已经删掉的会话留着，但渠道补不回来。
+- **升级后不要再用旧版打开同一份数据**。旧版按 14 列写 `usage_events`、按 10 列写 `devices.sqlite` 的 `device_usage`，对补过列的库每次写入都会报错。写入在事务里，已有的数据和读取进度都不变，但那段时间的新用量不会进库。这里不做反向兼容。
+  - **需要退回**：用升级之前做的一致备份（退出应用后复制整个数据目录，或者用 SQLite 的 `backup`；应用开着时只复制 `.sqlite` 会漏掉 `-wal` 里的内容）。升级后的库另外留好，不要删。没有备份就不要退回，也不要靠删库来退回：原日志已经清理掉的历史只在库里。
+  - **已经误用旧版打开过**：保留这段时间的原日志，重新打开新版，会从上次的进度接着读、补上缺的。补完核对最近几次请求和总量。原日志已经不在的，补不回来。
 - 分天和费用不写进这两张表。为了快，另有一份可以随时重建的中间合计，见第十一节。
 
 ## 三、三家怎么读
@@ -421,7 +424,7 @@ OpenCode 的每条消息都写了供应商（`model.providerID`，1.x 是 `provi
 
 ### 多台电脑
 
-每台电脑先定好自己的关联，编号随 `links` 同步；是不是用户明确选的，另有可选的 `linksChosen`。渠道和用量一起同步（协议第四节的 `usageDetails`）。对方是还没有渠道的版本时，它的 OpenCode 用量都是“看不出渠道”，等它升级重读后自动补上；同一请求几台都有时，哪份写了渠道就按哪份的。对方是旧版时，它的 GLM、DeepSeek 等订阅没有默认关联，那台电脑上的这部分要等它升级后才算进来，不会重复计算。
+每台电脑先定好自己的关联，编号随 `links` 同步；是不是用户明确选的，另有可选的 `linksChosen`。渠道和用量一起同步（协议第四节的 `usageDetails`）。对方是还没有渠道的版本时，它的 OpenCode 用量都是“看不出渠道”，等它升级重读后自动补上；同一请求几台都有时，哪份写了渠道就按哪份的。旧版发来的 `links` 照用：它的 GLM 等订阅默认就关联着 `claude`、`codex`、`kimi`、`opencode`，缺的只是渠道和 `linksChosen`。所以关联不能丢；没有 `linksChosen` 就当作默认关联，OpenCode 里看不出渠道的不算进订阅。
 
 ## 十九、缓存命中率和输出速度
 
@@ -444,9 +447,11 @@ OpenCode 的每条消息都写了供应商（`model.providerID`，1.x 是 `provi
 | --- | --- | --- |
 | OpenCode 2.x | `time.streamed` − `time.firstToken` | `sst/opencode` `736689f2` 的 `session-message.ts`、`message-updater.ts`；1.x 的 `message` 表没有 |
 | Kimi Code | `step.end` 的 `llmStreamDurationMs`；压缩上下文、预测下一句没有 | `MoonshotAI/kimi-code` `b1ca242` 的 `llm/generate.ts`。不用 `llmServerDecodeMs`：它扣掉了本机处理的时间，会偏快 |
-| Copilot CLI | `duration` − `outputTtftMs`，两项都有才算 | SDK 1.0.34 的类型定义。CLI 1.0.129 有没有把它们写进日志没有证实，没写就是没有耗时 |
+| Copilot CLI | `duration` − `outputTtftMs`，没有推理、两项都有才算 | SDK 1.0.34 的类型定义。CLI 1.0.129 有没有把它们写进日志没有证实，没写就是没有耗时。所以界面上的说明只提前两种 |
 | Codex | 没有。只有整轮的 `duration_ms`、`time_to_first_token_ms`，中间含多次请求和执行工具 | Codex 源码 |
 | Claude Code、Antigravity CLI | 没有找到 | 日志里没有写明是生成耗时的字段 |
+
+所以会进速度样本的是三种请求：OpenCode 2.x、Kimi Code、没有推理且两项都有的 Copilot CLI。例如三种各有 40 token / 4 秒、10 / 2 秒、10 / 2 秒，合计 60 / 8 = 7.5 token/s；全部输出是 88，覆盖率就是 60 / 88。
 
 下面这些有耗时也不算：
 
