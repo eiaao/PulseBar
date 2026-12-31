@@ -37,11 +37,14 @@ public sealed class QuotaCommandTests : ChineseTests
             Assert.Equal(SharedQuotaFactAttribute.Load(name + ".txt").ReplaceLineEndings("\n").TrimEnd(), text.Output);
             Assert.DoesNotContain("private", json.Output + Query(file).Output + text.Output);
         }
-        Assert.Equal(JsonSerializer.Deserialize<string[]>(SharedQuotaFactAttribute.Load("providers.json")), QuotaReport.Providers);
+        Assert.Equal(JsonSerializer.Deserialize<string[]>(SharedQuotaFactAttribute.Load("providers.json")), QuotaService.Ids);
     }
 
-    [Fact] public void KnownProvidersAgreeWithTheApp() =>
-        Assert.Equal(ProviderInfo.All.Select(p => p.Id).Order(StringComparer.Ordinal), QuotaReport.Providers);
+    [Fact] public void KnownProvidersAgreeWithTheApp()
+    {
+        Assert.Equal(ProviderInfo.All.Select(p => p.Id).Order(StringComparer.Ordinal), QuotaService.Ids);
+        foreach (var provider in ProviderInfo.All) Assert.Equal(provider.Name, QuotaService.For(provider.Id).Title);
+    }
 
     [Fact] public void ValidateBeforeReading()
     {
@@ -52,6 +55,14 @@ public sealed class QuotaCommandTests : ChineseTests
             Assert.Contains("Agents: prefer --text to reduce token use", help.Output);
             Assert.Contains("pulsebar quota codex --text", help.Output);
             Assert.Contains("--json", help.Output);
+            Assert.Contains("Write status.json", help.Output);
+            Assert.Contains("About & updates > Data for Scripts", help.Output);
+            Assert.Contains("age=38s", help.Output);
+            Assert.Contains("last read successfully 38 seconds ago", help.Output);
+            Assert.Contains("reset=4h32m", help.Output);
+            Assert.Contains("resets in 4 hours 32 minutes", help.Output);
+            Assert.Contains("expires=2d0h", help.Output);
+            Assert.Contains("snapshot 5s ago", help.Output);
         }
         Assert.Equal((0, "pulsebar 1.2.3"), Run("--version"));
         foreach (var args in new string[][] { [], ["--refresh"], ["quota", "CODEX"], ["quota", ""], ["quota", "new-service"],
@@ -79,7 +90,7 @@ public sealed class QuotaCommandTests : ChineseTests
 
     [Fact] public void UnknownAndStaleAreDistinct()
     {
-        Assert.Equal((0, "codex-1 week=0% left age=20m0s"), Query(FileText, "--text", "codex"));
+        Assert.Equal((0, "codex-1 left week=0% age=20m0s"), Query(FileText, "--text", "codex"));
         Assert.Contains("week=stale", Query(FileText.Replace("1799998800", "1799998799"), "--text").Output);
         foreach (var file in new[] { FileText.Replace("true", "false"), FileText.Replace("1799998800", "1800000001"),
             FileText.Replace("1800000000", "1800000001"), FileText.Replace("codex", "mimo"), FileText.Replace("codex", "stepfun"),
@@ -95,7 +106,33 @@ public sealed class QuotaCommandTests : ChineseTests
         Assert.Equal(1, Query(FileText.Replace("\"partial\":false,", "")).Code);
     }
 
-    [Fact] public void BarsOnlyInAnInteractiveHumanReport()
+    [Theory, InlineData(80), InlineData(32), InlineData(24)]
+    public void KeepCreditsAndAmountsTogether(int width)
+    {
+        const string codex = """
+            {"id":"a","name":"private","provider":"codex","readAt":1799999962,"partial":false,
+             "windows":[{"id":"5h","name":"private","remaining":86,"resetsAt":1800016320}],
+             "balances":[{"kind":"total","value":10.25,"unit":"credits"}]}
+            """;
+        const string deepseek = """
+            {"id":"b","name":"private","provider":"deepseek","readAt":1799999962,"partial":false,
+             "windows":[],"balances":[{"kind":"total","value":63.42,"unit":"CNY"},
+             {"kind":"topped_up","value":60,"unit":"CNY"},{"kind":"granted","value":3.42,"unit":"CNY"}]}
+            """;
+        var second = codex.Replace("10.25", "0").Replace("\"a\"", "\"c\"");
+        var bytes = Encoding.UTF8.GetBytes(Prefix + codex + "," + deepseek + "," + second + "]}");
+        string Show(bool color) => QuotaCommand.Run(["quota"], () => bytes, now.ToUnixTimeSeconds(), "1", color, width).Output;
+        var text = Show(false);
+        Assert.Equal(text, System.Text.RegularExpressions.Regex.Replace(Show(true), @"\x1B\[[0-9;]*m", ""));
+        Assert.All(text.Split('\n'), line => Assert.True(line.Length <= width, line));
+        Assert.DoesNotContain("private", text);
+        Assert.Contains("Codex #1  10.25 credits", text);
+        Assert.Contains("Codex #2  0 credits", text);
+        Assert.Contains("reset in 4h32m", text);
+        Assert.Contains("  Total      63.42 CNY\n  Topped Up  60 CNY\n  Granted    3.42 CNY", text);
+    }
+
+    [Fact] public void ColorOnlyInAnInteractiveHumanReport()
     {
         foreach (var mode in new string[][] { [], ["--text"], ["--json"] })
         {

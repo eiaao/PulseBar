@@ -95,7 +95,16 @@ pulsebar quota --json
 "/mnt/c/Users/<Windows 用户名>/AppData/Local/top.pulsebar.app/current/cli/pulsebar.exe" quota --text
 ```
 
-**Agent 优先用 `--text` 节省 token**，每条匿名订阅一行，按导出顺序编号。同一家服务的账号全部保留，编号只能在本次快照内区分。程序按字段解析请用 `--json`，英文键名、UTC 时间、缺值为 `null`。默认显示文件和读数年龄，只有交互终端使用进度条和颜色，可用 `NO_COLOR=1` 关闭。提供商代号只接受小写 ASCII 字母和数字，未知厂商归为 `other`。`--text` 和 `--json` 互斥。
+默认按匿名订阅分组。Codex 账号旁显示可用积分，DeepSeek 按币种列总额和已知分项。窄终端会将时间移到下一行，金额和单位保留在一起。只有交互终端使用颜色，可用 `NO_COLOR=1` 或 `TERM=dumb` 关闭。
+
+**Agent 优先用 `--text` 节省 token**，每条匿名订阅一行，按导出顺序编号。同一家服务的账号全部保留，编号只在本次快照内有效。程序按字段解析请用 `--json`，英文键名、UTC 时间、缺值为 `null`。提供商代号只接受小写 ASCII 字母和数字，未知厂商归为 `other`。`--text` 和 `--json` 互斥。
+
+```text
+codex-1 left 5h=86% reset=4h32m credits=10.25 age=38s
+deepseek-1 total=12.5 USD topped_up=10 USD granted=2.5 USD age=38s
+```
+
+`left` 表示剩余额度。`age=38s` 表示这条订阅上次成功读取是 38 秒前，`reset=4h32m` 表示此窗口再过 4 小时 32 分钟重置，`expires` 表示距到期还有多久。默认视图的 `snapshot` 表示文件写于多久前。DeepSeek 的 `total` 已含同币种的充值和赠送。没有提供的分项或积分会省略，明确读到的零会保留。
 
 | 退出码 | 含义 | 输出 |
 | --- | --- | --- |

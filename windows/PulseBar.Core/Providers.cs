@@ -487,10 +487,10 @@ static class CodexProvider
     public static DateTimeOffset? Expiry(JsonElement list) => list.Items("credits").Where(x => x.Str("status") is null or "available")
         .Select(x => Parse.Epoch(x.Num("expires_at")) ?? (x.Get("expires_at") is { ValueKind: JsonValueKind.String } s ? Parse.Iso(s.GetString()) : null)).Min();
 
-    public static ProviderSnapshot Usage(JsonElement usage)
+    public static ProviderSnapshot Usage(JsonElement usage, DateTimeOffset? readAt = null)
     {
         var plan = usage.Str("plan_type");
-        var now = DateTimeOffset.Now;
+        var now = readAt ?? DateTimeOffset.Now;
         var snapshot = new ProviderSnapshot(plan?.ToUpperInvariant(), now);
         void Add(JsonElement? window, string id, Msg? pool, double fallback)
         {
@@ -905,10 +905,18 @@ static partial class KeyProviders
             (null, { } g) => Msg.Of("provider.deepseek.granted", ("amount", Amount(g))),
             _ => null,
         };
+        // 脚本可分别查询每个币种的总额和已知分项。缺项不倒算，也不把总额再记一遍花费。
+        List<QuotaBalance> balances = [];
+        foreach (var info in infos)
+        {
+            balances.Add(new("total", info.Currency, info.Total));
+            if (info.Paid is { } paid) balances.Add(new("topped_up", info.Currency, paid));
+            if (info.Granted is { } granted) balances.Add(new("granted", info.Currency, granted));
+        }
         return new(null, now)
         {
             Balances = [new(Msg.Of("provider.deepseek.balance"), Amount(pick.Total), detail)],
-            QuotaBalances = [.. infos.Select(i => new QuotaBalance("total", i.Currency, i.Total))],
+            QuotaBalances = balances,
             // 充值和赠送分开记；接口没拆开时只记总额。
             Amounts = [.. infos.SelectMany(i => i is { Paid: { } p, Granted: { } g } ? new BalanceAmount[] { new(i.Currency, "topped_up", (double)p), new(i.Currency, "granted", (double)g) } : [new(i.Currency, "total", (double)i.Total)])],
             Notes = root.Bool("is_available") == false ? [Msg.Of("provider.deepseek.unavailable")] : [],

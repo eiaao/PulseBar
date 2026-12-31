@@ -132,6 +132,6 @@ public sealed class QuotaResultTests : ChineseTests
         Assert.Equal(["5h", "weekly"], file.Sources.Single().Windows.Select(w => w.Id));
         var text = QuotaCommandTests.Query(JsonSerializer.Serialize(file, StatusFile.Format), "--text");
         Assert.Equal(1, text.Code);
-        Assert.Contains("partial 5h=stale (reset passed) week=50% left", text.Output);
+        Assert.Contains("partial left 5h=stale reset=passed week=50%", text.Output);
     }
 }

@@ -52,6 +52,7 @@ public sealed class StatusExportTests : ChineseTests
             var response = J(row.Need("response"));
             ProviderSnapshot Parse(DateTimeOffset at) => provider switch
             {
+                "codex" => CodexProvider.Usage(response, at),
                 "ollama" => KeyProviders.ReadOllama(response, at),
                 "openrouter" => KeyProviders.ReadOpenRouterCredits(response, at),
                 "deepseek" => KeyProviders.ReadDeepSeek(response, at),
@@ -75,6 +76,7 @@ public sealed class StatusExportTests : ChineseTests
                     Assert.Equal(expected, values.Select(v => v.GetRawText()));
                     if (provider is "ollama" or "openrouter" && values.Count == 2) Assert.True(values[1].GetDecimal() >= 0.07m);
                 }
+                else if (mode is ["--text"] && row.Str("amountText") is { } text) Assert.Contains(text, output);
                 else foreach (var value in expected) Assert.Contains(value + " ", output);
             }
 
@@ -92,6 +94,7 @@ public sealed class StatusExportTests : ChineseTests
                 Assert.DoesNotContain("private", output);
                 Assert.DoesNotContain('\x1b', output);
                 if (mode == "--json") Assert.Equal(expected, J(output).Items("subscriptions").Single().Items("balances").Select(a => a.GetProperty("value").GetRawText()));
+                else if (mode == "--text" && row.Str("amountText") is { } text) Assert.Contains(text, output);
                 else foreach (var value in expected) Assert.Contains(value + " ", output);
             }
         }
@@ -262,16 +265,50 @@ public sealed class StatusExportTests : ChineseTests
         Assert.Equal(status == "ok" ? 500m : (decimal?)null, balance.DecimalValue("value"));
     }
 
+    [Fact] public void DeepSeekKeepsKnownPartsWithoutCountingThemTwice()
+    {
+        var snapshot = KeyProviders.ReadDeepSeek(J("""
+            {"balance_infos":[
+              {"currency":"USD","total_balance":"12.50","topped_up_balance":"10.00"},
+              {"currency":"CNY","total_balance":"0","topped_up_balance":"0","granted_balance":"0"}]}
+            """), now);
+        var text = QuotaCommandTests.Query(Export("deepseek", snapshot), "--text");
+        Assert.Equal((0, "deepseek-1 total=0 CNY topped_up=0 CNY granted=0 CNY total=12.5 USD topped_up=10 USD age=0s"), text);
+        Assert.Equal(["CNY:topped_up", "CNY:granted", "USD:total"], snapshot.Amounts.Select(a => $"{a.Currency}:{a.Kind}"));
+        Assert.DoesNotContain("balances", Export("deepseek", snapshot, false));
+
+        // 旧缓存里记账用的分项和显示文字都不能用来补导出字段。
+        var old = snapshot with { QuotaBalances = [new("total", "USD", 12.50m)] };
+        Assert.Equal("deepseek-1 total=12.5 USD age=0s", QuotaCommandTests.Query(Export("deepseek", old), "--text").Output);
+    }
+
+    [Theory]
+    [InlineData(false, false, 5, 0)]
+    [InlineData(true, true, 5, 1)]
+    [InlineData(true, false, null, 0)]
+    public void CodexCreditsRequireAnExplicitAmount(bool hasCredits, bool unlimited, int? balance, int exit)
+    {
+        var response = JsonSerializer.SerializeToElement(new
+        {
+            rate_limit = new { primary_window = new { used_percent = 93 } },
+            credits = new { has_credits = hasCredits, unlimited, balance },
+        });
+        var snapshot = CodexProvider.Usage(response, now);
+        var text = QuotaCommandTests.Query(Export("codex", snapshot), "--text");
+        Assert.Equal(exit, text.Code);
+        Assert.DoesNotContain("credits=", text.Output);
+    }
+
     [Fact] public void CreditsAndMeasuredZeroComeFromTheResponse()
     {
         var codex = CodexProvider.Usage(J("""{"plan_type":"free","credits":{"has_credits":true,"balance":"127.501"}}""")) with { FetchedAt = now };
-        Assert.Contains("balance=127.501 credits", QuotaCommandTests.Query(Export("codex", codex), "--text").Output);
+        Assert.Contains("credits=127.501", QuotaCommandTests.Query(Export("codex", codex), "--text").Output);
         var plan = QoderProvider.Read(J("""
             {"response":{"response":{"usage":{"expiresAt":1799999999000,"userQuota":{"total":1000,"remaining":300}}}}}
             """), now).Snapshot;
         var expired = QuotaCommandTests.Query(Export("qoder", plan), "--text");
-        Assert.Contains("plan=stale (expired)", expired.Output);
-        Assert.Contains("included=stale credits (expired)", expired.Output);
+        Assert.Contains("plan=stale expired", expired.Output);
+        Assert.Contains("included=stale credits expired", expired.Output);
 
         foreach (var total in new[] { 0, 100 })
         {
@@ -279,7 +316,7 @@ public sealed class StatusExportTests : ChineseTests
                 {"period":{"start_at":"2027-01-01 00:00:00","end_at":"2027-02-01 00:00:00"},"quota":{"total_credits":{{total}},"used_credits":{{total}}},"plan_code":"p","auto_renew":true}
                 """), now);
             var report = QuotaCommandTests.Query(Export("mimo", mimo), "--text");
-            Assert.Contains(total == 0 ? "plan=unknown" : "plan=0% left", report.Output);
+            Assert.Contains(total == 0 ? "plan=unknown" : "left plan=0%", report.Output);
         }
     }
 
@@ -294,7 +331,7 @@ public sealed class StatusExportTests : ChineseTests
         };
         var file = Export("codex", snapshot);
         foreach (var key in new[] { "private", "secret", "99.00", "balances" }) Assert.DoesNotContain(key, file);
-        Assert.Contains("partial 5h=67% left", QuotaCommandTests.Query(file, "--text").Output);
+        Assert.Contains("partial left 5h=67%", QuotaCommandTests.Query(file, "--text").Output);
     }
 
     [Fact] public void FailedCleanupNeverRemovesAReplacementOnRetry()

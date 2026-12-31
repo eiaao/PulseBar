@@ -5,8 +5,10 @@ using PulseBar.QuotaCli;
 Console.OutputEncoding = new UTF8Encoding(false);
 var assembly = Assembly.GetExecutingAssembly();
 var version = assembly.GetName().Version!.ToString(3);
+var terminal = !Console.IsOutputRedirected;
+var color = terminal && Environment.GetEnvironmentVariable("NO_COLOR") is null && Environment.GetEnvironmentVariable("TERM") != "dumb";
 var result = QuotaCommand.Run(args, ReadStatus, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), version,
-    !Console.IsOutputRedirected && Environment.GetEnvironmentVariable("NO_COLOR") is null);
+    color, terminal && Console.WindowWidth is > 0 and var width ? width : 80);
 (result.Code < 2 ? Console.Out : Console.Error).WriteLine(result.Output);
 return result.Code;
 

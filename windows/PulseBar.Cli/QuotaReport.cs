@@ -16,19 +16,15 @@ sealed record Balance(string Kind, string Unit, decimal Value, long? ResetsAt = 
 [JsonSerializable(typeof(QuotaReport))]
 partial class QuotaJson : JsonSerializerContext;
 
-sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? AgeSeconds, string Status, List<QuotaReport.Subscription> Subscriptions)
+sealed record Limit(string Name, int? RemainingPercent, string Status, DateTime? ResetsAt, DateTime? ExpiresAt);
+sealed record Amount(string Kind, decimal? Value, string Unit, string Status, DateTime? ResetsAt, DateTime? ExpiresAt);
+
+// 这也是 JSON v1 的订阅行。两种文本只看已经匿名、屏蔽过期值的这一行。
+sealed partial record Subscription(string Id, string Provider, DateTime? ReadAt, long? AgeSeconds, string Status, string? Error,
+    List<Limit> Windows, List<Amount> Balances);
+
+sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? AgeSeconds, string Status, List<Subscription> Subscriptions)
 {
-    internal sealed record Subscription(string Id, string Provider, DateTime? ReadAt, long? AgeSeconds, string Status, string? Error, List<Limit> Windows, List<Amount> Balances);
-    internal sealed record Limit(string Name, int? RemainingPercent, string Status, DateTime? ResetsAt, DateTime? ExpiresAt);
-    internal sealed record Amount(string Kind, decimal? Value, string Unit, string Status, DateTime? ResetsAt, DateTime? ExpiresAt);
-
-    // 不依赖 GUI 或 Core。测试和 ProviderInfo.All、两端的 providers.json 对照。
-    internal static readonly string[] Providers = [
-        "antigravity", "ark", "bailian", "claude", "claudeapi", "codex", "commandcode", "copilot",
-        "deepseek", "factory", "glm", "grokbot", "grokcli", "kimi", "mimo", "minimax", "mistral",
-        "moonshot", "muse", "ollama", "openaiapi", "opencodego", "openrouter", "qoder", "qwencloud", "sakana", "stepfun", "xai",
-    ];
-
     static DateTime? Time(long? seconds) => seconds switch
     {
         null => null,
@@ -69,7 +65,8 @@ sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? 
         foreach (var source in snapshot.Sources)
         {
             if (source is null || source.Id.Length == 0 || source.Provider.Length == 0) throw new JsonException();
-            var provider = Providers.Contains(source.Provider) ? source.Provider : "other";
+            var service = QuotaService.For(source.Provider);
+            var provider = service.Id;
             var read = Time(source.ReadAt);
             var age = Age(source.ReadAt);
             var error = source.Error switch { null or "auth" or "setup" or "limited" or "network" or "changed" => source.Error, _ => "other" };
@@ -88,9 +85,7 @@ sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? 
                 if (w is null || w.Remaining is < 0 or > 100) throw new JsonException();
                 var name = WindowName(w);
                 var index = names[name] = names.GetValueOrDefault(name) + 1;
-                var status = State(w.ResetsAt, w.ExpiresAt, w.Measured == false ||
-                    provider == "mimo" && w.Remaining == 0 && w.Measured != true ||
-                    w.ExpiresAt == null && (provider == "stepfun" || provider == "qoder" && w.Id == "plan"));
+                var status = State(w.ResetsAt, w.ExpiresAt, service.Unknown(w));
                 windows.Add(new(index == 1 ? name : $"{name}-{index}", status == "ok" ? w.Remaining : null,
                     status, Time(w.ResetsAt), Time(w.ExpiresAt)));
             }
@@ -99,7 +94,7 @@ sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? 
             {
                 if (b is null || b.Kind is not ("total" or "included" or "topped_up" or "granted") ||
                     b.Unit is not ("credits" or "USD" or "CNY" or "EUR")) throw new JsonException();
-                var status = State(b.ResetsAt, b.ExpiresAt, b.ExpiresAt == null && (provider == "stepfun" || provider == "qoder" && b.Kind == "included"));
+                var status = State(b.ResetsAt, b.ExpiresAt, service.Unknown(b));
                 balances.Add(new(b.Kind, status == "ok" ? b.Value : null, b.Unit, status, Time(b.ResetsAt), Time(b.ExpiresAt)));
             }
             if (filter != null && provider != filter) continue;

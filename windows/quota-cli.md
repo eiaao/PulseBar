@@ -31,7 +31,16 @@ With Windows interoperability enabled, WSL can run `pulsebar.exe quota --text` w
 
 ## Reading results
 
-**Agents: prefer --text to reduce token use.** Each anonymous subscription gets one English line. Multiple accounts keep export order. The IDs are meaningful within one snapshot only. The provider filter accepts lowercase ASCII letters and digits. Unrecognized services appear as `other`. For programmatic use choose `--json`, with fixed English keys, UTC timestamps and explicit nulls. The two flags are mutually exclusive. Only the default interactive display uses colors and bars. Set `NO_COLOR=1` to disable both.
+The default view groups readings by anonymous subscription. Codex credits appear beside the account number. DeepSeek totals include the listed parts of the same currency. On narrow terminals, times can move to another line while amounts stay with their units. Only interactive output uses color. Set `NO_COLOR=1` or `TERM=dumb` to turn it off.
+
+**Agents: prefer --text to reduce token use.** Each anonymous subscription gets one English line. Multiple accounts keep export order. The IDs are meaningful within one snapshot only. The provider filter accepts lowercase ASCII letters and digits. Unrecognized services appear as `other`. For programmatic use choose `--json`, with fixed English keys, UTC timestamps and explicit nulls. The two flags are mutually exclusive.
+
+```text
+codex-1 left 5h=86% reset=4h32m credits=10.25 age=38s
+deepseek-1 total=12.5 USD topped_up=10 USD granted=2.5 USD age=38s
+```
+
+`left` means remaining quota. The first subscription was last read successfully 38 seconds ago. Its five-hour window resets in 4 hours 32 minutes. `expires` gives the time until expiry. The default view shows when PulseBar wrote the snapshot separately. Missing amounts are omitted. An explicit zero remains visible.
 
 | Exit | Meaning | Stream |
 | --- | --- | --- |
