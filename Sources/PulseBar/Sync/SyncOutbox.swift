@@ -136,12 +136,13 @@ extension UsageStore {
             var row: SyncUsageRow?
             // 不写明索引时 SQLite 会选主键，12 万条的库取一页要十几秒。
             try db.query("""
-            SELECT ts, model, input, output, cache_read, cache_write_5m, cache_write_1h FROM usage_events INDEXED BY sync_events
+            SELECT ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, channel, generation_ms FROM usage_events INDEXED BY sync_events
             WHERE source=? AND event_id=? ORDER BY input + output + cache_read + cache_write_5m + cache_write_1h DESC, log_id LIMIT 1
             """, [.text(key.source), .text(key.id)]) {
                 row = SyncUsageRow(source: ref(key.source), event: UsageEvent(
                     id: key.id, ts: Int64($0.int(0)), sessionID: "", model: $0.string(1),
-                    input: $0.int(2), output: $0.int(3), cacheRead: $0.int(4), cacheWrite5m: $0.int(5), cacheWrite1h: $0.int(6)
+                    input: $0.int(2), output: $0.int(3), cacheRead: $0.int(4), cacheWrite5m: $0.int(5), cacheWrite1h: $0.int(6),
+                    channel: $0.string(7), generationMs: $0.optionalInt(8)
                 ))
             }
             return row.flatMap { $0.isValid ? $0 : nil }

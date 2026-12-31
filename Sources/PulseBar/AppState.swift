@@ -471,6 +471,13 @@ final class AppState {
         return links.intersection(fleet.sources.keys)
     }
 
+    /// 其中用户在订阅里明确选过的，不是默认关联的。
+    private func chosenUsageSources(_ entry: QuotaStore.Entry) -> Set<SyncMember> {
+        let links = linkedUsageSources(entry)
+        guard let merged = entry.merged else { return entry.source.usageSourceIDs == nil ? [] : links }
+        return merged.chosenLinks.intersection(links)
+    }
+
     /// 详情页的各期历史；几台机器合并的要等每日变化一起算好。
     func historyOverview(for entry: QuotaStore.Entry, now: Date) -> QuotaHistoryStore.Overview {
         guard entry.merged?.needsMerge == true else { return quotaStore.historyOverview(for: entry, now: now) }
@@ -526,27 +533,29 @@ final class AppState {
     }
 
     private func addUsage(to data: inout QuotaTrendData, entry: QuotaStore.Entry, now: Date, calendar: Calendar) async throws {
-        let providerID = entry.source.providerID, sources = linkedUsageSources(entry), fleet = fleet
+        let providerID = entry.source.providerID, sources = linkedUsageSources(entry)
+        var fleet = fleet
+        fleet.chosen = chosenUsageSources(entry)
         guard !sources.isEmpty else { return }
         let reader = try usageEngine().reader
         // 过了零点或换了时区：用量也从请求的 UTC 时间重新分天，和额度用同一套零点。
         if usage.context != data.context { try await reloadUsage(reader, now: now, calendar: calendar) }
         // 有别的机器时，要先定下这张卡的范围再去重，不能从总合计里挑。
-        // 用量页正只看某一台、某个项目时，也不能用。
-        let isShared = fleet.hasRemote(in: .all) || usageScope != .all || usageProject != nil, scope = UsageMerge.Scope.members(sources)
+        // 用量页正只看某一台、某个项目时，也不能用。用户明确选过 OpenCode 时，看不出渠道的归法和用量页不同，也另算。
+        let isShared = fleet.hasRemote(in: .all) || fleet.chosen.contains { fleet.sources[$0]!.recordsChannel } || usageScope != .all || usageProject != nil, scope = UsageMerge.Scope.members(sources)
         let summary = isShared ? try await reader.summary(fleet, scope: scope, scannedAt: nil, now: now, calendar: calendar) : usage
         let displays = isShared ? nil : Set(sources.map { fleet.sources[$0]!.display.id })
         if fleet.hasRemote(in: scope) {
-            data.shares = try await reader.shares(fleet, scope: scope, since: data.days[0].milliseconds) { UsageLink.includes(model: $0, providerID: providerID, windowID: nil) }
+            data.shares = try await reader.shares(fleet, scope: scope, since: data.days[0].milliseconds) { UsageLink.includes(model: $0, channel: $1, providerID: providerID, windowID: nil) }
             data.waitingFor = waitingDevices(sources, fleet)
         }
         for windowID in entry.historyWindows.map(\.id) + [nil] {
-            let daily = summary.daily(sources: displays, calendar: calendar) { UsageLink.includes(model: $0, providerID: providerID, windowID: windowID) }
+            let daily = summary.daily(sources: displays, calendar: calendar) { UsageLink.includes(model: $0, channel: $1, providerID: providerID, windowID: windowID) }
             if !daily.isEmpty { data.usage[windowID ?? ""] = daily }
         }
         // 期间又换了时区或移除了机器时，手上的汇总对不上，后面那次更新会再来一遍。
         if summary.context == data.context {
-            data.linked = try await reader.linked(fleet, scope: scope, summary: summary, sources: displays) { UsageLink.includes(model: $0, providerID: providerID, windowID: nil) }
+            data.linked = try await reader.linked(fleet, scope: scope, summary: summary, sources: displays, providerID: providerID)
         }
 
         // 还要按时间段合计的 token：“1%”，和 5 小时窗口的每一轮。
@@ -563,7 +572,7 @@ final class AppState {
             }
         func span(_ start: Date, _ end: Date, _ windowID: String) -> UsageStore.Span {
             UsageStore.Span(range: start.milliseconds..<max(start.milliseconds, end.milliseconds)) {
-                UsageLink.includes(model: $0, providerID: providerID, windowID: windowID)
+                UsageLink.includes(model: $0, channel: $1, providerID: providerID, windowID: windowID)
             }
         }
         let totals = try await reader.totals(

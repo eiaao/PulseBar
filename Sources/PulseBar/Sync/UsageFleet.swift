@@ -9,12 +9,16 @@ struct UsageFleet: Equatable, Sendable {
         let kind: String?
         /// 统计完整到什么时候。
         let asOf: Date?
+        /// 日志里写了每条请求的渠道。
+        let recordsChannel: Bool
     }
 
     let me: String
     /// 打开同步后，不合规的请求在本机也不算，这样每台的合计相同。
     var isSyncing = false
     private(set) var sources: [SyncMember: Source] = [:]
+    /// 看某个订阅时，用户给它明确选过的来源：看不出渠道的请求也算它的。
+    var chosen: Set<SyncMember> = []
     /// 本机的来源 ID → 编号。
     private(set) var locals: [String: SyncMember] = [:]
 
@@ -23,7 +27,7 @@ struct UsageFleet: Equatable, Sendable {
         for source in local {
             let member = SyncMember(device: me, ref: SyncID.source(device: me, local: source.id))
             locals[source.id] = member
-            sources[member] = Source(display: source, kind: source.isBuiltIn ? source.kind.rawValue : nil, asOf: asOf[source.id])
+            sources[member] = Source(display: source, kind: source.isBuiltIn ? source.kind.rawValue : nil, asOf: asOf[source.id], recordsChannel: source.kind == .opencode)
         }
     }
 
@@ -34,8 +38,18 @@ struct UsageFleet: Equatable, Sendable {
             let display = usage.builtIn ? builtIn.first { $0.kind == kind } : nil
             sources[SyncMember(device: device.id, ref: usage.ref)] = Source(
                 display: display ?? UsageSource(id: "\(device.id)/\(usage.ref)", kind: kind ?? .claude, name: "\(usage.name) · \(device.title)", brandID: usage.brand, root: ""),
-                kind: usage.builtIn ? usage.kind : nil, asOf: usage.asOf.map { Date(milliseconds: Int($0)) }
+                kind: usage.builtIn ? usage.kind : nil, asOf: usage.asOf.map { Date(milliseconds: Int($0)) }, recordsChannel: kind == .opencode
             )
+        }
+    }
+
+    /// 库里存的写法还原成渠道。对方版本较新时可能有不认识的，算看不出。
+    func channel(_ code: String?, of member: SyncMember) -> UsageChannel {
+        guard sources[member]!.recordsChannel else { return .unrecorded }
+        switch code {
+        case UsageChannel.otherCode: return .other
+        case let code? where UsageChannel.isVendor(code): return .vendor(code)
+        default: return chosen.contains(member) ? .assigned : .unknown
         }
     }
 
@@ -49,6 +63,8 @@ struct UsagePart: Sendable {
     /// UTC 毫秒；合计取这一刻钟的起点。
     let ts: Int64
     let model: String?
+    /// 库里存的渠道，见 `UsageFleet.channel`。
+    let channel: String?
     var project: UsageProject
     /// 用来从合计里扣掉重复的一份时是负数。
     var totals: UsageTotals
@@ -172,7 +188,7 @@ actor UsageReader {
 
     /// 范围里的来源在读的时候才筛；`filter` 选出要看的请求。
     private func copies(_ filter: String, _ values: [SQLiteConnection.Value], _ fleet: UsageFleet, _ scope: UsageMerge.Scope, _ body: (Copy) -> Void) throws {
-        let columns = "event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h"
+        let columns = "event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, channel, generation_ms"
         // CROSS JOIN 固定先读左边；两半都按请求 ID 的次序出来，合起来不用再排。
         try store.db.query("""
         SELECT '' AS device, e.source, project, \(columns.split(separator: ", ").map { "e.\($0)" }.joined(separator: ", "))
@@ -188,14 +204,20 @@ actor UsageReader {
         }
     }
 
-    /// 同一条请求的几份里留下哪些，各算在哪个项目里。别的机器那份留下时，项目仍按本机那份写的算。
+    /// 同一条请求的几份里留下哪些，各算在哪个项目里、走哪个渠道。别的机器那份留下时，项目仍按本机那份写的算；
+    /// 渠道和耗时哪份写了就用哪份的：没升级的电脑发来的没有。
     private func resolved(_ copies: [Copy], _ fleet: UsageFleet) -> [(copy: Copy, project: UsageProject)] {
         let items = copies.map { UsageMerge.Item(member: $0.member, kind: fleet.sources[$0.member]!.kind, row: SyncUsageRow(source: $0.member.ref, event: $0.event)) }
         let kept = Set(UsageMerge.deduplicated(items).map(\.member))
         return zip(copies, items).filter { kept.contains($0.0.member) }.map { copy, item in
             // 自己添加的目录各算各的，不能借用别人的项目。
             let mine = item.kind == nil ? nil : zip(copies, items).first { $0.0.member.device == fleet.me && $0.1.kind == item.kind }?.0
-            return (copy, project(of: mine ?? copy, fleet))
+            var event = copy.event
+            for (other, its) in zip(copies, items) where item.kind != nil && its.kind == item.kind {
+                event.channel = event.channel ?? other.event.channel
+                event.generationMs = event.generationMs ?? other.event.generationMs
+            }
+            return (Copy(member: copy.member, event: event), project(of: mine ?? copy, fleet))
         }
     }
 
@@ -216,13 +238,13 @@ actor UsageReader {
             func add(_ copy: Copy, _ project: UsageProject, sign: Int) {
                 var totals = pricer.totals(of: copy.event)
                 if sign < 0 { totals.negate() }
-                result.parts.append(UsagePart(member: copy.member, ts: copy.event.ts / UsageRollup.quarter * UsageRollup.quarter, model: copy.event.model, project: project, totals: totals))
+                result.parts.append(UsagePart(member: copy.member, ts: copy.event.ts / UsageRollup.quarter * UsageRollup.quarter, model: copy.event.model, channel: copy.event.channel, project: project, totals: totals))
             }
             for copy in group {
-                let own = project(of: copy, fleet), now = kept.first { $0.copy.member == copy.member }?.project
-                guard now != own else { continue }
+                let own = project(of: copy, fleet), now = kept.first { $0.copy.member == copy.member }
+                if let now, now.project == own, now.copy.event == copy.event { continue }
                 add(copy, own, sign: -1)
-                if let now { add(copy, now, sign: 1) }
+                if let now { add(now.copy, now.project, sign: 1) }
             }
         }
         try copies("", [], fleet, scope) { copy in
@@ -246,22 +268,22 @@ actor UsageReader {
         let quarters = from / size..<(to == .max ? Int64.max : (to + size - 1) / size)
         for rollup in rollups where rollup.kind == .local || fleet.isSyncing {
             try store.db.query("""
-            SELECT device, source, quarter, model, project, input, output, cache_read, cache_write, cost, unpriced FROM \(rollup.schema).usage_quarters
+            SELECT device, source, quarter, model, project, input, output, cache_read, cache_write, cost, unpriced, channel, timed_output, generation_ms FROM \(rollup.schema).usage_quarters
             WHERE quarter >= ? AND quarter < ? AND syncable >= ?
             """, [.int(quarters.lowerBound), .int(quarters.upperBound), .int(fleet.isSyncing ? 1 : 0)]) { row in
                 let quarter = Int64(row.int(2)), source = row.string(1)!
                 guard let member = rollup.kind == .local ? fleet.locals[source] : SyncMember(device: row.string(0)!, ref: source),
                       fleet.sources[member] != nil, scope.contains(member), !split.contains(quarter) else { return }
                 body(UsagePart(
-                    member: member, ts: quarter * size, model: row.string(3), project: rollup.kind == .remote ? .remote : row.string(4).map(UsageProject.path) ?? .unknown,
-                    totals: UsageTotals(input: row.int(5), output: row.int(6), cacheRead: row.int(7), cacheWrite: row.int(8), cost: row.double(9), unpricedTokens: row.int(10))
+                    member: member, ts: quarter * size, model: row.string(3), channel: row.string(11), project: rollup.kind == .remote ? .remote : row.string(4).map(UsageProject.path) ?? .unknown,
+                    totals: UsageTotals(input: row.int(5), output: row.int(6), cacheRead: row.int(7), cacheWrite: row.int(8), cost: row.double(9), unpricedTokens: row.int(10), timedOutput: row.int(12), generationMs: row.int(13))
                 ))
             }
         }
         for part in try correction(fleet, scope).parts where quarters.contains(part.ts / size) && !split.contains(part.ts / size) { body(part) }
         for quarter in split {
             try forEachEvent(fleet, scope, from: max(from, quarter * size), to: min(to, (quarter + 1) * size)) { member, event, project in
-                body(UsagePart(member: member, ts: event.ts, model: event.model, project: project, totals: pricer.totals(of: event)))
+                body(UsagePart(member: member, ts: event.ts, model: event.model, channel: event.channel, project: project, totals: pricer.totals(of: event)))
             }
         }
     }
@@ -270,7 +292,7 @@ actor UsageReader {
     private func forEachEvent(_ fleet: UsageFleet, _ scope: UsageMerge.Scope, from: Int64, to: Int64, _ body: (SyncMember, UsageEvent, UsageProject) -> Void) throws {
         var shared: [Copy] = []
         let isShared = rollups.count > 1 && fleet.isSyncing ? "event_id IN (SELECT event_id FROM devices.usage_overlaps)" : "0"
-        let columns = "event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h"
+        let columns = "event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, channel, generation_ms"
         func take(_ row: SQLiteConnection.Row, _ member: SyncMember?, project directory: String?) {
             guard let member, fleet.sources[member] != nil, scope.contains(member) else { return }
             let copy = Copy(member: member, event: UsageEvent(tokens: row, first: 2, project: UsageProject.root(of: directory)))
@@ -279,16 +301,16 @@ actor UsageReader {
         }
         try store.db.query("""
         SELECT source, \(isShared), \(columns), project FROM main.usage_events e INDEXED BY usage_events_ts WHERE ts >= ? AND ts < ? AND NOT \(UsageRollup.isLoser)
-        """, [.int(from), .int(to)]) { take($0, fleet.locals[$0.string(0)!], project: $0.string(10)) }
+        """, [.int(from), .int(to)]) { take($0, fleet.locals[$0.string(0)!], project: $0.string(12)) }
         if rollups.count > 1, fleet.isSyncing {
             try store.db.query("SELECT source, \(isShared), \(columns), device FROM devices.usage INDEXED BY usage_ts WHERE ts >= ? AND ts < ?", [.int(from), .int(to)]) {
-                take($0, SyncMember(device: $0.string(10)!, ref: $0.string(0)!), project: nil)
+                take($0, SyncMember(device: $0.string(12)!, ref: $0.string(0)!), project: nil)
             }
         }
         for copy in shared {
             var group: [Copy] = []
             try copies("WHERE event_id = ?", [.text(copy.event.id)], fleet, scope) { group.append($0) }
-            if let kept = resolved(group, fleet).first(where: { $0.copy.member == copy.member }) { body(copy.member, copy.event, kept.project) }
+            if let kept = resolved(group, fleet).first(where: { $0.copy.member == copy.member }) { body(copy.member, kept.copy.event, kept.project) }
         }
     }
 
@@ -319,7 +341,7 @@ actor UsageReader {
                 let day = starts.partitioningIndex { $0 > part.ts } - 1
                 if day >= starts.count - UsageSummary.projectDays { projectCells[UsageSummary.ProjectKey(day: day, project: part.project), default: UsageTotals()] += part.totals }
                 guard project == nil || project == part.project else { return }
-                cells[UsageSummary.Key(day: day, source: fleet.sources[part.member]!.display, model: part.model), default: UsageTotals()] += part.totals
+                cells[UsageSummary.Key(day: day, source: fleet.sources[part.member]!.display, model: part.model, channel: fleet.channel(part.channel, of: part.member)), default: UsageTotals()] += part.totals
             }
             if let range = rates?.range {
                 try forEachEvent(fleet, scope, from: range.lowerBound, to: range.upperBound) { member, event, own in
@@ -332,16 +354,17 @@ actor UsageReader {
 
     /// 详情页的用量卡片。`summary` 是“每日变化”用的那一份，只有近 18 周；更早的在这里从合计里补上，“全部”才是全部。
     /// `sources` 为 nil 时算 `summary` 里的全部来源。
-    func linked(_ fleet: UsageFleet, scope: UsageMerge.Scope, summary: UsageSummary, sources: Set<String>?, includes: (String?) -> Bool) throws -> LinkedUsage {
+    func linked(_ fleet: UsageFleet, scope: UsageMerge.Scope, summary: UsageSummary, sources: Set<String>?, providerID: String) throws -> LinkedUsage {
         var earlier: [UsageSummary.Key: UsageTotals] = [:], tokens: [Int64: Int] = [:]
         try reading {
             try forEachPart(fleet, scope, from: 0, to: summary.days[0].milliseconds) { part in
-                guard includes(part.model) else { return }
-                earlier[UsageSummary.Key(day: -1, source: fleet.sources[part.member]!.display, model: part.model), default: UsageTotals()] += part.totals
+                guard UsageLink.includes(model: part.model, providerID: providerID, windowID: nil) else { return }
+                earlier[UsageSummary.Key(day: -1, source: fleet.sources[part.member]!.display, model: part.model, channel: fleet.channel(part.channel, of: part.member)), default: UsageTotals()] += part.totals
                 tokens[part.ts, default: 0] += part.totals.tokens // 几台都有的请求会先加后扣，扣完才知道这一刻钟有没有
             }
         }
-        return LinkedUsage(days: summary.days, recent: summary.cells.filter { sources?.contains($0.key.source.id) != false && includes($0.key.model) },
+        return LinkedUsage(days: summary.days, providerID: providerID,
+                           recent: summary.cells.filter { sources?.contains($0.key.source.id) != false && UsageLink.includes(model: $0.key.model, providerID: providerID, windowID: nil) },
                            earlier: earlier.filter { $0.value.tokens != 0 }, earliest: tokens.filter { $0.value != 0 }.keys.min().map { Date(milliseconds: Int($0)) })
     }
 
@@ -371,18 +394,18 @@ actor UsageReader {
         guard let start = spans.map(\.range.lowerBound).min(), let end = spans.map(\.range.upperBound).max() else { return result }
         try reading {
             try forEachPart(fleet, scope, from: start, to: end, edges: spans.flatMap { [$0.range.lowerBound, $0.range.upperBound] }) { part in
-                for (index, span) in spans.enumerated() where span.range.contains(part.ts) && span.includes(part.model) { result[index] += part.totals }
+                for (index, span) in spans.enumerated() where span.range.contains(part.ts) && span.includes(part.model, fleet.channel(part.channel, of: part.member)) { result[index] += part.totals }
             }
         }
         return result
     }
 
     /// 各台机器的 token 数，按去重后留下的那一份归属。
-    func shares(_ fleet: UsageFleet, scope: UsageMerge.Scope, since: Int64, includes: (String?) -> Bool) throws -> [String: Int] {
+    func shares(_ fleet: UsageFleet, scope: UsageMerge.Scope, since: Int64, includes: (String?, UsageChannel) -> Bool) throws -> [String: Int] {
         var result: [String: Int] = [:]
         try reading {
             try forEachPart(fleet, scope, from: since) { part in
-                if includes(part.model) { result[part.member.device, default: 0] += part.totals.tokens }
+                if includes(part.model, fleet.channel(part.channel, of: part.member)) { result[part.member.device, default: 0] += part.totals.tokens }
             }
         }
         return result.filter { $0.value != 0 }
@@ -415,6 +438,7 @@ extension Array {
 
 extension SyncUsageRow {
     var event: UsageEvent {
-        UsageEvent(id: id, ts: ts, sessionID: "", model: model, input: input, output: output, cacheRead: cacheRead, cacheWrite5m: cacheWrite5m, cacheWrite1h: cacheWrite1h)
+        UsageEvent(id: id, ts: ts, sessionID: "", model: model, input: input, output: output, cacheRead: cacheRead, cacheWrite5m: cacheWrite5m, cacheWrite1h: cacheWrite1h,
+                   channel: channel, generationMs: generationMs)
     }
 }

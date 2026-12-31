@@ -30,6 +30,8 @@ CREATE TABLE usage_events (
   cache_read     INTEGER NOT NULL,
   cache_write_5m INTEGER NOT NULL,
   cache_write_1h INTEGER NOT NULL,
+  channel        TEXT,              -- 经谁付的钱：厂商代号或 other；日志没写、认不出时为空，见第十八节
+  generation_ms  INTEGER,           -- 生成 output 用的毫秒数；日志没写时为空，见第十九节
   PRIMARY KEY (source, log_id, event_id)
 ) WITHOUT ROWID;
 CREATE INDEX usage_events_ts ON usage_events(ts);
@@ -51,6 +53,7 @@ CREATE TABLE scan_logs (
 - `log_id`：Codex 用去掉 `.jsonl`、`.jsonl.zst` 的文件名，压缩和归档后不变；Claude 用相对 `projects` 的路径；agy 用数据库文件名；OpenCode 只有一个库，固定是 `opencode.db`。
 - **跨日志去重**：同一 `(source, event_id)` 选 token 总数最大的一行，相同则按 `log_id` 排序取第一行。
 - **同一日志内**同一 ID 有多行：用量取最后一行，时间取第一行。
+- 最后两列是 2026-12-30 加的。旧库打开时用 `ALTER TABLE … ADD COLUMN` 补上，已有的行为空；OpenCode、Kimi Code、Copilot CLI 的 `parser_version` 改成 2，下次扫描从头读一遍补齐。OpenCode 只追加，已经删掉的会话留着，但渠道补不回来。补过列的库，旧版应用打开后写不进新用量（它按 14 列写），要退回旧版先删掉 `usage.sqlite`。
 - 分天和费用不写进这两张表。为了快，另有一份可以随时重建的中间合计，见第十一节。
 
 ## 三、三家怎么读
@@ -151,7 +154,7 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 
 2026-12-24 加入。之前每次打开面板都把 18 周的明细全部读一遍再去重，百万条时一次要 2.3 秒，打开了同步还会占 650 MB 内存。
 
-**每个来源、每一刻钟（UTC）、每种模型、每个项目存一行合计**，放在 `usage_quarters` 里，和明细同一个库；别的机器的放在 `devices.sqlite` 的同名表里。读的时候只读合计。
+**每个来源、每一刻钟（UTC）、每种模型、每个项目、每个渠道存一行合计**，放在 `usage_quarters` 里，和明细同一个库；别的机器的放在 `devices.sqlite` 的同名表里。读的时候只读合计。
 
 - **为什么是一刻钟**：现行时区和夏令时的偏移都是 15 分钟的整数倍（+5:30、+5:45、+12:45，豪勋爵岛的夏令时只差 30 分钟），任何时区的零点都落在刻钟边上。按本地日存，换时区就全部作废；按 UTC 整点存，在 +5:30、+5:45 会算错日界。测试对系统认识的全部时区核对了 2024–2028 年的每个零点。
 - **怎么保证和明细一致**：`usage_events` 的增、改、删由触发器把所在的刻钟登记到 `usage_dirty`，和明细在同一个事务里；同一请求在别的日志里的那一份所在的刻钟也一起登记，因为可能改由它计入。每次读之前，把登记过的刻钟从明细**整个重算**，不做加减，所以不会越差越多。
@@ -327,7 +330,7 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 | 输出 | `tokens.output` 加 `tokens.reasoning`；1.x 有例外，见下 |
 | 缓存读、写 | `tokens.cache.read`、`tokens.cache.write`，写都归 5 分钟档 |
 
-- **只读用量**：用 SQLite 的 JSON 函数在库里取出用量、模型和时间，对话内容不读进来。不碰存登录信息的表。
+- **只读用量**：用 SQLite 的 JSON 函数在库里取出用量、模型、供应商和时间，对话内容不读进来。不碰存登录信息的表。
 - **只读改过的行**：每行有 `time_updated`，续读状态里记着读到过的最大值，下次从它开始（含等于它的）。关着的库看主文件有没有变；开着时新内容先写进 `-wal`，看 `-wal` 有没有变，都没变就不打开。电脑时间往回调过的话，那段时间改的行可能漏掉，手动重新扫描会从头读。
 - **只增不减**：用户删掉会话、回退几轮，OpenCode 会真的删掉那些行，但用量已经花掉了，所以读取结果只追加，重新扫描也不删旧的。
 - **分叉**：2.x 和 1.x 分叉都把历史抄到新会话，消息换新编号，创建时间和用量不变，所以用这两样当请求 ID，不靠分叉标记：1.x 没有标记，原会话删掉后标记也对不上。两次请求在同一毫秒开始、四项用量又完全相同才会少算一次。
@@ -353,7 +356,7 @@ Claude advisor 子调用、Claude 桌面版日志、agy 的 IDE 和第三方宿�
 
 2026-12-28 改。同一家的模型可以接进不同的工具里用，所以按“用了谁的模型”归属，不按“用了哪个工具”。代码在 `UsageLink.swift`（Windows 版在 `QuotaTrend.cs` 的 `UsageLink`，规则相同），详情页的用量卡片、每日变化、“1% ≈ Token”和各台电脑的占比都用它。
 
-一条用量算进某个订阅，要同时满足：它所在的用量来源关联到了这个订阅，而且它的模型属于这家。
+一条用量算进某个订阅，要同时满足：它所在的用量来源关联到了这个订阅，它的模型属于这家，而且渠道对得上（目前只有 OpenCode 的日志写了渠道）。
 
 ### 没选过关联时的默认值
 
@@ -370,7 +373,7 @@ Antigravity CLI、Copilot CLI 花的是自己的额度，它们的日志只能�
 
 ### 不重复计算
 
-同一系列的两个订阅（两个 GLM，或者 Kimi 套餐和 Kimi 开放平台）不能关联同一个来源：用户选过的优先，其次按添加顺序给默认值。不同系列之间互不影响。默认关联的可以被用户改选给另一个订阅，选过的要先在原来那边取消。
+同一系列的两个订阅（两个 GLM，或者 Kimi 套餐和 Kimi 开放平台）不能关联同一个来源：用户选过的优先，其次按添加顺序给默认值。例外是 OpenCode：都没选过时，Kimi 套餐和开放平台可以都默认关联它，渠道分得开。不同系列之间互不影响。默认关联的可以被用户改选给另一个订阅，选过的要先在原来那边取消。
 
 ### 怎么认模型
 
@@ -394,13 +397,28 @@ Copilot 的用量只对应高级请求（AI Credits）那份额度，不对应�
 
 ### 不自动归属的
 
-- **转接别家模型的**：OpenRouter、阿里云百炼、火山方舟、Qwen Cloud、Ollama Cloud、OpenCode Go。从模型名看不出是谁付的钱。
+- **转接别家模型的**：OpenRouter、阿里云百炼、火山方舟、Qwen Cloud、Ollama Cloud、OpenCode Go。从模型名看不出是谁付的钱；在 OpenCode 里用的能从渠道看出来，不算进别家的订阅。
 - **Anthropic API、OpenAI API 的花费**：和 Claude、Codex 订阅用的是同一批模型，从日志分不出用的是登录还是 key。
 - **Grok CLI、Grok Build**：读的是工具登录的额度，而它们的日志这里不读。
 - **Qwen 的模型**：百炼和 Qwen Cloud 都卖，只看名字分不出是哪个。
 
-已知限制：在 OpenCode 里通过 OpenRouter、OpenCode Go 这类平台用 GLM、DeepSeek 等模型，会算进那家的 key 订阅。OpenCode 的记录里有供应商名，现在没有存进 `usage.sqlite`。
+### 渠道（只有 OpenCode）
+
+OpenCode 的每条消息都写了供应商（`model.providerID`，1.x 是 `providerID`）。同一个 `glm-5.4` 可以直连智谱，也可以经 OpenRouter，花的是两家的钱，所以渠道优先于模型名。
+
+| 日志里的供应商 | 存成 | 算不算进模型所属的订阅 |
+| --- | --- | --- |
+| 厂商自己的，例如 `zai`、`zai-coding-plan`、`zhipuai` | 厂商代号 `glm` | 只算进这家的订阅 |
+| 转接平台，例如 `openrouter`、`opencode-go`、`vercel` | `other` | 不算 |
+| 不认识的（用户自己起的名字），或者没有 | 空 | 不算，写明有多少看不出渠道。用户在这个订阅里**明确选了** OpenCode 时算进来，同样写明有多少 |
+
+- 完整的对应表在 `Tests/Fixtures/usage/channels.json` 的 `codes`，两端共用；编号来自 models.dev，它是 OpenCode 内置的供应商表。
+- **只存代号**：用户自己起的供应商名里可能有公司名、代理地址，原文不存、不同步、不写日志。
+- 明确选过 = 在编辑框里动过关联（`usageSourceIDs` 不为空）。默认关联的不算。明确选了也不会把转接的算进来。
+- 用量页的总量、按模型、按项目和导出都不看渠道，不变。
+- 认不出的情况：用户给内置的供应商换了请求地址（`options.baseURL`），日志里仍是原来的编号，会当成直连；按量付费的 key 和套餐是同一家，日志里 `zai` 和 `zai-coding-plan` 都算 `glm`。
+- 其他工具不写渠道，照旧只看模型。
 
 ### 多台电脑
 
-每台电脑先定好自己的关联，编号随 `links` 同步，协议没有变。对方是旧版时，它的 GLM、DeepSeek 等订阅没有默认关联，那台电脑上的这部分要等它升级后才算进来，不会重复计算。
+每台电脑先定好自己的关联，编号随 `links` 同步；是不是用户明确选的，另有可选的 `linksChosen`。渠道和用量一起同步（协议第四节的 `usageDetails`）。对方是还没有渠道的版本时，它的 OpenCode 用量都是“看不出渠道”，等它升级重读后自动补上；同一请求几台都有时，哪份写了渠道就按哪份的。对方是旧版时，它的 GLM、DeepSeek 等订阅没有默认关联，那台电脑上的这部分要等它升级后才算进来，不会重复计算。

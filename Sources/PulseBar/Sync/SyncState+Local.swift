@@ -16,7 +16,7 @@ extension SyncState {
                 return Source(
                     ref: ref(source.id.uuidString), provider: source.providerID,
                     site: provider.descriptor.regions.isEmpty ? "" : provider.descriptor.region(source.regionID)!.id,
-                    account: state?.snapshot?.accountKey, title: title, links: (links[source.id] ?? []).map(ref),
+                    account: state?.snapshot?.accountKey, title: title, links: (links[source.id] ?? []).map(ref), linksChosen: source.usageSourceIDs == nil ? nil : true,
                     error: state?.error == nil ? nil : state?.failure ?? .other, snapshot: state?.snapshot.map(Snapshot.init)
                 )
             }.filter(\.isValid),

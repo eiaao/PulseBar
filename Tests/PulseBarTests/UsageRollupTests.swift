@@ -10,7 +10,7 @@ extension UsageStore {
     func forEachEvent(since ts: Int64, until end: Int64 = .max, _ body: (String, UsageEvent) -> Void) throws {
         try db.query("""
         SELECT source, event_id, ts, session_id, project, model, service_tier,
-               input, output, reasoning, cache_read, cache_write_5m, cache_write_1h
+               input, output, reasoning, cache_read, cache_write_5m, cache_write_1h, channel, generation_ms
         FROM (SELECT *, row_number() OVER (
                   PARTITION BY source, event_id
                   ORDER BY input + output + cache_read + cache_write_5m + cache_write_1h DESC, log_id) AS pick
@@ -21,7 +21,8 @@ extension UsageStore {
                 id: row.string(1)!, ts: Int64(row.int(2)), sessionID: row.string(3)!, project: row.string(4),
                 model: row.string(5), serviceTier: row.string(6),
                 input: row.int(7), output: row.int(8), reasoning: row.optionalInt(9),
-                cacheRead: row.int(10), cacheWrite5m: row.int(11), cacheWrite1h: row.int(12)
+                cacheRead: row.int(10), cacheWrite5m: row.int(11), cacheWrite1h: row.int(12),
+                channel: row.string(13), generationMs: row.optionalInt(14)
             ))
         }
     }
@@ -29,7 +30,7 @@ extension UsageStore {
 
 extension DeviceStore {
     func usageRows(_ body: (_ device: String, SyncUsageRow) -> Void) throws {
-        try db.query("SELECT device, source, event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h FROM usage") {
+        try db.query("SELECT device, source, event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, channel, generation_ms FROM usage") {
             body($0.string(0)!, SyncUsageRow(source: $0.string(1)!, event: UsageEvent(tokens: $0, first: 2, project: nil)))
         }
     }
@@ -84,7 +85,16 @@ struct UsageRollupTests {
                 if let source = fleet.sources[member], scope.contains(member) { items.append(.init(member: member, kind: source.kind, row: row)) }
             }
         }
-        return UsageMerge.deduplicated(items).map { ($0.member, $0.row.event) }
+        let copies = Dictionary(grouping: items.filter { $0.kind != nil }) { "\($0.kind!) \($0.row.id)" }
+        return UsageMerge.deduplicated(items).map { item in
+            // 留下的那份没写渠道、耗时的，用别的几份里写了的。
+            var event = item.row.event
+            for other in item.kind.flatMap({ copies["\($0) \(item.row.id)"] }) ?? [] {
+                event.channel = event.channel ?? other.row.channel
+                event.generationMs = event.generationMs ?? other.row.generationMs
+            }
+            return (item.member, event)
+        }
     }
 
     /// 每条请求算在哪个项目里：本机有这条请求就按本机日志写的，没有就是别的电脑的。
@@ -101,8 +111,8 @@ struct UsageRollupTests {
     }
 
     static func same(_ a: UsageTotals, _ b: UsageTotals) -> Bool {
-        abs(a.cost - b.cost) < 1e-9 && UsageTotals(input: a.input, output: a.output, cacheRead: a.cacheRead, cacheWrite: a.cacheWrite, unpricedTokens: a.unpricedTokens)
-            == UsageTotals(input: b.input, output: b.output, cacheRead: b.cacheRead, cacheWrite: b.cacheWrite, unpricedTokens: b.unpricedTokens)
+        abs(a.cost - b.cost) < 1e-9 && UsageTotals(input: a.input, output: a.output, cacheRead: a.cacheRead, cacheWrite: a.cacheWrite, unpricedTokens: a.unpricedTokens, timedOutput: a.timedOutput, generationMs: a.generationMs)
+            == UsageTotals(input: b.input, output: b.output, cacheRead: b.cacheRead, cacheWrite: b.cacheWrite, unpricedTokens: b.unpricedTokens, timedOutput: b.timedOutput, generationMs: b.generationMs)
     }
 
     /// 合计、速率、任意时间段和各台占比，都和从明细算的一样。
@@ -114,7 +124,7 @@ struct UsageRollupTests {
         var pricer = UsagePricer(), cells: [UsageSummary.Key: UsageTotals] = [:], rates = UsageRates(asOf: now)
         for (member, event) in all where event.ts >= summary.days[0].milliseconds {
             let day = summary.days.lastIndex { $0.milliseconds <= event.ts }!, source = fleet.sources[member]!.display
-            cells[.init(day: day, source: source, model: event.model), default: UsageTotals()] += pricer.totals(of: event)
+            cells[.init(day: day, source: source, model: event.model, channel: fleet.channel(event.channel, of: member)), default: UsageTotals()] += pricer.totals(of: event)
             rates.add(event, source: source)
         }
         #expect(summary.cells.keys == cells.keys, "\(note)")
@@ -154,34 +164,37 @@ struct UsageRollupTests {
 
         let edges = [now.milliseconds - 3_000_001, now.milliseconds - 900_000 * 3, now.milliseconds - 1_700_000, now.milliseconds - 5]
         let spans = zip(edges, edges.dropFirst()).map { $0..<$1 } + [edges[0]..<edges[3], 0..<edges[1], edges[2]..<Int64.max]
-        let totals = try await box.reader.totals(of: spans.map { UsageStore.Span(range: $0) { $0 != "b" } }, fleet, scope: scope)
+        let totals = try await box.reader.totals(of: spans.map { UsageStore.Span(range: $0) { model, channel in model != "b" && channel != .other } }, fleet, scope: scope)
         for (span, total) in zip(spans, totals) {
-            let expected = all.filter { span.contains($0.event.ts) && $0.event.model != "b" }.reduce(into: UsageTotals()) { $0 += pricer.totals(of: $1.event) }
+            let expected = all.filter { span.contains($0.event.ts) && $0.event.model != "b" && fleet.channel($0.event.channel, of: $0.member) != .other }.reduce(into: UsageTotals()) { $0 += pricer.totals(of: $1.event) }
             #expect(same(total, expected), "\(note) \(span)")
         }
         // 详情页的四个范围：几台机器上的同一请求只算一次，“全部”从最早的一条算起。
-        let linked = try await box.reader.linked(fleet, scope: scope, summary: summary, sources: nil) { $0 != "b" }
-        let mine = all.filter { $0.event.model != "b" && pricer.totals(of: $0.event).tokens > 0 }
+        let linked = try await box.reader.linked(fleet, scope: scope, summary: summary, sources: nil, providerID: "glm")
+        let family = all.filter { $0.event.model == "glm-5.4" && pricer.totals(of: $0.event).tokens > 0 }
+        let mine = family.filter { fleet.channel($0.event.channel, of: $0.member).belongs(to: "glm") }
         for (range, start) in [(LinkedUsage.Range.today, summary.days[125]), (.sevenDays, summary.days[119]), (.thirtyDays, summary.days[96]), (.all, .distantPast)] {
             let expected = mine.filter { $0.event.ts >= start.milliseconds }.reduce(into: UsageTotals()) { $0 += pricer.totals(of: $1.event) }, period = try #require(linked.periods[range])
             #expect(same(period.totals, expected), "\(note) \(range)")
             #expect(same(period.models.reduce(into: UsageTotals()) { $0 += $1.totals }, expected), "\(note) \(range)")
         }
-        #expect(linked.since.map { calendar.startOfDay(for: $0) } == mine.map(\.event.ts).min().map { calendar.startOfDay(for: Date(milliseconds: Int($0))) }, "\(note)")
+        #expect(linked.since.map { calendar.startOfDay(for: $0) } == family.map(\.event.ts).min().map { calendar.startOfDay(for: Date(milliseconds: Int($0))) }, "\(note)")
         let shares = Dictionary(all.map { ($0.member.device, SyncUsageRow(source: "", event: $0.event).tokens) }, uniquingKeysWith: +).filter { $0.value > 0 }
-        #expect(try await box.reader.shares(fleet, scope: scope, since: 0) { _ in true } == shares, "\(note)")
+        #expect(try await box.reader.shares(fleet, scope: scope, since: 0) { _, _ in true } == shares, "\(note)")
     }
 
     /// 随机地追加、整份重读、更正时间和模型、删来源、收到别的机器的数据、移除机器；每一步之后，合计都要和从明细重新算的一样。
     @Test(arguments: 0..<6) func matchesTheRawRequestsAfterEveryChange(seed: Int) async throws {
         var random = SeededRandom(seed: UInt64(seed))
-        let box = try Box(), builtIn = UsageSource.builtIn(home: box.home), models = [nil, "claude-opus-5-6", "gpt-6.2-sol", "b"], custom = "0123456789abcdef"
+        let box = try Box(), builtIn = UsageSource.builtIn(home: box.home), models = [nil, "claude-opus-5-6", "glm-5.4", "b"], custom = "0123456789abcdef"
         func event(_ id: Int) -> UsageEvent {
             UsageEvent(
                 id: id == 0 ? String(repeating: "长", count: 201) : "\(id)", // 太长的不能同步
                 ts: Self.now.milliseconds - (Bool.random(using: &random) ? Int64.random(in: -10...4_000_000, using: &random) : Int64.random(in: 0...20_000_000_000, using: &random)),
                 sessionID: "s", project: [nil, "/a", "/b"].randomElement(using: &random)!, model: models.randomElement(using: &random)!,
-                input: [1, 200_000, 300_000].randomElement(using: &random)!, output: .random(in: 0...2, using: &random), cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0
+                input: [1, 200_000, 300_000].randomElement(using: &random)!, output: .random(in: 0...2, using: &random), cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0,
+                // 没升级的电脑发来的没有这两项。
+                channel: Bool.random(using: &random) ? nil : ["glm", "other", "openrouter.example"][id % 3], generationMs: Bool.random(using: &random) ? nil : 100 + id
             )
         }
         for step in 0..<60 {
@@ -277,7 +290,7 @@ struct UsageRollupTests {
         let suite = "pb-test-\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: suite)), box = try Box(sync: false)
         defer { defaults.removePersistentDomain(forName: suite) }
         try add(box, [Date()], output: 5)
-        try box.usage.db.run("INSERT INTO usage_events VALUES ('agy','l','x',?,'s',NULL,'m',NULL,0,7,NULL,0,0,0)", [.int(Date().milliseconds)])
+        try box.usage.db.run("INSERT INTO usage_events (source, log_id, event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h) VALUES ('agy','l','x',?,'s',NULL,'m',NULL,0,7,NULL,0,0,0)", [.int(Date().milliseconds)])
         let state = AppState(defaults: defaults, quotaStore: QuotaStore(defaults: defaults, directory: box.home), usageSources: UsageSourceConfig(), usageDatabaseURL: box.database)
         func wait(_ tokens: Int) async throws {
             for _ in 0..<500 where state.usage.totals(last: 1).tokens != tokens { try await Task.sleep(for: .milliseconds(10)) }
@@ -324,8 +337,8 @@ struct UsageRollupTests {
         batch.state = SyncState(scannedAt: 1, sources: [], usage: [.init(ref: "claude", kind: "claude", name: "Claude", brand: "claude", enabled: true, builtIn: true, wsl: false, asOf: 1)])
         try box.devices.apply(batch, from: SyncHello(id: other, name: "Test", os: "macos", app: "1", now: Self.now.milliseconds), clockOffset: 0, address: nil, now: Self.now) { true }
         let fleet = try box.fleet(), ts = Self.now.milliseconds - 1000
-        try box.usage.db.execute("INSERT INTO usage_events VALUES ('claude','a','same',\(ts),'s','/local','claude-opus-5-6',NULL,0,10,NULL,0,0,0)")
-        try box.devices.db.execute("INSERT INTO usage VALUES ('\(other)','claude','same',\(ts),'claude-opus-5-6',0,20,0,0,0)")
+        try box.usage.db.execute("INSERT INTO usage_events (source, log_id, event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h) VALUES ('claude','a','same',\(ts),'s','/local','claude-opus-5-6',NULL,0,10,NULL,0,0,0)")
+        try box.devices.db.execute("INSERT INTO usage (device, source, event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h) VALUES ('\(other)','claude','same',\(ts),'claude-opus-5-6',0,20,0,0,0)")
         func check(_ reader: UsageReader, _ tokens: Int) async throws {
             let summary = try await reader.summary(fleet, scannedAt: Self.now, now: Self.now, calendar: calendar)
             #expect(summary.totals(last: 1).tokens == tokens && summary.rates?.current.tokens == tokens)
@@ -347,12 +360,12 @@ struct UsageRollupTests {
         batch.state = SyncState(scannedAt: 1, sources: [], usage: [.init(ref: "claude", kind: "claude", name: "Claude", brand: "claude", enabled: true, builtIn: true, wsl: false, asOf: 1)])
         try box.devices.apply(batch, from: SyncHello(id: other, name: "Test", os: "macos", app: "1", now: Self.now.milliseconds), clockOffset: 0, address: nil, now: Self.now) { true }
         let fleet = try box.fleet(), ts = Self.now.milliseconds - 1000
-        try box.usage.db.execute("INSERT INTO usage_events VALUES ('claude','a','same',\(ts),'s','/local','claude-opus-5-6',NULL,0,10,NULL,0,0,0)")
-        try box.devices.db.execute("INSERT INTO usage VALUES ('\(other)','claude','same',\(ts),'claude-opus-5-6',0,20,0,0,0)")
+        try box.usage.db.execute("INSERT INTO usage_events (source, log_id, event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h) VALUES ('claude','a','same',\(ts),'s','/local','claude-opus-5-6',NULL,0,10,NULL,0,0,0)")
+        try box.devices.db.execute("INSERT INTO usage (device, source, event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h) VALUES ('\(other)','claude','same',\(ts),'claude-opus-5-6',0,20,0,0,0)")
         // 本机多一些不相干的历史，读两个库之间才有足够的间隔。
         try box.usage.db.execute("""
         WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM seq WHERE x < 20000)
-        INSERT INTO usage_events SELECT 'claude','a','extra-' || x,\(ts) - 864000000 - (x % 600) * 900000,'s','/demo/' || (x / 600),'claude-opus-5-6',NULL,0,1,NULL,0,0,0 FROM seq
+        INSERT INTO usage_events SELECT 'claude','a','extra-' || x,\(ts) - 864000000 - (x % 600) * 900000,'s','/demo/' || (x / 600),'claude-opus-5-6',NULL,0,1,NULL,0,0,0,NULL,NULL FROM seq
         """)
         @Sendable func read() async throws -> [Int] {
             let summary = try await reader.summary(fleet, scannedAt: Self.now, now: Self.now, calendar: calendar)
@@ -375,7 +388,7 @@ struct UsageRollupTests {
         #expect(UsageProject.root(of: "") == nil)
         let box = try Box(sync: false), ts = Self.now.milliseconds - 1000
         try box.usage.db.execute("""
-        INSERT INTO usage_events VALUES ('claude','a','1',\(ts),'s','','claude-opus-5-6',NULL,0,10,NULL,0,0,0),('claude','a','2',\(ts),'s',NULL,'claude-opus-5-6',NULL,0,20,NULL,0,0,0)
+        INSERT INTO usage_events (source, log_id, event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h) VALUES ('claude','a','1',\(ts),'s','','claude-opus-5-6',NULL,0,10,NULL,0,0,0),('claude','a','2',\(ts),'s',NULL,'claude-opus-5-6',NULL,0,20,NULL,0,0,0)
         """)
         let summary = try await box.reader.summary(box.fleet(syncing: false), scannedAt: nil, now: Self.now, calendar: calendar("UTC"))
         #expect(summary.projects(last: 1).map(\.project) == [.unknown] && summary.projects(last: 1).map(\.totals.tokens) == [30])
@@ -405,7 +418,7 @@ struct UsageRollupTests {
 
     private func add(_ box: Box, _ times: [Date], output: Int = 1) throws {
         for (n, time) in times.enumerated() {
-            try box.usage.db.run("INSERT INTO usage_events VALUES ('claude','l',?,?,'s','/p','m',NULL,0,?,NULL,0,0,0)", [.text("\(n)-\(output)"), .int(time.milliseconds), .int(Int64(output))])
+            try box.usage.db.run("INSERT INTO usage_events (source, log_id, event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h) VALUES ('claude','l',?,?,'s','/p','m',NULL,0,?,NULL,0,0,0)", [.text("\(n)-\(output)"), .int(time.milliseconds), .int(Int64(output))])
         }
     }
 

@@ -294,7 +294,7 @@ struct UsageTests {
         let db = try SQLiteConnection(uri: box.database.absoluteString, readOnly: false)
         try db.execute("""
         INSERT INTO usage_events SELECT source, log_id, 'ghost', ts, session_id, project, model, service_tier, input, output, reasoning,
-            cache_read, cache_write_5m, cache_write_1h FROM usage_events;
+            cache_read, cache_write_5m, cache_write_1h, channel, generation_ms FROM usage_events;
         UPDATE scan_logs SET parser_version = 0;
         """)
         #expect(try box.events().count == 2)

@@ -1,7 +1,7 @@
 import Foundation
 
 /// OpenCode：所有会话在一个库里，`~/.local/share/opencode/opencode.db`。新版的消息在 `session_message`，1.x 的在 `message`。
-/// 只读用量、模型、时间和目录，不取对话内容。每轮只读上次之后改过的行，结果只增不减：
+/// 只读用量、模型、供应商、时间和目录，不取对话内容。每轮只读上次之后改过的行，结果只增不减：
 /// 用户删掉会话、回退几轮之后，行就没有了，花掉的用量还在。格式和依据见 docs/local-usage.md 第十七节。
 enum OpenCodeLogReader {
     private struct State: Codable {
@@ -20,6 +20,8 @@ enum OpenCodeLogReader {
 
         let tokens: Tokens?
         let model, provider: String?
+        /// 收到第一个 token 到收完的毫秒数，2.x 才有。
+        let generation: Double?
     }
 
     /// v1.3.16 起 `output` 不含推理（官方提交 280eb16e77）。这是它的发布时间，2026-04-06T03:45:09Z。
@@ -78,7 +80,8 @@ enum OpenCodeLogReader {
             // 从 1.x 升级上来的消息，编号不变，旧表也还在，以旧表为准：升级时丢了判断推理要用的 `total`。
             queries.append("""
             SELECT m.time_updated, m.time_created, m.session_id, \(directory), CASE WHEN json_valid(m.data) THEN json_object(
-                'tokens', json_extract(m.data, '$.tokens'), 'model', json_extract(m.data, '$.model.id'), 'provider', json_extract(m.data, '$.model.providerID')) END
+                'tokens', json_extract(m.data, '$.tokens'), 'model', json_extract(m.data, '$.model.id'), 'provider', json_extract(m.data, '$.model.providerID'),
+                'generation', json_extract(m.data, '$.time.streamed') - json_extract(m.data, '$.time.firstToken')) END
             FROM session_message m LEFT JOIN session_v2 s ON s.id = m.session_id
             WHERE m.time_updated >= ? AND m.type IN ('assistant', 'compaction') AND (NOT json_valid(m.data) OR m.type = 'compaction' OR (
                 json_extract(m.data, '$.time.completed') IS NOT NULL AND json_extract(m.data, '$.model.providerID') IS NOT 'claude-agent'))
@@ -96,11 +99,13 @@ enum OpenCodeLogReader {
         let input = count(tokens.input), read = count(tokens.cache.read), write = count(tokens.cache.write), reasoning = count(tokens.reasoning)
         let included = tokens.total.map { count($0) < input + count(tokens.output) + reasoning + read + write } ?? (ts < reasoningSplitOut)
         let output = count(tokens.output) + (included ? 0 : reasoning)
-        return UsageEvent(
+        var event = UsageEvent(
             id: requestID(time: ts, input: input, output: output, cacheRead: read, cacheWrite: write),
             ts: ts, sessionID: sessionID, project: project, model: record.model, serviceTier: nil,
-            input: input, output: output, reasoning: reasoning, cacheRead: read, cacheWrite5m: write, cacheWrite1h: 0
+            input: input, output: output, reasoning: reasoning, cacheRead: read, cacheWrite5m: write, cacheWrite1h: 0, channel: UsageChannel.code(openCode: record.provider)
         )
+        event.setGeneration(record.generation)
+        return event
     }
 
     /// 分叉会把历史抄到新会话，消息换新编号，时间和用量不变。所以时间和用量都相同就是同一次。

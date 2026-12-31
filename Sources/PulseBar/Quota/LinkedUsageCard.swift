@@ -70,6 +70,9 @@ struct LinkedUsageCard: View {
         if !period.models.isEmpty { models(period.models) }
         VStack(alignment: .leading, spacing: 3) {
             if !period.sources.isEmpty { Text(t("usage.linked.from", ["sources": period.sources.joined(separator: t("common.listSeparator"))])) }
+            if period.assigned > 0 { Text(t("usage.linked.assigned", ["tokens": MetricFormat.tokens(period.assigned)])) }
+            if period.otherChannels > 0 { Text(t("usage.linked.otherChannels", ["tokens": MetricFormat.tokens(period.otherChannels)])) }
+            if period.unknownChannel > 0 { Text(t("usage.linked.unknownChannel", ["tokens": MetricFormat.tokens(period.unknownChannel)])) }
             if state.detailRange == .all { Text(t("usage.linked.since", ["date": DateText.localized(since, .dateTime.year().month(.abbreviated).day(), state.calendar)])) }
             if !data.waitingFor.isEmpty { waitingNote }
         }

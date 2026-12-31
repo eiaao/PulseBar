@@ -14,6 +14,10 @@ struct UsageEvent: Equatable, Sendable {
     var cacheRead: Int
     var cacheWrite5m: Int
     var cacheWrite1h: Int
+    /// 计费渠道，见 `UsageChannel.code`；日志没写、认不出时为 nil。
+    var channel: String?
+    /// 生成 `output` 用了多少毫秒，不含等第一个 token 和执行工具的时间；日志没写时为 nil。
+    var generationMs: Int?
 
     var isEmpty: Bool { input == 0 && output == 0 && cacheRead == 0 && cacheWrite5m == 0 && cacheWrite1h == 0 }
 }

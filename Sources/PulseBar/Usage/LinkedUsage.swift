@@ -32,19 +32,29 @@ struct LinkedUsage: Sendable {
         var models: [Model] = []
         /// 用量来自哪些工具，token 多的在前。
         var sources: [String] = []
+        /// 看不出渠道、因为用户明确选了这个来源才算进来的 token；已经在 `totals` 里。
+        var assigned = 0
+        /// 模型是这家的，但渠道不是，或者看不出渠道，没有算进来的 token。
+        var otherChannels = 0
+        var unknownChannel = 0
     }
 
     private(set) var periods: [Range: Period] = [:]
-    /// 最早一条用量的时间；一条都没有时为 nil。
+    /// 最早一条用量的时间，含没算进来的；一条都没有时为 nil。
     let since: Date?
 
-    /// `recent` 是“每日变化”用的那份汇总里属于这个订阅的部分，天数从 `days` 的第一天数起；`earlier` 是更早的。
+    /// `recent` 是“每日变化”用的那份汇总里模型属于这个订阅的部分，渠道在这里分。天数从 `days` 的第一天数起；`earlier` 是更早的。
     /// 今天、7 天、30 天只从前者合计，所以和每日图总是一致。
-    init(days: [Date], recent: [UsageSummary.Key: UsageTotals], earlier: [UsageSummary.Key: UsageTotals], earliest: Date?) {
+    init(days: [Date], providerID: String, recent: [UsageSummary.Key: UsageTotals], earlier: [UsageSummary.Key: UsageTotals], earliest: Date?) {
         since = earliest ?? recent.keys.map(\.day).min().map { days[$0] }
         for range in Range.allCases {
             var period = Period(), models: [String?: UsageTotals] = [:], sources: [UsageSource: Int] = [:]
             func add(_ key: UsageSummary.Key, _ totals: UsageTotals) {
+                guard key.channel.belongs(to: providerID) else {
+                    if key.channel == .unknown { period.unknownChannel += totals.tokens } else { period.otherChannels += totals.tokens }
+                    return
+                }
+                if key.channel == .assigned { period.assigned += totals.tokens }
                 period.totals += totals
                 models[key.model, default: UsageTotals()] += totals
                 sources[key.source, default: 0] += totals.tokens

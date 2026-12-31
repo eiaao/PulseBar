@@ -38,6 +38,9 @@ enum CopilotLogReader {
             let cacheWriteTokens: Int?
             let reasoningTokens: Int?
             let accounting: Accounting?
+            /// 整次调用的毫秒数，和其中等第一个输出的部分（文字、推理、工具调用都算输出）；只有流式的才有后一项。
+            let duration: Double?
+            let outputTtftMs: Double?
         }
 
         let id: String
@@ -65,13 +68,15 @@ enum CopilotLogReader {
     private static func event(_ record: Record, log: UsageLog, project: String?) throws -> UsageEvent {
         let usage = record.data.usage
         let read = usage.cacheReadTokens ?? 0, written = usage.cacheWriteTokens ?? 0
-        return UsageEvent(
+        var event = UsageEvent(
             id: usage.accounting.map { requestID(session: $0.sourceSessionId, sequence: $0.sequence) } ?? record.id,
             ts: try UsageTime.milliseconds(record.timestamp), sessionID: log.id, project: project, model: usage.model, serviceTier: nil,
             // 日志里的 input 包含缓存读写，output 包含推理。
             input: (usage.inputTokens ?? 0) - read - written, output: usage.outputTokens ?? 0, reasoning: usage.reasoningTokens,
             cacheRead: read, cacheWrite5m: written, cacheWrite1h: 0
         )
+        if let duration = usage.duration, let first = usage.outputTtftMs { event.setGeneration(duration - first) }
+        return event
     }
 
     /// 官方用“哪个会话、第几条”标识一次调用，抄到别的会话里也不变。请求 ID 会同步给别的电脑，而会话 ID 不许外传，所以取哈希。

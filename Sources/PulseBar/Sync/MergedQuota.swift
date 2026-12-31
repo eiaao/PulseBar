@@ -24,6 +24,8 @@ struct MergedQuota: Equatable {
     /// 过了重置时间的窗口：旧的百分比已经不对，等对方更新。历史仍要按它们显示。
     let expired: [QuotaWindow]
     let links: Set<SyncMember>
+    /// `links` 里用户明确选过的。
+    var chosenLinks: Set<SyncMember> = []
     /// 归卡用的键，手动合并时让另一张卡归到这里。
     let key: String
 
@@ -55,18 +57,22 @@ struct QuotaMerger {
         var sources: [AccountMerge.Source] = []
         var localEntries: [SyncMember: QuotaStore.Entry] = [:]
         var remotes: [SyncMember: SyncState.Source] = [:]
+        var chosen: [SyncMember: [SyncMember]] = [:]
         for entry in locals {
             let member = SyncMember(device: me, ref: SyncID.source(device: me, local: entry.id.uuidString)), snapshot = entry.state.snapshot
             localEntries[member] = entry
+            let links = (usageLinks[entry.id] ?? []).map { SyncID.source(device: me, local: $0) }
+            if entry.source.usageSourceIDs != nil { chosen[member] = links.map { SyncMember(device: me, ref: $0) } }
             sources.append(AccountMerge.Source(
                 member: member, provider: entry.source.providerID, account: snapshot?.accountKey, at: snapshot?.fetchedAt.milliseconds, resetsAt: snapshot?.resetsReadAt?.milliseconds,
-                title: entry.source.nickname.flatMap { $0.isEmpty ? nil : $0 }, links: (usageLinks[entry.id] ?? []).map { SyncID.source(device: me, local: $0) }
+                title: entry.source.nickname.flatMap { $0.isEmpty ? nil : $0 }, links: links
             ))
         }
         for device in devices {
             for source in device.state?.sources ?? [] where ProviderRegistry.provider(source.provider) != nil {
                 let member = SyncMember(device: device.id, ref: source.ref)
                 remotes[member] = source
+                if source.linksChosen == true { chosen[member] = source.links.map { SyncMember(device: device.id, ref: $0) } }
                 sources.append(AccountMerge.Source(member: member, provider: source.provider, account: source.account, at: source.snapshot?.at, resetsAt: source.snapshot?.resetsAt,
                                                    title: source.title, links: source.links))
             }
@@ -74,12 +80,13 @@ struct QuotaMerger {
         let keys = Dictionary(uniqueKeysWithValues: sources.map { ($0.member, overrides[$0.member] ?? AccountMerge.key(for: $0)) })
         let order = Dictionary(uniqueKeysWithValues: locals.enumerated().map { ($1.id, $0) })
         return AccountMerge.cards(sources, local: me, overrides: overrides)
-            .map { entry($0, key: keys[$0.members[0]]!, localEntries, remotes) }
+            .map { entry($0, key: keys[$0.members[0]]!, localEntries, remotes, chosen) }
             // 本机的保持传进来的次序，别的机器独有的排在后面。
             .enumerated().sorted { (order[$0.element.id] ?? .max, $0.offset) < (order[$1.element.id] ?? .max, $1.offset) }.map(\.element)
     }
 
-    private func entry(_ card: AccountMerge.Card, key: String, _ locals: [SyncMember: QuotaStore.Entry], _ remotes: [SyncMember: SyncState.Source]) -> QuotaStore.Entry {
+    private func entry(_ card: AccountMerge.Card, key: String, _ locals: [SyncMember: QuotaStore.Entry], _ remotes: [SyncMember: SyncState.Source],
+                       _ chosen: [SyncMember: [SyncMember]]) -> QuotaStore.Entry {
         func snapshot(_ member: SyncMember?) -> ProviderSnapshot? { member.flatMap { locals[$0]?.state.snapshot ?? remotes[$0]?.snapshot?.local } }
         let local = card.members.lazy.compactMap { locals[$0] }.first
         var state = local?.state ?? QuotaStore.SourceState()
@@ -100,7 +107,8 @@ struct QuotaMerger {
         if local == nil { state.error = card.members.lazy.compactMap { remotes[$0]?.error }.first.map { LocalizedMessage("sync.failure.\($0.rawValue)") } }
 
         let origin = MergedQuota(members: card.members, devices: devices, resultDevice: resultDevice, localProblem: localProblem,
-                                 resultProblem: resultDevice == nil ? nil : card.result.flatMap { remotes[$0]?.error }.map { LocalizedMessage("sync.failure.\($0.rawValue)") }, expired: expired, links: card.links, key: key)
+                                 resultProblem: resultDevice == nil ? nil : card.result.flatMap { remotes[$0]?.error }.map { LocalizedMessage("sync.failure.\($0.rawValue)") }, expired: expired, links: card.links,
+                                 chosenLinks: card.links.intersection(card.members.flatMap { chosen[$0] ?? [] }), key: key)
         if let local {
             var source = local.source
             source.nickname = card.title

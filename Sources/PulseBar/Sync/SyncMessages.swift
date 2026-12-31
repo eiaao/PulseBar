@@ -82,11 +82,63 @@ struct SyncReply: Codable, Sendable {
     var state: SyncState?
     let usage: SyncPage<SyncUsageRow, SyncUsageKey>
     let history: SyncPage<SyncHistoryRow, SyncHistoryKey>
+
+    private enum CodingKeys: String, CodingKey { case stateHash, state, usage, usageDetails, history }
+
+    /// `usage.rows` 里一行的渠道和生成耗时，两样都没有的不写。旧版的行只认九项，多一项就整个拒绝，所以另放一处，它会忽略。
+    private struct Detail: Codable {
+        let row: Int
+        let channel: String?
+        let generationMs: Int?
+
+        init(row: Int, _ usage: SyncUsageRow) { (self.row, channel, generationMs) = (row, usage.channel, usage.generationMs) }
+
+        /// 以后的版本可能在后面再加，多出来的不看。
+        init(from decoder: any Decoder) throws {
+            var item = try decoder.unkeyedContainer()
+            (row, channel, generationMs) = try (item.decode(Int.self), item.decode(String?.self), item.decode(Int?.self))
+            guard SyncLimits.id(channel), generationMs.map({ SyncLimits.tokens($0) }) ?? true else { throw SyncError.invalid("usageDetails") }
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var item = encoder.unkeyedContainer()
+            try item.encode(row)
+            try item.encode(channel)
+            try item.encode(generationMs)
+        }
+    }
+
+    init(stateHash: String, state: SyncState?, usage: SyncPage<SyncUsageRow, SyncUsageKey>, history: SyncPage<SyncHistoryRow, SyncHistoryKey>) {
+        (self.stateHash, self.state, self.usage, self.history) = (stateHash, state, usage, history)
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        stateHash = try c.decode(String.self, forKey: .stateHash)
+        state = try c.decodeIfPresent(SyncState.self, forKey: .state)
+        history = try c.decode(SyncPage<SyncHistoryRow, SyncHistoryKey>.self, forKey: .history)
+        var page = try c.decode(SyncPage<SyncUsageRow, SyncUsageKey>.self, forKey: .usage)
+        for detail in try c.decodeIfPresent([Detail].self, forKey: .usageDetails) ?? [] {
+            guard page.rows.indices.contains(detail.row) else { throw SyncError.invalid("usageDetails") }
+            (page.rows[detail.row].channel, page.rows[detail.row].generationMs) = (detail.channel, detail.generationMs)
+        }
+        usage = page
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(stateHash, forKey: .stateHash)
+        try c.encodeIfPresent(state, forKey: .state)
+        try c.encode(usage, forKey: .usage)
+        try c.encode(history, forKey: .history)
+        let details = usage.rows.enumerated().filter { $1.channel != nil || $1.generationMs != nil }.map { Detail(row: $0, $1) }
+        if !details.isEmpty { try c.encode(details, forKey: .usageDetails) }
+    }
 }
 
 struct SyncPage<Item: Codable & Sendable, Key: Codable & Sendable>: Codable, Sendable {
     let store: String
-    let rows: [Item]
+    var rows: [Item]
     let gone: [Key]
     let next: Int64
     let more: Bool
@@ -150,6 +202,8 @@ struct SyncState: Codable, Equatable, Sendable {
         @Nullable var account: String?
         @Nullable var title: String?
         let links: [String]
+        /// `links` 是用户自己选的，不是默认的；默认的不写，旧版也没有。
+        var linksChosen: Bool?
         @Nullable var error: Failure?
         @Nullable var snapshot: Snapshot?
 
@@ -212,11 +266,15 @@ struct SyncUsageRow: Codable, Equatable, Sendable {
     let cacheRead: Int
     let cacheWrite5m: Int
     let cacheWrite1h: Int
+    /// 这两项不在行里，见 `SyncReply`。
+    var channel: String?
+    var generationMs: Int?
 
     init(source: String, event: UsageEvent) {
         self.source = source
         (id, ts, model) = (event.id, event.ts, event.model)
         (input, output, cacheRead, cacheWrite5m, cacheWrite1h) = (event.input, event.output, event.cacheRead, event.cacheWrite5m, event.cacheWrite1h)
+        (channel, generationMs) = (event.channel, event.generationMs)
     }
 
     var key: SyncUsageKey { SyncUsageKey(source: source, id: id) }

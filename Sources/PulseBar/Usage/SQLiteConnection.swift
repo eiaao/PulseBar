@@ -111,6 +111,21 @@ final class SQLiteConnection {
         }
     }
 
+    /// 旧库缺的列补上，已有的行填空值；补了的话，同一次事务里再执行 `sql`。
+    func addColumns(_ columns: [String], to table: String, then sql: String = "") throws {
+        func missing() throws -> [String] {
+            var names: Set<String> = []
+            try query("SELECT name FROM pragma_table_info('\(table)')") { names.insert($0.string(0)!) }
+            return columns.filter { !names.contains(String($0.prefix { $0 != " " })) }
+        }
+        guard try !missing().isEmpty else { return }
+        try transaction("BEGIN IMMEDIATE") {
+            let missing = try missing() // 另一个连接可能刚补完
+            for column in missing { try execute("ALTER TABLE \(table) ADD COLUMN \(column)") }
+            if !missing.isEmpty { try execute(sql) }
+        }
+    }
+
     private func prepare(_ sql: String) throws -> OpaquePointer {
         if let cached = statements[sql] { return cached }
         var statement: OpaquePointer?
