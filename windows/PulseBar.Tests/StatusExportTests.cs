@@ -77,6 +77,7 @@ public sealed class StatusExportTests : ChineseTests
                     if (provider is "ollama" or "openrouter" && values.Count == 2) Assert.True(values[1].GetDecimal() >= 0.07m);
                 }
                 else if (mode is ["--text"] && row.Str("amountText") is { } text) Assert.Contains(text, output);
+                else if (row.Str("humanCredits") is { } human) Assert.Contains(human + " credits", output);
                 else foreach (var value in expected) Assert.Contains(value + " ", output);
             }
 
@@ -95,6 +96,7 @@ public sealed class StatusExportTests : ChineseTests
                 Assert.DoesNotContain('\x1b', output);
                 if (mode == "--json") Assert.Equal(expected, J(output).Items("subscriptions").Single().Items("balances").Select(a => a.GetProperty("value").GetRawText()));
                 else if (mode == "--text" && row.Str("amountText") is { } text) Assert.Contains(text, output);
+                else if (row.Str("humanCredits") is { } human) Assert.Contains(human + " credits", output);
                 else foreach (var value in expected) Assert.Contains(value + " ", output);
             }
         }
@@ -146,9 +148,9 @@ public sealed class StatusExportTests : ChineseTests
         Assert.DoesNotContain("balances", Export("ollama", old, false));
         var legacy = QuotaCommandTests.Query(Export("ollama", old), "--text");
         Assert.Equal(1, legacy.Code);
-        Assert.Contains("partial", legacy.Output);
+        Assert.Contains("partial=included", legacy.Output);
         Assert.Contains("topped_up=3.25 USD", legacy.Output);
-        Assert.DoesNotContain("included", legacy.Output);
+        Assert.DoesNotContain(" included=", legacy.Output);
         var full = QuotaCommandTests.Query(Export("ollama", fresh), "--text");
         Assert.Equal(0, full.Code);
         Assert.Contains("included=12.5 USD", full.Output);
@@ -284,7 +286,7 @@ public sealed class StatusExportTests : ChineseTests
 
     [Theory]
     [InlineData(false, false, 5, 0)]
-    [InlineData(true, true, 5, 1)]
+    [InlineData(true, true, 5, 0)]
     [InlineData(true, false, null, 0)]
     public void CodexCreditsRequireAnExplicitAmount(bool hasCredits, bool unlimited, int? balance, int exit)
     {
@@ -302,7 +304,8 @@ public sealed class StatusExportTests : ChineseTests
     [Fact] public void CreditsAndMeasuredZeroComeFromTheResponse()
     {
         var codex = CodexProvider.Usage(J("""{"plan_type":"free","credits":{"has_credits":true,"balance":"127.501"}}""")) with { FetchedAt = now };
-        Assert.Contains("credits=127.501", QuotaCommandTests.Query(Export("codex", codex), "--text").Output);
+        Assert.Contains("credits=127.5 age=", QuotaCommandTests.Query(Export("codex", codex), "--text").Output);
+        Assert.Contains("\"value\":127.501,", QuotaCommandTests.Query(Export("codex", codex), "--json").Output);
         var plan = QoderProvider.Read(J("""
             {"response":{"response":{"usage":{"expiresAt":1799999999000,"userQuota":{"total":1000,"remaining":300}}}}}
             """), now).Snapshot;
@@ -331,7 +334,40 @@ public sealed class StatusExportTests : ChineseTests
         };
         var file = Export("codex", snapshot);
         foreach (var key in new[] { "private", "secret", "99.00", "balances" }) Assert.DoesNotContain(key, file);
-        Assert.Contains("partial left 5h=67%", QuotaCommandTests.Query(file, "--text").Output);
+        Assert.Contains("partial=note left 5h=67%", QuotaCommandTests.Query(file, "--text").Output);
+    }
+
+    [Fact] public void MiniMaxPreservesPoolIdentityWithoutExportingModelNames()
+    {
+        var snapshot = KeyProviders.ReadMiniMax(J("""
+            {"model_remains":[
+              {"model_name":"private-a","current_interval_remaining_percent":83,"current_weekly_remaining_percent":37},
+              {"model_name":"private-b","current_interval_remaining_percent":61,"current_weekly_remaining_percent":19},
+              {"model_name":"MiniMax-M2.5","current_weekly_remaining_percent":50}]}
+            """), now);
+        var file = Export("minimax", snapshot);
+        Assert.DoesNotContain("private", file);
+        Assert.Contains("pool1-5h=83% pool1-week=37% pool2-5h=61% pool2-week=19% m2.5-week=50%",
+            QuotaCommandTests.Query(file, "--text").Output);
+    }
+
+    [Fact] public void PartialExplainsOnlyTheFirstKnownOmission()
+    {
+        var s = CodexProvider.Usage(J("""
+            {"rate_limit":{"primary_window":{"used_percent":23}},"credits":{"has_credits":true,"balance":"753.82"}}
+            """), now);
+        var restricted = Export("codex", s, false);
+        Assert.DoesNotContain("753.82", restricted);
+        Assert.DoesNotContain("balances", restricted);
+        Assert.Equal((1, "codex-1 partial=amount_scope left 5h=77% age=0s"), QuotaCommandTests.Query(restricted, "--text"));
+        Assert.Equal((0, "codex-1 left 5h=77% credits=753.82 age=0s"), QuotaCommandTests.Query(Export("codex", s), "--text"));
+        string? Reason(ProviderSnapshot snapshot, bool allow = true) =>
+            J(Export("codex", snapshot, allow)).Items("sources").Single().Str("partialReason");
+        var withNote = s with { Notes = [Msg.Of("provider.credit.expiryUnreadable", ("reason", "private"))] };
+        Assert.Equal("amount_scope", Reason(withNote, false));
+        Assert.Equal("reset_expiry", Reason(withNote));
+        Assert.Equal("display", Reason(s with { QuotaBalances = [] }));
+        Assert.Equal("amount", Reason(s with { QuotaBalances = [new("total", "private", 5)] }));
     }
 
     [Fact] public void FailedCleanupNeverRemovesAReplacementOnRetry()

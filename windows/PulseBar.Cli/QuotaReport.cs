@@ -7,7 +7,7 @@ namespace PulseBar.QuotaCli;
 // 只解码公开的 v1 字段。来源编号、显示名和错误原文不进入输出模型。
 sealed record Snapshot(int Version, long WrittenAt, Source[] Sources, bool? ResultScoped = null);
 sealed record Source(string Id, string Provider, string Name, Window[] Windows, long? ReadAt = null, string? Error = null,
-    bool? LastKnown = null, bool? Partial = null, Balance[]? Balances = null);
+    bool? LastKnown = null, bool? Partial = null, Balance[]? Balances = null, string? PartialReason = null);
 sealed record Window(string Id, string Name, int Remaining, long? ResetsAt = null, long? ExpiresAt = null, string? Period = null, bool? Measured = null);
 sealed record Balance(string Kind, string Unit, decimal Value, long? ResetsAt = null, long? ExpiresAt = null);
 
@@ -16,12 +16,19 @@ sealed record Balance(string Kind, string Unit, decimal Value, long? ResetsAt = 
 [JsonSerializable(typeof(QuotaReport))]
 partial class QuotaJson : JsonSerializerContext;
 
-sealed record Limit(string Name, int? RemainingPercent, string Status, DateTime? ResetsAt, DateTime? ExpiresAt);
+sealed record Limit(string Name, int? RemainingPercent, string Status, DateTime? ResetsAt, DateTime? ExpiresAt)
+{
+    [JsonIgnore] public string Title { get; init; } = Name;
+    [JsonIgnore] public string TextKey => Title.ToLowerInvariant().Replace(' ', '-');
+}
 sealed record Amount(string Kind, decimal? Value, string Unit, string Status, DateTime? ResetsAt, DateTime? ExpiresAt);
 
 // 这也是 JSON v1 的订阅行。两种文本只看已经匿名、屏蔽过期值的这一行。
 sealed partial record Subscription(string Id, string Provider, DateTime? ReadAt, long? AgeSeconds, string Status, string? Error,
-    List<Limit> Windows, List<Amount> Balances);
+    List<Limit> Windows, List<Amount> Balances)
+{
+    [JsonIgnore] public string? Reason { get; init; }
+}
 
 sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? AgeSeconds, string Status, List<Subscription> Subscriptions)
 {
@@ -79,15 +86,14 @@ sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? 
             }
 
             List<Limit> windows = [];
-            Dictionary<string, int> names = [];
+            var names = new WindowNames(service);
             foreach (var w in source.Windows)
             {
                 if (w is null || w.Remaining is < 0 or > 100) throw new JsonException();
-                var name = WindowName(w);
-                var index = names[name] = names.GetValueOrDefault(name) + 1;
+                var (name, title) = names.Next(w.Id, WindowName(w));
                 var status = State(w.ResetsAt, w.ExpiresAt, service.Unknown(w));
-                windows.Add(new(index == 1 ? name : $"{name}-{index}", status == "ok" ? w.Remaining : null,
-                    status, Time(w.ResetsAt), Time(w.ExpiresAt)));
+                windows.Add(new(name, status == "ok" ? w.Remaining : null,
+                    status, Time(w.ResetsAt), Time(w.ExpiresAt)) { Title = title });
             }
             List<Amount> balances = [];
             foreach (var b in source.Balances ?? [])
@@ -100,7 +106,16 @@ sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? 
             if (filter != null && provider != filter) continue;
             var number = counts[provider] = counts.GetValueOrDefault(provider) + 1;
             var overall = error is not null ? "error" : Summary(windows.Select(w => w.Status).Concat(balances.Select(b => b.Status)), source.Partial != false);
-            subscriptions.Add(new($"{provider}-{number}", provider, read, age, overall, error, windows, balances));
+            subscriptions.Add(new($"{provider}-{number}", provider, read, age, overall, error, windows, balances)
+            {
+                Reason = overall != "partial" ? null : source.Partial switch
+                {
+                    false => null, // 失效原因已标在单项上。
+                    null => "unverified",
+                    true => source.PartialReason is "remote_amounts" or "amount_scope" or "included" or "amount" or
+                        "reset_credits" or "reset_expiry" or "note" or "display" ? source.PartialReason : "unspecified",
+                },
+            });
         }
         return new(1, Time(now)!.Value, written, Age(snapshot.WrittenAt), Summary(subscriptions.Select(s => s.Status)), subscriptions);
     }

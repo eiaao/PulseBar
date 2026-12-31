@@ -26,7 +26,7 @@ public sealed class QuotaCommandTests : ChineseTests
 
     [SharedQuotaFact] public void MatchesAllSharedExamples()
     {
-        foreach (var name in new[] { "current", "mixed", "legacy", "edges" })
+        foreach (var name in new[] { "current", "mixed", "legacy", "edges", "clarity" })
         {
             var file = SharedQuotaFactAttribute.Load(name + ".status.json");
             var json = Query(file, "--json");
@@ -64,6 +64,8 @@ public sealed class QuotaCommandTests : ChineseTests
             Assert.Contains("expires=2d0h", help.Output);
             Assert.Contains("snapshot 5s ago", help.Output);
         }
+        foreach (var reason in new[] { "reset_credits", "remote_amounts", "amount_scope", "unspecified" })
+            Assert.Contains("partial=" + reason, Run("quota", "--help").Output);
         Assert.Equal((0, "pulsebar 1.2.3"), Run("--version"));
         foreach (var args in new string[][] { [], ["--refresh"], ["quota", "CODEX"], ["quota", ""], ["quota", "new-service"],
             ["quota", "--text", "--text"], ["quota", "--json", "--text"], ["quota", "a", "b"], ["quota", "--refresh"], ["quota", "中文"] })
@@ -73,6 +75,69 @@ public sealed class QuotaCommandTests : ChineseTests
     const string Prefix = """{"version":1,"writtenAt":1800000000,"resultScoped":true,"sources":[""";
     const string Item = """{"provider":"codex","id":"private","name":"private","partial":false,"readAt":1799998800,"windows":[{"id":"weekly","name":"private","remaining":0}]}""";
     const string FileText = Prefix + Item + "]}";
+
+    [Theory]
+    [InlineData("12345.2229399995", "12,345.22", "12345.22")]
+    [InlineData("1.005", "1.01", "1.01")]
+    [InlineData("0.000041", "<0.01", "<0.01")]
+    [InlineData("0", "0", "0")]
+    public void OnlyRoundAvailableCodexCreditsInText(string raw, string human, string compact)
+    {
+        var file = FileText.Replace("\"windows\":", $$$"""
+            "balances":[{"kind":"total","unit":"credits","value":{{{raw}}}}],"windows":
+            """);
+        Assert.Contains(human + " credits", Query(file).Output);
+        Assert.Contains($"credits={compact} age=", Query(file, "--text").Output);
+        Assert.Contains("\"value\":" + raw + ",", Query(file, "--json").Output);
+        Assert.Contains($"balance={raw} credits", Query(file.Replace("codex", "qoder"), "--text").Output);
+        Assert.Contains($"topped_up={raw} credits", Query(file.Replace("total", "topped_up"), "--text").Output);
+        var stale = file.Replace("1799998800", "1799998799");
+        Assert.Contains("credits=stale", Query(stale, "--text").Output);
+        Assert.Contains("\"value\":null", Query(stale, "--json").Output);
+    }
+
+    [Fact] public void TrustOnlyKnownReasonsForExplicitPartialResults()
+    {
+        string With(string flag) => FileText.Replace("\"partial\":false,", flag);
+        foreach (var (flag, expected) in new[]
+        {
+            ("", "unverified"), ("\"partial\":true,", "unspecified"),
+            ("\"partial\":true,\"partialReason\":\"private\\n\",", "unspecified"),
+            ("\"partial\":true,\"partialReason\":\"remote_amounts\",", "remote_amounts"),
+        })
+        {
+            Assert.Equal((1, $"codex-1 partial={expected} left week=0% age=20m0s"), Query(With(flag), "--text"));
+            Assert.DoesNotContain("private", Query(With(flag)).Output);
+            Assert.DoesNotContain("partialReason", Query(With(flag), "--json").Output);
+        }
+        Assert.Equal(Query(FileText, "--text"), Query(With("\"partial\":false,\"partialReason\":\"amount_scope\","), "--text"));
+        Assert.Equal(4, Query(With("\"partial\":true,\"partialReason\":1,")).Code);
+    }
+
+    [Fact] public void NeverPairPoolsByLabelPositionOrResetTime()
+    {
+        const string file = Prefix + """
+            {"provider":"minimax","id":"a","name":"private","partial":false,"readAt":1799999962,"windows":[
+              {"id":"private-A-5h","period":"5h","name":"private","remaining":83},
+              {"id":"private-B-5h","period":"day","name":"private","remaining":61},
+              {"id":"private-B-weekly","period":"week","name":"private","remaining":19,"resetsAt":1800374400},
+              {"id":"private-A-weekly","period":"week","name":"private","remaining":37,"resetsAt":1800374400},
+              {"id":"模型-weekly","period":"week","name":"private","remaining":72},
+              {"id":"模型-5h","period":"5h","name":"private","remaining":8},
+              {"id":"private-A-weekly","period":"week","name":"private","remaining":6}]}]}
+            """;
+        var text = Query(file, "--text").Output;
+        Assert.Contains("pool1-5h=83% pool2-day=61% pool2-week=19% reset=4d8h pool1-week=37%", text);
+        Assert.Contains("w1-week=72% w2-5h=8% pool1-week-2=6%", text);
+        var human = Query(file).Output;
+        Assert.Matches(@"Pool2 week\s+19% left", human);
+        Assert.Matches(@"Pool1 week\s+37% left", human);
+        var json = Query(file, "--json").Output;
+        Assert.DoesNotContain("private", text + human + json);
+        Assert.DoesNotContain("pool", json);
+        Assert.Equal(["5h", "day", "week", "week-2", "week-3", "5h-2", "week-4"],
+            J(json).Items("subscriptions").Single().Items("windows").Select(w => w.Str("name")));
+    }
 
     [Fact] public void ValidateTheEntireFileBeforeFiltering()
     {

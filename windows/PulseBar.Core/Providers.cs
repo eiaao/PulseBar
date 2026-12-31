@@ -397,10 +397,10 @@ static partial class ClaudeProvider
         List<Msg> notes = [];
         var readAt = previous?.ResetsReadAt;
         if (rejected) notes.Add(Msg.Of("provider.claude.resetsRejected"));
-        else if (usage.Get("cedar_ember") is { } cedar)
+        else if (usage.Get("cedar_ember") is { } cedar && cedar.Bool("eligible") is { } eligible)
         {
             (resets, readAt) = (Resets(cedar, now), now);
-            if (cedar.Bool("eligible") != true) notes.Add(Msg.Of("provider.claude.resetsIneligible", ("reason", cedar.Str("ineligible_reason") is { } r ? (Msg)r : Msg.Of("error.noReason"))));
+            if (!eligible) notes.Add(Msg.Of("provider.claude.resetsIneligible", ("reason", cedar.Str("ineligible_reason") is { } r ? (Msg)r : Msg.Of("error.noReason"))));
         }
         else notes.Add(Msg.Of("provider.claude.resetsMissing"));
         return snapshot with { Resets = resets, Notes = notes, ResetsFetchedAt = now, ResetsReadAt = readAt };

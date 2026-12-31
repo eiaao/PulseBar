@@ -36,7 +36,9 @@ The default view groups readings by anonymous subscription. Codex credits appear
 **Agents: prefer --text to reduce token use.** Each anonymous subscription gets one English line. Multiple accounts keep export order. The IDs are meaningful within one snapshot only. The provider filter accepts lowercase ASCII letters and digits. Unrecognized services appear as `other`. For programmatic use choose `--json`, with fixed English keys, UTC timestamps and explicit nulls. The two flags are mutually exclusive.
 
 ```text
-codex-1 left 5h=86% reset=4h32m credits=10.25 age=38s
+codex-1 left 5h=86% reset=4h32m credits=12345.22 age=38s
+codex-2 partial=amount_scope left 5h=77% age=42s
+minimax-1 left pool1-5h=83% pool2-day=61% pool2-week=19% pool1-week=37% age=38s
 deepseek-1 total=12.5 USD topped_up=10 USD granted=2.5 USD age=38s
 ```
 
@@ -51,6 +53,10 @@ deepseek-1 total=12.5 USD topped_up=10 USD granted=2.5 USD age=38s
 | 4 | Invalid or unsupported snapshot | One stderr line |
 | 5 | No matching subscription | One stderr line |
 
-Use only individual values marked `ok`. Failed refreshes mask old numbers as `error`. An offline result, a reading older than 1,200 seconds or a passed reset or expiry produces `stale`. Missing times, inconsistent clocks and legacy v1 snapshots without confirmed result selection produce `unknown`. A subscription with usable values and omissions, notes or a remote result is `partial`.
+Use only individual values marked `ok`. Failed refreshes mask old numbers as `error`. An offline result, a reading older than 1,200 seconds or a passed reset or expiry produces `stale`. Missing times, inconsistent clocks and legacy v1 snapshots without confirmed result selection produce `unknown`. A subscription with usable values and missing information is `partial`. Complete remote windows can be `ok`.
+
+Both text views round valid Codex credit totals to at most two decimal places. The default shows `12,345.22 credits`. A positive amount that rounds to zero appears as `<0.01`. Use `--json` for the exact number, such as `12345.2229399995`. MiniMax pool numbers apply within one subscription. Antigravity distinguishes Gemini, Claude pool and Argon. JSON v1 keeps window order and short names such as `week` and `week-2`.
+
+With `partial=amount_scope`, turn **Write status.json** off and back on only if you want to include amounts. With `remote_amounts`, the selected remote reading cannot provide numeric balances. With `reset_credits`, the reset card count is unavailable even if the window reset time is known. Older exports can show `unspecified` for an unknown reason or `unverified` for a missing completeness flag. The optional snapshot field `partialReason` does not change the CLI JSON schema.
 
 The command only reads `%LOCALAPPDATA%\PulseBar\status.json`. It never starts the GUI, refreshes, contacts providers, or reads preferences, credentials, logs or private databases. For a custom `--data` directory, set `PULSEBAR_SUPPORT_DIR` to that absolute directory in the calling process. The snapshot ages after the app exits. Turning export off removes only an unchanged file PulseBar can identify. If removal fails, restore access and let the app retry on startup or the next data update. Check edited, replaced or unverified legacy files manually. They may still be readable. Copies cannot be revoked.

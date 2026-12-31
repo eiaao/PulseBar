@@ -6,22 +6,32 @@ namespace PulseBar.QuotaCli;
 sealed partial record Subscription
 {
     QuotaService Service => new(Provider);
-    string? Problem => Error != null ? "error=" + Error : Status == "ok" ? null : Status;
+
+    string Value(Amount amount, bool compact)
+    {
+        if (amount.Value is not { } value) return amount.Status;
+        if (Service.AmountKey(amount) != "credits")
+            return value.ToString("0.############################", CultureInfo.InvariantCulture);
+        var rounded = decimal.Round(value, 2, MidpointRounding.AwayFromZero);
+        if (value > 0 && rounded == 0) return "<0.01";
+        return rounded.ToString(compact ? "0.##" : "#,##0.##", CultureInfo.InvariantCulture);
+    }
 
     public string Text(DateTime now)
     {
         List<string> words = [Id];
-        if (Problem is { } problem) words.Add(problem);
+        if (Error != null) words.Add("error=" + Error);
+        else if (Status != "ok") words.Add(Reason == null ? Status : $"partial={Reason}");
         if (Windows.Any(w => w.RemainingPercent != null)) words.Add("left");
         foreach (var w in Windows)
         {
-            words.Add($"{w.Name}=" + (w.RemainingPercent is int n ? $"{n}%" : w.Status));
+            words.Add($"{w.TextKey}=" + (w.RemainingPercent is int n ? $"{n}%" : w.Status));
             words.AddRange(Timing(now, w.ResetsAt, w.ExpiresAt, compact: true));
         }
         foreach (var b in Balances)
         {
             var key = Service.AmountKey(b);
-            words.Add($"{key}={Value(b)}" + (key == "credits" ? "" : " " + b.Unit));
+            words.Add($"{key}={Value(b, compact: true)}" + (key == "credits" ? "" : " " + b.Unit));
             words.AddRange(Timing(now, b.ResetsAt, b.ExpiresAt, compact: true));
         }
         words.Add("age=" + Duration(AgeSeconds));
@@ -31,42 +41,41 @@ sealed partial record Subscription
     public IEnumerable<string> Terminal(QuotaDisplay display)
     {
         List<string> header = [$"{Service.Title} #{Id[(Provider.Length + 1)..]}"];
-        if (Problem is { } problem) header.Add(problem);
+        if (Error != null) header.Add("ERROR " + Error);
+        else if (Status != "ok") header.Add(Status);
         List<(string Label, Amount Amount)> amounts = [];
         foreach (var b in Balances)
         {
             var key = Service.AmountKey(b);
             // Codex 的独立积分放在账号旁边。有期限的金额保留在明细里，以免丢失时间。
-            if (key == "credits" && b.ResetsAt == null && b.ExpiresAt == null)
-                header.Add(b.Value == null ? $"credits {b.Status}" : $"{Value(b)} credits");
+            if (key == "credits" && Balances.Count == 1 && b.Value != null && b.ResetsAt == null && b.ExpiresAt == null)
+                header.Add($"{Value(b, compact: false)} credits");
             else
                 amounts.Add((key switch
                 {
                     "total" => "Total", "topped_up" => "Topped Up", "granted" => "Granted",
-                    "included" => "Included", _ => "Balance",
+                    "included" => "Included", "credits" => "Total", _ => "Balance",
                 }, b));
         }
         header.Add(AgeSeconds is null ? "read time unknown" : $"read {Duration(AgeSeconds)} ago");
         yield return display.Group(header, Status);
 
-        int windowWidth = Math.Max(4, Windows.Select(w => w.Name.Length).DefaultIfEmpty().Max());
+        int windowWidth = Windows.Select(w => w.Title.Length).DefaultIfEmpty().Max();
         foreach (var w in Windows)
         {
             var value = w.RemainingPercent is int n ? $"{n,3}% left" : w.Status;
-            yield return display.Row(w.Name, windowWidth, value, w.ResetsAt, w.ExpiresAt, gap: 1);
+            yield return display.Row(w.Title, windowWidth, value, w.ResetsAt, w.ExpiresAt, gap: 1);
         }
         int labelWidth = amounts.Select(a => a.Label.Length).DefaultIfEmpty().Max();
         foreach (var (label, b) in amounts)
-            yield return display.Row(label, labelWidth, $"{Value(b)} {b.Unit}", b.ResetsAt, b.ExpiresAt, gap: 2);
+            yield return display.Row(label, labelWidth, $"{Value(b, compact: false)} {b.Unit}", b.ResetsAt, b.ExpiresAt, gap: 2);
+        if (Reason != null) yield return display.Explain(Reason, Provider);
     }
 }
 
 /// 先按可见宽度排列字段，再加颜色。金额与单位是一个字段，不从中间拆开。
 readonly record struct QuotaDisplay(DateTime Now, int Width, bool Color)
 {
-    internal static string Value(Amount amount) =>
-        amount.Value?.ToString("0.############################", CultureInfo.InvariantCulture) ?? amount.Status;
-
     internal static string Duration(long? seconds) => seconds switch
     {
         null => "unknown",
@@ -108,6 +117,33 @@ readonly record struct QuotaDisplay(DateTime Now, int Width, bool Color)
     {
         var text = Wrap(parts, 0);
         return Color ? $"\x1b[1;{(status == "ok" ? 36 : 33)}m{text}\x1b[0m" : text;
+    }
+
+    internal string Explain(string reason, string provider)
+    {
+        var detail = reason switch
+        {
+            "remote_amounts" => "Remote snapshot omits amounts",
+            "amount_scope" => "Amounts outside export scope",
+            "included" => "Plan amount unavailable",
+            "amount" => "Amount unavailable",
+            "reset_credits" => "Reset credits unavailable",
+            "reset_expiry" => "Reset credit expiry unknown",
+            "note" => "Additional note in app",
+            "display" => "No numeric amount",
+            "unverified" => "Completeness unknown",
+            _ => "Snapshot reason unknown",
+        };
+        var parts = new List<string>();
+        if (detail.Length > Width && detail.LastIndexOf(' ', Math.Max(0, Width - 2)) is > 0 and var split)
+        {
+            parts.Add(detail[..split]);
+            detail = detail[(split + 1)..];
+        }
+        parts.Add(detail);
+        if (reason is "remote_amounts" or "amount_scope" || reason == "unspecified" && provider == "codex")
+            parts.Add("See quota --help");
+        return Wrap(parts, 2);
     }
 
     internal string Row(string name, int labelWidth, string value, DateTime? reset, DateTime? expiry, int gap)

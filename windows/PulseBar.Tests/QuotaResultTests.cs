@@ -132,6 +132,65 @@ public sealed class QuotaResultTests : ChineseTests
         Assert.Equal(["5h", "weekly"], file.Sources.Single().Windows.Select(w => w.Id));
         var text = QuotaCommandTests.Query(JsonSerializer.Serialize(file, StatusFile.Format), "--text");
         Assert.Equal(1, text.Code);
-        Assert.Contains("partial left 5h=stale reset=passed week=50%", text.Output);
+        Assert.Contains("partial=remote_amounts left 5h=stale reset=passed week=50%", text.Output);
+    }
+
+    [Fact] public void ClarityFollowsTheWinningSnapshotThroughSync()
+    {
+        void CheckBoth(string provider, ProviderSnapshot snapshot, string text, string? reason = null)
+        {
+            var actual = JsonSerializer.Deserialize<ProviderSnapshot>(JsonSerializer.Serialize(snapshot with { AccountKey = "same" }))!;
+            var old = new ProviderSnapshot(null, now.AddSeconds(-400))
+            {
+                AccountKey = "same", Windows = [new("weekly", Msg.Of("window.weekly"), 99, null, 604800)],
+            };
+            foreach (bool remote in new[] { false, true })
+            {
+                var local = new QuotaEntry(new() { Id = "a", Provider = provider }, new()
+                {
+                    Snapshot = remote ? old : actual, Failure = remote ? SyncFailure.Auth : null,
+                    Error = remote ? Msg.Quoted("private") : null,
+                });
+                SyncState state = new(null, [new("b", provider, "", "same", null, [], remote ? null : SyncFailure.Auth,
+                    SyncState.Snapshot.From(remote ? actual : old))], []);
+                var peer = SyncJson.State(JsonSerializer.Serialize(state, SyncJson.Options));
+                var card = new QuotaMerger(Me, "PC", [new("r", "private", null, "macos", "1", null, 0, null, peer)],
+                    new Dictionary<string, SyncLink> { ["r"] = new(SyncLinkState.Online) }, new Dictionary<SyncMember, string>(), now)
+                    .Entries([local], new Dictionary<string, List<string>>()).Single();
+                Assert.Equal(remote, card.Merged!.ResultDevice != null);
+                var status = StatusFile.Build(Me, [card], UsageSummary.Empty, null, now, true);
+                Assert.Equal(reason, status.Sources.Single().PartialReason);
+                var file = JsonSerializer.Serialize(status, StatusFile.Format);
+                Assert.DoesNotContain("private", file);
+                var result = QuotaCommandTests.Query(file, "--text");
+                Assert.Equal(reason == null ? 0 : 1, result.Code);
+                Assert.Contains(text, result.Output);
+                Assert.DoesNotContain("partialReason", QuotaCommandTests.Query(file, "--json").Output);
+            }
+        }
+
+        var at = now.AddSeconds(-38);
+        foreach (var (card, query, rejected, missing) in new[]
+        {
+            ("", false, false, false), ("""{"eligible":true,"grants":[{"resets_left":3}]}""", true, false, false),
+            ("""{"eligible":false,"ineligible_reason":"private"}""", true, false, false),
+            ("{}", true, false, true), ("", true, false, true), ("", true, true, true),
+        })
+        {
+            var usage = J("""{"five_hour":{"utilization":17},"spend":{"enabled":true,"used":{"amount_minor":73456,"currency":"USD"}}"""
+                + (card == "" ? "" : ",\"cedar_ember\":" + card) + "}");
+            var snapshot = ClaudeProvider.Build(usage, null, query, query, rejected, null, at);
+            CheckBoth("claude", snapshot, missing ? "partial=reset_credits left 5h=83%" : "claude-1 left 5h=83%",
+                missing ? "reset_credits" : null);
+        }
+        CheckBoth("codex", CodexProvider.Usage(J("""
+            {"rate_limit":{"primary_window":{"used_percent":16}},"credits":{"unlimited":true}}
+            """), at), "codex-1 left 5h=84%");
+        CheckBoth("minimax", KeyProviders.ReadMiniMax(J("""
+            {"model_remains":[{"model_name":"private","current_interval_remaining_percent":83,"current_weekly_remaining_percent":37}]}
+            """), at), "pool1-5h=83% pool1-week=37%");
+        CheckBoth("antigravity", AntigravityProvider.Read("""
+            {"groups":[{"buckets":[{"bucketId":"3p-weekly","remainingFraction":0.31},{"bucketId":"gemini-weekly","remainingFraction":0.68}]}]}
+            """, at), "gemini-week=68% claude-pool-week=31%");
     }
 }

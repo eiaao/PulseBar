@@ -40,8 +40,13 @@ static class QuotaCommand
 
         left means remaining quota. Missing times are unknown. No status means ok.
         DeepSeek totals already include the listed parts of the same currency.
-        Older exports exclude amounts until you turn Write status.json off and on.
-        Only a local reading can supply amounts. Missing amounts are not zero.
+        Codex credits use up to two decimals. Use --json for the exact amount.
+        Missing amounts are not zero. Check individual items and partial reasons.
+          partial=reset_credits  Reset credits unavailable, separate from reset times.
+          partial=remote_amounts Sync does not supply numeric balances or credits.
+          partial=amount_scope   Write status.json excludes amounts. To opt in,
+                                 turn it off and back on in Settings.
+          partial=unspecified    No recognized reason in the snapshot.
 
         ok       current values
         partial  some values usable, others missing or unavailable

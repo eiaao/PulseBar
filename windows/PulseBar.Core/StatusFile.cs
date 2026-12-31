@@ -9,7 +9,7 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
 {
     public bool ResultScoped => true;
     public sealed record Source(string Id, string Provider, string Name, long? ReadAt, SyncFailure? Error, List<Window> Windows,
-        bool Partial, bool? LastKnown, List<Amount>? Balances);
+        bool Partial, bool? LastKnown, List<Amount>? Balances, string? PartialReason = null);
     public sealed record Window(string Id, string Name, int Remaining, long? ResetsAt, string? Period, long? ExpiresAt, bool? Measured);
     public sealed record Amount(string Kind, string Unit, decimal Value, long? ResetsAt, long? ExpiresAt);
     public sealed record TodayUsage(string Date, long Tokens, long ReadAt);
@@ -39,15 +39,34 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
                 .Select(a => new Amount(a.Kind, a.Unit, a.Value, a.ResetsAt?.ToUnixTimeSeconds(), a.ExpiresAt?.ToUnixTimeSeconds()))];
         // 读数和详情同源。保留待刷新窗口的原始位置与期限，让离线命令在查询时重新判断时效。
         var windows = e.Readings(now);
-        var partial = remote || s?.Notes.Count > 0 || amounts.Count < known.Count || amounts.Count < s?.Balances.Count ||
-            provider.Id == "ollama" && windows.Any(w => w.Id == "monthly") && !amounts.Any(a => a.Kind == "included");
+        var reason = Omission();
 
         return new(SyncId.Source(me, e.Id), provider.Id, provider.Name, s?.FetchedAt.ToUnixTimeSeconds(),
-            e.State.Error is null ? null : e.State.Failure ?? SyncFailure.Other, [.. windows.Select(ExportWindow)],
-            partial, e.Merged?.IsStale == true ? true : null, amounts.Count > 0 ? amounts : null);
+            e.State.Error is null ? null : e.State.Failure ?? SyncFailure.Other, [.. windows.Select(w => ExportWindow(provider.Id, w))],
+            reason != null, e.Merged?.IsStale == true ? true : null, amounts.Count > 0 ? amounts : null, e.State.Error == null ? reason : null);
+
+        string? Omission()
+        {
+            if (s == null) return null;
+            // 同步没有金额数值。只查窗口的服务和明确不限额的 Codex 无需等待本机补金额。
+            bool unlimited = provider.Id == "codex" && s.Balances is [{ Value.Key: "provider.codex.creditsUnlimited" }];
+            if (remote && provider.Id is not ("claude" or "minimax" or "antigravity") && !unlimited) return "remote_amounts";
+            if (!includeBalances && known.Count > 0) return "amount_scope";
+            if (provider.Id == "ollama" && windows.Any(w => w.Id == "monthly") && !amounts.Any(a => a.Kind == "included")) return "included";
+            if (amounts.Count < known.Count) return "amount";
+
+            if (s.Notes.Any(n => n.Key is "provider.claude.resetsMissing" or "provider.claude.resetsRejected"
+                or "provider.claude.resetsPending" or "provider.credit.unreadable")) return "reset_credits";
+            if (s.Notes.Any(n => n.Key == "provider.credit.expiryUnreadable")) return "reset_expiry";
+            if (s.Notes.Any(n => n.Key != "provider.claude.resetsIneligible")) return "note";
+            // Claude 的额外消费不是可用余额，不能按展示行数推断缺少数值。
+            if (!unlimited && amounts.Count < s.Balances.Count(b => provider.Id != "claude" || b.Label.Key != "provider.claude.extraUsage"))
+                return "display";
+            return null;
+        }
     }
 
-    static Window ExportWindow(QuotaWindow w)
+    static Window ExportWindow(string provider, QuotaWindow w)
     {
         var period = w.Label.Key?.Split('.').Last() switch
         {
@@ -60,6 +79,10 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
         {
             "5h" or "five_hour" or "weekly" or "week" or "monthly" or "month" or "daily" or "day" or "primary" or "secondary" or "plan" or "subscription" or "organization" or
             "credits" or "mcp" or "window" or "model:opus" or "model:sonnet" or "addon" => w.Id,
+            _ when provider == "antigravity" && QuotaPools.Antigravity(w.Id) != null => w.Id,
+            // 只哈希池名，保留同池两个窗口的关联。后缀标识接口字段，实际周期由 period 提供。
+            _ when provider == "minimax" && QuotaPools.MiniMax(w.Id) is { } pool =>
+                QuotaPools.Model(pool) != null ? w.Id : "pool-" + SyncId.Hash(pool)[..12] + w.Id[pool.Length..],
             _ => "pool-" + SyncId.Hash(w.Id)[..12],
         };
         var name = w.Label.Key?.StartsWith("window.", StringComparison.Ordinal) == true && w.Label.Short.IsKnown &&
