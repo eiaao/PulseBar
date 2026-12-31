@@ -221,25 +221,29 @@ static class QuotasView
 
     // MARK: 详情
 
+    internal static Border? ErrorNotice(QuotaEntry entry, DateTimeOffset now, Action<SettingsTarget> openSettings)
+    {
+        if (entry.State.Error is not { } error) return null;
+        var device = entry.Merged?.ErrorDevice;
+        var text = Sheets.Wrap(device is null ? error.Text : $"{device.Title} · {error.Text}", 11, Theme.TextPrimary);
+        var target = entry.Merged is { } merged ? merged.ErrorSource : entry.Id;
+        Button? handle = null;
+        if (target is not null)
+        {
+            handle = Controls.Push(t("quota.handleError"), () => openSettings(SettingsTarget.EditSubscription(target)));
+            handle.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+        var retry = UI.Until(entry.State.RetryAt, now) is { } wait ? UI.Text(t("quota.retryIn", ("duration", wait)), 10, Theme.TextMuted) : null;
+        return UI.Box(UI.V(5, text, retry, handle), Theme.Fade(Theme.Amber, 0.08), new(11), 10, Theme.Fade(Theme.Amber, 0.35));
+    }
+
     static FrameworkElement BuildDetail(AppState state, PopoverView view, QuotaEntry entry)
     {
         var now = DateTimeOffset.Now;
         var (source, s) = entry;
         var snapshot = s.Snapshot;
-        List<UIElement?> parts = [];
+        List<UIElement?> parts = [ErrorNotice(entry, now, view.OpenSettings)];
 
-        if (s.Error is not null)
-        {
-            var text = UI.Text(s.Error.Text, 11, Theme.TextPrimary);
-            text.TextWrapping = TextWrapping.Wrap;
-            // 是哪个来源的错误就去处理哪个；别的电脑的只能写明是哪台。
-            var failing = entry.Merged is { } origin ? origin.ErrorSource : source.Id;
-            if (entry.Merged?.ErrorDevice is { } device) text.Text = $"{device.Title} · {text.Text}";
-            var handle = failing is null ? null : Controls.Push(t("quota.handleError"), () => view.OpenSettings(SettingsTarget.EditSubscription(failing)));
-            if (handle is not null) handle.HorizontalAlignment = HorizontalAlignment.Left;
-            parts.Add(UI.Box(UI.V(5, text, UI.Until(s.RetryAt, now) is { } wait ? UI.Text(t("quota.retryIn", ("duration", wait)), 10, Theme.TextMuted) : null, handle),
-                Theme.Fade(Theme.Amber, 0.08), new(11), 10, Theme.Fade(Theme.Amber, 0.35)));
-        }
         FrameworkElement Notice(string text, string icon, Color color) => UI.Lead(5, UI.Icon(icon, 11, color), Sheets.Wrap(text, 10.5, color));
         if (entry.StaleAt(now) is { } readAt) parts.Add(Notice(t("quota.lastKnown", ("ago", UI.ShortAgo(readAt, now))), Icons.Clock, Theme.TextSecondary));
         if (entry.Merged is { } merged)

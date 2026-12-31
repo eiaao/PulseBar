@@ -4,6 +4,8 @@ namespace PulseBar;
 /// `DurationSeconds` 厂商没给就留空，不猜。
 public sealed record QuotaWindow(string Id, Msg Label, double UsedPercent, DateTimeOffset? ResetsAt, double? DurationSeconds)
 {
+    /// MiMo 的分母可能是 0。旧缓存没有此字段，不能把它的占位 0% 当成实测结果。
+    public bool? Measured { get; init; }
     /// 不重置的额度什么时候作废；会重置的不填。
     public DateTimeOffset? ExpiresAt { get; init; }
     /// 这个读数现在还算不算数，由 `QuotaReadings` 填；不存，也不同步。
@@ -56,6 +58,9 @@ public sealed record Balance(Msg Label, Msg Value, Msg? Detail);
 /// 按量付费账户里一笔余额的数值，用来记录每日花费。`Kind` 是 topped_up、granted 或 total。
 public sealed record BalanceAmount(string Currency, string Kind, double Value);
 
+/// 直接取自响应的可用数值。与记账用的 Amounts 不同，含积分、冻结后的可用余额及套餐到期时间。
+public sealed record QuotaBalance(string Kind, string Unit, decimal Value, DateTimeOffset? ResetsAt = null, DateTimeOffset? ExpiresAt = null);
+
 public sealed record ProviderSnapshot(string? Plan, DateTimeOffset FetchedAt)
 {
     /// 登录账号，显示在详情页；目前只有 Antigravity 给，旧缓存里没有这一项。
@@ -65,6 +70,7 @@ public sealed record ProviderSnapshot(string? Plan, DateTimeOffset FetchedAt)
     public List<Balance> Balances { get; init; } = [];
     /// 主数据成功、附加信息失败时写在这里，不让失败看起来像“没有”。
     public List<Msg> Notes { get; init; } = [];
+    public List<QuotaBalance> QuotaBalances { get; init; } = [];
     public List<BalanceAmount> Amounts { get; init; } = [];
     /// 上次向服务端查 Claude 重置卡的时间；这个查询单独限频，其余时候沿用上次的结果。
     public DateTimeOffset? ResetsFetchedAt { get; init; }

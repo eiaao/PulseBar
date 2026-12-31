@@ -28,6 +28,8 @@ foreach ($folder in $app, $release) { if (Test-Path $folder) { Remove-Item $fold
 
 $key = [IO.Path]::GetFullPath($PublicKey, $PWD)
 dotnet publish windows/PulseBar.App -c Release -r win-x64 --self-contained -p:DebugType=none "-p:Version=$Version" "-p:AppName=$AppName" "-p:UpdateFeed=$Feed" "-p:UpdatePublicKey=$key" -o $app
+# Windows 不区分文件名大小写。命令放在独立目录，随 current 整体更新，只有该目录可加入用户 PATH。
+dotnet publish windows/PulseBar.Cli -c Release -r win-x64 --self-contained -p:PublishTrimmed=true -p:DebugType=none "-p:Version=$Version" "-p:AppName=$AppName" -o "$app/cli"
 Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt $app
 # 自带的 .NET 运行时里第三方部分的声明，SDK 目录里有一份。
 Copy-Item "$(Split-Path (Get-Command dotnet).Source)/ThirdPartyNotices.txt" "$app/dotnet-ThirdPartyNotices.txt"

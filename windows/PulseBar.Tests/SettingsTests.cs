@@ -29,7 +29,7 @@ public sealed class SettingsWindowTests : ChineseTests
         Assert.Null(failure);
     }
 
-    static IEnumerable<T> Find<T>(DependencyObject root) where T : DependencyObject
+    internal static IEnumerable<T> Find<T>(DependencyObject root) where T : DependencyObject
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
         {
@@ -39,8 +39,8 @@ public sealed class SettingsWindowTests : ChineseTests
         }
     }
 
-    static Button Named(DependencyObject root, string name) => Find<Button>(root).First(b => System.Windows.Automation.AutomationProperties.GetName(b) == name);
-    static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+    internal static Button Named(DependencyObject root, string name) => Find<Button>(root).First(b => System.Windows.Automation.AutomationProperties.GetName(b) == name);
+    internal static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
 
     static AppState Open(string data)
     {
@@ -48,7 +48,7 @@ public sealed class SettingsWindowTests : ChineseTests
         return new(data);
     }
 
-    static SettingsWindow Show(AppState state)
+    internal static SettingsWindow Show(AppState state)
     {
         var window = new SettingsWindow(state) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
         window.Show();

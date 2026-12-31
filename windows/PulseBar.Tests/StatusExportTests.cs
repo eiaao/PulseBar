@@ -1,0 +1,314 @@
+using System.Text.Json;
+using static PulseBar.TestTools;
+
+namespace PulseBar;
+
+public sealed class StatusExportTests : ChineseTests
+{
+    [Fact] public void ErrorFollowsTheSelectedMember()
+    {
+        var local = new QuotaEntry(new() { Id = "a", Provider = "codex" },
+            new() { Snapshot = new(null, now.AddMinutes(-1)) { AccountKey = "same" } });
+        SyncState.QuotaPart remote = new("b", "codex", "", "same", null, [], SyncFailure.Network,
+            SyncState.Snapshot.From(new(null, now) { Windows = [new("5h", Msg.Of("window.fiveHour"), 97, null, 18000)] }));
+        var entries = new QuotaMerger("me", "PC", [new("them", "remote", null, "macos", "1", null, 0, null, new(null, [remote], []))],
+            new Dictionary<string, SyncLink>(), new Dictionary<SyncMember, string>(), now).Entries([local], new Dictionary<string, List<string>>());
+        var exported = StatusFile.Build("me", entries, UsageSummary.Empty, null, now).Sources.Single();
+        Assert.Equal(3, exported.Windows.Single().Remaining);
+        Assert.Equal(now.ToUnixTimeSeconds(), exported.ReadAt);
+        Assert.Equal(SyncFailure.Network, exported.Error);
+    }
+
+    [Fact] public void NeverDeleteAnUnownedFile()
+    {
+        var data = Temp();
+        var path = Path.Combine(data, "status.json");
+        File.WriteAllText(path, "unrelated");
+        using var state = new AppState(data);
+        state.WritesStatusFile = false;
+        Assert.True(File.Exists(path));
+        Assert.Equal("unrelated", File.ReadAllText(path));
+    }
+
+    static string Export(string provider, ProviderSnapshot snapshot, bool allowed = true)
+    {
+        var source = new QuotaSource { Id = "private@Ubuntu/user", Provider = provider, Nickname = "private@example.invalid" };
+        return JsonSerializer.Serialize(StatusFile.Build("me", [new(source, new() { Snapshot = snapshot })],
+            UsageSummary.Empty, null, now, allowed), StatusFile.Format);
+    }
+
+    static void Cache(string data, string provider, ProviderSnapshot snapshot, bool legacy = false)
+    {
+        var source = new QuotaSource { Id = "private@Ubuntu/user", Provider = provider, Nickname = "private@example.invalid" };
+        File.WriteAllText(Path.Combine(data, "settings.json"), JsonSerializer.Serialize(new { Quotas = new[] { source }, StatusFile = legacy, Language = "zh-CN" }));
+        File.WriteAllText(Path.Combine(data, "quota-cache.json"), JsonSerializer.Serialize(new Dictionary<string, QuotaState> { [source.Id] = new() { Snapshot = snapshot } }));
+    }
+
+    [SharedQuotaFact] public void DecimalAmountsSurviveParsingCacheAndEveryOutput()
+    {
+        foreach (var row in J(SharedQuotaFactAttribute.Load("amounts.json")).EnumerateArray())
+        {
+            var provider = row.Need("provider");
+            var response = J(row.Need("response"));
+            ProviderSnapshot Parse(DateTimeOffset at) => provider switch
+            {
+                "ollama" => KeyProviders.ReadOllama(response, at),
+                "openrouter" => KeyProviders.ReadOpenRouterCredits(response, at),
+                "deepseek" => KeyProviders.ReadDeepSeek(response, at),
+                "mimo" => KeyProviders.ReadMiMoBalance(response, at),
+                "commandcode" => KeyProviders.ReadCommandCode(response, J(row.Need("subscription")), at),
+                _ => throw new ArgumentException(provider),
+            };
+            var snapshot = Parse(now);
+            var loaded = JsonSerializer.Deserialize<ProviderSnapshot>(JsonSerializer.Serialize(snapshot))!;
+            var file = Export(provider, loaded);
+            Assert.DoesNotContain("private", file);
+            var expected = row.Items("expected").Select(x => x.GetString()).ToList();
+            var exit = (int)row.Int("exit")!;
+            foreach (var mode in new string[][] { [], ["--text"], ["--json"] })
+            {
+                var (code, output) = QuotaCommandTests.Query(file, mode);
+                Assert.Equal(exit, code);
+                if (mode is ["--json"])
+                {
+                    var values = J(output).Items("subscriptions").Single().Items("balances").Select(a => a.GetProperty("value")).ToList();
+                    Assert.Equal(expected, values.Select(v => v.GetRawText()));
+                    if (provider is "ollama" or "openrouter" && values.Count == 2) Assert.True(values[1].GetDecimal() >= 0.07m);
+                }
+                else foreach (var value in expected) Assert.Contains(value + " ", output);
+            }
+
+            // 再用真时钟、临时设置和实际控制台进程走一次。CLI 没有改时钟的入口。
+            var data = Temp();
+            Cache(data, provider, Parse(DateTimeOffset.UtcNow));
+            using var state = new AppState(data) { WritesStatusFile = true };
+            var status = File.ReadAllText(Path.Combine(data, "status.json"));
+            Assert.DoesNotContain("private", status);
+            foreach (var mode in new[] { "", "--text", "--json" })
+            {
+                var (code, output, error) = RunCli(data, $"quota {mode}");
+                Assert.Equal("", error);
+                Assert.Equal(exit, code);
+                Assert.DoesNotContain("private", output);
+                Assert.DoesNotContain('\x1b', output);
+                if (mode == "--json") Assert.Equal(expected, J(output).Items("subscriptions").Single().Items("balances").Select(a => a.GetProperty("value").GetRawText()));
+                else foreach (var value in expected) Assert.Contains(value + " ", output);
+            }
+        }
+    }
+
+    internal static (int Code, string Output, string Error) RunCli(string directory, string arguments)
+    {
+        var config = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
+        var exe = Path.Combine(Repository(), "windows", "PulseBar.Cli", "bin", config, "net10.0", "pulsebar.exe");
+        var start = new System.Diagnostics.ProcessStartInfo(exe, arguments)
+        {
+            CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true,
+            WorkingDirectory = directory, Environment = { ["PULSEBAR_SUPPORT_DIR"] = directory },
+        };
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var stdout = process.StandardOutput.ReadToEnd();
+        var stderr = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return (process.ExitCode, stdout, stderr);
+    }
+
+    [Fact] public void ProcessSeparatesErrorsAndOutput()
+    {
+        var data = Temp();
+        var path = Path.Combine(data, "status.json");
+        void Check(int expected, string arguments)
+        {
+            var (code, stdout, stderr) = RunCli(data, arguments);
+            Assert.Equal(expected, code);
+            Assert.Equal("", code < 2 ? stderr : stdout);
+            if (code >= 2) Assert.Single(stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+            else Assert.EndsWith("\n", stdout);
+        }
+        foreach (var args in new[] { "--help", "--version", "quota --help" }) Check(0, args);
+        Check(2, "quota --text --json");
+        Check(3, "quota");
+        File.WriteAllText(path, "{");
+        Check(4, "quota --json");
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) Check(3, "quota --json");
+        File.WriteAllText(path, Export("codex", new(null, now)));
+        Check(5, "quota claude");
+        Check(1, "quota");
+    }
+
+    [SharedQuotaFact] public void OllamaCacheAndConsentAreIndependent()
+    {
+        var fresh = KeyProviders.ReadOllama(J(SharedQuotaFactAttribute.Load("ollama.json")), now);
+        var old = fresh with { QuotaBalances = [] };
+        Assert.DoesNotContain("balances", Export("ollama", old, false));
+        var legacy = QuotaCommandTests.Query(Export("ollama", old), "--text");
+        Assert.Equal(1, legacy.Code);
+        Assert.Contains("partial", legacy.Output);
+        Assert.Contains("topped_up=3.25 USD", legacy.Output);
+        Assert.DoesNotContain("included", legacy.Output);
+        var full = QuotaCommandTests.Query(Export("ollama", fresh), "--text");
+        Assert.Equal(0, full.Code);
+        Assert.Contains("included=12.5 USD", full.Output);
+        Assert.Contains("topped_up=3.25 USD", full.Output);
+        var data = Temp();
+        var path = Path.Combine(data, "status.json");
+        Cache(data, "ollama", fresh, true);
+        using (var state = new AppState(data))
+        {
+            state.WritesStatusFile = true; // 重复赋值不等于再次授权
+            Assert.False(state.ExportsBalances);
+            Assert.DoesNotContain("balances", File.ReadAllText(path));
+            state.WritesStatusFile = false;
+            Assert.False(File.Exists(path));
+            state.WritesStatusFile = true;
+            Assert.Contains("balances", File.ReadAllText(path));
+        }
+        using var reopened = new AppState(data);
+        Assert.True(reopened.ExportsBalances);
+        reopened.WritesStatusFile = false;
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact] public void CleanupRetriesOnlyTheOwnedUnchangedFile()
+    {
+        foreach (var change in new[] { "none", "edit", "replace" })
+        {
+            var data = Temp();
+            var path = Path.Combine(data, "status.json");
+            using (var state = new AppState(data) { WritesStatusFile = true })
+            using (File.OpenRead(path))
+            {
+                state.WritesStatusFile = false;
+                Assert.Equal("settings.statusFile.retry", state.StatusFileError?.Key);
+                Assert.True(File.Exists(path));
+            }
+            if (change == "edit") File.AppendAllText(path, " ");
+            if (change == "replace")
+            {
+                File.Copy(path, path + ".other");
+                File.SetLastWriteTimeUtc(path + ".other", File.GetLastWriteTimeUtc(path));
+                File.Move(path + ".other", path, true);
+            }
+            using var reopened = new AppState(data);
+            Assert.False(reopened.WritesStatusFile);
+            Assert.Equal(change != "none", File.Exists(path));
+            Assert.Equal(change == "none" ? null : "settings.statusFile.unverified", reopened.StatusFileError?.Key);
+        }
+    }
+
+    [Fact] public void LegacyFirstWriteDeniedThenRevoked()
+    {
+        var data = Temp();
+        var path = Path.Combine(data, "status.json");
+        File.WriteAllText(path, "unverified legacy file");
+        File.WriteAllText(Path.Combine(data, "settings.json"), """{"StatusFile":true}""");
+        using var state = new AppState(data);
+        using (File.OpenRead(path))
+        {
+            state.UpdateStatusFile();
+            Assert.Equal("settings.statusFile.failed", state.StatusFileError?.Key);
+            state.WritesStatusFile = false;
+            Assert.Equal("settings.statusFile.unverified", state.StatusFileError?.Key);
+        }
+        state.UpdateStatusFile();
+        Assert.Equal("settings.statusFile.unverified", state.StatusFileError?.Key);
+        Assert.Equal("unverified legacy file", File.ReadAllText(path));
+        File.Delete(path);
+        state.UpdateStatusFile();
+        Assert.Null(state.StatusFileError);
+    }
+
+    [Theory]
+    [InlineData(259200, "ok", true)]
+    [InlineData(null, "unknown", true)]
+    [InlineData(0, "stale", false)]
+    [InlineData(-1, "stale", false)]
+    public void QoderPlanHistoryAndExpiry(int? seconds, string status, bool recorded)
+    {
+        var path = Path.Combine(Temp(), "history.sqlite");
+        var before = now.AddMinutes(-10);
+        var expiry = seconds is int n ? now.AddSeconds(n) : (DateTimeOffset?)null;
+        ProviderSnapshot Read(DateTimeOffset at, int remaining, DateTimeOffset? end)
+        {
+            var usage = new { userId = "u-1", userType = "pro", expiresAt = end?.ToUnixTimeMilliseconds(),
+                userQuota = new { total = 2000, used = 2000 - remaining, remaining } };
+            return QoderProvider.Read(JsonSerializer.SerializeToElement(new { response = new { response = new { usage } } }), at).Snapshot;
+        }
+
+        // 升级前的 plan 窗口不带到期日。同一来源的下一次有效读数应接在原周期后面。
+        using (var history = new QuotaHistory(path)) history.Record("q", "qoder", Read(before, 1500, null), before);
+        var fresh = Read(now, 500, expiry);
+        using (var history = new QuotaHistory(path)) history.Record("q", "qoder", fresh, now);
+        using var check = new QuotaHistory(path);
+        var cycle = check.Overview("q", fresh.Windows, now).Cycles.Single().Cycles.Single();
+        Assert.Equal((before, recorded ? now : before, recorded ? 75d : 25d, recorded ? 2 : 1),
+            (cycle.FirstSeen, cycle.LastSeen, cycle.Total, cycle.Samples));
+        Assert.Null(cycle.CycleReset);
+        Assert.Equal(recorded ? new[] { 25d, 75d } : [25d], check.Load("q", now)["plan"].Select(s => s.Value));
+
+        var cached = JsonSerializer.Deserialize<ProviderSnapshot>(JsonSerializer.Serialize(fresh))!;
+        var (code, output) = QuotaCommandTests.Query(Export("qoder", cached), "qoder", "--json");
+        Assert.Equal(status == "ok" ? 0 : 1, code);
+        var subscription = J(output).Items("subscriptions").Single();
+        var window = subscription.Items("windows").Single();
+        var balance = subscription.Items("balances").Single();
+        foreach (var item in new[] { window, balance })
+        {
+            Assert.Equal(status, item.Str("status"));
+            Assert.Equal(JsonValueKind.Null, item.GetProperty("resetsAt").ValueKind);
+            Assert.Equal(expiry, item.GetProperty("expiresAt").Deserialize<DateTimeOffset?>());
+        }
+        Assert.Equal(status == "ok" ? 25 : (int?)null, window.Int("remainingPercent"));
+        Assert.Equal(status == "ok" ? 500m : (decimal?)null, balance.DecimalValue("value"));
+    }
+
+    [Fact] public void CreditsAndMeasuredZeroComeFromTheResponse()
+    {
+        var codex = CodexProvider.Usage(J("""{"plan_type":"free","credits":{"has_credits":true,"balance":"127.501"}}""")) with { FetchedAt = now };
+        Assert.Contains("balance=127.501 credits", QuotaCommandTests.Query(Export("codex", codex), "--text").Output);
+        var plan = QoderProvider.Read(J("""
+            {"response":{"response":{"usage":{"expiresAt":1799999999000,"userQuota":{"total":1000,"remaining":300}}}}}
+            """), now).Snapshot;
+        var expired = QuotaCommandTests.Query(Export("qoder", plan), "--text");
+        Assert.Contains("plan=stale (expired)", expired.Output);
+        Assert.Contains("included=stale credits (expired)", expired.Output);
+
+        foreach (var total in new[] { 0, 100 })
+        {
+            var mimo = KeyProviders.ReadMiMoPlan(J($$"""
+                {"period":{"start_at":"2027-01-01 00:00:00","end_at":"2027-02-01 00:00:00"},"quota":{"total_credits":{{total}},"used_credits":{{total}}},"plan_code":"p","auto_renew":true}
+                """), now);
+            var report = QuotaCommandTests.Query(Export("mimo", mimo), "--text");
+            Assert.Contains(total == 0 ? "plan=unknown" : "plan=0% left", report.Output);
+        }
+    }
+
+    [Fact] public void NeverParseDisplayTextOrExportPoolNames()
+    {
+        var snapshot = new ProviderSnapshot("private", now)
+        {
+            Windows = [new("private@example.com", QuotaWindow.LabelFor(18000, "private@example.com"), 33, null, 18000),
+                new("private-raw", Msg.Of("window.private"), 10, null, null)],
+            Balances = [new("private", "$99.00", "secret")], Resets = [new("private", 12, null, null)],
+            Notes = [Msg.Quoted("private note")], Account = "private@example.com",
+        };
+        var file = Export("codex", snapshot);
+        foreach (var key in new[] { "private", "secret", "99.00", "balances" }) Assert.DoesNotContain(key, file);
+        Assert.Contains("partial 5h=67% left", QuotaCommandTests.Query(file, "--text").Output);
+    }
+
+    [Fact] public void FailedCleanupNeverRemovesAReplacementOnRetry()
+    {
+        var data = Temp();
+        var path = Path.Combine(data, "status.json");
+        using var state = new AppState(data) { WritesStatusFile = true };
+        using (File.OpenRead(path)) state.WritesStatusFile = false;
+        File.Move(path, path + ".original");
+        File.WriteAllText(path, "other");
+        state.UpdateStatusFile();
+        Assert.Equal("settings.statusFile.unverified", state.StatusFileError?.Key);
+        Assert.Equal("other", File.ReadAllText(path));
+        state.UpdateStatusFile();
+        Assert.Equal("other", File.ReadAllText(path));
+    }
+}

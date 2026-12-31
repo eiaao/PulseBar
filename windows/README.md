@@ -6,6 +6,7 @@ WPF + .NET 10。界面、配色和统计口径照 macOS 版；macOS 版的代码
 |---|---|
 | `PulseBar.Core` | 日志读取、去重入库、汇总、速率、价格、28 家额度接口（`Providers.cs`、`MoreProviders.cs`、`ApiProviders.cs`、`CliProviders.cs`）、额度历史和每日变化，用量归到哪个订阅（`QuotaTrend.cs` 的 `UsageLink`，规则见 [docs/local-usage.md](../docs/local-usage.md) 第十八节）和详情页四个范围的合计（`LinkedUsage.cs`），所选日期的用量（`UsagePeriod.cs`），OpenCode 的渠道和输出速度的耗时（`UsageChannel.cs`），额度读数的规则（`QuotaReadings.cs`）、常驻的格子和固定的额度（`QuotaSlots.cs`）、重名来源的编号（`QuotaNames.cs`），局域网同步（`Sync/`）、Windows 防火墙（`Firewall.cs`）、额度提醒、更新的状态和规则（`AppUpdater.cs`）、登录项、`status.json`（`StatusFile.cs`）。不依赖界面 |
 | `PulseBar.App` | 贴边信息条和面板（`Dock.cs`）、配置窗口（`SettingsWindow.cs` 是外框、跳转和共用部件，各页在 `SubscriptionsPane.cs`、`UsagePane.cs`、`DevicesPane.cs`、`StatusBarPane.cs`、`GeneralPane.cs`）、来源编辑框（`SourceEditors.cs`）、详情页的用量卡片（`LinkedUsageCard.cs`）、选起止日的日历（`PeriodPicker.cs`）、全局快捷键、托盘（`Tray.cs`，悬停卡片在 `TrayCard.cs`）、图表、悬停提示（`HoverTips.cs`）、系统通知（`Toasts.cs`）、下载和安装更新（`VelopackEngine.cs`） |
+| `PulseBar.Cli` | 独立的 x64 控制台命令，只读取公开的 `status.json`，不引用 App 或 Core |
 | `PulseBar.Tests` | 自动测试：28 家返回内容、周期和每日变化、日志、凭据、报错文字；数据库表结构直接和 macOS 版源码里的建表语句对照，`usage_events` 和 [docs/local-usage.md](../docs/local-usage.md) 里的对照；同步、额度提醒、用量导出、固定的格子、OpenCode 渠道和日期范围用 `Tests/Fixtures/` 里两边共用的样本 |
 | `tools/export_pricing.py` | 从 macOS 版的 `UsagePricing.swift` 导出 `pricing.json`，改了价格就重跑一次 |
 
@@ -64,9 +65,60 @@ pwsh -File Scripts/build_windows.ps1
 - “登录时打开”写在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`。登记的不是现在运行的这个 `PulseBar.exe` 时算没开，所以换了目录要重新打开一次。在 Windows 设置或任务管理器里关掉的，要到那里重新打开。
 - 检查更新的规则见 [docs/release.md](../docs/release.md)。
 
-## status.json
+## 用命令行查额度
 
-给状态栏脚本读的额度和今日用量，字段和示例见 [docs/status-file.md](../docs/status-file.md)。默认关，开关在 `settings.json` 的 `StatusFile`。文件放在数据目录里，内容由 `StatusFile.cs` 决定：加字段前先想清楚里面会不会有路径、账号、WSL 用户名。
+[English](quota-cli.md) · [状态栏脚本和原有字段](../docs/status-file.md)
+
+1. 在“配置 → 关于与更新 → 给脚本用的数据”打开“写出 status.json”。默认关闭。新版会公开剩余额度、重置与到期时间、可用余额、积分和今日 token。旧版已开启的设置继续排除余额和积分，关闭再开启才会加入。文件位于 `%LOCALAPPDATA%\PulseBar\status.json`，演练包使用自己的目录。
+2. 点击“注册命令”，完全退出终端程序再重新打开。应用只把设置页显示的 `cli` 目录追加到当前用户的 PATH。用户原有的条目、变量引用和顺序保留不变。有同名命令或已登记目录时，直接用完整路径。PowerShell 中可用 `Get-Command pulsebar -All`，cmd 中可用 `where pulsebar` 核实实际命令。别在 GUI 程序目录里直接运行裸命令，cmd 会先查当前目录。
+3. “撤销注册”只撤回应用自己加的那一项，不关导出。正常安装包里的命令跟随 `current` 原地升级，卸载时尝试撤销注册。手动移动解压目录前先撤销。关闭导出时，只删除能确认是本应用写出的文件。被占用或权限不足时会提示，恢复访问后在下次更新数据或启动时重试。旧版遗留、外部替换或改过的文件请自行检查，仍可能可读。已经复制出去的内容无法收回。
+
+```powershell
+pulsebar --version
+pulsebar --help
+pulsebar quota --help
+pulsebar quota
+pulsebar quota codex
+pulsebar quota claude --text
+pulsebar quota --json
+# 无需注册也能直接调用。以下是默认安装位置，其他位置见设置页。
+& "$env:LOCALAPPDATA\top.pulsebar.app\current\cli\pulsebar.exe" quota codex --json
+```
+
+```bat
+"%LOCALAPPDATA%\top.pulsebar.app\current\cli\pulsebar.exe" quota codex --text
+```
+
+在启用了 Windows 互操作的 WSL 中，重新启动终端后可用 `pulsebar.exe quota --text`。如果不继承 Windows PATH，请用设置页路径对应的挂载位置。读的是 Windows 用户的快照。
+
+```sh
+"/mnt/c/Users/<Windows 用户名>/AppData/Local/top.pulsebar.app/current/cli/pulsebar.exe" quota --text
+```
+
+**Agent 优先用 `--text` 节省 token**，每条匿名订阅一行，按导出顺序编号。同一家服务的账号全部保留，编号只能在本次快照内区分。程序按字段解析请用 `--json`，英文键名、UTC 时间、缺值为 `null`。默认显示文件和读数年龄，只有交互终端使用进度条和颜色，可用 `NO_COLOR=1` 关闭。提供商代号只接受小写 ASCII 字母和数字，未知厂商归为 `other`。`--text` 和 `--json` 互斥。
+
+| 退出码 | 含义 | 输出 |
+| --- | --- | --- |
+| 0 | 完整结果、帮助或版本 | stdout |
+| 1 | 部分可用、未知、过期或出错 | stdout，结构不变 |
+| 2 | 参数错误 | stderr 一行 |
+| 3 | 文件不存在或无法读取 | stderr 一行 |
+| 4 | 文件无效或版本不支持 | stderr 一行 |
+| 5 | 没有匹配的订阅 | stderr 一行 |
+
+只取单项状态为 `ok` 的数值。失败沿用的旧读数为 `error`，超过 1200 秒、离线结果或已经重置、到期为 `stale`，缺少时间、时钟矛盾和未确认选源的旧 v1 为 `unknown`。有可用值但有省略、备注或来自远端时为 `partial`。程序不启动应用、不联网、不读登录文件、设置或数据库，没有 `--refresh`。关闭应用后快照会变旧。`--data` 自定义数据目录可在调用命令的进程中设置 `PULSEBAR_SUPPORT_DIR` 为同一绝对目录。
+
+### Windows 接入和自测
+
+- `Scripts/build_windows.ps1` 在 GUI 目录下单独发布 `cli/pulsebar.exe`。只把 `cli` 加入 PATH，Windows 不区分 `PulseBar.exe` 与 `pulsebar.exe` 的大小写。`--demo` 和 `--data` 实例不写真实的用户 PATH。
+- `StatusFile.Build` 按添加顺序导出，保留 v1 `today` 和原始百分比。新字段含根 `resultScoped`、来源 `partial`、`lastKnown` 和 `balances`、窗口 `period`、`expiresAt` 和 `measured`。设置的 `StatusBalances` 单独控制余额授权。余额用原始十进制数，历史趋势数据和界面文字不用于推算可用数值。旧 Ollama 缓存只保留已知另购金额，漏月套餐时降级。
+- `QuotaMerger.Entry` 按 `AccountMerge.Card.Result` 取同一成员的快照、读取时间和错误。卡片编号和排序保持不变。本机“去处理”打开 `MergedQuota.ErrorSource` 指向的来源，远端错误只提示 `ErrorDevice` 对应的设备。总览按本机可处理的来源计数。
+- 常驻、详情和导出共用 `QuotaEntry.Readings(now)`。已经重置或到期的窗口在界面显示为待刷新，快照保留原始顺序和时间，CLI 查询时再判断时效。远端读数由 `MergedQuota.ResultDevice` 标识，不从远端展示文字推算余额。
+- 以下测试使用临时目录、替身 PATH 和合成响应。默认读取 `Tests/Fixtures/quota-cli` 中的双端样本。独立验收 Windows 补丁时，设置 `PB_QUOTA_FIXTURES` 指向同一份样本目录（含 `amounts.json`），否则依赖这些文件的四项会跳过。可用 `PB_CLI_SCREENSHOTS` 指定离屏 WPF 截图输出目录。
+
+```powershell
+dotnet test windows/PulseBar.Tests -c Release --filter 'FullyQualifiedName~QuotaCommandTests|FullyQualifiedName~QuotaResultTests|FullyQualifiedName~StatusExportTests|FullyQualifiedName~CliRegistrationTests|FullyQualifiedName~AppStateTests.StatusFile|FullyQualifiedName~MergedQuotaTests|FullyQualifiedName~MsgTests'
+```
 
 ## 局域网同步
 

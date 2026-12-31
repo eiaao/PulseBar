@@ -65,6 +65,7 @@ static class Program
         var login = new RunKeyLogin(Environment.ProcessPath!);
         if (login.Status != LoginStatus.Off) login.Unregister();
         ToastNotifier.Unregister();
+        CliRegistration.Current().Set(false);
     }
 
     static void WriteScan(string path, AppState state, Stopwatch watch)

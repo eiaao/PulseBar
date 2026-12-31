@@ -64,14 +64,15 @@ static partial class KeyProviders
     public static ProviderSnapshot ReadXAI(JsonElement balance, JsonElement invoice, DateTimeOffset now)
     {
         var core = invoice.Part("coreInvoice");
-        var (booked, used) = (-balance.Part("total").Number("val"), -core.Part("prepaidCreditsUsed").Number("val"));
+        var (booked, used) = (-balance.Part("total").AmountValue("val"), -core.Part("prepaidCreditsUsed").AmountValue("val"));
         // 预付余额之外、月底另外付的。
-        var owed = core.Number("amountAfterVat");
-        static string Cents(double value) => Usd((decimal)value / 100);
+        var owed = core.AmountValue("amountAfterVat");
+        static string Cents(decimal value) => Usd(value / 100);
         var snapshot = new ProviderSnapshot(null, now)
         {
             Balances = [new(Msg.Of("provider.xai.prepaid"), Cents(booked - used), Msg.Of("provider.xai.booked", ("booked", Cents(booked)), ("used", Cents(used))))],
-            Amounts = [new("USD", "topped_up", (booked - used) / 100)],
+            Amounts = [new("USD", "topped_up", (double)((booked - used) / 100))],
+            QuotaBalances = [new("topped_up", "USD", (booked - used) / 100)],
         };
         if (owed > 0) snapshot.Balances.Add(new(Msg.Of("provider.xai.invoice"), Cents(owed), Msg.Of("provider.xai.invoiceDetail")));
         return snapshot;
@@ -105,9 +106,10 @@ static partial class KeyProviders
         Add("weekly", "weekly_usage", 7 * 86400);
         if (root.Get("pay_as_you_go") is { } wallet)
         {
-            var dollars = wallet.Number("available_amount_micro_usd") / 1_000_000;
+            var dollars = wallet.AmountValue("available_amount_micro_usd") / 1_000_000;
             snapshot.Balances.Add(new(Msg.Of("provider.sakana.payg"), Usd((decimal)dollars), null));
-            snapshot.Amounts.Add(new("USD", "topped_up", dollars));
+            snapshot.Amounts.Add(new("USD", "topped_up", (double)dollars));
+            snapshot.QuotaBalances.Add(new("topped_up", "USD", dollars));
         }
         return snapshot.Windows.Count + snapshot.Balances.Count > 0 ? snapshot : throw new ProviderException(Msg.Of("provider.sakana.noQuota"));
     }
@@ -138,15 +140,21 @@ static partial class KeyProviders
                 if (limits.Get(field) is { } window && window.Number("cap") is > 0 and var cap)
                     snapshot.Windows.Add(new(id, Msg.Of("window." + field), window.Number("used") / cap * 100, Parse.Millis(window.Num("resetAt")), seconds));
         // 每月套餐里剩下的，不是用掉的。每月给多少只有第三方样例里有，没有就不画环。
-        var left = credits.Number("monthlyCredits");
-        if (credits.Num("monthlyCreditsGranted") is > 0 and var granted)
-            snapshot.Windows.Add(new("monthly", Msg.Of("window.monthly"), (1 - left / granted) * 100, Parse.Iso(plan?.Str("currentPeriodEnd")), null));
+        var left = credits.AmountValue("monthlyCredits");
+        if (credits.DecimalValue("monthlyCreditsGranted") is > 0 and var granted)
+            snapshot.Windows.Add(new("monthly", Msg.Of("window.monthly"), (double)((1 - left / granted) * 100), Parse.Iso(plan?.Str("currentPeriodEnd")), null));
         // 套餐里的不能写成美元：1 Credit 折成多少用量，随模型变化。另购和赠送的，官方客户端的 `/usage` 写成美元。
-        if (plan is not null) snapshot.Balances.Add(new(Msg.Of("provider.commandcode.monthly"), Parse.Credits(left) + " Credits", null));
-        var (purchased, free) = (credits.Num("purchasedCredits") ?? 0, credits.Num("freeCredits") ?? 0);
+        if (plan is not null)
+        {
+            snapshot.Balances.Add(new(Msg.Of("provider.commandcode.monthly"), Parse.Credits((double)left) + " Credits", null));
+            snapshot.QuotaBalances.Add(new("included", "credits", left, Parse.Iso(plan?.Str("currentPeriodEnd"))));
+        }
+        var (purchased, free) = (credits.DecimalValue("purchasedCredits") ?? 0, credits.DecimalValue("freeCredits") ?? 0);
+        if (credits.Get("purchasedCredits") != null) snapshot.QuotaBalances.Add(new("topped_up", "USD", purchased));
+        if (credits.Get("freeCredits") != null) snapshot.QuotaBalances.Add(new("granted", "USD", free));
         snapshot.Balances.Add(new(Msg.Of("provider.commandcode.purchased"), Usd((decimal)purchased), null));
         if (free > 0) snapshot.Balances.Add(new(Msg.Of("provider.commandcode.free"), Usd((decimal)free), null));
-        snapshot.Amounts.AddRange([new("USD", "topped_up", purchased), new("USD", "granted", free)]);
+        snapshot.Amounts.AddRange([new("USD", "topped_up", (double)purchased), new("USD", "granted", (double)free)]);
         return snapshot;
     }
 

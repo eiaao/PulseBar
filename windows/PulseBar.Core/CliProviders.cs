@@ -166,12 +166,13 @@ static class GrokCliProvider
             snapshot.Windows.Add(new("credits", period?.Str("type") switch { "USAGE_PERIOD_TYPE_WEEKLY" => Msg.Of("window.weekly"), "USAGE_PERIOD_TYPE_MONTHLY" => Msg.Of("window.monthly"), _ => QuotaWindow.LabelFor(seconds) }, used, end, seconds));
         }
         // 美分；是 0 时整个对象可能写成 `{}`。预付余额按记账习惯可能是负数，官方客户端显示时都取绝对值。
-        double? Dollars(string field) => config?.Get(field) is { } cents ? Math.Abs(cents.Num("val") ?? 0) / 100 : null;
-        static string Usd(double value) => Parse.Money((decimal)value, "USD");
+        decimal? Dollars(string field) => config?.Get(field) is { } cents ? Math.Abs(cents.DecimalValue("val") ?? 0) / 100 : null;
+        static string Usd(decimal value) => Parse.Money(value, "USD");
         if (Dollars("prepaidBalance") is { } prepaid)
         {
             snapshot.Balances.Add(new(Msg.Of("provider.xai.prepaid"), Usd(prepaid), null));
-            snapshot.Amounts.Add(new("USD", "topped_up", prepaid));
+            snapshot.Amounts.Add(new("USD", "topped_up", (double)prepaid));
+            snapshot.QuotaBalances.Add(new("topped_up", "USD", prepaid));
         }
         // 上限是 0 就是没开按量付费。
         if (Dollars("onDemandCap") is > 0 and var cap && Dollars("onDemandUsed") is { } spent) snapshot.Balances.Add(new(Msg.Of("provider.grokcli.onDemand"), $"{Usd(spent)} / {Usd(cap)}", null));
@@ -224,25 +225,27 @@ static class QoderProvider
         var usage = reply.Get("response")?.Get("usage");
         var snapshot = new ProviderSnapshot(null, now);
         // `ring` 为空的不画环，也就不记历史：加量包和专用资源包是一次买断的点数，不按周期重置，只列数字。
-        void Add(string? ring, Msg name, double total, double left)
+        void Add(string? ring, Msg name, decimal total, decimal left)
         {
             if (total <= 0) return;
             var used = total - left;
-            if (ring is not null) snapshot.Windows.Add(new(ring, name, used / total * 100, null, null));
-            snapshot.Balances.Add(new(Msg.Of("provider.copilot.used", ("name", name)), $"{Parse.Credits(used)} / {Parse.Credits(total)} Credits", null));
+            var expires = ring == "plan" ? Parse.Millis(usage?.Num("expiresAt")) : null;
+            if (ring is not null) snapshot.Windows.Add(new(ring, name, (double)(used / total * 100), null, null) { ExpiresAt = expires });
+            snapshot.QuotaBalances.Add(new(ring == "plan" ? "included" : "total", "credits", left, ExpiresAt: expires));
+            snapshot.Balances.Add(new(Msg.Of("provider.copilot.used", ("name", name)), $"{Parse.Credits((double)used)} / {Parse.Credits((double)total)} Credits", null));
         }
         // 服务器没给 `used` 时 CLI 会补成 0，所以看 `remaining`。
-        if (usage?.Get("userQuota") is { } plan) Add("plan", Msg.Of("window.plan"), plan.Number("total"), plan.Number("remaining"));
+        if (usage?.Get("userQuota") is { } plan) Add("plan", Msg.Of("window.plan"), plan.AmountValue("total"), plan.AmountValue("remaining"));
         // 团队共用的。`cap` 是个人上限，剩余看共用的还剩多少；总量和官方面板一样算。
         if (usage?.Get("orgResourcePackage") is { } shared)
         {
-            var left = Available(shared) ? shared.Number("remaining") : 0;
-            Add("organization", Msg.Of("provider.qoder.organization"), shared.Number("used") + left, left);
+            var left = Available(shared) ? shared.AmountValue("remaining") : 0;
+            Add("organization", Msg.Of("provider.qoder.organization"), shared.AmountValue("used") + left, left);
         }
-        if (usage?.Get("addOnQuota") is { } addOn) Add(null, Msg.Of("provider.qoder.addOn"), addOn.Number("total"), addOn.Number("remaining"));
+        if (usage?.Get("addOnQuota") is { } addOn) Add(null, Msg.Of("provider.qoder.addOn"), addOn.AmountValue("total"), addOn.AmountValue("remaining"));
         var packages = usage?.Items("dedicatedResourcePackages").Where(Available).Select(p => (Name: p.Need("name"), Item: p)).ToList() ?? [];
         foreach (var (i, (name, item)) in packages.Index())
-            Add(null, name.Length == 0 ? Msg.Of("provider.qoder.package", ("number", i + 1)) : Msg.Quoted(packages.Count(p => p.Name == name) > 1 ? $"{name} {i + 1}" : name), item.Number("total"), item.Number("remaining"));
+            Add(null, name.Length == 0 ? Msg.Of("provider.qoder.package", ("number", i + 1)) : Msg.Quoted(packages.Count(p => p.Name == name) > 1 ? $"{name} {i + 1}" : name), item.AmountValue("total"), item.AmountValue("remaining"));
         return snapshot.Balances.Count > 0 ? (snapshot, usage?.Str("userId")) : throw Cli.NoQuota("Qoder");
         static bool Available(JsonElement e) => e.Bool("available") ?? throw new FormatException("available");
     }

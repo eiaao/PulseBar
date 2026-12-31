@@ -11,6 +11,15 @@ static partial class KeyProviders
 {
     static Msg KeyRejected(string provider) => Msg.Of("provider.keyRejected", ("provider", provider));
     internal static double Number(this JsonElement e, string field) => e.Num(field) ?? throw new FormatException(field);
+    /// 金额和积分从 JSON 数值或十进制字符串直接读，不经过 double 或界面格式。
+    internal static decimal? DecimalValue(this JsonElement e, string field) => e.Get(field) switch
+    {
+        null => null,
+        { ValueKind: JsonValueKind.Number } v when v.TryGetDecimal(out var d) => d,
+        { ValueKind: JsonValueKind.String } v when decimal.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) => d,
+        _ => throw new FormatException(field),
+    };
+    internal static decimal AmountValue(this JsonElement e, string field) => e.DecimalValue(field) ?? throw new FormatException(field);
     static JsonElement Part(this JsonElement e, string field) => e.Get(field) ?? throw new FormatException(field);
     static string Usd(decimal value) => Parse.Money(value, "USD");
     /// `medium` 写成 `Medium`。
@@ -33,14 +42,15 @@ static partial class KeyProviders
         if (root.Number("code") is var code && code != 0 || root.Get("data") is not { } data)
             throw new ProviderException(Reply("Kimi Open Platform", Msg.Of("provider.minimax.statusCode", ("code", code))));
         var currency = region == "china" ? "CNY" : "USD";
-        string Amount(string field) => Parse.Money((decimal)data.Number(field), currency);
-        var available = data.Number("available_balance");
+        string Amount(string field) => Parse.Money(data.AmountValue(field), currency);
+        var available = data.AmountValue("available_balance");
         return new(null, now)
         {
             Balances = [new(Msg.Of("provider.mimo.available"), Amount("available_balance"), Msg.Of("provider.moonshot.cashAndVoucher", ("cash", Amount("cash_balance")), ("voucher", Amount("voucher_balance"))))],
             Notes = available > 0 ? [] : [Msg.Of("provider.moonshot.unavailable")],
             // 欠费的现金不能和代金券相加，所以只记可用余额一笔。
-            Amounts = [new(currency, "total", available)],
+            Amounts = [new(currency, "total", (double)available)],
+            QuotaBalances = [new("total", currency, available)],
         };
     }
 
@@ -87,9 +97,10 @@ static partial class KeyProviders
         var snapshot = new ProviderSnapshot(null, now);
         void Add(string kind, string label, string total, string used)
         {
-            var (all, spent) = ((decimal)data.Number(total), (decimal)data.Number(used));
+            var (all, spent) = (data.AmountValue(total), data.AmountValue(used));
             snapshot.Balances.Add(new(Msg.Of(label), Usd(all - spent), Msg.Of("provider.openrouter.totalAndUsed", ("total", Usd(all)), ("used", Usd(spent)))));
             snapshot.Amounts.Add(new("USD", kind, (double)(all - spent)));
+            snapshot.QuotaBalances.Add(new(kind, "USD", all - spent));
         }
         Add("topped_up", "provider.openrouter.balance", "total_credits", "total_usage");
         // 赠送的额度，单独一池；没有就不返回。
@@ -135,7 +146,7 @@ static partial class KeyProviders
         var (total, used) = (quota.Number("total_credits"), quota.Number("used_credits"));
         return new(PlanName(root.Need("plan_code")), now)
         {
-            Windows = [new("plan", Msg.Of("window.plan"), total > 0 ? used / total * 100 : 100, end, (end - start).TotalSeconds)],
+            Windows = [new("plan", Msg.Of("window.plan"), total > 0 ? used / total * 100 : 100, end, (end - start).TotalSeconds) { Measured = total > 0 }],
             Notes = root.Bool("auto_renew") == true ? [] : [Msg.Of("provider.mimo.noAutoRenew")],
         };
     }
@@ -146,11 +157,13 @@ static partial class KeyProviders
         foreach (var info in root.Part("balance_infos").EnumerateArray())
         {
             var currency = info.Need("currency");
-            decimal N(string field) => (decimal)info.Number(field);
+            decimal N(string field) => info.AmountValue(field);
             string Amount(decimal value) => Parse.Money(value, currency);
             var (cash, gift, frozen, credit) = (N("cash_balance"), N("gift_balance"), N("frozen_balance"), N("credit_available"));
             // 官方的总额加回了冻结部分，能用的要减掉它。
-            snapshot.Balances.Add(new(Msg.Of("provider.mimo.available"), Amount(N("total_available") - frozen), Msg.Of("provider.mimo.cashAndGift", ("cash", Amount(cash)), ("gift", Amount(gift)))));
+            var available = N("total_available") - frozen;
+            snapshot.QuotaBalances.Add(new("total", currency, available));
+            snapshot.Balances.Add(new(Msg.Of("provider.mimo.available"), Amount(available), Msg.Of("provider.mimo.cashAndGift", ("cash", Amount(cash)), ("gift", Amount(gift)))));
             // 授信和现金记在一起：只花授信额度也算花费。冻结不算花费，所以这里不减。
             snapshot.Amounts.AddRange([new(currency, "topped_up", (double)(cash + credit)), new(currency, "granted", (double)gift)]);
             // 可用余额还受这两项影响，不写明就和上面两笔对不上。
@@ -175,7 +188,7 @@ static partial class KeyProviders
 
     public static ProviderSnapshot ReadOllama(JsonElement root, DateTimeOffset now)
     {
-        var (included, purchased) = (root.Part("included"), (decimal)root.Part("purchased").Number("balance_usd"));
+        var (included, purchased) = (root.Part("included"), root.Part("purchased").AmountValue("balance_usd"));
         var snapshot = new ProviderSnapshot(null, now) { Amounts = [new("USD", "topped_up", (double)purchased)] };
         if (included.Get("session") is { } session)
         {
@@ -184,13 +197,15 @@ static partial class KeyProviders
             snapshot.Windows.AddRange([new("5h", Msg.Of("window.fiveHour"), 100 - session.Number("remaining_percent"), Parse.Iso(session.Str("resets_at")), 5 * 3600),
                 new("weekly", Msg.Of("window.weekly"), 100 - weekly.Number("remaining_percent"), Parse.Iso(weekly.Str("resets_at")), 7 * 86400)]);
         }
-        else if (included.Number("allowance_usd") is > 0 and var allowance) // 没有套餐额度的账号，额度是 0，不画环
+        else if (included.AmountValue("allowance_usd") is > 0 and var allowance) // 没有套餐额度的账号，额度是 0，不画环
         {
-            var (left, period) = (included.Number("balance_usd"), included.Part("period"));
+            var (left, period) = (included.AmountValue("balance_usd"), included.Part("period"));
             DateTimeOffset? from = Parse.Iso(period.Str("from")), until = Parse.Iso(period.Str("until"));
-            snapshot.Windows.Add(new("monthly", Msg.Of("window.monthly"), (1 - left / allowance) * 100, until, (until - from)?.TotalSeconds));
-            snapshot.Balances.Add(new(Msg.Of("provider.ollama.included"), Usd((decimal)left), Msg.Of("provider.ollama.allowance", ("amount", Usd((decimal)allowance)))));
+            snapshot.Windows.Add(new("monthly", Msg.Of("window.monthly"), (double)((1 - left / allowance) * 100), until, (until - from)?.TotalSeconds));
+            snapshot.QuotaBalances.Add(new("included", "USD", left, until));
+            snapshot.Balances.Add(new(Msg.Of("provider.ollama.included"), Usd(left), Msg.Of("provider.ollama.allowance", ("amount", Usd(allowance)))));
         }
+        snapshot.QuotaBalances.Add(new("topped_up", "USD", purchased));
         snapshot.Balances.Add(new(Msg.Of("provider.ollama.purchased"), Usd(purchased), null));
         return snapshot;
     }
@@ -219,10 +234,11 @@ static partial class KeyProviders
                 else snapshot.Windows.Add(new($"{id}-{period}", label, window.Number("usedPercent"), Parse.Iso(window.Str("windowEnd")), seconds));
             }
         // 只有组织的管理员能看到。
-        if (root.Num("extraUsageBalanceCents") is { } cents)
+        if (root.DecimalValue("extraUsageBalanceCents") is { } cents)
         {
             snapshot.Balances.Add(new(Msg.Of("provider.factory.extraUsage"), Usd((decimal)cents / 100), null));
-            snapshot.Amounts.Add(new("USD", "topped_up", cents / 100));
+            snapshot.Amounts.Add(new("USD", "topped_up", (double)(cents / 100)));
+            snapshot.QuotaBalances.Add(new("topped_up", "USD", cents / 100));
         }
         return snapshot;
     }
@@ -261,6 +277,7 @@ static partial class KeyProviders
             var label = type == "subscription" ? Msg.Of("window.plan") : Msg.Of("provider.stepfun.otherBucket", ("type", type));
             if (number > 1) label = Msg.Of("provider.stepfun.numbered", ("name", label), ("number", number));
             snapshot.Windows.Add(new(number == 1 ? type : $"{type}-{number}", label, bucket.Number("used_percent"), Parse.Millis(bucket.Num("resets_at_ms")), null) { ExpiresAt = Parse.Millis(expires) });
+            snapshot.QuotaBalances.Add(new("total", "credits", bucket.AmountValue("remaining"), Parse.Millis(bucket.Num("resets_at_ms")), Parse.Millis(expires)));
             snapshot.Balances.Add(new(label, Credits(bucket.Number("remaining")), Msg.Of("provider.stepfun.totalAndExpiry", ("total", Credits(bucket.Number("total"))), ("date", Beijing(expires)))));
         }
         if (quota.Bool("allowed") == false) snapshot.Notes.Add(Msg.Of("provider.stepfun.blocked", ("reason", quota.Str("reason") ?? "—")));

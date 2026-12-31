@@ -4,28 +4,67 @@ using System.Text.Json.Serialization;
 
 namespace PulseBar;
 
-/// 给状态栏脚本读的 `status.json`，字段的定义见 docs/status-file.md，两端相同。
-/// 只有这里列出的内容会写进文件：来源写产品名，不写用户起的名字；错误只写种类，原文里可能有路径。没有值的字段不写。
+/// 给状态栏脚本和命令读的 v1 快照。只列出允许导出的字段，缺值仍省略。
 public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Source> Sources, StatusFile.TodayUsage? Today)
 {
-    /// `ReadAt`：这些额度是什么时候读到的；从没读到过时没有。
-    public sealed record Source(string Id, string Provider, string Name, long? ReadAt, SyncFailure? Error, List<Window> Windows);
-    public sealed record Window(string Id, string Name, int Remaining, long? ResetsAt);
+    public bool ResultScoped => true;
+    public sealed record Source(string Id, string Provider, string Name, long? ReadAt, SyncFailure? Error, List<Window> Windows,
+        bool Partial, bool? LastKnown, List<Amount>? Balances);
+    public sealed record Window(string Id, string Name, int Remaining, long? ResetsAt, string? Period, long? ExpiresAt, bool? Measured);
+    public sealed record Amount(string Kind, string Unit, decimal Value, long? ResetsAt, long? ExpiresAt);
     public sealed record TodayUsage(string Date, long Tokens, long ReadAt);
 
-    /// 中文写成 `\u` 转义：Windows PowerShell 5.1 默认不按 UTF-8 读文件，这样也不会读乱。
+    /// 中文写成转义序列，Windows PowerShell 5.1 默认不按 UTF-8 读文件。
     public static readonly JsonSerializerOptions Format = new()
     {
         WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
-    /// 来源编号和同步时一样换成能外传的：早期版本添加的 WSL 来源，原来的编号里有用户名。
-    /// 时间都是 UTC 秒。`usageReadAt`：用量统计到什么时候；这次启动还没读完一轮时为空，不写今日用量。
-    public static StatusFile Build(string me, IEnumerable<QuotaEntry> entries, UsageSummary usage, DateTimeOffset? usageReadAt, DateTimeOffset now) => new(1, now.ToUnixTimeSeconds(),
-        [.. entries.Select(e => new Source(SyncId.Source(me, e.Id), e.Source.Info.Id, e.Source.Info.Name, e.State.Snapshot?.FetchedAt.ToUnixTimeSeconds(),
-            e.State.Error is null ? null : e.State.Failure ?? SyncFailure.Other,
-            // 别的电脑的结果，过了重置时间的窗口不写：脚本不知道它要等那台更新。
-            [.. (e.State.Snapshot?.Windows ?? []).Where(w => e.Merged?.ResultDevice is null || !(w.ResetsAt <= now)).Select(w => new Window(w.Id, w.Label.Short.Text, (int)Math.Round(w.Remaining, MidpointRounding.AwayFromZero), w.ResetsAt?.ToUnixTimeSeconds()))]))],
-        usageReadAt is { } at && usage.Today is { } today ? new(today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), usage.Totals(1).Tokens, at.ToUnixTimeSeconds()) : null);
+    public static StatusFile Build(string me, IEnumerable<QuotaEntry> entries, UsageSummary usage, DateTimeOffset? usageReadAt, DateTimeOffset now, bool includeBalances = false) =>
+        new(1, now.ToUnixTimeSeconds(), [.. entries.Select(e => Export(me, e, now, includeBalances))],
+            usageReadAt is { } at && usage.Today is { } today ? new(today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), usage.Totals(1).Tokens, at.ToUnixTimeSeconds()) : null);
+
+    static Source Export(string me, QuotaEntry e, DateTimeOffset now, bool includeBalances)
+    {
+        var s = e.State.Snapshot;
+        var provider = e.Source.Info;
+        var remote = e.Merged?.ResultDevice != null;
+        List<QuotaBalance> known = s?.QuotaBalances ?? [];
+        // 旧版 Ollama 只记录另购金额。月套餐的金额不能从百分比或显示文字倒算。
+        if (provider.Id == "ollama" && s != null && known.Count == 0 && s.Amounts.FirstOrDefault(a => a is { Kind: "topped_up", Currency: "USD" }) is { } paid)
+            known = [new("topped_up", "USD", (decimal)paid.Value)];
+        List<Amount> amounts = !includeBalances || remote ? [] :
+            [.. known.Where(a => a.Unit is "USD" or "CNY" or "EUR" or "credits" && a.Kind is "total" or "included" or "topped_up" or "granted")
+                .Select(a => new Amount(a.Kind, a.Unit, a.Value, a.ResetsAt?.ToUnixTimeSeconds(), a.ExpiresAt?.ToUnixTimeSeconds()))];
+        // 读数和详情同源。保留待刷新窗口的原始位置与期限，让离线命令在查询时重新判断时效。
+        var windows = e.Readings(now);
+        var partial = remote || s?.Notes.Count > 0 || amounts.Count < known.Count || amounts.Count < s?.Balances.Count ||
+            provider.Id == "ollama" && windows.Any(w => w.Id == "monthly") && !amounts.Any(a => a.Kind == "included");
+
+        return new(SyncId.Source(me, e.Id), provider.Id, provider.Name, s?.FetchedAt.ToUnixTimeSeconds(),
+            e.State.Error is null ? null : e.State.Failure ?? SyncFailure.Other, [.. windows.Select(ExportWindow)],
+            partial, e.Merged?.IsStale == true ? true : null, amounts.Count > 0 ? amounts : null);
+    }
+
+    static Window ExportWindow(QuotaWindow w)
+    {
+        var period = w.Label.Key?.Split('.').Last() switch
+        {
+            "fiveHour" => "5h", "weekly" => "week", "monthly" => "month", "daily" => "day", "plan" => "plan",
+            "hours" when w.DurationSeconds is > 0 and var seconds && Math.Round(seconds / 3600, MidpointRounding.AwayFromZero) is >= 1 and <= 23 and var h => $"{h}h",
+            _ => null,
+        };
+        // 自定义额度池、对方机器传来的原文都不透传。固定窗口保留脚本所用的老编号及本地化短名。
+        var id = w.Id switch
+        {
+            "5h" or "five_hour" or "weekly" or "week" or "monthly" or "month" or "daily" or "day" or "primary" or "secondary" or "plan" or "subscription" or "organization" or
+            "credits" or "mcp" or "window" or "model:opus" or "model:sonnet" or "addon" => w.Id,
+            _ => "pool-" + SyncId.Hash(w.Id)[..12],
+        };
+        var name = w.Label.Key?.StartsWith("window.", StringComparison.Ordinal) == true && w.Label.Short.IsKnown &&
+            w.Label.Args.All(a => a.Name == "hours" && int.TryParse(a.Value.Text, out _)) ? w.Label.Short.Text : period ?? id;
+        return new(id, name, (int)Math.Round(w.Remaining, MidpointRounding.AwayFromZero), w.ResetsAt?.ToUnixTimeSeconds(),
+            period, w.ExpiresAt?.ToUnixTimeSeconds(), w.Measured);
+    }
 }

@@ -191,7 +191,7 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Provider
     {
         var name = context.Source.Info.Name;
         try { return await context.Source.Info.Fetch(context); }
-        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException)
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or OverflowException)
         { throw Changed(Msg.Of("error.payload", ("what", Msg.Of("provider.payload.usage", ("provider", name))), ("problem", Problem(e)))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ProviderException(Msg.From(e)); }
     }
@@ -516,8 +516,11 @@ static class CodexProvider
         if (usage.Get("credits") is { } credits)
         {
             if (credits.Bool("unlimited") == true) snapshot.Balances.Add(new("Credits", Msg.Of("provider.codex.creditsUnlimited"), null));
-            else if (credits.Bool("has_credits") == true && credits.Num("balance") is { } balance)
+            else if (credits.Bool("has_credits") == true && credits.DecimalValue("balance") is { } balance)
+            {
+                snapshot.QuotaBalances.Add(new("total", "credits", balance));
                 snapshot.Balances.Add(new("Credits", Math.Floor(balance).ToString("N0", CultureInfo.InvariantCulture), Msg.Of("provider.codex.creditsDetail")));
+            }
         }
         return snapshot;
     }
@@ -905,6 +908,7 @@ static partial class KeyProviders
         return new(null, now)
         {
             Balances = [new(Msg.Of("provider.deepseek.balance"), Amount(pick.Total), detail)],
+            QuotaBalances = [.. infos.Select(i => new QuotaBalance("total", i.Currency, i.Total))],
             // 充值和赠送分开记；接口没拆开时只记总额。
             Amounts = [.. infos.SelectMany(i => i is { Paid: { } p, Granted: { } g } ? new BalanceAmount[] { new(i.Currency, "topped_up", (double)p), new(i.Currency, "granted", (double)g) } : [new(i.Currency, "total", (double)i.Total)])],
             Notes = root.Bool("is_available") == false ? [Msg.Of("provider.deepseek.unavailable")] : [],

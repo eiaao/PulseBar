@@ -48,6 +48,10 @@ sealed class Settings
     public UpdateSettings Updates { get; set; } = new();
     /// 每次刷新后写一份 `status.json` 给状态栏脚本读。
     public bool StatusFile { get; set; }
+    // 旧设置缺少此项，不能在升级时扩大授权。
+    public bool StatusBalances { get; set; }
+    public StatusIdentity? StatusOwner { get; set; }
+    public bool StatusCleanupPending { get; set; }
 }
 
 /// 所有状态都在界面线程上读写；扫描、请求和读历史在后台跑。
@@ -93,6 +97,7 @@ sealed class AppState : ISyncHost, IDisposable
     static string Version { get; } = typeof(AppState).Assembly.GetName().Version!.ToString(3);
     /// 登录时打开、检查更新、额度提醒，在配置窗口的“通用”“关于与更新”“提醒”页里。
     public LoginItem Login { get; }
+    public CliRegistration Command { get; init; }
     public AppUpdater Updates { get; }
     public QuotaAlerts Alerts { get; }
     void SaveAndRedraw() { Save(); Changed?.Invoke(); }
@@ -123,9 +128,11 @@ sealed class AppState : ISyncHost, IDisposable
         usageReader = new(UsagePath, DevicesPath);
         // 演示和测试实例不发真通知，也不碰这台电脑的登录项。
         var isReal = directory == DefaultDirectory && !demo;
+        Command = isReal ? CliRegistration.Current() : new(AppContext.BaseDirectory, null);
         Login = new(isReal ? new RunKeyLogin(Environment.ProcessPath!) : new MemoryLogin());
         Alerts = new(settings.Alerts, isReal ? new ToastNotifier(directory) : new SilentNotifier(), () => Added, SaveAndRedraw);
         Updates = new(settings.Updates, AppVersion.Parse(Version)!, new VelopackEngine(), Save, Redraw, () => Application.Current.Shutdown()) { Demo = demo };
+        if (!WritesStatusFile && settings.StatusCleanupPending) UpdateStatusFile();
         timer.Tick += (_, _) => { RedrawReadings(); RefreshQuotas(false); _ = Updates.CheckIfDue(DateTimeOffset.Now); if (Age(usageTriedAt) >= TimeSpan.FromMinutes(RefreshMinutes)) _ = RefreshUsage(); if (Firewall != FirewallState.Open) _ = CheckFirewall(); };
     }
 
@@ -189,24 +196,69 @@ sealed class AppState : ISyncHost, IDisposable
     /// 上次没写成、没删掉的原因。
     public Msg? StatusFileError { get; private set; }
 
+    public bool ExportsBalances => settings.StatusFile && settings.StatusBalances;
+    bool saveStatusSettings;
+
+    void SaveStatusSettings()
+    {
+        saveStatusSettings = true;
+        Save();
+        saveStatusSettings = false;
+    }
+
     public bool WritesStatusFile
     {
         get => settings.StatusFile;
-        set { settings.StatusFile = value; Save(); UpdateStatusFile(); Changed?.Invoke(); }
+        set
+        {
+            if (value != settings.StatusFile)
+            {
+                settings.StatusFile = settings.StatusBalances = value;
+                settings.StatusCleanupPending = !value;
+                saveStatusSettings = true;
+            }
+            UpdateStatusFile();
+            Changed?.Invoke();
+        }
     }
 
-    /// 和面板上的卡片、信息条上的今日用量同一份数据。额度或用量变了就写；关着时不留文件。
-    /// 先后固定按添加顺序：脚本可能只取某家的第一个，不能随额度或拖动换成别的账号。
-    void UpdateStatusFile()
+    /// 开关先落盘，保证关掉后即使文件被占用，重启也会继续清理。普通刷新不扩大旧授权。
+    internal void UpdateStatusFile()
     {
-        if (Demo) return;
+        if (Demo || !WritesStatusFile && !settings.StatusCleanupPending && !saveStatusSettings) return;
         try
         {
-            if (WritesStatusFile) Write(StatusPath, StatusFile.Build(Sync.Me, Cards(Added), StripUsage, usageAt, DateTimeOffset.Now), StatusFile.Format);
-            else File.Delete(StatusPath);
+            if (saveStatusSettings) SaveStatusSettings();
+            if (WritesStatusFile)
+            {
+                // 脚本按添加顺序取同一厂商的多个账号，不随卡片拖动或剩余量排序。
+                var file = StatusFile.Build(Sync.Me, Cards(Added), StripUsage, usageAt, DateTimeOffset.Now, ExportsBalances);
+                settings.StatusOwner = StatusExport.Write(StatusPath, file);
+            }
+            else if (StatusExport.Remove(StatusPath, settings.StatusOwner))
+            {
+                settings.StatusOwner = null;
+                settings.StatusCleanupPending = false;
+            }
+            else
+            {
+                // 编辑过、已被替换或根本没有记录。保留提示，此后只看文件是否还在。
+                if (settings.StatusOwner != null)
+                {
+                    settings.StatusOwner = null;
+                    SaveStatusSettings();
+                }
+                StatusFileError = Msg.Of("settings.statusFile.unverified");
+                return;
+            }
+            SaveStatusSettings();
             StatusFileError = null;
         }
-        catch (Exception e) when (Expected(e)) { StatusFileError = Msg.From(e); }
+        catch (Exception e) when (Expected(e) || e is Win32Exception)
+        {
+            StatusFileError = WritesStatusFile ? Msg.Of("settings.statusFile.failed", ("reason", Msg.From(e))) :
+                settings.StatusOwner == null ? Msg.Of("settings.statusFile.unverified") : Msg.Of("settings.statusFile.retry", ("reason", Msg.From(e)));
+        }
     }
 
     public void RevealStatusFile() => Process.Start("explorer.exe", $"/select,\"{StatusPath}\"").Dispose();
@@ -408,7 +460,7 @@ sealed class AppState : ISyncHost, IDisposable
 
     public bool IsGrouped(QuotaEntry entry) => entry.Merged?.Members.Any(m => settings.QuotaGroups.ContainsKey(Name(m))) == true;
     static string Name(SyncMember m) => $"{m.Device} {m.Ref}";
-    void GroupsChanged() { Save(); usageRevision++; Changed?.Invoke(); }
+    void GroupsChanged() { Save(); usageRevision++; UpdateStatusFile(); Changed?.Invoke(); }
 
     public async Task JoinSync(SyncCode code) { await CheckFirewall(joining: true); await Sync.Join(code); await IdentifyAccounts(); }
 
