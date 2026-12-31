@@ -67,6 +67,7 @@ struct LinkedUsageCard: View {
             MiniMetricTile(label: t("usage.cacheRead"), tokens: totals.cacheRead, sub: "", accent: Theme.indigo)
             MiniMetricTile(label: t("usage.cacheWrite"), tokens: totals.cacheWrite, sub: "", accent: Theme.amber)
         }
+        if totals.tokens > 0 { UsageEfficiency(totals: totals) }
         if !period.models.isEmpty { models(period.models) }
         VStack(alignment: .leading, spacing: 3) {
             if !period.sources.isEmpty { Text(t("usage.linked.from", ["sources": period.sources.joined(separator: t("common.listSeparator"))])) }
@@ -101,6 +102,7 @@ struct LinkedUsageCard: View {
         return VStack(spacing: 4) {
             ForEach(showsAllModels ? models : Array(models.prefix(Self.modelRows))) { model in
                 RankRow(title: model.title, totals: model.totals, ratio: model.totals.cost / maxCost, accent: accent) { EmptyView() }
+                    .hoverTip(UsageEfficiency.tip(model.totals))
             }
             if models.count > Self.modelRows {
                 Button { showsAllModels.toggle() } label: {

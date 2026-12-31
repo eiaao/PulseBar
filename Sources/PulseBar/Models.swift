@@ -130,6 +130,13 @@ enum MetricFormat {
     static func rpm(_ value: Double) -> String { String(format: "%.1f", value) }
     static func tpm(_ value: Double) -> String { tokens(Int(value.rounded())) }
 
+    /// 0…1 写成一位小数，不进位：没有全部命中就不写 100%。
+    static func hitRate(_ value: Double) -> String {
+        value > 0 && value < 0.001 ? "<0.1%" : String(format: "%.1f%%", (value * 1000 + 1e-9).rounded(.down) / 10)
+    }
+
+    static func speed(_ tokensPerSecond: Double) -> String { String(format: tokensPerSecond < 100 ? "%.1f tok/s" : "%.0f tok/s", tokensPerSecond) }
+
     static func percent(_ value: Double) -> String {
         "\(Int(value.rounded()))%"
     }

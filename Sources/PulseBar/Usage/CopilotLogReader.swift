@@ -75,7 +75,8 @@ enum CopilotLogReader {
             input: (usage.inputTokens ?? 0) - read - written, output: usage.outputTokens ?? 0, reasoning: usage.reasoningTokens,
             cacheRead: read, cacheWrite5m: written, cacheWrite1h: 0
         )
-        if let duration = usage.duration, let first = usage.outputTtftMs { event.setGeneration(duration - first) }
+        // 有推理时看不出它发没发回来；没发回来的话，是在第一个输出之前生成的。
+        if usage.reasoningTokens ?? 0 == 0, let duration = usage.duration, let first = usage.outputTtftMs { event.setGeneration(duration - first) }
         return event
     }
 

@@ -14,6 +14,14 @@ struct UsageTotals: Equatable, Sendable {
 
     var tokens: Int { input + output + cacheRead + cacheWrite }
 
+    /// 发给模型的内容里，有多少是从缓存读的，0…1。没有缓存记录时为 nil：日志分不出“没命中”和“不支持缓存”。
+    var cacheHitRate: Double? {
+        cacheRead + cacheWrite > 0 ? Double(cacheRead) / Double(input + cacheRead + cacheWrite) : nil
+    }
+
+    /// 每秒输出多少 token：先各自合计再相除，不是各次速度的平均。没有一次写了生成耗时时为 nil。
+    var outputSpeed: Double? { generationMs > 0 ? Double(timedOutput) / Double(generationMs) * 1000 : nil }
+
     enum PriceCoverage { case none, partial, full }
 
     /// 有多少用量能折算费用；没有用量时算 `full`。

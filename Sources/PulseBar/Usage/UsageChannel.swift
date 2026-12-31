@@ -63,8 +63,8 @@ enum UsageChannel: Hashable, Sendable {
 }
 
 extension UsageEvent {
-    /// 比这还快就不是边生成边传，而是攒好了一次发过来的：现在最快的推理服务每秒两三千 token。
-    private static let fastest = 5.0
+    /// 每毫秒输出的上限。比这还快就不是边生成边传，而是攒好了一次发过来的。OpenCode 自己算速度时也用每秒 3000。
+    private static let fastest = 3.0
 
     /// 从收到第一个 token 到收完用了多久；日志没写、或者不可能是生成耗时的，都算没有。`output` 要先填好。
     mutating func setGeneration(_ milliseconds: Double?) {

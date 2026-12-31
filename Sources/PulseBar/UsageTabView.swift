@@ -178,6 +178,7 @@ struct UsageTabView: View {
                     MiniMetricTile(label: t("usage.cacheRead"), tokens: totals.cacheRead, sub: "", accent: Theme.indigo)
                     MiniMetricTile(label: t("usage.cacheWrite"), tokens: totals.cacheWrite, sub: "", accent: Theme.amber)
                 }
+                if totals.tokens > 0 { UsageEfficiency(totals: totals) }
 
                 // 一列一周的活跃热力图
                 VStack(alignment: .leading, spacing: 8) {
@@ -445,9 +446,18 @@ struct UsageTabView: View {
 
 struct MiniMetricTile: View {
     let label: String
-    let tokens: Int
+    let text: String
+    let value: Double
     let sub: String
     let accent: Color
+
+    init(label: String, tokens: Int, sub: String, accent: Color) {
+        self.init(label: label, text: MetricFormat.tokens(tokens), value: Double(tokens), sub: sub, accent: accent)
+    }
+
+    init(label: String, text: String, value: Double, sub: String, accent: Color) {
+        (self.label, self.text, self.value, self.sub, self.accent) = (label, text, value, sub, accent)
+    }
 
     var body: some View {
         HStack {
@@ -459,7 +469,7 @@ struct MiniMetricTile: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
                     .frame(height: 10.5) // 标签缩小时，和旁边几格仍然一样高
-                RollingText(MetricFormat.tokens(tokens), value: tokens)
+                RollingText(text, value: value)
                     .font(.system(size: 14.5, weight: .heavy, design: .monospaced))
                     .monospacedDigit()
                     .lineLimit(1)
@@ -520,6 +530,7 @@ private struct ModelRankRow: View {
         ) {
             if showsSource { ProviderLogoBadge(providerID: row.source.brandID, size: 18) }
         }
+        .hoverTip(UsageEfficiency.tip(row.totals))
     }
 }
 

@@ -65,6 +65,12 @@ enum OpenCodeLogReader {
         // OpenCode 自己建的工作树都在它的数据目录里，算进所属的项目。
         let prefix = "'" + worktrees.replacing("'", with: "''") + "'"
         let directory = "CASE WHEN substr(s.directory, 1, length(\(prefix))) = \(prefix) THEN coalesce((SELECT worktree FROM project p WHERE p.id = s.project_id), s.directory) ELSE s.directory END"
+        // 推理没有发回来，或者只发了摘要时，推理 token 是在第一个 token 之前生成的，不能除以后面那段时间。判断办法和 OpenCode 自己的一样：
+        // 发回来的推理文字，每个推理 token 不到一个字符。只在库里数长度，内容不读出来。
+        let showsReasoning = """
+        coalesce(json_extract(m.data, '$.tokens.reasoning'), 0) <= (
+            SELECT total(length(json_extract(p.value, '$.text'))) FROM json_each(m.data, '$.content') p WHERE json_extract(p.value, '$.type') = 'reasoning')
+        """
         var queries: [String] = []
         if tables.contains("message") {
             queries.append("""
@@ -81,7 +87,7 @@ enum OpenCodeLogReader {
             queries.append("""
             SELECT m.time_updated, m.time_created, m.session_id, \(directory), CASE WHEN json_valid(m.data) THEN json_object(
                 'tokens', json_extract(m.data, '$.tokens'), 'model', json_extract(m.data, '$.model.id'), 'provider', json_extract(m.data, '$.model.providerID'),
-                'generation', json_extract(m.data, '$.time.streamed') - json_extract(m.data, '$.time.firstToken')) END
+                'generation', CASE WHEN \(showsReasoning) THEN json_extract(m.data, '$.time.streamed') - json_extract(m.data, '$.time.firstToken') END) END
             FROM session_message m LEFT JOIN session_v2 s ON s.id = m.session_id
             WHERE m.time_updated >= ? AND m.type IN ('assistant', 'compaction') AND (NOT json_valid(m.data) OR m.type = 'compaction' OR (
                 json_extract(m.data, '$.time.completed') IS NOT NULL AND json_extract(m.data, '$.model.providerID') IS NOT 'claude-agent'))
