@@ -32,7 +32,12 @@ sealed partial class SettingsWindow
         start.HorizontalAlignment = HorizontalAlignment.Left;
         groups.Add(Group(t("devices.off.title"), UI.V(12, Wrap(UI.Text(t("devices.off.detail"), 11.5, Theme.TextSecondary)), start),
             Row(t("devices.join.title"), t("devices.join.detail"), Controls.Push(t("devices.join"), () => EnterCode(t("devices.join.title"), t("devices.join.detail"), false)))));
+        groups.Add(Group(t("devices.this"), ScriptAliasRow()));
     }
+
+    /// 不开同步也能起：单机的 status.json 和命令行也用它。
+    FrameworkElement ScriptAliasRow() => Row(t("win.deviceAlias"), t("win.deviceAliasDetail"), UI.H(6, UI.Text(state.ScriptAlias(state.Sync.Me) ?? "—", 12, Theme.TextSecondary, mono: true),
+        UI.RoundButton(Icons.Edit, () => EnterScriptAlias(state.Sync.Me), t("win.deviceAliasEdit"))));
 
     void Running(List<UIElement?> groups)
     {
@@ -45,8 +50,7 @@ sealed partial class SettingsWindow
             Row(t("devices.code"), t("devices.codeDetail"), UI.H(8, UI.Text(code, 13, Theme.TextPrimary, FontWeights.SemiBold, mono: true), Copy(code, t("devices.copy")),
                 Controls.Push(t("devices.change"), () => EnterCode(t("devices.changeTitle"), t("devices.changeDetail"), true)))),
             Row(t("devices.name"), "", UI.H(6, UI.Text(sync.DeviceName, 12, Theme.TextSecondary), UI.RoundButton(Icons.Edit, EnterName, t("devices.rename")))),
-            Row(t("win.deviceAlias"), t("win.deviceAliasDetail"), UI.H(6, UI.Text(state.ScriptAlias(sync.Me) ?? "—", 12, Theme.TextSecondary, mono: true),
-                UI.RoundButton(Icons.Edit, () => EnterScriptAlias(sync.Me), t("win.deviceAliasEdit")))),
+            ScriptAliasRow(),
             Row(t("devices.address"), t("devices.addressDetail"), UI.H(6, UI.Text(address, 12, Theme.TextSecondary, mono: true), Copy(address, t("win.copyAddress"))))));
         var (devices, links, addresses) = (state.Devices, state.DeviceLinks, sync.Addresses);
         List<FrameworkElement> others = [.. devices.Select(d => DeviceRow(d, links.TryGetValue(d.Id, out var link) ? link : null)),
@@ -66,10 +70,12 @@ sealed partial class SettingsWindow
     FrameworkElement DeviceRow(SyncDevice d, SyncLink? link)
     {
         var state = link switch { null => t("devices.offline"), { State: SyncLinkState.Online } => t("devices.online"), { Problem: { } problem } => problem.Text, _ => t("devices.connecting") };
+        var id = SyncId.Machine(d.Os, d.Id);
+        var machine = this.state.ScriptAlias(d.Id) is { } alias ? $"{alias} ({id})" : id;
         var clock = Math.Abs(d.ClockOffset) > 300 ? Warning(t("devices.clock", ("count", Math.Round(Math.Abs(d.ClockOffset) / 60)))) : null;
         return UI.Between(Titled(Origin.Icon(d.Os), link?.State == SyncLinkState.Online ? Theme.Emerald : Theme.TextMuted, UI.Text(d.Title, 13, Theme.TextPrimary, FontWeights.Medium),
                 // 匿名机器号跟着设备名走，命令行里认机器不用设备名。
-                Wrap(UI.Text($"{state} · {SyncId.Machine(d.Os, d.Id)} · {UI.Ago(d.SyncedAt, DateTimeOffset.Now)}", 11, Theme.TextSecondary)), clock),
+                Wrap(UI.Text($"{state} · {machine} · {UI.Ago(d.SyncedAt, DateTimeOffset.Now)}", 11, Theme.TextSecondary)), clock),
             More((t("devices.rename"), () => EnterAlias(d)),
                 (t("win.deviceAliasEdit"), () => EnterScriptAlias(d.Id)),
                 (t("common.remove"), () => Sheets.Confirm(this, t("devices.removeTitle", ("device", d.Title)), t("devices.removeDetail"), t("common.remove"), () => Attempt(() => this.state.RemoveDevice(d))))), 12);

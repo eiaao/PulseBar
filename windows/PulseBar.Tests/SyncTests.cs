@@ -65,6 +65,7 @@ public sealed class SyncTests : ChineseTests
         Eq("零宽空格换空格", MachineAlias.Normalize("a\u200Bb"), "a b");
         Eq("段落符换空格", MachineAlias.Normalize("a\u2028b"), "a b");
         Eq("截到 32 个标量", MachineAlias.Normalize(new string('书', 40)), new string('书', 32));
+        Eq("第 32 个标量是空格时不留尾空格", MachineAlias.Normalize(new string('a', 31) + " b"), new string('a', 31));
         Eq("代理对按标量截", MachineAlias.Normalize(string.Concat(Enumerable.Repeat("😀", 40))), string.Concat(Enumerable.Repeat("😀", 32)));
         Assert.True(MachineAlias.Valid("mf") && MachineAlias.Valid("书房 \"PC\"") && MachineAlias.Valid(new string('书', 32)));
         Assert.False(MachineAlias.Valid("") || MachineAlias.Valid(new string('书', 33)) ||

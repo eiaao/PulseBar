@@ -72,10 +72,52 @@ public sealed class StatusExportTests : ChineseTests
         Assert.Contains("\"alias\": \"mf\"", Status());
         // 退出同步：远端别名都删掉，本机别名留着。
         state.SetMachineAlias("peer", "书房");
-        await state.LeaveSync();
+        await DevicesUpdated(state, state.LeaveSync);
         Assert.Null(state.ScriptAlias("peer"));
         Assert.Equal("mf", state.ScriptAlias(state.Sync.Me));
         Assert.Contains("\"alias\": \"mf\"", Status());
+    });
+
+    /// 等设备列表的变化处理完：先通知一次，后台重新合计完用量再通知一次。不等的话用量库还开着，临时目录删不掉。
+    static async Task DevicesUpdated(AppState state, Func<Task> change)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var count = 0;
+        state.Changed += () => { if (++count == 2) done.SetResult(); };
+        await change();
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    /// 设备列表变了，只留列表里的和本机的别名。
+    [Fact] public void DeviceChangesDropAliasesOfUnknownDevices() => SettingsWindowTests.OnWindowThread(async () =>
+    {
+        var data = Temp();
+        var known = new string('b', 32);
+        using (var store = new DeviceStore(Path.Combine(data, "devices.sqlite")))
+        {
+            var batch = new SyncBatch(store.NextPull(known));
+            batch.Add(new("h", new(null, [], []), new("u", [], [], 0, false), new("h", [], [], 0, false)));
+            store.Apply(batch, new(known, "Mac", "macos", "1", 0), 0, null, null, now, default);
+        }
+        using var state = new AppState(data) { WritesStatusFile = true };
+        state.SetMachineAlias(state.Sync.Me, "mf");
+        state.SetMachineAlias(known, "书房");
+        state.SetMachineAlias("old-group", "旧的");
+
+        await DevicesUpdated(state, () => state.Sync.Rename(known, "Mac mini"));
+        Assert.Equal(("mf", "书房", null), (state.ScriptAlias(state.Sync.Me), state.ScriptAlias(known), state.ScriptAlias("old-group")));
+    });
+
+    /// 启动时同步没打开成，设备列表还没读出来，不能当成都移除了。
+    [Fact] public void FailedResumeKeepsRemoteAliases() => SettingsWindowTests.OnWindowThread(async () =>
+    {
+        var data = Temp();
+        File.WriteAllText(Path.Combine(data, "settings.json"), """{"Sync":{"On":true}}""");
+        using var state = new AppState(data);
+        state.SetMachineAlias("peer", "书房");
+        await DevicesUpdated(state, state.Sync.Resume); // 没存过同步码
+        Assert.NotNull(state.Sync.Problem);
+        Assert.Equal("书房", state.ScriptAlias("peer"));
     });
 
     [Fact] public void NeverDeleteAnUnownedFile()

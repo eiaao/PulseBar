@@ -13,7 +13,7 @@ public static class MachineAlias
         if (string.IsNullOrEmpty(input)) return null;
         StringBuilder text = new();
         foreach (var r in input.EnumerateRunes()) text.Append(Bad(r) ? ' ' : r.ToString());
-        var trimmed = string.Concat(text.ToString().Trim().EnumerateRunes().Take(32));
+        var trimmed = string.Concat(text.ToString().Trim().EnumerateRunes().Take(32)).Trim();
         return trimmed.Length == 0 ? null : trimmed;
     }
 

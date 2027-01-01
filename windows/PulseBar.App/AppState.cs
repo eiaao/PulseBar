@@ -403,6 +403,9 @@ sealed class AppState : ISyncHost, IDisposable
         bool Known(string text) => text.Split(' ')[0] is var owner && (owner == Sync.Me || others.Contains(owner));
         var kept = settings.QuotaGroups.Where(g => Sync.IsOn && Known(g.Key) && (Known(g.Value) || ProviderInfo.All.Any(p => p.Id == g.Value.Split(' ')[0]))).ToDictionary();
         if (kept.Count < settings.QuotaGroups.Count) { settings.QuotaGroups = kept; Save(); }
+        // 不在列表里的电脑，脚本别名也不留。同步没打开成时列表可能还没读出来，先不清。
+        var aliases = settings.MachineAliases.Where(a => a.Key == Sync.Me || others.Contains(a.Key)).ToDictionary();
+        if (Sync.Problem is null && aliases.Count < settings.MachineAliases.Count) { settings.MachineAliases = aliases; Save(); UpdateStatusFile(); }
         // 正在看的那台被移除了，或者退出了同步。
         if (wanted.Scope.Device is { } shown && !(Sync.IsOn && shown == Sync.Me || others.Contains(shown))) wanted.Scope = UsageMerge.Scope.All;
         _ = TotalUsage();
