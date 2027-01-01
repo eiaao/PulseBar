@@ -403,7 +403,7 @@ struct SyncTests {
                 let tokens: [SQLiteConnection.Value] = [.int(Int64(e.input)), .int(Int64(e.output)), .int(e.reasoning.map(Int64.init))]
                 let values = text + tokens + [.int(0), .int(0), .int(0)]
                 try old.db.run("""
-                INSERT INTO usage_events VALUES ('claude','l',?,?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO usage_events (source, log_id, event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h) VALUES ('claude','l',?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT DO UPDATE SET session_id=excluded.session_id, project=excluded.project, model=excluded.model,
                     service_tier=excluded.service_tier, input=excluded.input, output=excluded.output, reasoning=excluded.reasoning,
                     cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h
@@ -686,7 +686,7 @@ struct SyncCenterTests {
 
         func add(_ ids: [String]) throws {
             for id in ids {
-                try usage.db.run("INSERT INTO usage_events VALUES ('claude','l',?,1800000000000,'s',NULL,'m',NULL,1,2,NULL,3,4,5)", [.text(id)])
+                try usage.db.run("INSERT INTO usage_events (source, log_id, event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h) VALUES ('claude','l',?,1800000000000,'s',NULL,'m',NULL,1,2,NULL,3,4,5)", [.text(id)])
             }
         }
         func received() throws -> Set<String> {
@@ -860,7 +860,7 @@ struct SyncCenterTests {
     /// 正在看另一台的用量时，本机订阅的详情不受影响；移除那台后，和它有关的手动归卡也不留。
     @Test func theAppFollowsTheDevices() async throws {
         let machine = try Machine("a"), idB = String(repeating: "b", count: 32), now = Date()
-        try machine.usage.db.run("INSERT INTO usage_events VALUES ('claude','l','1',?,'s',NULL,'claude-opus-5-6',NULL,1,2,NULL,3,4,5)", [.int(now.milliseconds - 1000)])
+        try machine.usage.db.run("INSERT INTO usage_events (source, log_id, event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h) VALUES ('claude','l','1',?,'s',NULL,'claude-opus-5-6',NULL,1,2,NULL,3,4,5)", [.int(now.milliseconds - 1000)])
         let defaults = UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")!, quota = QuotaStore(defaults: defaults, directory: machine.home, historyStore: QuotaHistoryStore(databaseURL: machine.home.appending(path: "h.sqlite")))
         var snapshot = ProviderSnapshot(fetchedAt: now)
         snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 40, resetsAt: now + 86400, duration: 604_800)]
@@ -1172,7 +1172,7 @@ struct MergedQuotaTests {
         let card = try #require(merge([], [remote("r1", "claude", snapshot(97, at: now - 86400, resetsAt: now - 60))]).first)
         #expect(card.state.snapshot?.windows.isEmpty == true)
         #expect(card.merged?.expired.map(\.id) == ["weekly"])
-        #expect(card.tightestRemaining == nil)
+        #expect(card.tightestRemaining(at: now) == nil)
         #expect(card.historyWindows.map(\.id) == ["weekly"]) // 历史还在
         #expect(card.merged?.devices.map(\.isRecent) == [true]) // 额度旧，但机器在线
         #expect(card.staleAt == nil)
@@ -1520,7 +1520,7 @@ struct MergedQuotaTests {
         let store = try UsageStore(url: home.appending(path: "usage.sqlite")), devices = try DeviceStore(url: home.appending(path: "devices.sqlite"))
         let ts = now.milliseconds - 3_600_000
         for (id, output) in [("1", 10), ("2", 20)] {
-            try store.db.run("INSERT INTO usage_events VALUES ('claude','l',?,?,'s',NULL,'claude-opus-5-6',NULL,0,?,NULL,0,0,0)", [.text(id), .int(ts), .int(Int64(output))])
+            try store.db.run("INSERT INTO usage_events (source, log_id, event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h) VALUES ('claude','l',?,?,'s',NULL,'claude-opus-5-6',NULL,0,?,NULL,0,0,0)", [.text(id), .int(ts), .int(Int64(output))])
         }
         var batch = SyncBatch(from: SyncPull(state: nil, usage: .start, history: .start))
         let usage = ["claude", "0123456789abcdef"].map {
@@ -1545,15 +1545,15 @@ struct MergedQuotaTests {
         #expect(try await tokens(.device(me)) == 30)
         #expect(try await tokens(.device(other)) == 95)
         #expect(try await tokens(.members([SyncMember(device: me, ref: "claude"), SyncMember(device: other, ref: "claude")])) == 65)
-        #expect(try await reader.shares(fleet, scope: .all, since: 0) { _ in true } == [me: 10, other: 95])
+        #expect(try await reader.shares(fleet, scope: .all, since: 0) { _, _ in true } == [me: 10, other: 95])
         let rows = try await reader.summary(fleet, scope: .all, scannedAt: nil, now: now, calendar: .current).groups(last: 2)
         // 本机两份日志里的同一请求，时间分在边界两边：先去重再按时间筛。
         for (log, at, output) in [("x", ts - 100, 10), ("y", ts + 100, 20)] {
-            try store.db.run("INSERT INTO usage_events VALUES ('codex',?,'dup',?,'s',NULL,'gpt',NULL,0,?,NULL,0,0,0)", [.text(log), .int(at), .int(Int64(output))])
+            try store.db.run("INSERT INTO usage_events (source, log_id, event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h) VALUES ('codex',?,'dup',?,'s',NULL,'gpt',NULL,0,?,NULL,0,0,0)", [.text(log), .int(at), .int(Int64(output))])
         }
         let codex = UsageMerge.Scope.members([SyncMember(device: me, ref: "codex")])
-        let halves = try await reader.totals(of: [0..<ts, ts..<Int64.max].map { UsageStore.Span(range: $0) { _ in true } }, fleet, scope: codex)
-        let early = try await reader.totals(of: [UsageStore.Span(range: 0..<ts) { _ in true }], fleet, scope: codex)
+        let halves = try await reader.totals(of: [0..<ts, ts..<Int64.max].map { UsageStore.Span(range: $0) { _, _ in true } }, fleet, scope: codex)
+        let early = try await reader.totals(of: [UsageStore.Span(range: 0..<ts) { _, _ in true }], fleet, scope: codex)
         #expect(halves.map(\.tokens) == [0, 20] && early.map(\.tokens) == [0])
 
         // 对方发来这一版不认识的窗口名：按时长起名。

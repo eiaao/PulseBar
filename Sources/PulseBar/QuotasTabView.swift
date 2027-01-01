@@ -77,16 +77,21 @@ struct QuotasTabView: View {
         withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) { selectedID = id }
     }
 
-    /// 顶部一行：最先见底的那个窗口，以及出错的来源数。
+    /// 顶部一行：最先见底的那个窗口，以及本机有几个订阅要处理。
     private func summaryStrip(_ subs: [QuotaStore.Entry], now: Date) -> some View {
-        let first = subs.filter { $0.tightestRemaining != nil }.min { $0.tightestRemaining! < $1.tightestRemaining! }
-        let errors = state.entries.filter { $0.state.error != nil }.count
+        let first = subs.compactMap { entry in entry.tightestReading(at: now).map { (entry: entry, reading: $0) } }
+            .min { ($0.reading.state, $0.reading.window.remainingPercent) < ($1.reading.state, $1.reading.window.remainingPercent) }
+        let errors = state.settingsProblems(.subscriptions) // 点了去的是订阅页，只数那里能处理的
         return HStack(spacing: 7) {
-            if let first, let window = first.state.snapshot?.tightestWindow {
-                let status = QuotaStatus(remaining: window.remainingPercent)
+            if let first, first.reading.state != .current {
+                // 一个现在的值都没有：写明是上次的，不当成现在剩余最少的。
+                Image(systemName: "clock.arrow.circlepath").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textMuted)
+                Text(AppState.QuotaSlot(entry: first.entry, reading: first.reading).summary(at: now)).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).lineLimit(1).minimumScaleFactor(0.7)
+            } else if let first {
+                let window = first.reading.window, status = QuotaStatus(remaining: window.remainingPercent)
                 Image(systemName: status.symbol).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(status.color)
                 Text(t("quota.tightest")).font(.system(size: 10.5)).foregroundStyle(Theme.textSecondary).fixedSize()
-                Text(t("quota.tightestWindow", ["source": first.title, "window": window.label.short])).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1).minimumScaleFactor(0.8)
+                Text(t("quota.tightestWindow", ["source": first.entry.name, "window": window.label.short])).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1).minimumScaleFactor(0.8)
                 RollingText(QuotaFormat.percent(window.remainingPercent), value: window.remainingPercent).font(.system(size: 10.5, weight: .bold, design: .monospaced)).foregroundStyle(Theme.textPrimary)
             } else {
                 Image(systemName: "hourglass").font(.system(size: 10.5)).foregroundStyle(Theme.textMuted)
@@ -182,7 +187,7 @@ struct BalanceRow: View {
             ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(entry.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
+                    Text(entry.cardName).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textPrimary).lineLimit(1)
                     if showsOrigin, let merged = entry.merged { OriginLabel(merged: merged).layoutPriority(1) } // 昵称太长时截昵称
                 }
                 Text(subtitle)
@@ -238,11 +243,12 @@ private struct QuotaDetailView: View {
             header
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
-                    if let error = entry.state.error { errorCard(error) }
+                    if let problem = entry.readingProblem { errorCard(problem) }
                     if let merged = entry.merged {
                         if let problem = merged.localProblem {
                             note(t("quota.localProblem", ["reason": problem, "device": merged.resultDevice?.title ?? ""]), symbol: "exclamationmark.triangle.fill", tint: Theme.amber)
                         }
+                        ForEach(Array(merged.otherProblems.enumerated()), id: \.offset) { note("\($0.element.device) · \($0.element.reason.text)", symbol: "exclamationmark.triangle", tint: Theme.textSecondary) }
                         if !merged.expired.isEmpty { note(t("quota.expired", ["device": merged.resultDevice?.title ?? ""]), symbol: "clock.arrow.circlepath", tint: Theme.textSecondary) }
                     }
                     if let snapshot {
@@ -317,7 +323,7 @@ private struct QuotaDetailView: View {
             ProviderLogoBadge(providerID: entry.descriptor.brandID, size: 20)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 5) {
-                    Text(entry.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
+                    Text(entry.cardName).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textPrimary)
                     if let plan = entry.state.snapshot?.plan {
                         Text(plan).font(.system(size: 8.5, weight: .bold, design: .monospaced)).foregroundStyle(Theme.textSecondary)
                             .padding(.horizontal, 4).padding(.vertical, 1)
@@ -373,16 +379,24 @@ private struct QuotaDetailView: View {
 
     /// 左边是圆环，右边每个额度一行。
     private func hero(_ snapshot: ProviderSnapshot) -> some View {
-        let rings = snapshot.windowLayout.ringWindows
-        return HStack(spacing: 14) {
-            ConcentricRings(windows: rings, brandID: entry.descriptor.brandID, size: rings.count > 2 ? 84 : 74, showPace: true, now: now)
+        let rings = snapshot.windowLayout(at: now).ringWindows, isCurrent = entry.isCurrent(at: now)
+        return VStack(alignment: .leading, spacing: 9) {
+            if !isCurrent, snapshot.windows.contains(where: { $0.expiryUnknown != true && entry.reading(of: $0, at: now)?.state == .lastKnown }) {
+                note(t("quota.lastKnown", ["ago": QuotaFormat.shortAgo(snapshot.fetchedAt, now: now)]), symbol: "clock.arrow.circlepath", tint: Theme.textSecondary)
+            }
+            windows(snapshot, rings: rings, isCurrent: isCurrent).staleDimmed(!isCurrent)
+        }
+        .instrumentCard(padding: 12, cornerRadius: 12)
+    }
+
+    private func windows(_ snapshot: ProviderSnapshot, rings: [QuotaWindow], isCurrent: Bool) -> some View {
+        HStack(spacing: 14) {
+            ConcentricRings(windows: rings, brandID: entry.descriptor.brandID, size: rings.count > 2 ? 84 : 74, showPace: isCurrent, now: now)
                 .id(entry.id)
             VStack(spacing: 9) {
-                ForEach(snapshot.windows) { WindowBar(window: $0, now: now) }
+                ForEach(snapshot.windows) { WindowBar(window: $0, isCurrent: isCurrent, now: now) }
             }
         }
-        .staleDimmed(entry.staleAt != nil)
-        .instrumentCard(padding: 12, cornerRadius: 12)
     }
 
     private func resetCards(_ credits: [ResetCredit]) -> some View {
@@ -412,20 +426,23 @@ private struct QuotaDetailView: View {
                 }
             }
         }
-        .staleDimmed(entry.staleAt != nil)
+        .staleDimmed(!entry.isCurrent(at: now))
         .instrumentCard(padding: 12, cornerRadius: 12)
     }
 
     private func errorCard(_ error: LocalizedMessage) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        // 别的电脑上的，这里处理不了；写明是哪台。
+        let merged = entry.merged, source = merged == nil ? entry.id : merged!.problemSource
+        let text = [merged?.resultDevice?.title, error.text].compactMap(\.self).joined(separator: " · ")
+        return HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber).font(.system(size: 12))
             VStack(alignment: .leading, spacing: 6) {
-                Text(error.text).font(.system(size: 11)).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
-                if let wait = QuotaFormat.until(entry.state.retryAt, now: now) {
+                Text(text).font(.system(size: 11)).foregroundStyle(Theme.textPrimary).fixedSize(horizontal: false, vertical: true)
+                if let wait = QuotaFormat.until(source.flatMap { store.states[$0]?.retryAt }, now: now) {
                     Text(t("quota.retryIn", ["duration": wait])).font(.system(size: 10)).foregroundStyle(Theme.textMuted)
                 }
-                if entry.merged?.isRemote != true {
-                    Button(t("quota.handleError")) { SettingsWindow.show(.editSubscription(entry.id)) }
+                if let source {
+                    Button(t("quota.handleError")) { SettingsWindow.show(.editSubscription(source)) }
                         .controlSize(.small)
                 }
             }
@@ -478,7 +495,7 @@ private struct QuotaDetailView: View {
         let others = state.entries.filter { $0.id != entry.id && $0.source.providerID == entry.source.providerID }
         return Menu {
             ForEach(others) { other in
-                Button(t("quota.mergeWith", ["source": [other.title, other.merged?.devices.map(\.title).joined(separator: t("common.listSeparator"))].compactMap { $0 }.joined(separator: " · ")])) {
+                Button(t("quota.mergeWith", ["source": [other.cardName, other.merged?.devices.map(\.title).joined(separator: t("common.listSeparator"))].compactMap { $0 }.joined(separator: " · ")])) {
                     state.group(entry, with: other)
                 }
             }

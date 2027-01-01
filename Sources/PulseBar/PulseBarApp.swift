@@ -157,16 +157,16 @@ enum Snapshotter {
         save(UsageSourceEditor(state: state, existing: nil), to: outputDirectory.appendingPathComponent("usage_source_add.png"),
              size: NSSize(width: 440, height: 350))
         state.selectedTab = .usage
-        state.selectedRange = .today
+        state.usagePeriod = .recent(.today)
         save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("usage_today.png"))
-        state.selectedRange = .sevenDays
+        state.usagePeriod = .recent(.sevenDays)
         save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("usage_7d.png"))
         // 弹窗高度固定，下半部分单独截全。
         save(UsageTabView(state: state).background(Theme.canvasTop), to: outputDirectory.appendingPathComponent("usage_7d_full.png"),
              size: NSSize(width: 408, height: 1560))
 
         // 3. 用量页：30 天
-        state.selectedRange = .thirtyDays
+        state.usagePeriod = .recent(.thirtyDays)
         save(PopoverRootView(state: state), to: outputDirectory.appendingPathComponent("usage_30d.png"))
         // 只看用量最多的那个项目
         if let project = state.usage.projects(last: 30).first?.project {
@@ -179,11 +179,11 @@ enum Snapshotter {
             await state.refreshUsage()
         }
 
-        // 4. 配置窗口：各页和添加页，默认大小和最小窗口各一张；添加页再截一张全的
+        // 4. 配置窗口：各页和添加页，默认大小和最小窗口各一张；添加页和关于页再截一张全的
         for (destination, name) in SettingsPane.allCases.map({ (SettingsDestination.pane($0), $0.rawValue) }) + [(.addSubscription, "add")] {
             let router = SettingsRouter()
             router.open(destination)
-            for (suffix, size) in [("", NSSize(width: 740, height: 600)), ("_min", NSSize(width: 680, height: 460))] + (name == "add" ? [("_full", NSSize(width: 740, height: 1240))] : []) {
+            for (suffix, size) in [("", NSSize(width: 740, height: 600)), ("_min", NSSize(width: 680, height: 460))] + (["add", "about"].contains(name) ? [("_full", NSSize(width: 740, height: 1240))] : []) {
                 save(SettingsView(state: state, router: router), to: outputDirectory.appendingPathComponent("settings_\(name)\(suffix).png"), size: size)
             }
         }

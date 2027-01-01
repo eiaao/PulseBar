@@ -80,19 +80,26 @@ struct AboutPane: View {
                 }
             }
             SettingsGroup(title: t("settings.statusFile.group")) {
-                SettingsRow(title: t("settings.statusFile.title"), detail: t("settings.statusFile.detail")) {
+                SettingsRow(title: t("settings.statusFile.title"), detail: statusDetail) {
                     HStack(spacing: 8) {
-                        if state.writesStatusFile {
+                        if state.writesStatusFile || state.statusFileError != nil {
                             Button(t("settings.statusFile.reveal")) { NSWorkspace.shared.activateFileViewerSelecting([state.statusFileURL]) }.controlSize(.small).fixedSize()
                         }
                         Toggle(t("settings.statusFile.title"), isOn: $state.writesStatusFile).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
                 }
                 if let problem = state.statusFileError {
-                    SettingsProblem(text: t("settings.statusFile.failed", ["reason": problem])) {}
+                    SettingsProblem(text: problem.text) {}
                 }
+                CLISettingsRow()
             }
         }
+    }
+
+    private var statusDetail: String {
+        let balances = state.writesStatusFile && !state.includesStatusBalances
+            ? t("settings.statusFile.legacy") : t("settings.statusFile.quota")
+        return t("settings.statusFile.detail") + "\n" + balances
     }
 
     /// 长译文在窄窗口换行，保留完整链接名。
@@ -152,6 +159,36 @@ struct AboutPane: View {
             t("settings.update.available", ["version": version.text, "time": time])
         } else {
             t("settings.update.upToDate", ["time": time])
+        }
+    }
+}
+
+private struct CLISettingsRow: View {
+    @Environment(\.controlActiveState) private var controlActiveState
+    private let command = CLIRegistration()
+    @State private var state = CLIRegistration().state
+    @State private var failed = false
+
+    var body: some View {
+        SettingsRow(title: "pulsebar quota", detail: t("settings.cli.detail")) {
+            Button(state == .installed ? t("settings.cli.remove") : t("settings.cli.install")) {
+                do {
+                    if state == .installed { try command.remove() }
+                    else { try command.install() }
+                    failed = false
+                } catch {
+                    failed = true
+                }
+                state = command.state
+            }
+            .controlSize(.small).fixedSize()
+            .disabled(state == .conflict || state == .unavailable)
+        }
+        .task(id: controlActiveState) { state = command.state }
+        if state == .conflict {
+            SettingsProblem(text: t("settings.cli.conflict")) {}
+        } else if failed || state == .unavailable {
+            SettingsProblem(text: t("settings.cli.failed")) {}
         }
     }
 }

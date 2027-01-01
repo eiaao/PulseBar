@@ -1,0 +1,4 @@
+codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h age=38s machine=unknown
+claude-1 left 5h=91% reset=2h10m week=62% reset=4d2h age=38s machine=unknown
+codex-2 left week=70% reset=3d4h credits=127.5 age=38s machine=unknown
+deepseek-1 total=63.42 CNY age=38s machine=unknown

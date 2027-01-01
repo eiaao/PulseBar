@@ -11,11 +11,17 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
     let resetsAt: Date?
     /// 窗口长度（秒），用来算“是否超速”。厂商没给就留空，不猜。
     let duration: TimeInterval?
-    /// 额度到期作废的时间，和重置是两回事：到期后不会自动补满（阶跃 Step Plan）。只在本机显示，不同步。
+    /// 过了这个时间，读到的余量就作废，和重置是两回事：到期后不会自动补满。阶跃的点数、Qoder 的套餐有。
     var expiresAt: Date? = nil
+    /// 到期的是套餐，续费后还是这个窗口：历史照常记。一次发放的点数没有下一期，为 nil。
+    var renews: Bool? = nil
+    /// 该有到期时间却没有（厂商没给，或者旧版的电脑没传）：不能确认现在还能不能用。
+    var expiryUnknown: Bool? = nil
+    /// 没有有效的总量时为 false，百分比只是占位：不当成读数，也不记历史。MiMo 会写，其他厂商为 nil。
+    var measured: Bool? = nil
 
     /// 按周期重置的才记历史。一次发放、到期作废的点数没有下一期，只显示剩余和到期时间。
-    var isRecorded: Bool { resetsAt != nil || expiresAt == nil }
+    var isRecorded: Bool { measured != false && (resetsAt != nil || expiresAt == nil || renews == true) }
 
     var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
 
@@ -28,7 +34,7 @@ struct QuotaWindow: Codable, Equatable, Identifiable, Sendable {
     var isFiveHour: Bool { label.key.hasSuffix(".fiveHour") && duration.map(WindowNaming.isFiveHours) == true }
 
     func pace(now: Date = Date()) -> PaceInfo? {
-        guard let duration, duration > 0, let resetsAt else { return nil }
+        guard measured != false, let duration, duration > 0, let resetsAt else { return nil }
         let left = resetsAt.timeIntervalSince(now)
         guard left > 0, left <= duration else { return nil }
         let expected = (duration - left) / duration * 100
@@ -47,7 +53,10 @@ extension QuotaWindow {
             usedPercent: c.decode(Double.self, forKey: .usedPercent),
             resetsAt: c.decodeIfPresent(Date.self, forKey: .resetsAt),
             duration: duration,
-            expiresAt: c.decodeIfPresent(Date.self, forKey: .expiresAt)
+            expiresAt: c.decodeIfPresent(Date.self, forKey: .expiresAt),
+            renews: c.decodeIfPresent(Bool.self, forKey: .renews),
+            expiryUnknown: c.decodeIfPresent(Bool.self, forKey: .expiryUnknown),
+            measured: c.decodeIfPresent(Bool.self, forKey: .measured)
         )
     }
 }
@@ -70,6 +79,7 @@ struct Balance: Codable, Equatable, Identifiable, Sendable {
     let detail: LocalizedMessage?
 }
 
+/// 金额和积分从接口、缓存到脚本导出都用十进制，只有记录走势图时才转成 Double。
 /// 按量付费账户里一笔余额的数值，用来记录每日花费。
 struct BalanceAmount: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
@@ -78,7 +88,17 @@ struct BalanceAmount: Codable, Equatable, Sendable {
 
     let currency: String
     let kind: Kind
-    let value: Double
+    let value: Decimal
+}
+
+/// 可直接读到的剩余数值。和花费统计分开，不能把累计消费、授信或本地化文本当成余额。
+struct QuotaBalance: Codable, Equatable, Sendable {
+    enum Kind: String, Codable { case total, toppedUp = "topped_up", granted, included }
+    let kind: Kind
+    let unit: String
+    let value: Decimal
+    var resetsAt: Date?
+    var expiresAt: Date?
 }
 
 struct ProviderSnapshot: Codable, Equatable, Sendable {
@@ -101,6 +121,8 @@ struct ProviderSnapshot: Codable, Equatable, Sendable {
     var accountKey: String? = nil
     /// 有按量付费余额的厂商才给；旧缓存里没有这一项。
     var balanceAmounts: [BalanceAmount]? = nil
+    /// 仅在余额和花费的口径不同时单独存，包括非货币积分。旧缓存没有。
+    var quotaBalances: [QuotaBalance]? = nil
 
     /// 这次没读到重置卡：同一账号的沿用上次成功的结果，读取时间也不变。
     mutating func keepResets(from previous: ProviderSnapshot?) {
@@ -108,14 +130,7 @@ struct ProviderSnapshot: Codable, Equatable, Sendable {
         (resetCredits, resetsReadAt) = (previous.resetCredits, previous.resetsReadAt)
     }
 
-    /// 剩余最少的窗口。
-    var tightestWindow: QuotaWindow? {
-        windows.min { $0.remainingPercent < $1.remainingPercent }
-    }
-
-    var windowLayout: QuotaWindowLayout {
-        QuotaWindowLayout.build(from: windows)
-    }
+    func windowLayout(at now: Date) -> QuotaWindowLayout { QuotaWindowLayout.build(from: windows, at: now) }
 }
 
 // MARK: - 5 小时 / 周限额智能配对布局
@@ -157,7 +172,7 @@ struct QuotaWindowLayout: Equatable, Sendable {
 
     private enum Kind { case fiveHour, weekly, other }
 
-    static func build(from windows: [QuotaWindow]) -> QuotaWindowLayout {
+    static func build(from windows: [QuotaWindow], at now: Date) -> QuotaWindowLayout {
         guard !windows.isEmpty else {
             return QuotaWindowLayout(mode: .list(primary: [], extras: []), ringWindows: [])
         }
@@ -204,11 +219,11 @@ struct QuotaWindowLayout: Equatable, Sendable {
                 if let fh = p.fiveHour { unpaired.append(fh) }
                 if let wk = p.weekly { unpaired.append(wk) }
             }
-            let sortedExtras = sortByTightest(unpaired)
+            let sortedExtras = unpaired.sorted { $0.tightness(at: now) < $1.tightness(at: now) }
             let pairWindows = completePairs.flatMap { [$0.fiveHour, $0.weekly].compactMap { $0 } }
             return QuotaWindowLayout(
                 mode: .multiPool(pools: completePairs, extras: sortedExtras),
-                ringWindows: selectRings(from: pairWindows + sortedExtras)
+                ringWindows: selectRings(from: pairWindows + sortedExtras, at: now)
             )
         }
 
@@ -219,7 +234,7 @@ struct QuotaWindowLayout: Equatable, Sendable {
                 if let extraFH = p.fiveHour { unpaired.append(extraFH) }
                 if let extraWK = p.weekly { unpaired.append(extraWK) }
             }
-            let sortedExtras = sortByTightest(unpaired)
+            let sortedExtras = unpaired.sorted { $0.tightness(at: now) < $1.tightness(at: now) }
             let rings = [fh, wk] + Array(sortedExtras.prefix(1))
             return QuotaWindowLayout(
                 mode: .paired(
@@ -235,10 +250,10 @@ struct QuotaWindowLayout: Equatable, Sendable {
         // 3. 没有同池的 5h+周 成对：保留原顺序前两项为主展示，其余按紧迫度排入 extras
         let primary = Array(windows.prefix(2))
         let primaryIDs = Set(primary.map(\.id))
-        let extras = sortByTightest(windows.filter { !primaryIDs.contains($0.id) })
+        let extras = windows.filter { !primaryIDs.contains($0.id) }.sorted { $0.tightness(at: now) < $1.tightness(at: now) }
         return QuotaWindowLayout(
             mode: .list(primary: primary, extras: extras),
-            ringWindows: selectRings(from: primary + extras)
+            ringWindows: selectRings(from: primary + extras, at: now)
         )
     }
 
@@ -281,13 +296,9 @@ struct QuotaWindowLayout: Equatable, Sendable {
         return name.lowercased().hasPrefix(prefix) && name.count > prefix.count ? String(name.dropFirst(prefix.count)) : name
     }
 
-    private static func sortByTightest(_ list: [QuotaWindow]) -> [QuotaWindow] {
-        list.sorted { $0.remainingPercent < $1.remainingPercent }
-    }
-
-    private static func selectRings(from windows: [QuotaWindow]) -> [QuotaWindow] {
+    private static func selectRings(from windows: [QuotaWindow], at now: Date) -> [QuotaWindow] {
         guard windows.count > 3 else { return windows }
-        let keep = Set(windows.sorted { $0.remainingPercent < $1.remainingPercent }.prefix(3).map(\.id))
+        let keep = Set(windows.sorted { $0.tightness(at: now) < $1.tightness(at: now) }.prefix(3).map(\.id))
         return windows.filter { keep.contains($0.id) }
     }
 }
@@ -436,6 +447,10 @@ struct ProviderDescriptor: Sendable {
     var keywords: [String] = []
     /// 添加时预先填好的刷新间隔（分钟），用户可以改；nil 表示跟随全局。
     var suggestedRefreshMinutes: Int? = nil
+    /// 哪些不重置的窗口该有到期时间；没有就不能当成现在的余量。
+    var needsExpiry: @Sendable (QuotaWindow) -> Bool = { _ in false }
+    /// 会写明百分比是不是占位；剩 0% 又没写的，是旧版的电脑传来的。
+    var marksMeasured = false
 
     var readsLocalLogin: Bool {
         if case .localCredential = access { return true }

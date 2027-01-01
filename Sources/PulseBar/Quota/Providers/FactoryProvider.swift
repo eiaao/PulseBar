@@ -71,7 +71,7 @@ struct FactoryProvider: QuotaProvider {
         if let cents = response.extraUsageBalanceCents {
             let dollars = Decimal(cents) / 100
             snapshot.balances.append(Balance(label: LocalizedMessage("provider.factory.extraUsage"), value: .verbatim(MoneyFormat.amount(dollars, currency: "USD")), detail: nil))
-            snapshot.balanceAmounts = [BalanceAmount(currency: "USD", kind: .toppedUp, value: Double(cents) / 100)]
+            snapshot.balanceAmounts = [BalanceAmount(currency: "USD", kind: .toppedUp, value: dollars)]
         }
         return snapshot
     }

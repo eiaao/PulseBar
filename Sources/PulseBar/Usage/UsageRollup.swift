@@ -8,7 +8,7 @@ import Foundation
 struct UsageRollup {
     static let quarter: Int64 = 900_000
     /// 表结构、触发器、计价公式或项目的归法变了就加一，已有的合计会全部重算。
-    private static let version = 6
+    private static let version = 7
 
     enum Kind {
         /// `usage.sqlite`：同一请求可能在几份日志里，只算 token 最多的一份。
@@ -79,6 +79,7 @@ struct UsageRollup {
             quarter INTEGER NOT NULL, device TEXT NOT NULL, source TEXT NOT NULL, n INTEGER NOT NULL,
             model TEXT, project TEXT, syncable INTEGER NOT NULL, requests INTEGER NOT NULL,
             input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cost REAL NOT NULL, unpriced INTEGER NOT NULL,
+            channel TEXT, timed_output INTEGER NOT NULL, generation_ms INTEGER NOT NULL,
             PRIMARY KEY (quarter, device, source, n)
         ) WITHOUT ROWID;
         CREATE TABLE \(schema).usage_dirty (device TEXT NOT NULL, source TEXT NOT NULL, quarter INTEGER NOT NULL, PRIMARY KEY (device, source, quarter)) WITHOUT ROWID;
@@ -121,11 +122,11 @@ struct UsageRollup {
 
     /// 从明细重算这一刻钟。在事务里调用。
     func recompute(_ item: Dirty, pricer: inout UsagePricer) throws {
-        struct Key: Hashable { let model: String?, project: String?, syncable: Bool }
+        struct Key: Hashable { let model: String?, project: String?, syncable: Bool, channel: String? }
         var cells: [Key: (requests: Int, totals: UsageTotals)] = [:]
         try events(item) { event in
             let totals = pricer.totals(of: event)
-            let key = Key(model: event.model, project: event.project, syncable: kind == .remote || SyncUsageRow(source: "", event: event).isValid)
+            let key = Key(model: event.model, project: event.project, syncable: kind == .remote || SyncUsageRow(source: "", event: event).isValid, channel: event.channel)
             cells[key, default: (0, UsageTotals())].requests += 1
             cells[key]!.totals += totals
         }
@@ -133,9 +134,10 @@ struct UsageRollup {
         try db.run("DELETE FROM \(schema).usage_quarters WHERE quarter=? AND device=? AND source=?", place)
         for (n, cell) in cells.enumerated() {
             let t = cell.value.totals
-            try db.run("INSERT INTO \(schema).usage_quarters VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", place + [
+            try db.run("INSERT INTO \(schema).usage_quarters VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", place + [
                 .int(Int64(n)), .text(cell.key.model), .text(cell.key.project), .int(cell.key.syncable ? 1 : 0), .int(Int64(cell.value.requests)),
                 .int(Int64(t.input)), .int(Int64(t.output)), .int(Int64(t.cacheRead)), .int(Int64(t.cacheWrite)), .double(t.cost), .int(Int64(t.unpricedTokens)),
+                .text(cell.key.channel), .int(Int64(t.timedOutput)), .int(Int64(t.generationMs)),
             ])
         }
         try db.run("DELETE FROM \(schema).usage_dirty WHERE device=? AND source=? AND quarter=?", [.text(item.device), .text(item.source), .int(item.quarter)])
@@ -146,12 +148,12 @@ struct UsageRollup {
         switch kind {
         case .local:
             try db.query("""
-            SELECT event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, project
+            SELECT event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, channel, generation_ms, project
             FROM \(schema).usage_events e INDEXED BY usage_events_ts WHERE ts >= ? AND ts < ? AND source = ? AND NOT \(Self.isLoser)
-            """, range) { body(UsageEvent(tokens: $0, project: UsageProject.root(of: $0.string(8)))) }
+            """, range) { body(UsageEvent(tokens: $0, project: UsageProject.root(of: $0.string(10)))) }
         case .remote:
             try db.query("""
-            SELECT event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h
+            SELECT event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, channel, generation_ms
             FROM \(schema).usage INDEXED BY usage_ts WHERE ts >= ? AND ts < ? AND source = ? AND device = ?
             """, range + [.text(item.device)]) { body(UsageEvent(tokens: $0, project: nil)) }
         }
@@ -159,9 +161,10 @@ struct UsageRollup {
 }
 
 extension UsageEvent {
-    /// 从第 `first` 列起依次是请求 ID、时间、模型和五项 token。
+    /// 从第 `first` 列起依次是请求 ID、时间、模型、五项 token、渠道和生成耗时。
     init(tokens row: SQLiteConnection.Row, first: Int32 = 0, project: String?) {
         self.init(id: row.string(first)!, ts: Int64(row.int(first + 1)), sessionID: "", project: project, model: row.string(first + 2),
-                  input: row.int(first + 3), output: row.int(first + 4), cacheRead: row.int(first + 5), cacheWrite5m: row.int(first + 6), cacheWrite1h: row.int(first + 7))
+                  input: row.int(first + 3), output: row.int(first + 4), cacheRead: row.int(first + 5), cacheWrite5m: row.int(first + 6), cacheWrite1h: row.int(first + 7),
+                  channel: row.string(first + 8), generationMs: row.optionalInt(first + 9))
     }
 }

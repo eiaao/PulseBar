@@ -86,6 +86,7 @@ final class DeviceStore {
         CREATE TABLE IF NOT EXISTS usage (
             device TEXT NOT NULL, source TEXT NOT NULL, event_id TEXT NOT NULL, ts INTEGER NOT NULL, model TEXT,
             input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL,
+            channel TEXT, generation_ms INTEGER,
             PRIMARY KEY (device, source, event_id)
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
@@ -100,6 +101,8 @@ final class DeviceStore {
             PRIMARY KEY (device, source, id)
         ) WITHOUT ROWID;
         """)
+        // 以前收到的行里没有渠道和耗时，对方也不会再发没变的行：游标清掉，下次从头拉一遍，收完才整个换上。
+        try db.addColumns(["channel TEXT", "generation_ms INTEGER"], to: "usage", then: "UPDATE devices SET usage_store=NULL, usage_next=0")
         try UsageRollup(db: db, kind: .remote).prepare()
     }
 
@@ -198,11 +201,13 @@ final class DeviceStore {
                 case let .put(r):
                     // 不用 REPLACE：它悄悄删掉旧行，触发器看不到旧的时间。
                     try db.run("""
-                    INSERT INTO usage VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET ts=excluded.ts, model=excluded.model, input=excluded.input, output=excluded.output,
-                        cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h
+                    INSERT INTO usage VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET ts=excluded.ts, model=excluded.model, input=excluded.input, output=excluded.output,
+                        cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h,
+                        channel=excluded.channel, generation_ms=excluded.generation_ms
                     """, [
                         .text(id), .text(r.source), .text(r.id), .int(r.ts), .text(r.model), .int(Int64(r.input)), .int(Int64(r.output)),
                         .int(Int64(r.cacheRead)), .int(Int64(r.cacheWrite5m)), .int(Int64(r.cacheWrite1h)),
+                        .text(r.channel), .int(r.generationMs.map(Int64.init)),
                     ])
                 case let .delete(key): try db.run("DELETE FROM usage WHERE device=? AND source=? AND event_id=?", [.text(id), .text(key.source), .text(key.id)])
                 }

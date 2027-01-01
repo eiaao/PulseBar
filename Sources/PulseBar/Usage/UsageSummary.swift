@@ -8,8 +8,19 @@ struct UsageTotals: Equatable, Sendable {
     /// 只含有价格的部分。
     var cost = 0.0
     var unpricedTokens = 0
+    /// 知道生成耗时的那些请求：一共输出多少、用了多少毫秒。
+    var timedOutput = 0
+    var generationMs = 0
 
     var tokens: Int { input + output + cacheRead + cacheWrite }
+
+    /// 发给模型的内容里，有多少是从缓存读的，0…1。没有缓存记录时为 nil：日志分不出“没命中”和“不支持缓存”。
+    var cacheHitRate: Double? {
+        cacheRead + cacheWrite > 0 ? Double(cacheRead) / Double(input + cacheRead + cacheWrite) : nil
+    }
+
+    /// 每秒输出多少 token：先各自合计再相除，不是各次速度的平均。没有一次写了生成耗时时为 nil。
+    var outputSpeed: Double? { generationMs > 0 ? Double(timedOutput) / Double(generationMs) * 1000 : nil }
 
     enum PriceCoverage { case none, partial, full }
 
@@ -19,7 +30,8 @@ struct UsageTotals: Equatable, Sendable {
     }
 
     mutating func negate() {
-        self = UsageTotals(input: -input, output: -output, cacheRead: -cacheRead, cacheWrite: -cacheWrite, cost: -cost, unpricedTokens: -unpricedTokens)
+        self = UsageTotals(input: -input, output: -output, cacheRead: -cacheRead, cacheWrite: -cacheWrite, cost: -cost, unpricedTokens: -unpricedTokens,
+                           timedOutput: -timedOutput, generationMs: -generationMs)
     }
 
     static func += (lhs: inout UsageTotals, rhs: UsageTotals) {
@@ -29,6 +41,8 @@ struct UsageTotals: Equatable, Sendable {
         lhs.cacheWrite += rhs.cacheWrite
         lhs.cost += rhs.cost
         lhs.unpricedTokens += rhs.unpricedTokens
+        lhs.timedOutput += rhs.timedOutput
+        lhs.generationMs += rhs.generationMs
     }
 }
 
@@ -40,6 +54,7 @@ struct UsagePricer {
         var totals = UsageTotals(
             input: event.input, output: event.output, cacheRead: event.cacheRead, cacheWrite: event.cacheWrite5m + event.cacheWrite1h
         )
+        if let time = event.generationMs { (totals.timedOutput, totals.generationMs) = (event.output, time) }
         if let model = event.model, prices[model] == nil { prices[model] = .some(UsagePricing.price(for: model)) }
         if let price = event.model.flatMap({ prices[$0] ?? nil }) { totals.cost = price.cost(of: event) } else { totals.unpricedTokens = totals.tokens }
         return totals
@@ -74,6 +89,7 @@ struct UsageSummary: Sendable {
         let day: Int
         let source: UsageSource
         let model: String?
+        var channel = UsageChannel.unrecorded
     }
 
     struct ProjectKey: Hashable, Sendable {
@@ -115,10 +131,10 @@ struct UsageSummary: Sendable {
         return Array(result.suffix(count))
     }
 
-    /// 部分来源、部分模型的每日用量，键是当天零点；没有用量的日子不在里面。`sources` 为 nil 时算全部来源。
-    func daily(sources: Set<String>? = nil, calendar: Calendar, includes: (String?) -> Bool) -> [Date: UsageTotals] {
+    /// 部分来源、部分模型和渠道的每日用量，键是当天零点；没有用量的日子不在里面。`sources` 为 nil 时算全部来源。
+    func daily(sources: Set<String>? = nil, calendar: Calendar, includes: (String?, UsageChannel) -> Bool) -> [Date: UsageTotals] {
         var result: [Date: UsageTotals] = [:]
-        for (key, totals) in cells where sources?.contains(key.source.id) != false && includes(key.model) {
+        for (key, totals) in cells where sources?.contains(key.source.id) != false && includes(key.model, key.channel) {
             result[calendar.startOfDay(for: days[key.day]), default: UsageTotals()] += totals
         }
         return result

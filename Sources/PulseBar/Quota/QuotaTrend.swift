@@ -373,6 +373,6 @@ extension UsageTotals {
     func divided(by points: Double) -> UsageTotals {
         func part(_ value: Int) -> Int { Int((Double(value) / points).rounded()) }
         return UsageTotals(input: part(input), output: part(output), cacheRead: part(cacheRead), cacheWrite: part(cacheWrite),
-                           cost: cost / points, unpricedTokens: part(unpricedTokens))
+                           cost: cost / points, unpricedTokens: part(unpricedTokens), timedOutput: part(timedOutput), generationMs: part(generationMs))
     }
 }

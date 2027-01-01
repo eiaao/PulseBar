@@ -9,7 +9,7 @@ enum UsageLink {
     private static let tools: [String: UsageSource.Kind] = ["antigravity": .agy, "copilot": .copilot]
 
     /// 算用量时属于哪个系列；同一系列的两个订阅关联同一个来源，同一批 token 会算两次。
-    /// Kimi Code 套餐和 Kimi 开放平台卖的是同一批模型，从日志分不出花的是哪个。
+    /// Kimi Code 套餐和 Kimi 开放平台卖的是同一批模型，除了 OpenCode，从日志分不出花的是哪个。
     static func family(_ providerID: String) -> String? {
         switch providerID {
         case "claude", "codex", "antigravity", "copilot", "glm", "kimi", "minimax", "deepseek", "xai", "mistral", "stepfun", "mimo", "sakana": providerID
@@ -39,7 +39,11 @@ enum UsageLink {
             guard let family = family(source.providerID) else { continue }
             let linkable = linkable(source.providerID, usage)
             let wanted = source.usageSourceIDs.map { ids in linkable.filter { ids.contains($0.id) } } ?? defaults(source, linkable)
-            result[source.id] = wanted.map(\.id).filter { taken[family, default: []].insert($0).inserted }
+            result[source.id] = wanted.filter { usage in
+                // OpenCode 写了渠道，同一系列的两家各算各的；用户明确选过时看不出渠道的也算，那就只能归一家。
+                let owner = usage.kind == .opencode && source.usageSourceIDs == nil ? "channel:\(source.providerID)" : family
+                return taken[family]?.contains(usage.id) != true && taken[owner, default: []].insert(usage.id).inserted
+            }.map(\.id)
         }
         return result
     }
@@ -56,7 +60,12 @@ enum UsageLink {
         return name[(name.lastIndex(of: "/").map { max(start, name.index(after: $0)) } ?? start)...]
     }
 
-    /// `windowID` 为 nil 时看整个订阅。模型名未知的只有 Codex 和 Copilot 能确定归属。
+    /// 模型是这家的，渠道也对得上。
+    static func includes(model: String?, channel: UsageChannel, providerID: String, windowID: String?) -> Bool {
+        channel.belongs(to: providerID) && includes(model: model, providerID: providerID, windowID: windowID)
+    }
+
+    /// 只看模型。`windowID` 为 nil 时看整个订阅。模型名未知的只有 Codex 和 Copilot 能确定归属。
     static func includes(model: String?, providerID: String, windowID: String?) -> Bool {
         let window = windowID?.lowercased() ?? ""
         // Copilot CLI 花的是高级请求（AI Credits）那份额度，不是聊天和代码补全的。

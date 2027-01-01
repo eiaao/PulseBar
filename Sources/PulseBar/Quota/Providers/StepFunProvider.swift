@@ -16,7 +16,8 @@ struct StepFunProvider: QuotaProvider {
         options: [],
         toolCandidates: [],
         apiHost: "api.stepfun.com",
-        keywords: ["阶跃星辰", "Step Plan"] // i18n:allow
+        keywords: ["阶跃星辰", "Step Plan"], // i18n:allow
+        needsExpiry: { _ in true }
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {
@@ -43,7 +44,7 @@ struct StepFunProvider: QuotaProvider {
             struct Bucket: Decodable {
                 let type: String
                 /// 单位是 Credit，整数字符串。
-                let total, remaining: FlexNumber
+                let total, remaining: FlexDecimal
                 let used_percent: Double
                 /// 不重置时是 null。
                 let resets_at_ms: Double?
@@ -70,6 +71,7 @@ struct StepFunProvider: QuotaProvider {
         if buckets.isEmpty { throw ProviderError.vendor(LocalizedMessage(hasWindows ? "provider.stepfun.windowsUnsupported" : "provider.stepfun.noPlan")) }
 
         var snapshot = ProviderSnapshot(plan: response.plan.name.map(Self.shortName), fetchedAt: now)
+        snapshot.quotaBalances = []
         var seen: [String: Int] = [:]
         for bucket in buckets {
             // 加油包可以买几个，同类的从第二个起加序号。
@@ -78,8 +80,10 @@ struct StepFunProvider: QuotaProvider {
             let name = bucket.type == "subscription" ? LocalizedMessage("window.plan") : LocalizedMessage("provider.stepfun.otherBucket", ["type": bucket.type])
             let label = number == 1 ? name : LocalizedMessage("provider.stepfun.numbered", ["name": name, "number": number])
             let expiresAt = Date(timeIntervalSince1970: bucket.expires_at_ms / 1000)
+            let reset = bucket.resets_at_ms.map { Date(timeIntervalSince1970: $0 / 1000) }
+            snapshot.quotaBalances?.append(.init(kind: .total, unit: "credits", value: bucket.remaining.value, resetsAt: reset, expiresAt: expiresAt))
             snapshot.windows.append(QuotaWindow(id: number == 1 ? bucket.type : "\(bucket.type)-\(number)", label: label, usedPercent: bucket.used_percent,
-                                                resetsAt: bucket.resets_at_ms.map { Date(timeIntervalSince1970: $0 / 1000) }, duration: nil, expiresAt: expiresAt))
+                                                resetsAt: reset, duration: nil, expiresAt: expiresAt))
             snapshot.balances.append(Balance(label: label, value: .verbatim(Self.credits(bucket.remaining.value)),
                                              detail: LocalizedMessage("provider.stepfun.totalAndExpiry", ["total": Self.credits(bucket.total.value), "date": Self.beijing.string(from: expiresAt)])))
         }
@@ -99,7 +103,7 @@ struct StepFunProvider: QuotaProvider {
     }
 
     /// 官方价格页用 M（百万）写 Credit。
-    static func credits(_ value: Double) -> String {
+    static func credits(_ value: Decimal) -> String {
         (value / 1_000_000).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US"))) + "M"
     }
 

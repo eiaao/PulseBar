@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "resultScoped": true,
+  "writtenAt": 1799999995,
+  "sources": [
+    {
+      "provider": "claude",
+      "id": "private-claude",
+      "name": "private@example.invalid",
+      "partial": false,
+      "readAt": 1799999962,
+      "windows": [
+        {
+          "id": "5h",
+          "name": "private",
+          "period": "5h",
+          "remaining": 0,
+          "resetsAt": 1800000000
+        },
+        {
+          "id": "weekly",
+          "name": "private",
+          "period": "week",
+          "remaining": 55,
+          "resetsAt": 1800007200
+        }
+      ]
+    },
+    {
+      "provider": "codex",
+      "id": "private-codex",
+      "name": "private@example.invalid",
+      "partial": false,
+      "readAt": 1799999962,
+      "windows": [
+        {
+          "id": "primary",
+          "name": "private",
+          "period": "5h",
+          "remaining": 100,
+          "resetsAt": 1800000120
+        }
+      ],
+      "error": "network",
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "credits",
+          "value": 12.5
+        }
+      ]
+    },
+    {
+      "provider": "stepfun",
+      "id": "private-stepfun",
+      "name": "private@example.invalid",
+      "partial": false,
+      "readAt": 1799999962,
+      "windows": [
+        {
+          "id": "subscription",
+          "name": "private",
+          "period": "plan",
+          "remaining": 100,
+          "expiresAt": 1799999995
+        }
+      ],
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "credits",
+          "value": 33,
+          "expiresAt": 1799999995
+        }
+      ]
+    },
+    {
+      "provider": "deepseek",
+      "id": "private-deepseek",
+      "name": "private@example.invalid",
+      "partial": false,
+      "readAt": 1799998799,
+      "windows": [],
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "USD",
+          "value": 4.2
+        }
+      ]
+    },
+    {
+      "provider": "kimi",
+      "id": "private-kimi",
+      "name": "private@example.invalid",
+      "partial": false,
+      "windows": []
+    },
+    {
+      "provider": "codex",
+      "id": "private-second",
+      "name": "private@example.invalid",
+      "partial": true,
+      "readAt": 1799999962,
+      "windows": [
+        {
+          "id": "private-id",
+          "name": "private",
+          "period": "5h",
+          "remaining": 90
+        }
+      ]
+    },
+    {
+      "provider": "private",
+      "id": "private-private",
+      "name": "private@example.invalid",
+      "partial": false,
+      "windows": [],
+      "error": "private\nraw"
+    }
+  ],
+  "today": {
+    "date": "2027-01-15",
+    "tokens": 99999,
+    "readAt": 1799999950
+  }
+}

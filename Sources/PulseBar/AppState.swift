@@ -36,7 +36,17 @@ final class AppState {
 
     // MARK: - 界面状态
     var selectedTab: AppTab = .quotas
-    var selectedRange: UsageRange = .sevenDays
+    /// 用量页看哪段时间。
+    var usagePeriod: UsagePeriod = .recent(.sevenDays) {
+        didSet { if usagePeriod != oldValue { reloadPeriodSoon() } }
+    }
+    /// 近 18 周以外、或者不是到今天为止的，另外合计一份；`period` 说明是哪段的。
+    private var periodUsage: (period: UsagePeriod, summary: UsageSummary)?
+    /// 用量页显示的合计，和其中最后几天算在内。换了时间还没算好时为 nil。
+    var shownUsage: (summary: UsageSummary, days: Int)? {
+        if case let .recent(range) = usagePeriod { return (usage, range.dayCount) }
+        return periodUsage?.period == usagePeriod ? periodUsage.map { ($0.summary, $0.summary.days.count) } : nil
+    }
     /// 订阅详情里的用量看多久，切换订阅时不变。
     var detailRange: LinkedUsage.Range = .sevenDays
     /// 轮换到第几个来源，从它开始显示。
@@ -76,6 +86,15 @@ final class AppState {
             onMenuBarNeedsUpdate?()
         }
     }
+    /// 固定在状态栏里的窗口，按显示的先后。
+    var statusBarPins: [QuotaPin] {
+        didSet {
+            QuotaPin.save(statusBarPins, to: defaults)
+            onMenuBarNeedsUpdate?()
+        }
+    }
+    /// 重名的来源给过的编号。
+    private var quotaNames: QuotaNames
     /// 状态栏的用量只算本机；默认合计各台机器。
     var statusBarLocalOnly: Bool {
         didSet {
@@ -83,25 +102,28 @@ final class AppState {
             reloadUsageSoon()
         }
     }
-    /// 每次刷新后写一份 `status.json` 给状态栏脚本读；关掉时删掉它。
+    /// 每次刷新后写一份 `status.json` 给状态栏脚本读，关掉时只删除能确认由自己写出的文件。
     var writesStatusFile: Bool {
         didSet {
+            // 旧版明确承诺不导出余额。已有开关不自动扩权，用户重新打开后才写。
+            defaults.set(writesStatusFile, forKey: "pb.statusBalances")
             defaults.set(writesStatusFile, forKey: "pb.statusFile")
-            attemptStatusFile {
-                if writesStatusFile { try statusFile.write(to: statusFileURL) }
-                else if FileManager.default.fileExists(atPath: statusFileURL.path) { try FileManager.default.removeItem(at: statusFileURL) }
-            }
+            if oldValue && !writesStatusFile { defaults.set(true, forKey: Self.statusCleanupKey) }
+            updateStatusFile()
         }
     }
     /// 上次没写成、没删掉的原因。
     private(set) var statusFileError: LocalizedMessage?
     let statusFileURL: URL
+    var includesStatusBalances: Bool { writesStatusFile && defaults.bool(forKey: "pb.statusBalances") }
     /// 用户手动合并或拆开的卡片，只存在本机：来源 → 归卡用的键。
     private(set) var quotaGroups: [SyncMember: String]
+    /// 写进 status.json 的别名，只存在本机，不同步：设备 ID → 别名。
+    private(set) var machineAliases: [String: String]
     /// 菜单栏同时显示几个来源（1–5）。
     var menuBarCount: Int {
         didSet {
-            UserDefaults.standard.set(menuBarCount, forKey: "pb.menuBarCount")
+            defaults.set(menuBarCount, forKey: "pb.menuBarCount")
             restartCarouselTimer()
             onMenuBarNeedsUpdate?()
         }
@@ -109,14 +131,14 @@ final class AppState {
     /// 来源比显示数量多时，按间隔换下一组。
     var menuBarRotates: Bool {
         didSet {
-            UserDefaults.standard.set(menuBarRotates, forKey: "pb.menuBarRotates")
+            defaults.set(menuBarRotates, forKey: "pb.menuBarRotates")
             restartCarouselTimer()
             onMenuBarNeedsUpdate?()
         }
     }
     var carouselIntervalSeconds: Int {
         didSet {
-            UserDefaults.standard.set(carouselIntervalSeconds, forKey: "pb.carouselInterval")
+            defaults.set(carouselIntervalSeconds, forKey: "pb.carouselInterval")
             restartCarouselTimer()
         }
     }
@@ -145,6 +167,7 @@ final class AppState {
     }
     private static let usageAsOfKey = "pb.usageAsOf"
     private static let quotaGroupsKey = "pb.quotaGroups"
+    private static let machineAliasesKey = "pb.machineAliases"
     private static let timeZoneKey = "pb.timeZone"
     /// 已移除、统计还没删的来源。和扫描排队，免得正在跑的一轮又写回来。
     private var usageDeletions: [String] = []
@@ -178,21 +201,25 @@ final class AppState {
             let parts = item.key.split(separator: " ").map(String.init)
             groups[SyncMember(device: parts[0], ref: parts[1])] = item.value
         }
+        machineAliases = defaults.dictionary(forKey: Self.machineAliasesKey) as? [String: String] ?? [:]
         // 这台系统不认识的时区按跟随系统处理。
         timeZoneID = defaults.string(forKey: Self.timeZoneKey).flatMap { TimeZone(identifier: $0) == nil ? nil : $0 }
         statusBarItems = StatusBarItem.load(from: defaults)
+        statusBarPins = QuotaPin.load(from: defaults)
+        quotaNames = QuotaNames.load(from: defaults)
         appearanceMode = defaults.string(forKey: "pb.appearance").flatMap(AppearanceMode.init) ?? .system
         // 清除后存的是 JSON 的 null，和“从没设置过”区分开。
         hotKey = defaults.data(forKey: Self.hotKeyKey).map { try? JSONDecoder().decode(HotKey?.self, from: $0) } ?? .standard
 
-        let savedCount = UserDefaults.standard.integer(forKey: "pb.menuBarCount")
+        let savedCount = defaults.integer(forKey: "pb.menuBarCount")
         self.menuBarCount = MenuBarWindow.sizes.contains(savedCount) ? savedCount : 3
-        self.menuBarRotates = UserDefaults.standard.bool(forKey: "pb.menuBarRotates")
+        self.menuBarRotates = defaults.bool(forKey: "pb.menuBarRotates")
 
-        let savedCarousel = UserDefaults.standard.integer(forKey: "pb.carouselInterval")
+        let savedCarousel = defaults.integer(forKey: "pb.carouselInterval")
         self.carouselIntervalSeconds = savedCarousel > 0 ? savedCarousel : 6
 
         quotaStore.onChange = { [weak self] in
+            self?.rememberNames()
             self?.onMenuBarNeedsUpdate?()
             self?.updateStatusFile()
         }
@@ -202,6 +229,7 @@ final class AppState {
         self.sync.localState = { [weak self] in self?.localSyncState ?? SyncState(scannedAt: nil, sources: [], usage: []) }
         quotaStore.isSyncing = { [weak self] in self?.sync.isOn == true }
         self.sync.onChange = { [weak self] in self?.devicesChanged() }
+        if !writesStatusFile { updateStatusFile() } // 上次关闭时可能没有权限删除。
     }
 
     func start() {
@@ -324,6 +352,7 @@ final class AppState {
         let calendar = calendar ?? self.calendar
         let fleet = fleet, scope = usageScope, project = usageProject, statusScope: UsageMerge.Scope = statusBarLocalOnly && fleet.isSyncing ? .device(sync.me) : .all
         usageStatus = try await reader.status()
+        try await loadPeriod(reader, now: now, calendar: calendar)
         let shown = try await reader.summary(fleet, scope: scope, project: project, scannedAt: scannedAt(scope), now: now, calendar: calendar)
         let status = scope == statusScope && project == nil ? shown : try await reader.summary(fleet, scope: statusScope, scannedAt: scannedAt(statusScope), now: now, calendar: calendar)
         guard fleet.devices == self.fleet.devices else { return } // 期间移除了机器，后面那次会更新
@@ -332,6 +361,26 @@ final class AppState {
         usageRevision &+= 1
         onMenuBarNeedsUpdate?()
         updateStatusFile()
+    }
+
+    /// 选了本月、上月或自选日期时，按同样的电脑和项目合计那段时间。
+    private func loadPeriod(_ reader: UsageReader, now: Date, calendar: Calendar) async throws {
+        let period = usagePeriod, fleet = fleet, scope = usageScope, project = usageProject
+        if case .recent = period { return }
+        let summary = try await reader.summary(fleet, scope: scope, project: project, period: period, scannedAt: nil, now: now, calendar: calendar)
+        // 期间又切换了的话，后面那次会更新。
+        guard period == usagePeriod, scope == usageScope, project == usageProject, calendar.timeZone == self.calendar.timeZone, fleet.devices == self.fleet.devices else { return }
+        periodUsage = (period, summary)
+    }
+
+    private func reloadPeriodSoon() {
+        Task {
+            do {
+                try await loadPeriod(usageEngine().reader, now: Date(), calendar: calendar)
+            } catch {
+                lastError = LocalizedMessage("usage.updateFailed", ["reason": LocalizedMessage(error)])
+            }
+        }
     }
 
     /// 切换范围、收到别的机器的数据后，不重新扫描，只重新合计。
@@ -349,17 +398,18 @@ final class AppState {
     func usageCSV() async throws -> (name: String, data: Data) {
         // 先重新合计一遍，免得从上次刷新到现在的用量只出现在文件里、不在界面上。
         let reader = try usageEngine().reader
-        try await reloadUsage(reader)
-        let days = usage.days, count = selectedRange.dayCount, zone = calendar.timeZone
+        let now = Date(), calendar = calendar, period = usagePeriod, zone = calendar.timeZone
+        try await reloadUsage(reader, now: now, calendar: calendar)
         let devices = [(id: sync.me, name: sync.deviceName)] + sync.devices.map { (id: $0.id, name: $0.title) }
         let names = Dictionary(uniqueKeysWithValues: devices.map { device in
             let isUnique = devices.count { $0.name == device.name } == 1
             return (device.id, isUnique ? device.name : "\(device.name) (\(device.id.prefix(4)))")
         })
-        let rows = try await reader.export(fleet, scope: usageScope, project: usageProject, days: days, last: count, names: names)
+        let rows = try await reader.export(fleet, scope: usageScope, project: usageProject, period: period, now: now, calendar: calendar, names: names)
         let style = Date.ISO8601FormatStyle(timeZone: zone).year().month().day()
-        let period = Set([days[days.count - count], days.last!].map { $0.formatted(style) }).sorted().joined(separator: "_")
-        return ("PulseBar-\(period).csv", UsageExport.csv(rows, header: UsageExport.header, timeZone: zone))
+        let bounds = period.bounds(now: now, calendar: calendar)
+        let dates = Set([bounds.first, bounds.last].map { $0.noon(calendar).formatted(style) }).sorted().joined(separator: "_")
+        return ("PulseBar-\(dates).csv", UsageExport.csv(rows, header: UsageExport.header, timeZone: zone))
     }
 
     // MARK: - 几台机器
@@ -372,7 +422,7 @@ final class AppState {
     private func devicesChanged() {
         // 有机器移除了：算好的数据里有它的，不能再显示。
         let devices = Set(sync.devices.map(\.id)), known = devices.union([sync.me])
-        if !shownDevices.isSubset(of: devices) { (trends, usage, statusUsage) = ([:], .empty, .empty) }
+        if !shownDevices.isSubset(of: devices) { (trends, usage, statusUsage, periodUsage) = ([:], .empty, .empty, nil) }
         shownDevices = devices
         if sync.isOn { quotaStore.identifyAccounts() }
         // 移除的机器、退出以后的全部手动归卡都不留。
@@ -385,8 +435,12 @@ final class AppState {
             quotaGroups = kept
             saveGroups()
         }
+        let aliases = machineAliases.filter { known.contains($0.key) }
+        if aliases.count < machineAliases.count { saveAliases(aliases) }
         // 正在看的那台被移除了，或者退出了同步。
         if case let .device(id) = usageScope, id != sync.me || !sync.isOn, !sync.devices.contains(where: { $0.id == id }) { usageScope = .all }
+        rememberNames()
+        onMenuBarNeedsUpdate?()
         reloadUsageSoon()
     }
 
@@ -410,7 +464,12 @@ final class AppState {
     }
 
     /// 额度页的卡片，按订阅页上的顺序：同一账号只有一张，不管在几台机器上。没打开同步时就是本机的来源。
-    var entries: [QuotaStore.Entry] { merged(quotaStore.displayEntries) }
+    var entries: [QuotaStore.Entry] {
+        var entries = merged(quotaStore.displayEntries), names = quotaNames
+        let distinct = names.names(for: entries, order: quotaStore.sources.map(\.id))
+        for index in entries.indices { entries[index].distinctName = distinct[entries[index].id] }
+        return entries
+    }
 
     /// 打开同步时，和别的电脑上同一账号的合成一张。
     private func merged(_ local: [QuotaStore.Entry]) -> [QuotaStore.Entry] {
@@ -421,8 +480,8 @@ final class AppState {
 
     /// 用户没拖动过顺序时，剩余最少的在前；拖动过就完全按用户的。
     var subscriptionEntries: [QuotaStore.Entry] {
-        let entries = entries.filter { $0.kind == .subscription }
-        return quotaStore.displayOrder.isEmpty ? entries.sorted { ($0.tightestRemaining ?? 101) < ($1.tightestRemaining ?? 101) } : entries
+        let entries = entries.filter { $0.kind == .subscription }, now = Date()
+        return quotaStore.displayOrder.isEmpty ? entries.sorted { ($0.tightestRemaining(at: now) ?? 101) < ($1.tightestRemaining(at: now) ?? 101) } : entries
     }
     /// 余额和花费：各占一行，排在有窗口的后面。
     var moneyEntries: [QuotaStore.Entry] { entries.filter { $0.kind != .subscription } }
@@ -443,6 +502,19 @@ final class AppState {
         saveGroups()
     }
 
+    /// 留空就是清除。
+    func setMachineAlias(_ input: String, for device: String) {
+        var aliases = machineAliases
+        aliases[device] = StatusFile.Machine.alias(input)
+        saveAliases(aliases)
+        updateStatusFile()
+    }
+
+    private func saveAliases(_ aliases: [String: String]) {
+        machineAliases = aliases
+        defaults.set(aliases, forKey: Self.machineAliasesKey)
+    }
+
     private func saveGroups() {
         defaults.set(Dictionary(uniqueKeysWithValues: quotaGroups.map { ("\($0.key.device) \($0.key.ref)", $0.value) }), forKey: Self.quotaGroupsKey)
         usageRevision &+= 1
@@ -460,6 +532,13 @@ final class AppState {
     func linkedUsageSources(_ entry: QuotaStore.Entry) -> Set<SyncMember> {
         let links = entry.merged?.links ?? Set((quotaStore.usageLinks(usageSources)[entry.id] ?? []).map { SyncMember(device: sync.me, ref: SyncID.source(device: sync.me, local: $0)) })
         return links.intersection(fleet.sources.keys)
+    }
+
+    /// 其中用户在订阅里明确选过的，不是默认关联的。
+    private func chosenUsageSources(_ entry: QuotaStore.Entry) -> Set<SyncMember> {
+        let links = linkedUsageSources(entry)
+        guard let merged = entry.merged else { return entry.source.usageSourceIDs == nil ? [] : links }
+        return merged.chosenLinks.intersection(links)
     }
 
     /// 详情页的各期历史；几台机器合并的要等每日变化一起算好。
@@ -517,27 +596,29 @@ final class AppState {
     }
 
     private func addUsage(to data: inout QuotaTrendData, entry: QuotaStore.Entry, now: Date, calendar: Calendar) async throws {
-        let providerID = entry.source.providerID, sources = linkedUsageSources(entry), fleet = fleet
+        let providerID = entry.source.providerID, sources = linkedUsageSources(entry)
+        var fleet = fleet
+        fleet.chosen = chosenUsageSources(entry)
         guard !sources.isEmpty else { return }
         let reader = try usageEngine().reader
         // 过了零点或换了时区：用量也从请求的 UTC 时间重新分天，和额度用同一套零点。
         if usage.context != data.context { try await reloadUsage(reader, now: now, calendar: calendar) }
         // 有别的机器时，要先定下这张卡的范围再去重，不能从总合计里挑。
-        // 用量页正只看某一台、某个项目时，也不能用。
-        let isShared = fleet.hasRemote(in: .all) || usageScope != .all || usageProject != nil, scope = UsageMerge.Scope.members(sources)
+        // 用量页正只看某一台、某个项目时，也不能用。用户明确选过 OpenCode 时，看不出渠道的归法和用量页不同，也另算。
+        let isShared = fleet.hasRemote(in: .all) || fleet.chosen.contains { fleet.sources[$0]!.recordsChannel } || usageScope != .all || usageProject != nil, scope = UsageMerge.Scope.members(sources)
         let summary = isShared ? try await reader.summary(fleet, scope: scope, scannedAt: nil, now: now, calendar: calendar) : usage
         let displays = isShared ? nil : Set(sources.map { fleet.sources[$0]!.display.id })
         if fleet.hasRemote(in: scope) {
-            data.shares = try await reader.shares(fleet, scope: scope, since: data.days[0].milliseconds) { UsageLink.includes(model: $0, providerID: providerID, windowID: nil) }
+            data.shares = try await reader.shares(fleet, scope: scope, since: data.days[0].milliseconds) { UsageLink.includes(model: $0, channel: $1, providerID: providerID, windowID: nil) }
             data.waitingFor = waitingDevices(sources, fleet)
         }
         for windowID in entry.historyWindows.map(\.id) + [nil] {
-            let daily = summary.daily(sources: displays, calendar: calendar) { UsageLink.includes(model: $0, providerID: providerID, windowID: windowID) }
+            let daily = summary.daily(sources: displays, calendar: calendar) { UsageLink.includes(model: $0, channel: $1, providerID: providerID, windowID: windowID) }
             if !daily.isEmpty { data.usage[windowID ?? ""] = daily }
         }
         // 期间又换了时区或移除了机器时，手上的汇总对不上，后面那次更新会再来一遍。
         if summary.context == data.context {
-            data.linked = try await reader.linked(fleet, scope: scope, summary: summary, sources: displays) { UsageLink.includes(model: $0, providerID: providerID, windowID: nil) }
+            data.linked = try await reader.linked(fleet, scope: scope, summary: summary, sources: displays, providerID: providerID)
         }
 
         // 还要按时间段合计的 token：“1%”，和 5 小时窗口的每一轮。
@@ -554,7 +635,7 @@ final class AppState {
             }
         func span(_ start: Date, _ end: Date, _ windowID: String) -> UsageStore.Span {
             UsageStore.Span(range: start.milliseconds..<max(start.milliseconds, end.milliseconds)) {
-                UsageLink.includes(model: $0, providerID: providerID, windowID: windowID)
+                UsageLink.includes(model: $0, channel: $1, providerID: providerID, windowID: windowID)
             }
         }
         let totals = try await reader.totals(
@@ -649,14 +730,99 @@ final class AppState {
 
     // MARK: - 状态栏内容
 
-    /// 有剩余百分比的订阅来源，最紧的在前。
-    var menuBarEligibleEntries: [QuotaStore.Entry] {
-        subscriptionEntries.filter { entry in
-            guard entry.tightestRemaining != nil else { return false }
+    /// 状态栏里的一个额度位。
+    struct QuotaSlot {
+        /// 来源的称呼；不在了的用最近一次的。
+        var name: String { entry?.name ?? pin!.title }
+        /// 只有固定的窗口才可能没有：来源不在了。
+        let entry: QuotaStore.Entry?
+        /// 还没读到过，或者固定的窗口现在给不出来时为 nil。
+        let reading: WindowReading?
+        var pin: QuotaPin?
+        var problem: QuotaPin.Problem?
+    }
+
+    // MARK: 固定的窗口
+
+    /// 这个窗口固定了没有：编号变了、卡合并过，认的都是同一个。菜单打勾、新增、取消都看它。
+    func pins(of window: QuotaWindow, in entry: QuotaStore.Entry) -> [QuotaPin] {
+        statusBarPins.filter { entry.contains($0.source, me: sync.me) && $0.find(in: entry.historyWindows)?.id == window.id }
+    }
+
+    func unpin(_ pins: [QuotaPin]) {
+        let ids = Set(pins.map(\.id))
+        statusBarPins.removeAll { ids.contains($0.id) }
+    }
+
+    func pin(_ window: QuotaWindow, of entry: QuotaStore.Entry) {
+        guard pins(of: window, in: entry).isEmpty else { return }
+        statusBarPins.append(QuotaPin(source: entry.id, window: window.id, label: window.label, duration: window.duration, account: account(of: entry, source: entry.id),
+                                      provider: entry.source.providerID, title: entry.name))
+        rememberNames()
+    }
+
+    func movePin(_ id: String, by step: Int) {
+        guard let from = statusBarPins.firstIndex(where: { $0.id == id }), statusBarPins.indices.contains(from + step) else { return }
+        statusBarPins.swapAt(from, from + step)
+    }
+
+    /// 只有读本机登录的才比：填 key 的，标识是从 key 算的，换一把 key 还是同一个账号。
+    private func account(of entry: QuotaStore.Entry, source: UUID) -> String? {
+        entry.descriptor.readsLocalLogin ? entry.account(of: source, me: sync.me) : nil
+    }
+
+    /// 记住给过的编号；固定的跟着改名，以后来源删掉了还说得清是哪个。固定时还不知道账号的，知道了就补上。
+    private func rememberNames() {
+        var names = quotaNames
+        let entries = entries
+        _ = names.names(for: entries, order: quotaStore.sources.map(\.id))
+        if names != quotaNames {
+            quotaNames = names
+            names.save(to: defaults)
+        }
+        let updated = statusBarPins.map { pin in
+            guard let entry = entries.first(where: { $0.contains(pin.source, me: sync.me) }) else { return pin }
+            var pin = pin
+            pin.title = entry.name
+            pin.account = pin.account ?? account(of: entry, source: pin.source)
+            return pin
+        }
+        if updated != statusBarPins { statusBarPins = updated }
+    }
+
+    /// 固定的窗口现在的情况，和 `statusBarPins` 一一对应。
+    func pinnedSlots(at now: Date = Date()) -> [QuotaSlot] {
+        let entries = entries
+        return statusBarPins.map { pin in
+            guard let entry = entries.first(where: { $0.contains(pin.source, me: sync.me) }) else { return QuotaSlot(entry: nil, reading: nil, pin: pin, problem: .removed) }
+            if let old = pin.account, let new = account(of: entry, source: pin.source), old != new { return QuotaSlot(entry: entry, reading: nil, pin: pin, problem: .accountChanged) }
+            let window = pin.find(in: entry.historyWindows)
+            return QuotaSlot(entry: entry, reading: window.flatMap { entry.reading(of: $0, at: now) }, pin: pin, problem: window == nil && entry.state.snapshot != nil ? .windowMissing : nil)
+        }
+    }
+
+    // MARK: 自动挑选的
+
+    /// 读到过额度的订阅来源：现在的值在前，最紧的在前；上次的值、待刷新的依次排在后面。
+    func menuBarCandidates(at now: Date = Date()) -> [(entry: QuotaStore.Entry, reading: WindowReading)] {
+        subscriptionEntries.compactMap { entry in
             // 所属机器早就离线的，旧的低额度不能一直占着位置。
-            guard let merged = entry.merged, merged.isRemote else { return true }
-            return merged.devices.contains(where: \.isRecent)
-        }.sorted { $0.tightestRemaining! < $1.tightestRemaining! }
+            if let merged = entry.merged, merged.isRemote, !merged.devices.contains(where: \.isRecent) { return nil }
+            return entry.tightestReading(at: now).map { (entry, $0) }
+        }.sorted { ($0.reading.state, $0.reading.window.remainingPercent) < ($1.reading.state, $1.reading.window.remainingPercent) }
+    }
+
+    var menuBarEligibleEntries: [QuotaStore.Entry] { menuBarCandidates().map(\.entry) }
+
+    /// 状态栏现在显示的额度位，和还有多少个在后面轮换。固定的先占位置，然后是现在的值，旧的只用剩下的：
+    /// 刷新失败留下来的 3% 不能挤掉现在的 30%。固定过窗口的来源不再另占一格，那个窗口现在给不出数也一样。
+    /// `size`、`start`：几个位置、轮换到第几个，不写就按设置。
+    func quotaSlots(at now: Date = Date(), size: Int? = nil, start: Int? = nil) -> (shown: [QuotaSlot], rotating: (total: Int, size: Int)?) {
+        let pinned = pinnedSlots(at: now), taken = Set(pinned.compactMap { $0.entry?.id })
+        let candidates = menuBarCandidates(at: now).filter { !taken.contains($0.entry.id) }.map { QuotaSlot(entry: $0.entry, reading: $0.reading) }
+        let groups = [pinned, candidates.filter { $0.reading?.state == .current }, candidates.filter { $0.reading?.state != .current }]
+        let filled = MenuBarWindow.fill(groups.map(\.count), size: size ?? menuBarCount, start: start ?? (menuBarRotates ? carouselIndex : 0))
+        return (filled.picked.map { groups[$0.group][$0.index] }, filled.rotating)
     }
 
     /// 状态栏现在要画的内容；空的时候显示默认图标。
@@ -664,13 +830,19 @@ final class AppState {
         statusBarItems.filter(\.isOn).flatMap { item -> [StatusStrip.Segment] in
             switch item.kind {
             case .quota:
-                let eligible = menuBarEligibleEntries
-                return MenuBarWindow.indices(start: menuBarRotates ? carouselIndex : 0, size: menuBarCount, total: eligible.count)
-                    .map { .quota(providerID: eligible[$0].descriptor.brandID, remaining: eligible[$0].tightestRemaining!) }
+                let now = Date()
+                return quotaSlots(at: now).shown.map { $0.segment(at: now, among: statusBarPins) }
             case .tokens: return [.metric(value: statusBarMetric(.tokens), name: t("statusBar.today"))]
             case .tpm, .rpm: return [.metric(value: statusBarMetric(item.kind), name: item.kind.title)]
             }
         }
+    }
+
+    /// 鼠标停在状态栏图标上时，逐个写清是哪个来源的哪个窗口、现在是多少；旧的写上次什么时候读到、为什么没更新。
+    var statusStripTip: String? {
+        guard statusBarItems.contains(where: { $0.kind == .quota && $0.isOn }) else { return nil }
+        let now = Date(), lines = quotaSlots(at: now).shown.map { $0.tip(at: now) }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     /// 用量项的当前数值，和用量页一致；还没统计出来时为“—”。
@@ -687,19 +859,37 @@ final class AppState {
 
     /// 和面板上的卡片、状态栏上的今日用量同一份数据。先后固定按添加顺序：脚本可能只取某家的第一个，不能随额度或拖动换成别的账号。
     var statusFile: StatusFile {
-        StatusFile(entries: merged(quotaStore.entries), usage: statusUsage, usageReadAt: usageUpdatedAt, calendar: calendar, now: Date())
+        StatusFile(me: sync.me, aliases: machineAliases, entries: merged(quotaStore.entries), usage: statusUsage, usageReadAt: usageUpdatedAt, calendar: calendar, now: Date(), includeBalances: includesStatusBalances)
     }
+
+    /// 升级时可能有旧版导出却没有身份记录。只在用户明确关闭后检查，默认关闭时不碰文件。
+    private static let statusCleanupKey = "pb.statusFileUnverified"
 
     private func updateStatusFile() {
-        if writesStatusFile { attemptStatusFile { try statusFile.write(to: statusFileURL) } }
-    }
-
-    private func attemptStatusFile(_ change: () throws -> Void) {
+        let key = "pb.statusFileIdentity"
         do {
-            try change()
+            if writesStatusFile {
+                let identity = try statusFile.write(to: statusFileURL)
+                defaults.set(identity, forKey: key)
+            } else {
+                let identity = defaults.string(forKey: key)
+                guard identity != nil || defaults.bool(forKey: Self.statusCleanupKey) else { return }
+                let removed = try StatusFile.revoke(at: statusFileURL, matching: identity)
+                if identity != nil { defaults.removeObject(forKey: key) }
+                if !removed {
+                    defaults.set(true, forKey: Self.statusCleanupKey)
+                    statusFileError = LocalizedMessage("settings.statusFile.unverified")
+                    return
+                }
+            }
+            defaults.removeObject(forKey: Self.statusCleanupKey)
             statusFileError = nil
         } catch {
-            statusFileError = LocalizedMessage(error)
+            // 已认领的文件删除失败时保留身份，重启或数据变化时再试。
+            let reason = LocalizedMessage(error)
+            statusFileError = writesStatusFile
+                ? LocalizedMessage("settings.statusFile.failed", ["reason": reason])
+                : LocalizedMessage("settings.statusFile.retry", ["reason": reason])
         }
     }
 
@@ -713,6 +903,7 @@ final class AppState {
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled, let self else { break }
                 await self.quotaStore.refreshAll(force: false)
+                self.onMenuBarNeedsUpdate?() // 没有新结果时，读数也会随时间变旧、过重置点
                 self.updates.checkIfDue()
                 let usageAge = self.usageUpdatedAt.map { Date().timeIntervalSince($0) } ?? .infinity
                 if usageAge >= TimeInterval(max(1, self.refreshIntervalMinutes) * 60) {
@@ -731,9 +922,8 @@ final class AppState {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(seconds))
                 guard !Task.isCancelled, let self else { break }
-                let total = self.menuBarEligibleEntries.count
-                if total > self.menuBarCount {
-                    self.carouselIndex = (self.carouselIndex + self.menuBarCount) % total
+                if let rotating = self.quotaSlots().rotating {
+                    self.carouselIndex = (self.carouselIndex + rotating.size) % rotating.total
                     self.onMenuBarNeedsUpdate?()
                 }
             }

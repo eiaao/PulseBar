@@ -42,7 +42,7 @@ struct XAIProvider: QuotaProvider {
     }
 
     /// 美分，写成字符串。
-    struct Cents: Decodable { let val: FlexNumber }
+    struct Cents: Decodable { let val: FlexDecimal }
     struct Prepaid: Decodable {
         /// 符号是反的：充值为负，花费为正，`-1000` 是还剩 $10。
         let total: Cents
@@ -52,7 +52,7 @@ struct XAIProvider: QuotaProvider {
             /// 本月从预付余额里花掉、还没入账的，也是负数。
             let prepaidCreditsUsed: Cents
             /// 预付余额之外、月底另外付的，正数。
-            let amountAfterVat: FlexNumber
+            let amountAfterVat: FlexDecimal
         }
         let coreInvoice: Core
     }
@@ -63,7 +63,7 @@ struct XAIProvider: QuotaProvider {
         let booked = try -QuotaJSON.decode(Prepaid.self, from: balance, what: what).total.val.value
         let core = try QuotaJSON.decode(Invoice.self, from: invoice, what: what).coreInvoice
         let used = -core.prepaidCreditsUsed.val.value, left = booked - used, owed = core.amountAfterVat.value
-        func usd(_ cents: Double) -> String { MoneyFormat.amount(Decimal(cents) / 100, currency: "USD") }
+        func usd(_ cents: Decimal) -> String { MoneyFormat.amount(cents / 100, currency: "USD") }
         var snapshot = ProviderSnapshot(fetchedAt: now, balanceAmounts: [BalanceAmount(currency: "USD", kind: .toppedUp, value: left / 100)])
         snapshot.balances = [Balance(label: LocalizedMessage("provider.xai.prepaid"), value: .verbatim(usd(left)),
                                      detail: LocalizedMessage("provider.xai.booked", ["booked": usd(booked), "used": usd(used)]))]

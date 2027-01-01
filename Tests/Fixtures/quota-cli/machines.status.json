@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "resultScoped": true,
+  "writtenAt": 1799999995,
+  "sources": [
+    {
+      "id": "private",
+      "provider": "codex",
+      "name": "private",
+      "machine": {
+        "id": "mac-2fcb0b",
+        "local": true
+      },
+      "readAt": 1799999962,
+      "partial": false,
+      "windows": [
+        {
+          "id": "primary",
+          "name": "private",
+          "period": "5h",
+          "remaining": 86,
+          "resetsAt": 1800016320
+        }
+      ],
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "credits",
+          "value": 10.25
+        }
+      ]
+    },
+    {
+      "id": "private",
+      "provider": "claude",
+      "name": "private",
+      "machine": {
+        "id": "windows-fea1e8",
+        "local": false
+      },
+      "readAt": 1799999905,
+      "partial": false,
+      "windows": [
+        {
+          "id": "5h",
+          "name": "private",
+          "period": "5h",
+          "remaining": 91,
+          "resetsAt": 1800007800
+        },
+        {
+          "id": "weekly",
+          "name": "private",
+          "period": "week",
+          "remaining": 62,
+          "resetsAt": 1800354600
+        }
+      ]
+    },
+    {
+      "id": "private",
+      "provider": "codex",
+      "name": "private",
+      "machine": {
+        "id": "windows-fea1e8",
+        "local": false
+      },
+      "readAt": 1799999970,
+      "partial": false,
+      "windows": [
+        {
+          "id": "secondary",
+          "name": "private",
+          "period": "week",
+          "remaining": 53,
+          "resetsAt": 1800273600
+        }
+      ],
+      "localCredits": {
+        "machine": {
+          "id": "mac-2fcb0b",
+          "local": true
+        },
+        "readAt": 1799999820,
+        "value": 45.75
+      }
+    },
+    {
+      "id": "private",
+      "provider": "claude",
+      "name": "private",
+      "machine": {
+        "id": "mac-7c2e1f",
+        "local": false
+      },
+      "readAt": 1799999962,
+      "partial": false,
+      "windows": [
+        {
+          "id": "5h",
+          "name": "private",
+          "period": "5h",
+          "remaining": 40,
+          "resetsAt": 1800007800
+        }
+      ],
+      "error": "auth"
+    }
+  ]
+}

@@ -8,6 +8,10 @@ struct DevicesPane: View {
     @State private var addressInput = ""
     @State private var nameInput = ""
     @State private var aliasInput = ""
+    /// 写进 status.json 的别名：本机的，和正在改的那台的。
+    @State private var localAlias = ""
+    @State private var remoteAlias = ""
+    @State private var aliasing: SyncDevice?
     @State private var isChangingCode = false
     @State private var isLeaving = false
     @State private var isBusy = false
@@ -29,7 +33,10 @@ struct DevicesPane: View {
             if sync.isOn { running } else { off }
         }
         .disabled(isBusy)
-        .onAppear { nameInput = sync.deviceName }
+        .onAppear {
+            nameInput = sync.deviceName
+            localAlias = state.machineAliases[sync.me] ?? ""
+        }
         .task(id: sync.isOn) { skipped = sync.isOn ? await state.unsyncableRequests() : 0 }
         .confirmationDialog(t("devices.leaveTitle"), isPresented: $isLeaving) {
             Button(t("devices.leave"), role: .destructive) { attempt { try await sync.leave() } }
@@ -43,10 +50,26 @@ struct DevicesPane: View {
             Button(t("common.save")) { attempt { [aliasInput] in try await sync.rename(device.id, to: aliasInput) } }
             Button(t("common.cancel"), role: .cancel) {}
         }
+        .alert(t("devices.alias"), isPresented: Binding(get: { aliasing != nil }, set: { if !$0 { aliasing = nil } }), presenting: aliasing) { device in
+            TextField(SyncID.machine(device: device.id, os: device.os), text: $remoteAlias)
+            Button(t("common.save")) { state.setMachineAlias(remoteAlias, for: device.id) }
+            Button(t("common.cancel"), role: .cancel) {}
+        } message: { _ in Text(t("devices.aliasDetail")) }
         .sheet(isPresented: $isChangingCode) { changeCode }
     }
 
     // MARK: 没打开
+
+    private var aliasRow: some View {
+        SettingsRow(title: t("devices.alias"), detail: t("devices.aliasDetail")) {
+            TextField(SyncID.machine(device: sync.me, os: "macos"), text: $localAlias).textFieldStyle(.roundedBorder).frame(width: 200)
+                .onSubmit {
+                    state.setMachineAlias(localAlias, for: sync.me)
+                    localAlias = state.machineAliases[sync.me] ?? ""
+                }
+                .accessibilityLabel(t("devices.alias"))
+        }
+    }
 
     @ViewBuilder
     private var off: some View {
@@ -58,6 +81,7 @@ struct DevicesPane: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             SettingsRow(title: t("devices.join.title"), detail: t("devices.join.detail")) { codeField(t("devices.join")) }
         }
+        SettingsGroup(title: t("devices.this")) { aliasRow }
     }
 
     private func codeField(_ action: String) -> some View {
@@ -101,6 +125,7 @@ struct DevicesPane: View {
                 TextField(t("devices.name"), text: $nameInput).textFieldStyle(.roundedBorder).frame(width: 200)
                     .onSubmit { saveName() }
             }
+            aliasRow
             SettingsRow(title: t("devices.address"), detail: t("devices.addressDetail")) {
                 Text(address ?? "—")
                     .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.textSecondary).textSelection(.enabled)
@@ -158,7 +183,7 @@ struct DevicesPane: View {
             Image(systemName: DeviceIcon.symbol(device.os)).font(.system(size: 17)).foregroundStyle(link == .online ? Theme.emerald : Theme.textMuted).frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textPrimary).lineLimit(1)
-                Text(status(device, link)).font(.system(size: 11)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                Text("\(status(device, link)) · \(machine(device))").font(.system(size: 11)).foregroundStyle(Theme.textSecondary).fixedSize(horizontal: false, vertical: true)
                 if abs(device.clockOffset) > 300 {
                     Text(t("devices.clock", ["count": Int((abs(device.clockOffset) / 60).rounded())])).font(.system(size: 11)).foregroundStyle(Theme.amber)
                 }
@@ -169,10 +194,19 @@ struct DevicesPane: View {
                     aliasInput = device.alias ?? ""
                     renaming = device
                 }
+                Button(t("devices.alias")) {
+                    remoteAlias = state.machineAliases[device.id] ?? ""
+                    aliasing = device
+                }
                 Divider()
                 Button(t("common.remove"), role: .destructive) { removing = device }
             }
         }
+    }
+
+    private func machine(_ device: SyncDevice) -> String {
+        let id = SyncID.machine(device: device.id, os: device.os)
+        return state.machineAliases[device.id].map { "\($0) (\(id))" } ?? id
     }
 
     private func status(_ device: SyncDevice, _ link: SyncCenter.Link?) -> String {

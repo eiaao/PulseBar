@@ -97,7 +97,7 @@ enum WindowNaming {
 
 enum MoneyFormat {
     /// 不能折成钱的点数，最多两位小数。
-    static func credits(_ value: Double) -> String {
+    static func credits(_ value: Decimal) -> String {
         value.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US")))
     }
 

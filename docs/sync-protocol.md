@@ -15,9 +15,11 @@ Mac 版和 Windows 版都按本文实现。`Tests/Fixtures/sync/` 里的样本�
 | 设备 ID | `pulsebar-device-v1`、硬件标识、系统用户标识 | 前 32 个字符 |
 | 账号标识 | `pulsebar-account-v1`、厂商、站点、账号 | 全部 64 个 |
 | 来源编号 | `pulsebar-source-v1`、设备 ID、本机的来源 ID | 前 16 个字符 |
+| 机器标识 | `pulsebar-machine-v1`、设备 ID | 前 6 个字符，前面加 `mac-`、`windows-`，其他系统加 `device-` |
 | 组标签 | `pulsebar-group-v1`、组密钥的十六进制 | 前 16 个字符 |
 
 - **硬件标识**：Mac 用 `IOPlatformUUID`，Windows 用注册表的 `MachineGuid`，都转小写。**系统用户标识**：Mac 用 uid，Windows 用 SID。迁移助理或重装系统后设备 ID 会变，等于一台新机器。
+- **机器标识**：只写进 status.json，不在同步中传输。例如设备 ID `6a05d08bcf5314ca0dda8650ec7e8d32`、系统 `macos` 得到 `mac-9abb8e`。
 - **站点**：有站点选项的厂商用站点 ID（`china`、`international`；`mimo` 是 `china`、`singapore`、`europe`，按量付费的 key 不分站点），没有的用空字符串。
 - **来源编号**：内置用量来源直接用 `claude`、`codex`、`agy`、`copilot`、`kimi`、`opencode`，不哈希。其余都哈希，因为 Windows 的 WSL 来源 ID 里有用户名。
 
@@ -135,6 +137,7 @@ keys = HKDF-SHA256(ikm = 组密钥, salt = Rc ‖ Rs, info = "pulsebar-session-v
 ```json
 {"stateHash":"…","state":{…},
  "usage":{"store":"<库标识>","rows":[…],"gone":[["claude","msg_1"]],"next":120,"more":false},
+ "usageDetails":[[0,"glm",null],[3,"other",1500]],
  "history":{"store":"<库标识>","rows":[…],"gone":[…],"next":80,"more":false}}
 ```
 
@@ -154,7 +157,13 @@ keys = HKDF-SHA256(ikm = 组密钥, salt = Rc ‖ Rs, info = "pulsebar-session-v
  "usage":[{"ref":"claude","kind":"claude","name":"Claude Code","brand":"claude","enabled":true,"builtIn":true,"wsl":false,"asOf":1800000000000}]}
 ```
 
-- 示例里的字段都必须出现。可以为 `null` 的只有：`scannedAt`、`account`、`title`、`error`、`snapshot`、`plan`、窗口的 `resetsAt` 和 `duration`、`expiresAt`、`refills`、`detail`、`snapshot.resetsAt`、`asOf`、模型。
+- 示例里的字段都必须出现。例外是窗口的 `expiresAt`、`measured`（见下），和来源的 `linksChosen`（2026-12-30 加）：`links` 是用户明确选过的才写 `true`，默认的和旧版都没有。可以为 `null` 的只有：`scannedAt`、`account`、`title`、`error`、`snapshot`、`plan`、窗口的 `resetsAt` 和 `duration`、`expiresAt`、`refills`、`detail`、`snapshot.resetsAt`、`asOf`、模型。
+- 窗口另有可选的 `expiresAt`（2026-12-31 加，UTC 毫秒）：到了这个时刻，读到的余量就作废，不会补满，和重置是两回事。只写厂商明确给出的，没有就不写；收到 `null` 和没有一样，超出时间范围的整个消息不收，规则和 `resetsAt` 相同。晚于 2100 年的写成上限 `4102444800000`。
+  - 旧版会忽略它，不影响其他内容。阶跃的窗口、Qoder 编号为 `plan` 的窗口，没有它也没有重置时间时，不能当成现在的余量（见 `docs/status-bar-quota.md` 第一节）；其他窗口没有就是没有期限。不要从余额的说明文字里猜。
+  - 接收方升级前存下的状态里没有它。`stateHash` 没变时对方不会重发，要等对方下一次读到额度后才补上。
+  - 只影响现在能不能用，不进 `history`：一次发放的点数照旧不记历史，Qoder 套餐的历史照记。
+- 窗口还有可选的 `measured`（同日加，布尔）：`false` 表示厂商没给有效的总量，`used` 的 100 只是占位；`true` 是真的量出来的。目前只有 MiMo 写，其他不写。旧版发来的 MiMo 没有它、`used` 又到了 100 时，分不清是占位还是真用完，按占位处理。
+  - 这两个字段的样例 `Tests/Fixtures/sync/window-expiry.json`，由 `reference.mjs` 生成。
 - `title` 是用户起的名字，没起为 `null`。`links` 是关联的用量来源编号。
 - `snapshot.at` 是**收到主额度回复的时刻**，不是开始请求的时刻；写历史也用这个时刻。
 - `snapshot.resetsAt` 是上次**成功**读到重置卡的时刻，读到零张也算；没读过为 `null`。查询被拒、或回复里没有重置卡而沿用旧结果时，它不变。两边现有的 `resetsFetchedAt` 是上次查询的时刻，失败也会更新，只能用来限频，所以要另存一个成功时刻，和重置卡列表一起更新。
@@ -172,6 +181,17 @@ keys = HKDF-SHA256(ikm = 组密钥, salt = Rc ‖ Rs, info = "pulsebar-session-v
 `[来源编号, 请求 ID, 时间, 模型或 null, 输入, 输出, 缓存读, 5 分钟缓存写, 1 小时缓存写]`
 
 发送前先在本机跨日志去重：同一来源的同一请求取 token 最多的一份，相同时按日志名取第一份；再去掉不合规的（第六节）。剩下的叫**可同步的请求**，`rows` 和 `gone` 都以它为准。每页最多 5000 条变化。
+
+### usageDetails
+
+`[rows 里的第几行（从 0 起）, 渠道或 null, 生成毫秒数或 null]`，2026-12-30 加，可以没有。
+
+- 旧版要求 `rows` 的一行正好九项，多一项就拒绝整条回复；回复里不认识的字段它会忽略。所以这两项另放一处，不用升协议版本。
+- 两项都没有的行不写；一行都没有时整个字段不写。以后可能在后面再加，多出来的不看。
+- 渠道是厂商代号或 `other`，见 `local-usage.md` 第十八节。不认识的代号当作看不出渠道。供应商的原名不传。
+- 行号越界、毫秒数是负数、渠道不合第六节对编号的要求，整条拒绝，和 `rows` 不合规一样。
+- 接收方从没有这两列的旧库升级时，把每台设备的 `usage` 游标清空，从头拉一遍：对方不会重发没变的行。期间照常用已有的。
+- 样本：`Tests/Fixtures/usage/channels.json` 的 `reply`、`extra`、`invalid`。
 
 ### history 的一行
 
@@ -255,7 +275,7 @@ API key、登录令牌、同步码、组密钥、对话内容、日志标识、�
 ### 用量
 
 1. **先定范围**：去掉没打开的来源；看某张卡时，只留它关联的来源；看某一台时，只留那一台的。
-2. **再去重**：`builtIn` 的来源按“工具种类 + 请求 ID”去重，跨机器、同一台上的 Windows 和 WSL 之间都算；取 token 总数最多的一份，相同取“设备 ID、来源编号”小的。用户自己添加的目录各算各的。
+2. **再去重**（渠道和生成耗时用留下的那份的，它没写就用别的几份里写了的）：`builtIn` 的来源按“工具种类 + 请求 ID”去重，跨机器、同一台上的 Windows 和 WSL 之间都算；取 token 总数最多的一份，相同取“设备 ID、来源编号”小的。用户自己添加的目录各算各的。
 3. **最后按时间和模型筛选**，再合计。
 
 - token 总数 = 输入 + 输出 + 缓存读 + 两种缓存写。

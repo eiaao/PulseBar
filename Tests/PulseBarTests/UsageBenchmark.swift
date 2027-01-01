@@ -13,12 +13,12 @@ struct UsageBenchmark {
     static let now = Date(milliseconds: 1_798_000_000_000)
     static let me = String(repeating: "a", count: 32), other = String(repeating: "b", count: 32)
 
-    /// 40 次请求一段会话，隔 45 秒一次，散在近 126 天里；300 个项目、8 个模型，2% 的请求在另一份日志里还有一份。
+    /// 40 次请求一段会话，隔 45 秒一次，散在近 126 天里；300 个项目（`PB_BENCH_PROJECTS` 可以改）、8 个模型，2% 的请求在另一份日志里还有一份。
     /// 每个“一刻钟、来源、模型、项目”约 13 次请求，和真实的库相同。
     static func fill(_ home: URL, rows: Int, sync: Bool) throws {
         let store = try UsageStore(url: home.appending(path: "usage.sqlite"))
         let models = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "gpt-6.2-sol", "gpt-6-astra", "gemini-4-neon-h", "glm-5.4", "some-unpriced-model"]
-        let local = sync ? rows * 2 / 3 : rows
+        let local = sync ? rows * 2 / 3 : rows, projects = Int(ProcessInfo.processInfo.environment["PB_BENCH_PROJECTS"] ?? "300")!
         func numbers(_ from: Int, _ count: Int) -> String {
             """
             WITH RECURSIVE n(i) AS (SELECT \(from) UNION ALL SELECT i + 1 FROM n WHERE i < \(from + count - 1)),
@@ -32,10 +32,10 @@ struct UsageBenchmark {
         let tokens = "i % 900, i % 1700, NULL, (i * 37) % 150000, i % 5000, i % 300"
         try store.db.transaction {
             try store.db.execute("""
-            INSERT INTO usage_events \(numbers(0, local)) SELECT \(source), printf('-Users-someone-project-%04d/0a1b2c3d-0000-4000-8000-%012d.jsonl', h % 300, s), \(id), ts,
-                printf('s%d', s), CASE WHEN h / 3 % 5 = 1 THEN NULL ELSE printf('/Users/someone/project/group-%02d/app-%04d', h % 17, h % 300) END, name, NULL, \(tokens) FROM f;
+            INSERT INTO usage_events \(numbers(0, local)) SELECT \(source), printf('-Users-someone-project-%04d/0a1b2c3d-0000-4000-8000-%012d.jsonl', h % \(projects), s), \(id), ts,
+                printf('s%d', s), CASE WHEN h / 3 % 5 = 1 THEN NULL ELSE printf('/Users/someone/project/group-%02d/app-%04d', h % 17, h % \(projects)) END, name, NULL, \(tokens), NULL, NULL FROM f;
             INSERT INTO usage_events SELECT source, 'fork-' || log_id, event_id, ts, session_id, project, model, service_tier, input, output / 2, reasoning,
-                cache_read, cache_write_5m, cache_write_1h FROM usage_events WHERE ts % 50 = 0 AND CAST(substr(event_id, 7, 8) AS INTEGER) % 50 = 0;
+                cache_read, cache_write_5m, cache_write_1h, channel, generation_ms FROM usage_events WHERE ts % 50 = 0 AND CAST(substr(event_id, 7, 8) AS INTEGER) % 50 = 0;
             """)
         }
         guard sync else { return }
@@ -45,7 +45,7 @@ struct UsageBenchmark {
             .init(ref: $0.id, kind: $0.kind.rawValue, name: $0.name, brand: $0.brandID, enabled: true, builtIn: true, wsl: false, asOf: now.milliseconds)
         })
         try devices.apply(batch, from: SyncHello(id: other, name: "Mini", os: "macos", app: "1", now: now.milliseconds), clockOffset: 0, address: nil, now: now) { true }
-        try devices.db.execute("INSERT INTO usage \(numbers(local - rows / 300, rows - local)) SELECT '\(other)', \(source), \(id), ts, name, \(tokens.replacing("NULL, ", with: "")) FROM f")
+        try devices.db.execute("INSERT INTO usage \(numbers(local - rows / 300, rows - local)) SELECT '\(other)', \(source), \(id), ts, name, \(tokens.replacing("NULL, ", with: "")), NULL, NULL FROM f")
     }
 
     private static func fleet(_ home: URL, sync: Bool) throws -> UsageFleet {
@@ -92,14 +92,17 @@ struct UsageBenchmark {
         var extra = 0
         try await report("summary after one new request", times: 5) {
             extra += 1
-            try store.db.run("INSERT INTO usage_events VALUES ('claude','new',?,?,'s','/p','claude-opus-5-6',NULL,1,2,NULL,3,4,5)", [.text("new-\(extra)"), .int(Self.now.milliseconds - 1000)])
+            try store.db.run("INSERT INTO usage_events (source, log_id, event_id, ts, session_id, project, model, service_tier, input, output, reasoning, cache_read, cache_write_5m, cache_write_1h) VALUES ('claude','new',?,?,'s','/p','claude-opus-5-6',NULL,1,2,NULL,3,4,5)", [.text("new-\(extra)"), .int(Self.now.milliseconds - 1000)])
             _ = try await summary(reader)
+        }
+        for (name, period) in [("last month", UsagePeriod.lastMonth), ("a year", .custom(CalendarDay(Self.now.addingTimeInterval(-364 * 86400), .current), CalendarDay(Self.now, .current)))] {
+            try await report(name, times: 5) { _ = try await reader.summary(fleet, scope: .all, period: period, scannedAt: nil, now: Self.now, calendar: .current) }
         }
         try await report("status", times: 5) { _ = try await reader.status() }
         // 详情页：30 天里 5 小时一轮的合计。
         let spans = (0..<144).map { i -> UsageStore.Span in
             let end = Self.now.milliseconds - Int64(i) * 18_000_000 - 123_456
-            return UsageStore.Span(range: end - 18_000_000..<end) { $0?.hasPrefix("claude") == true }
+            return UsageStore.Span(range: end - 18_000_000..<end) { model, _ in model?.hasPrefix("claude") == true }
         }
         try await report("144 spans over 30 days", times: 3) { _ = try await reader.totals(of: spans, fleet, scope: .all) }
         print("BENCH rows=\(rows) sync=\(sync) memory: \(Int(before)) MB before, \(Int(Self.footprint(peak: true))) MB peak, \(Int(Self.footprint(peak: false))) MB after")

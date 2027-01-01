@@ -294,7 +294,7 @@ struct UsageTests {
         let db = try SQLiteConnection(uri: box.database.absoluteString, readOnly: false)
         try db.execute("""
         INSERT INTO usage_events SELECT source, log_id, 'ghost', ts, session_id, project, model, service_tier, input, output, reasoning,
-            cache_read, cache_write_5m, cache_write_1h FROM usage_events;
+            cache_read, cache_write_5m, cache_write_1h, channel, generation_ms FROM usage_events;
         UPDATE scan_logs SET parser_version = 0;
         """)
         #expect(try box.events().count == 2)
@@ -1063,17 +1063,17 @@ struct MenuBarWindowTests {
         utc.timeZone = .gmt
         let entry = entry(state), url = FileManager.default.temporaryDirectory.appending(path: "pb-status-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
-        try StatusFile(entries: [entry], usage: usage, usageReadAt: readAt, calendar: utc, now: readAt).write(to: url)
+        try StatusFile(me: "local", entries: [entry], usage: usage, usageReadAt: readAt, calendar: utc, now: readAt, includeBalances: false).write(to: url)
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(!text.contains("someone") && !text.contains("example.com") && !text.contains("secret-key"))
         let name = LocalizedMessage("window.fiveHour").short.text
         let expected = """
-        {"version":1,"writtenAt":1797830000,"today":{"date":"2026-12-21","tokens":12,"readAt":1797830000},
-         "sources":[{"id":"\(entry.id)","provider":"claude","name":"Claude","readAt":1797000000,"error":"setup","windows":[{"id":"5h","name":"\(name)","remaining":62,"resetsAt":1797007200}]}]}
+        {"version":1,"resultScoped":true,"writtenAt":1797830000,"today":{"date":"2026-12-21","tokens":12,"readAt":1797830000},
+         "sources":[{"id":"\(entry.id)","provider":"claude","name":"Claude","machine":{"id":"mac-2fcb0b","local":true},"readAt":1797000000,"error":"setup","partial":true,"windows":[{"id":"5h","period":"5h","name":"\(name)","remaining":62,"resetsAt":1797007200}]}]}
         """
         #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? NSDictionary == JSONSerialization.jsonObject(with: Data(expected.utf8)) as? NSDictionary)
         // 这次启动还没统计完，不能把不完整的数当成今日用量。
-        #expect(StatusFile(entries: [], usage: usage, usageReadAt: nil, calendar: utc, now: readAt).today == nil)
+        #expect(StatusFile(me: "local", entries: [], usage: usage, usageReadAt: nil, calendar: utc, now: readAt, includeBalances: false).today == nil)
     }
 
     @Test func turningItOffDeletesTheFile() throws {

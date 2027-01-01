@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "asOf": "2027-01-15T08:00:00Z",
+  "writtenAt": "2027-01-15T07:59:55Z",
+  "ageSeconds": 5,
+  "status": "partial",
+  "subscriptions": [
+    {
+      "id": "claude-1",
+      "provider": "claude",
+      "status": "partial",
+      "error": null,
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [
+        {
+          "name": "5h",
+          "status": "stale",
+          "remainingPercent": null,
+          "resetsAt": "2027-01-15T08:00:00Z",
+          "expiresAt": null
+        },
+        {
+          "name": "week",
+          "status": "ok",
+          "remainingPercent": 55,
+          "resetsAt": "2027-01-15T10:00:00Z",
+          "expiresAt": null
+        }
+      ],
+      "balances": []
+    },
+    {
+      "id": "codex-1",
+      "provider": "codex",
+      "status": "error",
+      "error": "network",
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [
+        {
+          "name": "5h",
+          "status": "error",
+          "remainingPercent": null,
+          "resetsAt": "2027-01-15T08:02:00Z",
+          "expiresAt": null
+        }
+      ],
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "credits",
+          "value": null,
+          "status": "error",
+          "expiresAt": null,
+          "resetsAt": null
+        }
+      ]
+    },
+    {
+      "id": "stepfun-1",
+      "provider": "stepfun",
+      "status": "stale",
+      "error": null,
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [
+        {
+          "name": "plan",
+          "status": "stale",
+          "remainingPercent": null,
+          "resetsAt": null,
+          "expiresAt": "2027-01-15T07:59:55Z"
+        }
+      ],
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "credits",
+          "value": null,
+          "status": "stale",
+          "expiresAt": "2027-01-15T07:59:55Z",
+          "resetsAt": null
+        }
+      ]
+    },
+    {
+      "id": "deepseek-1",
+      "provider": "deepseek",
+      "status": "stale",
+      "error": null,
+      "machine": null,
+      "readAt": "2027-01-15T07:39:59Z",
+      "ageSeconds": 1201,
+      "windows": [],
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "USD",
+          "value": null,
+          "status": "stale",
+          "expiresAt": null,
+          "resetsAt": null
+        }
+      ]
+    },
+    {
+      "id": "kimi-1",
+      "provider": "kimi",
+      "status": "unknown",
+      "error": null,
+      "machine": null,
+      "readAt": null,
+      "ageSeconds": null,
+      "windows": [],
+      "balances": []
+    },
+    {
+      "id": "codex-2",
+      "provider": "codex",
+      "status": "partial",
+      "error": null,
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [
+        {
+          "name": "5h",
+          "status": "ok",
+          "remainingPercent": 90,
+          "resetsAt": null,
+          "expiresAt": null
+        }
+      ],
+      "balances": []
+    },
+    {
+      "id": "other-1",
+      "provider": "other",
+      "status": "error",
+      "error": "other",
+      "machine": null,
+      "readAt": null,
+      "ageSeconds": null,
+      "windows": [],
+      "balances": []
+    }
+  ]
+}

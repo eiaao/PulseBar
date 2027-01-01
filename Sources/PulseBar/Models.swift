@@ -42,6 +42,18 @@ enum MenuBarWindow {
     static func indices(start: Int, size: Int, total: Int) -> [Int] {
         total <= size ? Array(0..<total) : (0..<size).map { (start + $0) % total }
     }
+
+    /// 几组依次填进 `size` 个位置：放得下的组全部放上、固定不动；第一个放不下的组用剩下的位置，从 `start` 起取，它后面的组不显示。
+    /// 所以后面的组再怎么轮换，也不会挤掉前面的。`rotating`：放不下的那组有几个，占几个位置。
+    static func fill(_ groups: [Int], size: Int, start: Int) -> (picked: [(group: Int, index: Int)], rotating: (total: Int, size: Int)?) {
+        var picked: [(group: Int, index: Int)] = []
+        for (group, total) in groups.enumerated() where total > 0 {
+            let free = size - picked.count
+            picked += indices(start: start, size: free, total: total).map { (group, $0) }
+            if total > free { return (picked, free > 0 ? (total, free) : nil) }
+        }
+        return (picked, nil)
+    }
 }
 
 // MARK: - 日期格式
@@ -117,6 +129,13 @@ enum MetricFormat {
 
     static func rpm(_ value: Double) -> String { String(format: "%.1f", value) }
     static func tpm(_ value: Double) -> String { tokens(Int(value.rounded())) }
+
+    /// 0…1 写成一位小数，不进位：没有全部命中就不写 100%。
+    static func hitRate(_ value: Double) -> String {
+        value > 0 && value < 0.001 ? "<0.1%" : String(format: "%.1f%%", (value * 1000 + 1e-9).rounded(.down) / 10)
+    }
+
+    static func speed(_ tokensPerSecond: Double) -> String { String(format: tokensPerSecond < 100 ? "%.1f tok/s" : "%.0f tok/s", tokensPerSecond) }
 
     static func percent(_ value: Double) -> String {
         "\(Int(value.rounded()))%"

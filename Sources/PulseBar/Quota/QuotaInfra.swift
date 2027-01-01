@@ -138,7 +138,30 @@ enum QuotaJSON {
     }
 }
 
-/// 数字既可能是 JSON 数字，也可能是字符串（Kimi、DeepSeek、Codex credits 都这样）。
+/// 余额和积分有时是数字，有时是数字字符串。字符串要完整匹配，Decimal(string:) 本身会接受数值前缀。
+struct FlexDecimal: Decodable {
+    let value: Decimal
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let raw = try? c.decode(String.self) {
+            guard let amount = Self.parse(raw) else {
+                throw DecodingError.dataCorruptedError(in: c, debugDescription: "invalid decimal amount")
+            }
+            value = amount
+        } else {
+            value = try c.decode(Decimal.self)
+        }
+    }
+
+    static func parse(_ raw: String) -> Decimal? {
+        let text = raw.trimmingCharacters(in: .whitespaces)
+        guard text.range(of: #"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil else { return nil }
+        return Decimal(string: text, locale: Locale(identifier: "en_US_POSIX"))
+    }
+}
+
+/// 时间戳、百分比等也可能用字符串表示。
 struct FlexNumber: Decodable, Equatable, Sendable {
     let value: Double
 

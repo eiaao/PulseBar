@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "asOf": "2027-01-15T08:00:00Z",
+  "writtenAt": "2027-01-15T07:59:55Z",
+  "ageSeconds": 5,
+  "status": "ok",
+  "subscriptions": [
+    {
+      "id": "codex-1",
+      "provider": "codex",
+      "status": "ok",
+      "error": null,
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [
+        {
+          "name": "5h",
+          "status": "ok",
+          "remainingPercent": 86,
+          "resetsAt": "2027-01-15T12:32:00Z",
+          "expiresAt": null
+        },
+        {
+          "name": "week",
+          "status": "ok",
+          "remainingPercent": 55,
+          "resetsAt": "2027-01-20T20:00:00Z",
+          "expiresAt": null
+        }
+      ],
+      "balances": []
+    },
+    {
+      "id": "claude-1",
+      "provider": "claude",
+      "status": "ok",
+      "error": null,
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [
+        {
+          "name": "5h",
+          "status": "ok",
+          "remainingPercent": 91,
+          "resetsAt": "2027-01-15T10:10:00Z",
+          "expiresAt": null
+        },
+        {
+          "name": "week",
+          "status": "ok",
+          "remainingPercent": 62,
+          "resetsAt": "2027-01-19T10:30:00Z",
+          "expiresAt": null
+        }
+      ],
+      "balances": []
+    },
+    {
+      "id": "codex-2",
+      "provider": "codex",
+      "status": "ok",
+      "error": null,
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [
+        {
+          "name": "week",
+          "status": "ok",
+          "remainingPercent": 70,
+          "resetsAt": "2027-01-18T12:00:00Z",
+          "expiresAt": null
+        }
+      ],
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "credits",
+          "value": 127.5,
+          "status": "ok",
+          "expiresAt": null,
+          "resetsAt": null
+        }
+      ]
+    },
+    {
+      "id": "deepseek-1",
+      "provider": "deepseek",
+      "status": "ok",
+      "error": null,
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [],
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "CNY",
+          "value": 63.42,
+          "status": "ok",
+          "expiresAt": null,
+          "resetsAt": null
+        }
+      ]
+    }
+  ]
+}

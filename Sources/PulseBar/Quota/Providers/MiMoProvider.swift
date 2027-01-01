@@ -21,7 +21,8 @@ struct MiMoProvider: QuotaProvider {
         toolCandidates: [],
         // 套餐 key 发到所选站点，按量付费的 key 发到 api.xiaomimimo.com：写两者共同的域名。
         apiHost: "xiaomimimo.com",
-        keywords: ["小米"] // i18n:allow
+        keywords: ["小米"], // i18n:allow
+        marksMeasured: true
     )
 
     func fetch(_ context: ProviderContext) async throws -> ProviderSnapshot {
@@ -43,7 +44,7 @@ struct MiMoProvider: QuotaProvider {
 
     struct Plan: Decodable {
         struct Period: Decodable { let start_at, end_at: String }
-        struct Quota: Decodable { let total_credits, used_credits: Double }
+        struct Quota: Decodable { let total_credits, used_credits: Double; let remaining_credits: Decimal? }
         let plan_code: String
         let period: Period
         let quota: Quota
@@ -57,10 +58,11 @@ struct MiMoProvider: QuotaProvider {
             throw ProviderError.responseChanged(LocalizedMessage("error.payload", ["what": what, "problem": LocalizedMessage("error.decode.corrupted", ["field": "period"])]))
         }
         let total = plan.quota.total_credits
+        let credits = plan.quota.remaining_credits.map { [QuotaBalance(kind: .included, unit: "credits", value: $0, resetsAt: end)] }
         return ProviderSnapshot(plan: plan.plan_code.capitalized, windows: [
             QuotaWindow(id: "plan", label: LocalizedMessage("window.plan"), usedPercent: total > 0 ? plan.quota.used_credits / total * 100 : 100,
-                        resetsAt: end, duration: end.timeIntervalSince(start)),
-        ], notes: plan.auto_renew ? [] : [LocalizedMessage("provider.mimo.noAutoRenew")], fetchedAt: now)
+                        resetsAt: end, duration: end.timeIntervalSince(start), measured: total > 0),
+        ], notes: plan.auto_renew ? [] : [LocalizedMessage("provider.mimo.noAutoRenew")], fetchedAt: now, quotaBalances: credits)
     }
 
     /// 文档写明是 UTC。
@@ -74,18 +76,19 @@ struct MiMoProvider: QuotaProvider {
 
     struct Wallet: Decodable {
         /// 金额是两位小数的字符串。
-        struct Info: Decodable { let currency: String; let cash_balance, gift_balance, frozen_balance, credit_available, total_available: FlexNumber }
+        struct Info: Decodable { let currency: String; let cash_balance, gift_balance, frozen_balance, credit_available, total_available: FlexDecimal }
         let is_available: Bool
         let balance_infos: [Info]
     }
 
     func parseBalance(_ data: Data, now: Date) throws -> ProviderSnapshot {
         let wallet = try QuotaJSON.decode(Wallet.self, from: data, what: LocalizedMessage("provider.payload.balance", ["provider": "Xiaomi MiMo"]))
-        var snapshot = ProviderSnapshot(fetchedAt: now, balanceAmounts: [])
+        var snapshot = ProviderSnapshot(fetchedAt: now, balanceAmounts: [], quotaBalances: [])
         for info in wallet.balance_infos {
-            func amount(_ number: FlexNumber) -> String { MoneyFormat.amount(Decimal(number.value), currency: info.currency) }
+            func amount(_ number: FlexDecimal) -> String { MoneyFormat.amount(number.value, currency: info.currency) }
             // 官方的总额加回了冻结部分，能用的要减掉它。
-            let available = Decimal(info.total_available.value) - Decimal(info.frozen_balance.value)
+            let available = info.total_available.value - info.frozen_balance.value
+            snapshot.quotaBalances?.append(.init(kind: .total, unit: info.currency, value: available))
             snapshot.balances.append(Balance(label: LocalizedMessage("provider.mimo.available"), value: .verbatim(MoneyFormat.amount(available, currency: info.currency)),
                                              detail: LocalizedMessage("provider.mimo.cashAndGift", ["cash": amount(info.cash_balance), "gift": amount(info.gift_balance)])))
             // 授信和现金记在一起：只花授信额度也算花费。冻结不算花费，所以这里不减。

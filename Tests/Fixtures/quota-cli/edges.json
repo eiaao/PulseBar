@@ -1,0 +1,136 @@
+{
+  "version": 1,
+  "asOf": "2027-01-15T08:00:00Z",
+  "writtenAt": "2027-01-15T07:59:55Z",
+  "ageSeconds": 5,
+  "status": "partial",
+  "subscriptions": [
+    {
+      "id": "codex-1",
+      "provider": "codex",
+      "status": "ok",
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "error": null,
+      "windows": [
+        {
+          "name": "2h",
+          "status": "ok",
+          "remainingPercent": 9,
+          "resetsAt": null,
+          "expiresAt": null
+        },
+        {
+          "name": "window",
+          "status": "ok",
+          "remainingPercent": 8,
+          "resetsAt": null,
+          "expiresAt": null
+        },
+        {
+          "name": "window-2",
+          "status": "ok",
+          "remainingPercent": 7,
+          "resetsAt": null,
+          "expiresAt": null
+        }
+      ],
+      "balances": []
+    },
+    {
+      "id": "other-1",
+      "provider": "other",
+      "status": "stale",
+      "machine": null,
+      "readAt": "2027-01-15T07:39:59Z",
+      "ageSeconds": 1201,
+      "error": null,
+      "windows": [
+        {
+          "name": "day",
+          "status": "stale",
+          "remainingPercent": null,
+          "resetsAt": null,
+          "expiresAt": null
+        }
+      ],
+      "balances": []
+    },
+    {
+      "id": "ollama-1",
+      "provider": "ollama",
+      "status": "partial",
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "error": null,
+      "windows": [
+        {
+          "name": "month",
+          "status": "ok",
+          "remainingPercent": 50,
+          "resetsAt": null,
+          "expiresAt": null
+        }
+      ],
+      "balances": [
+        {
+          "kind": "topped_up",
+          "value": 3.25,
+          "unit": "USD",
+          "status": "ok",
+          "resetsAt": null,
+          "expiresAt": null
+        }
+      ]
+    },
+    {
+      "id": "deepseek-1",
+      "provider": "deepseek",
+      "status": "ok",
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "error": null,
+      "windows": [],
+      "balances": [
+        {
+          "kind": "total",
+          "value": 86.21,
+          "unit": "CNY",
+          "status": "ok",
+          "resetsAt": null,
+          "expiresAt": null
+        },
+        {
+          "kind": "total",
+          "value": 0.125,
+          "unit": "USD",
+          "status": "ok",
+          "resetsAt": null,
+          "expiresAt": null
+        }
+      ]
+    },
+    {
+      "id": "codex-2",
+      "provider": "codex",
+      "status": "stale",
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "error": null,
+      "windows": [
+        {
+          "name": "5h",
+          "status": "stale",
+          "remainingPercent": null,
+          "resetsAt": null,
+          "expiresAt": null
+        }
+      ],
+      "balances": []
+    }
+  ]
+}

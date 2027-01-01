@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "asOf": "2027-01-15T08:00:00Z",
+  "writtenAt": "2027-01-15T07:59:55Z",
+  "ageSeconds": 5,
+  "status": "unknown",
+  "subscriptions": [
+    {
+      "id": "codex-1",
+      "provider": "codex",
+      "status": "unknown",
+      "error": null,
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [
+        {
+          "name": "primary",
+          "status": "unknown",
+          "remainingPercent": null,
+          "resetsAt": "2027-01-15T09:00:00Z",
+          "expiresAt": null
+        },
+        {
+          "name": "window",
+          "status": "unknown",
+          "remainingPercent": null,
+          "resetsAt": null,
+          "expiresAt": null
+        }
+      ],
+      "balances": []
+    },
+    {
+      "id": "stepfun-1",
+      "provider": "stepfun",
+      "status": "unknown",
+      "error": null,
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [
+        {
+          "name": "plan",
+          "status": "unknown",
+          "remainingPercent": null,
+          "resetsAt": null,
+          "expiresAt": null
+        }
+      ],
+      "balances": []
+    },
+    {
+      "id": "deepseek-1",
+      "provider": "deepseek",
+      "status": "unknown",
+      "error": null,
+      "machine": null,
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [],
+      "balances": []
+    },
+    {
+      "id": "claude-1",
+      "provider": "claude",
+      "status": "unknown",
+      "error": null,
+      "machine": null,
+      "readAt": null,
+      "ageSeconds": null,
+      "windows": [
+        {
+          "name": "week",
+          "status": "unknown",
+          "remainingPercent": null,
+          "resetsAt": "2027-01-15T10:00:00Z",
+          "expiresAt": null
+        }
+      ],
+      "balances": []
+    }
+  ]
+}

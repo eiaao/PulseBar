@@ -54,8 +54,8 @@ struct GrokCLIProvider: QuotaProvider {
         struct Failure: Decodable { let code: Int; let message: String }
         /// 美分；是 0 时整个对象可能写成 `{}`。预付余额按记账习惯可能是负数，官方客户端显示时都取绝对值。
         struct Cents: Decodable {
-            let val: Double?
-            var amount: Double { abs(val ?? 0) / 100 }
+            let val: Decimal?
+            var amount: Decimal { abs(val ?? 0) / 100 }
         }
         struct Period: Decodable { let type, start, end: String? }
         struct Config: Decodable {
@@ -87,7 +87,7 @@ struct GrokCLIProvider: QuotaProvider {
             }
             snapshot.windows = [QuotaWindow(id: "credits", label: label, usedPercent: used, resetsAt: end, duration: duration)]
         }
-        func usd(_ cents: Cents) -> String { MoneyFormat.amount(Decimal(cents.amount), currency: "USD") }
+        func usd(_ cents: Cents) -> String { MoneyFormat.amount(cents.amount, currency: "USD") }
         if let prepaid = config?.prepaidBalance {
             snapshot.balances.append(Balance(label: LocalizedMessage("provider.xai.prepaid"), value: .verbatim(usd(prepaid)), detail: nil))
             snapshot.balanceAmounts = [BalanceAmount(currency: "USD", kind: .toppedUp, value: prepaid.amount)]

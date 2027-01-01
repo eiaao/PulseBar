@@ -20,6 +20,7 @@ final class UsageStore {
             session_id TEXT NOT NULL, project TEXT, model TEXT, service_tier TEXT,
             input INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER,
             cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL,
+            channel TEXT, generation_ms INTEGER,
             PRIMARY KEY (source, log_id, event_id)
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS usage_events_ts ON usage_events(ts);
@@ -30,6 +31,7 @@ final class UsageStore {
             PRIMARY KEY (source, log_id)
         ) WITHOUT ROWID;
         """)
+        try db.addColumns(["channel TEXT", "generation_ms INTEGER"], to: "usage_events")
     }
 
     // MARK: - 写入
@@ -50,10 +52,10 @@ final class UsageStore {
             }
         }
         let columns = (result.replacesAll ? ["ts"] : []) // 追加时，时间仍以以前读到的为准
-            + ["session_id", "project", "model", "service_tier", "input", "output", "reasoning", "cache_read", "cache_write_5m", "cache_write_1h"]
+            + ["session_id", "project", "model", "service_tier", "input", "output", "reasoning", "cache_read", "cache_write_5m", "cache_write_1h", "channel", "generation_ms"]
         let new = columns.map { "excluded.\($0)" }
         let upsert = """
-        INSERT INTO usage_events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        INSERT INTO usage_events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT DO UPDATE SET \(zip(columns, new).map { "\($0)=\($1)" }.joined(separator: ", "))
         WHERE (\(columns.joined(separator: ", "))) IS NOT (\(new.joined(separator: ", ")))
         """
@@ -69,6 +71,7 @@ final class UsageStore {
                     .text(e.id), .int(e.ts), .text(e.sessionID), .text(e.project), .text(e.model), .text(e.serviceTier),
                     .int(Int64(e.input)), .int(Int64(e.output)), .int(e.reasoning.map(Int64.init)),
                     .int(Int64(e.cacheRead)), .int(Int64(e.cacheWrite5m)), .int(Int64(e.cacheWrite1h)),
+                    .text(e.channel), .int(e.generationMs.map(Int64.init)),
                 ])
             }
             let p = result.progress
@@ -120,10 +123,10 @@ final class UsageStore {
         return states
     }
 
-    /// 一段时间内、模型符合条件的用量；`range` 是 UTC 毫秒。
+    /// 一段时间内、模型和渠道符合条件的用量；`range` 是 UTC 毫秒。
     struct Span: Sendable {
         let range: Range<Int64>
-        let includes: @Sendable (String?) -> Bool
+        let includes: @Sendable (String?, UsageChannel) -> Bool
     }
 
     struct SourceStatus: Equatable, Sendable {

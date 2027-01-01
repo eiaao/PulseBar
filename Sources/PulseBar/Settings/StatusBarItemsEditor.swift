@@ -45,9 +45,8 @@ struct StatusBarItemsEditor: View {
 
     private func currentValue(_ kind: StatusBarKind) -> String {
         if kind == .quota {
-            let shown = min(state.menuBarCount, state.menuBarEligibleEntries.count)
-            let rotates = state.menuBarRotates && state.menuBarEligibleEntries.count > shown
-            return t(rotates ? "settings.items.shownRotating" : "settings.items.shown", ["count": shown])
+            let slots = state.quotaSlots()
+            return t(state.menuBarRotates && slots.rotating != nil ? "settings.items.shownRotating" : "settings.items.shown", ["count": slots.shown.count])
         }
         return state.statusBarMetric(kind)
     }

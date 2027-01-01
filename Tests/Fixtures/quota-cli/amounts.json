@@ -1,0 +1,101 @@
+[
+  {
+    "provider": "codex",
+    "response": "{\"rate_limit\":{\"primary_window\":{\"used_percent\":14}},\"credits\":{\"has_credits\":true,\"balance\":\"12345.2229399995\"}}",
+    "expected": ["12345.2229399995"],
+    "amountText": "credits=12345.22",
+    "humanCredits": "12,345.22",
+    "exit": 0
+  },
+  {
+    "provider": "codex",
+    "response": "{\"rate_limit\":{\"primary_window\":{\"used_percent\":14}},\"credits\":{\"has_credits\":true,\"balance\":42.123456789123}}",
+    "expected": ["42.123456789123"],
+    "amountText": "credits=42.12",
+    "humanCredits": "42.12",
+    "exit": 0
+  },
+  {
+    "provider": "codex",
+    "response": "{\"rate_limit\":{\"primary_window\":{\"used_percent\":14}},\"credits\":{\"has_credits\":true,\"balance\":\"0.0001\"}}",
+    "expected": ["0.0001"],
+    "amountText": "credits=<0.01",
+    "humanCredits": "<0.01",
+    "exit": 0
+  },
+  {
+    "provider": "codex",
+    "response": "{\"rate_limit\":{\"primary_window\":{\"used_percent\":14,\"reset_after_seconds\":16320},\"secondary_window\":{\"used_percent\":45,\"reset_after_seconds\":475200}},\"credits\":{\"has_credits\":true,\"unlimited\":false,\"balance\":\"10.25\"}}",
+    "expected": ["10.25"],
+    "amountText": "credits=10.25",
+    "exit": 0
+  },
+  {
+    "provider": "codex",
+    "response": "{\"rate_limit\":{\"primary_window\":{\"used_percent\":0}},\"credits\":{\"has_credits\":true,\"unlimited\":false,\"balance\":0}}",
+    "expected": ["0"],
+    "amountText": "credits=0",
+    "exit": 0
+  },
+  {
+    "provider": "deepseek",
+    "response": "{\"balance_infos\":[{\"currency\":\"USD\",\"total_balance\":\"0.125\",\"granted_balance\":\"0.07\"},{\"currency\":\"CNY\",\"total_balance\":\"63.42\",\"topped_up_balance\":\"60\",\"granted_balance\":\"3.42\"}]}",
+    "expected": ["63.42", "60", "3.42", "0.125", "0.07"],
+    "amountText": "total=63.42 CNY topped_up=60 CNY granted=3.42 CNY total=0.125 USD granted=0.07 USD",
+    "exit": 0
+  },
+  {
+    "provider": "ollama",
+    "response": "{\"included\":{\"balance_usd\":19.99,\"allowance_usd\":25,\"period\":{\"from\":\"2027-01-01T08:00:00Z\",\"until\":\"2027-02-01T08:00:00Z\"}},\"purchased\":{\"balance_usd\":0.07}}",
+    "expected": [
+      "19.99",
+      "0.07"
+    ],
+    "exit": 0
+  },
+  {
+    "provider": "openrouter",
+    "response": "{\"data\":{\"total_credits\":20,\"total_usage\":0.01,\"grant_credits\":1,\"grant_usage\":0.93}}",
+    "expected": [
+      "19.99",
+      "0.07"
+    ],
+    "exit": 0
+  },
+  {
+    "provider": "mimo",
+    "response": "{\"balance_infos\":[{\"currency\":\"CNY\",\"cash_balance\":\"86.21\",\"gift_balance\":\"0\",\"credit_available\":\"0\",\"frozen_balance\":\"0.01\",\"total_available\":\"86.22\"}],\"is_available\":true}",
+    "expected": [
+      "86.21"
+    ],
+    "exit": 1
+  },
+  {
+    "provider": "deepseek",
+    "response": "{\"balance_infos\":[{\"currency\":\"CNY\",\"total_balance\":\"86.21\"},{\"currency\":\"USD\",\"total_balance\":\"0.125\"}]}",
+    "expected": [
+      "86.21",
+      "0.125"
+    ],
+    "exit": 0
+  },
+  {
+    "provider": "commandcode",
+    "response": "{\"credits\":{\"monthlyCredits\":0.123456789012345678,\"purchasedCredits\":0.07,\"freeCredits\":0.000000000000123456}}",
+    "subscription": "{\"data\":{\"status\":\"active\"}}",
+    "expected": [
+      "0.123456789012345678",
+      "0.07",
+      "0.000000000000123456"
+    ],
+    "exit": 0
+  },
+  {
+    "provider": "openrouter",
+    "response": "{\"data\":{\"total_credits\":1.123456789012345679,\"total_usage\":1.000000000000000001}}",
+    "expected": [
+      "0.123456789012345678"
+    ],
+    "exit": 0
+  }
+]

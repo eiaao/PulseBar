@@ -11,6 +11,7 @@ struct StatusBarPane: View {
         } content: {
             StatusBarItemsEditor(state: state, addSubscription: addSubscription)
             if state.statusBarItems.contains(where: { $0.kind == .quota && $0.isOn }) {
+                StatusBarPinsEditor(state: state)
                 SettingsGroup(title: t("settings.rings.group")) {
                     SettingsRow(title: t("settings.rings.count"), detail: t("settings.rings.countDetail")) {
                         picker($state.menuBarCount, options: Array(MenuBarWindow.sizes)) { "\($0)" }
@@ -38,14 +39,16 @@ struct StatusBarPane: View {
     /// 和真实状态栏用同一个绘制函数，轮换也会跟着动；深浅跟着面板走，不跟真实状态栏。
     private var menuBarPreview: some View {
         HStack(spacing: 10) {
-            Text(t("settings.preview.title")).font(.system(size: 11)).foregroundStyle(Theme.textMuted)
-            Spacer()
+            Text(t("settings.preview.title")).font(.system(size: 11)).foregroundStyle(Theme.textMuted).lineLimit(1).fixedSize()
+            Spacer(minLength: 0)
             let segments = state.statusStrip
             if segments.isEmpty {
                 Text(t("settings.preview.empty")).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                 Image(systemName: "waveform.path.ecg").foregroundStyle(Theme.textPrimary)
             } else {
-                Image(nsImage: StatusStrip.draw(segments, onDark: colorScheme == .dark))
+                // 固定的多了比这一行还宽，缩小着放。
+                let strip = StatusStrip.draw(segments, onDark: colorScheme == .dark)
+                Image(nsImage: strip).resizable().scaledToFit().frame(maxWidth: strip.size.width, maxHeight: strip.size.height)
             }
         }
         .padding(.horizontal, 12)
@@ -55,10 +58,9 @@ struct StatusBarPane: View {
     }
 
     private var rotationDetail: String {
-        let total = state.menuBarEligibleEntries.count
-        return total > state.menuBarCount
-            ? t("settings.rings.rotateDetail", ["total": total, "count": state.menuBarCount])
-            : t("settings.rings.rotateNotNeeded", ["total": total])
+        let slots = state.quotaSlots()
+        return slots.rotating.map { t("settings.rings.rotateDetail", ["total": $0.total, "count": $0.size]) }
+            ?? t("settings.rings.rotateNotNeeded", ["total": slots.shown.count])
     }
 
     private func picker(_ selection: Binding<Int>, options: [Int], label: @escaping (Int) -> String) -> some View {

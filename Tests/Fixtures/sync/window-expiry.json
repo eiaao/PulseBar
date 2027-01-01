@@ -1,0 +1,393 @@
+{
+ "now": 1800000000000,
+ "readAt": 1799999930000,
+ "cases": [
+  {
+   "name": "一次性额度，还有 1 毫秒到期",
+   "provider": "stepfun",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null,
+    "expiresAt": 1800000000001
+   },
+   "valid": true,
+   "state": "current",
+   "until": null
+  },
+  {
+   "name": "正好到期",
+   "provider": "stepfun",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null,
+    "expiresAt": 1800000000000
+   },
+   "valid": true,
+   "state": "awaiting",
+   "until": "expired"
+  },
+  {
+   "name": "已经到期",
+   "provider": "stepfun",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null,
+    "expiresAt": 1799999999000
+   },
+   "valid": true,
+   "state": "awaiting",
+   "until": "expired"
+  },
+  {
+   "name": "旧版没有传到期时间",
+   "provider": "stepfun",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null
+   },
+   "valid": true,
+   "state": "lastKnown",
+   "until": "unknown"
+  },
+  {
+   "name": "到期时间写成 null，和没有传一样",
+   "provider": "stepfun",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null,
+    "expiresAt": null
+   },
+   "valid": true,
+   "state": "lastKnown",
+   "until": "unknown"
+  },
+  {
+   "name": "一次性额度的厂商，但这个窗口会重置",
+   "provider": "stepfun",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": 1800000001000,
+    "duration": null
+   },
+   "valid": true,
+   "state": "current",
+   "until": null
+  },
+  {
+   "name": "套餐有效期内",
+   "provider": "qoder",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null,
+    "expiresAt": 1800000000001
+   },
+   "valid": true,
+   "state": "current",
+   "until": null
+  },
+  {
+   "name": "套餐已经到期",
+   "provider": "qoder",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null,
+    "expiresAt": 1800000000000
+   },
+   "valid": true,
+   "state": "awaiting",
+   "until": "expired"
+  },
+  {
+   "name": "套餐没有给到期时间",
+   "provider": "qoder",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null
+   },
+   "valid": true,
+   "state": "lastKnown",
+   "until": "unknown"
+  },
+  {
+   "name": "同一家的团队额度本来就没有期限",
+   "provider": "qoder",
+   "window": {
+    "id": "organization",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null
+   },
+   "valid": true,
+   "state": "current",
+   "until": null
+  },
+  {
+   "name": "真的用完了",
+   "provider": "mimo",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 100,
+    "resetsAt": 1800000001000,
+    "duration": null,
+    "measured": true
+   },
+   "valid": true,
+   "state": "current",
+   "until": null
+  },
+  {
+   "name": "没有有效的总量，100 是占位",
+   "provider": "mimo",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 100,
+    "resetsAt": 1800000001000,
+    "duration": null,
+    "measured": false
+   },
+   "valid": true,
+   "state": "awaiting",
+   "until": "unmeasured"
+  },
+  {
+   "name": "旧版没有写是不是占位",
+   "provider": "mimo",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 100,
+    "resetsAt": 1800000001000,
+    "duration": null
+   },
+   "valid": true,
+   "state": "awaiting",
+   "until": "unmeasured"
+  },
+  {
+   "name": "旧版没有写，但还有剩余，不会是占位",
+   "provider": "mimo",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": 1800000001000,
+    "duration": null
+   },
+   "valid": true,
+   "state": "current",
+   "until": null
+  },
+  {
+   "name": "普通周期",
+   "provider": "codex",
+   "window": {
+    "id": "weekly",
+    "label": {
+     "key": "window.weekly",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": 1800086400000,
+    "duration": 604800
+   },
+   "valid": true,
+   "state": "current",
+   "until": null
+  },
+  {
+   "name": "普通周期，正好到重置时间",
+   "provider": "codex",
+   "window": {
+    "id": "weekly",
+    "label": {
+     "key": "window.weekly",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": 1800000000000,
+    "duration": 604800
+   },
+   "valid": true,
+   "state": "awaiting",
+   "until": "reset"
+  },
+  {
+   "name": "普通窗口没有重置时间",
+   "provider": "codex",
+   "window": {
+    "id": "weekly",
+    "label": {
+     "key": "window.weekly",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": 604800
+   },
+   "valid": true,
+   "state": "current",
+   "until": null
+  },
+  {
+   "name": "重置在前、到期在后：过了重置时间",
+   "provider": "stepfun",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": 1799999999999,
+    "duration": null,
+    "expiresAt": 1800000001000
+   },
+   "valid": true,
+   "state": "awaiting",
+   "until": "reset"
+  },
+  {
+   "name": "到期在前、重置在后：已经作废，等不到重置",
+   "provider": "stepfun",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": 1800000001000,
+    "duration": null,
+    "expiresAt": 1799999999999
+   },
+   "valid": true,
+   "state": "awaiting",
+   "until": "expired"
+  },
+  {
+   "name": "负数不收",
+   "provider": "stepfun",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null,
+    "expiresAt": -1
+   },
+   "valid": false,
+   "state": null,
+   "until": null
+  },
+  {
+   "name": "超过 2100 年不收",
+   "provider": "stepfun",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null,
+    "expiresAt": 4102444800001
+   },
+   "valid": false,
+   "state": null,
+   "until": null
+  },
+  {
+   "name": "文字不收",
+   "provider": "stepfun",
+   "window": {
+    "id": "plan",
+    "label": {
+     "key": "window.plan",
+     "params": {}
+    },
+    "used": 97,
+    "resetsAt": null,
+    "duration": null,
+    "expiresAt": "2027-01-15"
+   },
+   "valid": false,
+   "state": null,
+   "until": null
+  }
+ ]
+}

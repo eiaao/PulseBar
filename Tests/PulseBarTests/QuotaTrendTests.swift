@@ -40,7 +40,7 @@ private final class Box {
     /// `parts`：分项名 → 金额。
     func see(balance parts: [BalanceAmount.Kind: Double], currency: String = "CNY", at now: Date) async throws {
         var snapshot = ProviderSnapshot(fetchedAt: now)
-        snapshot.balanceAmounts = parts.map { BalanceAmount(currency: currency, kind: $0, value: $1) }
+        snapshot.balanceAmounts = parts.map { BalanceAmount(currency: currency, kind: $0, value: Decimal($1)) }
         try await store.record(sourceID: id, providerID: "deepseek", snapshot: snapshot, at: now)
     }
 
@@ -978,7 +978,7 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
         let shared = ["claude", "codex", "kimi", "opencode"]
         let glm = source("glm"), deepseek = source("deepseek"), copilot = source("copilot"), agy = source("antigravity"), kimi = source("kimi"), platform = source("moonshot")
         #expect(UsageLink.resolve([glm, deepseek, copilot, agy, kimi, platform], usage: builtIn)
-            == [glm.id: shared, deepseek.id: shared, copilot.id: ["copilot"], agy.id: ["agy"], kimi.id: shared, platform.id: []])
+            == [glm.id: shared, deepseek.id: shared, copilot.id: ["copilot"], agy.id: ["agy"], kimi.id: shared, platform.id: ["opencode"]])
         #expect(UsageLink.resolve([platform], usage: builtIn) == [platform.id: ["claude", "codex", "opencode"]]) // Kimi Code 登录的是套餐
         // 用户给第二个 GLM 选了 OpenCode，第一个的默认值让出来。
         let work = source("glm", ["opencode"])
@@ -1007,8 +1007,15 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
             let links = UsageLink.resolve(sources, usage: builtIn)
             for usage in everything {
                 for model in models {
-                    let owners = sources.filter { links[$0.id]!.contains(usage) && UsageLink.includes(model: model, providerID: $0.providerID, windowID: nil) }
-                    #expect(owners.count <= 1, "\(usage) \(model ?? "nil") \(owners.map(\.providerID))")
+                    for code in usage == "opencode" ? [nil, "kimi", "moonshot", "glm", UsageChannel.otherCode] : [nil] {
+                        let owners = sources.filter { source in
+                            var fleet = UsageFleet(me: "me", local: builtIn)
+                            let member = fleet.locals[usage]!
+                            if source.usageSourceIDs != nil { fleet.chosen = [member] }
+                            return links[source.id]!.contains(usage) && UsageLink.includes(model: model, channel: fleet.channel(code, of: member), providerID: source.providerID, windowID: nil)
+                        }
+                        #expect(owners.count <= 1, "\(usage) \(model ?? "nil") \(code ?? "nil") \(owners.map(\.providerID))")
+                    }
                 }
             }
             // 花的是工具自己的额度，里面哪家的模型都算它的。
@@ -1060,17 +1067,17 @@ private func amounts(_ trend: QuotaTrend?) -> [String: Double] {
                 + UsageTests.claude("g", at: "2026-12-20T10:30:00.000Z").replacing("claude-opus-5-5", with: "glm-5.3"))
         try box.write(".claude/projects/p/fork.jsonl", UsageTests.claude("a", session: "s2", at: "2026-12-20T10:00:00.000Z"))
         try await box.scan()
-        let isClaude: @Sendable (String?) -> Bool = { UsageLink.includes(model: $0, providerID: "claude", windowID: "weekly") }
+        let isClaude: @Sendable (String?, UsageChannel) -> Bool = { UsageLink.includes(model: $0, channel: $1, providerID: "claude", windowID: "weekly") }
         let day = try await box.summary().daily(sources: ["claude"], calendar: .current, includes: isClaude)
         #expect(day.values.map(\.tokens) == [137 * 2])
-        #expect(try await box.summary().daily(sources: ["claude"], calendar: .current) { UsageLink.includes(model: $0, providerID: "glm", windowID: nil) }.values.map(\.tokens) == [137])
-        #expect(try await box.summary().daily(sources: ["codex"], calendar: .current) { _ in true }.isEmpty)
+        #expect(try await box.summary().daily(sources: ["claude"], calendar: .current) { UsageLink.includes(model: $0, channel: $1, providerID: "glm", windowID: nil) }.values.map(\.tokens) == [137])
+        #expect(try await box.summary().daily(sources: ["codex"], calendar: .current) { _, _ in true }.isEmpty)
 
         let ten = date("2026-12-20T10:00:00Z").milliseconds, noon = date("2026-12-20T12:00:00Z").milliseconds
         let fleet = UsageFleet(me: "me", local: box.config.enabled(home: box.home))
         let totals = try await UsageReader(databaseURL: box.database, devicesURL: box.home.appending(path: "devices.sqlite")).totals(of: [
             UsageStore.Span(range: ten..<noon, includes: isClaude), UsageStore.Span(range: ten..<(noon + 1), includes: isClaude),
-            UsageStore.Span(range: ten..<(noon + 1), includes: { _ in true }),
+            UsageStore.Span(range: ten..<(noon + 1), includes: { _, _ in true }),
         ], fleet, scope: .members([SyncMember(device: "me", ref: "claude")]))
         #expect(totals.map(\.tokens) == [137, 137 * 2, 137 * 3])
         #expect(totals[2].unpricedTokens == 0)

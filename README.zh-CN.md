@@ -109,6 +109,7 @@
 - **项目**：按请求所在的目录归类，`.claude/worktrees` 里的 Claude Code 工作树算进所属的仓库。Antigravity 的日志不写目录，别的电脑同步来的用量也不带项目，这两部分单独列出。
 - **速率**：按 10 分钟窗口统计 RPM 和 TPM，显示当前值、近 24 小时走势和峰值。只统计本机日志中有可识别用量的请求，不代表限流余量。
 - **导出**：把正在看的范围存成 CSV，每天、每个来源、模型、项目一行，Excel 可以直接打开；不含完整路径和账号。
+- **只读额度命令（macOS）** 在“配置 → 关于与更新”打开状态文件并注册命令。运行 `pulsebar quota` 查看全部订阅，`pulsebar quota codex` 查看所有 Codex 订阅。Agent 优先用 `pulsebar quota --text` 节省 token，程序按字段解析用 `--json`。[接入、示例与退出码](docs/quota-cli.zh-CN.md)。
 - **状态栏脚本**：在“配置 → 关于与更新”里打开“写出 status.json”后，每次刷新把剩余额度、重置时间和今日 token 写进一个文件，不含账号、路径和项目名。默认关。字段说明和 Claude Code 状态栏示例见 [docs/status-file.md](docs/status-file.md)。
 - **折算费用**：按标准 API 价计算，不是账单；没有价格的模型显示“未定价”。
 - **另设的目录**：设置了 `CODEX_HOME` 时，Codex 的额度和日志都从那里读；Copilot CLI、Kimi Code 对应的是 `COPILOT_HOME`、`KIMI_CODE_HOME`；OpenCode 看 `XDG_DATA_HOME`。从访达打开的应用读不到终端里设置的环境变量。

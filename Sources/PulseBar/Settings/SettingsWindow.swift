@@ -116,7 +116,7 @@ struct SettingsView: View {
                 case .subscriptions where router.isAddingSubscription:
                     AddSubscriptionPane(store: state.quotaStore, usage: state.usageSources) { router.isAddingSubscription = false }
                 case .subscriptions:
-                    SubscriptionsPane(store: state.quotaStore, usage: state.usageSources, editing: $router.editingQuota) { router.isAddingSubscription = true }
+                    SubscriptionsPane(store: state.quotaStore, usage: state.usageSources, names: Dictionary(uniqueKeysWithValues: state.entries.map { ($0.id, $0.name) }), editing: $router.editingQuota) { router.isAddingSubscription = true }
                 case .localUsage: UsageSourcesPane(state: state)
                 case .devices: DevicesPane(state: state)
                 case .statusBar: StatusBarPane(state: state) { router.open(.addSubscription) }
@@ -195,7 +195,8 @@ extension AppState {
         case .localUsage: usageSources.all().count { usageProblem($0) != nil }
         case .devices: sync.problem == nil ? 0 : 1
         case .about: updates.available == nil ? 0 : 1
-        case .statusBar, .alerts, .general: 0
+        case .statusBar: statusBarItems.contains { $0.kind == .quota && $0.isOn } ? pinnedSlots().count { $0.problem != nil } : 0
+        case .alerts, .general: 0
         }
     }
 }

@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "resultScoped": true,
+  "writtenAt": 1799999995,
+  "sources": [
+    {
+      "provider": "codex",
+      "id": "private-codex",
+      "name": "private@example.invalid",
+      "partial": false,
+      "readAt": 1799999962,
+      "windows": [
+        {
+          "id": "primary",
+          "name": "private",
+          "period": "5h",
+          "remaining": 86,
+          "resetsAt": 1800016320
+        },
+        {
+          "id": "secondary",
+          "name": "private",
+          "period": "week",
+          "remaining": 55,
+          "resetsAt": 1800475200
+        }
+      ]
+    },
+    {
+      "provider": "claude",
+      "id": "private-claude",
+      "name": "private@example.invalid",
+      "partial": false,
+      "readAt": 1799999962,
+      "windows": [
+        {
+          "id": "5h",
+          "name": "private",
+          "period": "5h",
+          "remaining": 91,
+          "resetsAt": 1800007800
+        },
+        {
+          "id": "weekly",
+          "name": "private",
+          "period": "week",
+          "remaining": 62,
+          "resetsAt": 1800354600
+        }
+      ]
+    },
+    {
+      "provider": "codex",
+      "id": "private-second",
+      "name": "private@example.invalid",
+      "partial": false,
+      "readAt": 1799999962,
+      "windows": [
+        {
+          "id": "primary",
+          "name": "private",
+          "period": "week",
+          "remaining": 70,
+          "resetsAt": 1800273600
+        }
+      ],
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "credits",
+          "value": 127.5
+        }
+      ]
+    },
+    {
+      "provider": "deepseek",
+      "id": "private-deepseek",
+      "name": "private@example.invalid",
+      "partial": false,
+      "readAt": 1799999962,
+      "windows": [],
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "CNY",
+          "value": 63.42
+        }
+      ]
+    }
+  ],
+  "today": {
+    "date": "2027-01-15",
+    "tokens": 99999,
+    "readAt": 1799999950
+  }
+}

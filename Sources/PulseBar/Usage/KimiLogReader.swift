@@ -18,12 +18,14 @@ enum KimiLogReader {
         let modelAlias: String?
     }
 
-    /// 对话里的一步结束。2.10 起带型号；用量和这次请求的 `usage.record` 完全相同。
+    /// 对话里的一步结束，写着生成耗时；2.10 起还带型号。用量和这次请求的 `usage.record` 完全相同。
     private struct LoopEvent: Decodable {
         struct Event: Decodable {
             let type: String
             let model: String?
             let usage: Record.Usage?
+            /// 收到第一段输出到收完的毫秒数。
+            let llmStreamDurationMs: Double?
         }
 
         let event: Event
@@ -53,9 +55,9 @@ enum KimiLogReader {
         let session = URL(filePath: log.path).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let project = try project(session.appending(path: "state.json"))
         let decoder = JSONDecoder()
-        func event(_ record: Record, _ state: State) -> UsageEvent {
+        func event(_ record: Record, _ state: State, generation: Double? = nil) -> UsageEvent {
             let usage = record.usage, read = usage.inputCacheRead ?? 0
-            return UsageEvent(
+            var event = UsageEvent(
                 id: requestID(time: record.time, input: usage.inputOther, output: usage.output, cacheRead: read, cacheWrite: usage.inputCacheCreation),
                 ts: record.time, sessionID: session.lastPathComponent, project: project,
                 // 登录后自带的型号都以 kimi-code/ 开头。
@@ -63,6 +65,8 @@ enum KimiLogReader {
                 input: usage.inputOther, output: usage.output, reasoning: nil,
                 cacheRead: read, cacheWrite5m: usage.inputCacheCreation, cacheWrite1h: 0
             )
+            event.setGeneration(generation)
+            return event
         }
         return try JSONLReader.read(log, previous: previous, state: State()) { line, state in
             switch try decoder.decode(Kind.self, from: line).type {
@@ -75,10 +79,10 @@ enum KimiLogReader {
                 return event(record, state)
             case "context.append_loop_event":
                 let step = try decoder.decode(LoopEvent.self, from: line).event
-                guard step.type == "step.end", let model = step.model, let record = state.waiting, step.usage == record.usage else { break }
-                state.models[record.model] = model
+                guard step.type == "step.end", let record = state.waiting, step.usage == record.usage else { break }
+                if let model = step.model { state.models[record.model] = model }
                 state.waiting = nil
-                return event(record, state) // 同一个请求 ID，换掉刚才那条的型号
+                return event(record, state, generation: step.llmStreamDurationMs) // 同一个请求 ID，补上刚才那条的型号和耗时
             default:
                 break
             }

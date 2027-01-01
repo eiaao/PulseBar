@@ -32,13 +32,6 @@ struct UsageTabView: View {
     }
 
     var body: some View {
-        let count = state.selectedRange.dayCount
-        let days = state.usage.daily(last: count)
-        let totals = state.usage.totals(last: count)
-        let activeDays = days.filter { $0.totals.tokens > 0 }.count
-        let models = state.usage.models(last: count)
-        let heatmap = state.usage.weeks(calendar: state.calendar)
-
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 10) {
                 // 顶部：标题和时间范围
@@ -56,12 +49,10 @@ struct UsageTabView: View {
 
                     Spacer()
 
-                    GeekSegmentedBar(
-                        items: UsageRange.allCases,
-                        selection: $state.selectedRange,
-                        title: \.title
-                    )
-                    .frame(width: 168)
+                    GeekSegmentedBar(items: UsagePeriod.shortcuts, selection: $state.usagePeriod, title: \.title)
+                        .frame(width: 168)
+
+                    UsagePeriodMenu(state: state)
 
                     Button { Task { await export() } } label: {
                         Image(systemName: "square.and.arrow.up").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textSecondary)
@@ -70,183 +61,18 @@ struct UsageTabView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(totals.tokens == 0)
+                    .disabled(state.shownUsage.map { $0.summary.totals(last: $0.days).tokens == 0 } ?? true)
                     .hoverTip(t("usage.export.title"), isLabel: true)
                 }
 
+                if !UsagePeriod.shortcuts.contains(state.usagePeriod) { UsagePeriodBar(state: state) }
                 if state.sync.isOn, !state.sync.devices.isEmpty { devicePicker }
 
-                let projects = state.usage.projects(last: count)
-                if let selected = state.usageProject { filterBar(projects.first { $0.project == selected } ?? UsageProjectRow(project: selected, name: selected.path.map { ($0 as NSString).lastPathComponent }, totals: UsageTotals())) }
-
-                // 关键数字
-                HStack(spacing: 8) {
-                    // 左：折算费用
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(Theme.emerald)
-                                .frame(width: 5.5, height: 5.5)
-                            Text(t("usage.estimatedValue"))
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                .tracking(0.8)
-                                .foregroundStyle(Theme.textSecondary)
-                        }
-
-                        RollingText(MetricFormat.cost(totals), value: totals.cost)
-                            .font(.system(size: 25, weight: .heavy, design: .monospaced))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.textPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-
-                        let avg = totals.cost / Double(count)
-                        HStack(spacing: 6) {
-                            RollingText(state.selectedRange == .today ? t("usage.todayEstimate") : t("usage.dailyAverage", ["amount": MetricFormat.usd(avg)]), value: avg)
-                                .foregroundStyle(Theme.emerald)
-                            if state.selectedRange != .today {
-                                Text(t("usage.activeDays", ["active": activeDays, "total": count]))
-                                    .foregroundStyle(Theme.textMuted)
-                            }
-                        }
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-
-                        Text(totals.unpricedTokens > 0
-                            ? t("usage.priceNoteUnpriced", ["tokens": MetricFormat.tokens(totals.unpricedTokens)])
-                            : t("usage.priceNote"))
-                            .font(.system(size: 9))
-                            .foregroundStyle(Theme.textMuted)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .instrumentCard(accentGlow: Theme.emerald, padding: 11, cornerRadius: 12)
-
-                    // 右：token 数
-                    VStack(spacing: 8) {
-                        MiniMetricTile(
-                            label: t("usage.totalTokens"),
-                            tokens: totals.tokens,
-                            sub: t("usage.totalTokensDetail"),
-                            accent: Theme.cyan
-                        )
-                        MiniMetricTile(
-                            label: t("usage.netTokens"),
-                            tokens: totals.input + totals.output,
-                            sub: t("usage.netTokensDetail"),
-                            accent: Theme.amber
-                        )
-                    }
-                    .frame(width: 154)
+                if let shown = state.shownUsage {
+                    content(shown.summary, days: shown.days)
+                } else {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 120)
                 }
-
-                // 趋势图
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        HStack(spacing: 5) {
-                            Image(systemName: state.selectedRange == .today ? "cpu" : "chart.bar.fill")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Theme.cyan)
-                            Text(t("usage.chart.title.\(state.selectedRange.rawValue)"))
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundStyle(Theme.textPrimary)
-                        }
-                        Spacer()
-                        if let peak = days.map(\.totals.cost).max(), peak > 0, state.selectedRange != .today {
-                            RollingText(t("usage.chart.peak", ["amount": MetricFormat.usd(peak)]), value: peak)
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(Theme.textMuted)
-                        }
-                    }
-
-                    if state.selectedRange == .today {
-                        todayModelChart(models: models)
-                    } else {
-                        dailyTrendChart(days: days)
-                    }
-                }
-                .instrumentCard(padding: 12, cornerRadius: 12)
-
-                if let rates = state.usage.rates { UsageRateCard(rates: rates) }
-
-                // Token 构成
-                HStack(spacing: 6) {
-                    MiniMetricTile(label: t("usage.input"), tokens: totals.input, sub: "", accent: Theme.cyan)
-                    MiniMetricTile(label: t("usage.output"), tokens: totals.output, sub: "", accent: Theme.emerald)
-                    MiniMetricTile(label: t("usage.cacheRead"), tokens: totals.cacheRead, sub: "", accent: Theme.indigo)
-                    MiniMetricTile(label: t("usage.cacheWrite"), tokens: totals.cacheWrite, sub: "", accent: Theme.amber)
-                }
-
-                // 一列一周的活跃热力图
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        HStack(spacing: 5) {
-                            Image(systemName: "square.grid.3x3.fill")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Theme.emerald)
-                            Text(t("usage.heatmap.title", ["count": UsageSummary.weekCount]))
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundStyle(Theme.textPrimary)
-                        }
-
-                        Spacer()
-
-                        if let hoveredDay {
-                            Text("\(DateText.localized(hoveredDay.date, .dateTime.month(.twoDigits).day(.twoDigits), state.calendar)) · \(MetricFormat.cost(hoveredDay.totals)) · \(MetricFormat.tokens(hoveredDay.totals.tokens))")
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(Theme.emerald)
-                        } else {
-                            HStack(spacing: 3) {
-                                Text(t("usage.heatmap.less"))
-                                ForEach(0..<5, id: \.self) { lv in
-                                    RoundedRectangle(cornerRadius: 2)
-                                        .fill(heatmapCellColor(level: lv))
-                                        .frame(width: 7, height: 7)
-                                }
-                                Text(t("usage.heatmap.more"))
-                            }
-                            .font(.system(size: 8, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Theme.textMuted)
-                        }
-                    }
-
-                    ActivityHeatmapGrid(weeks: heatmap, hoveredDay: $hoveredDay)
-                }
-                .instrumentCard(padding: 12, cornerRadius: 12)
-
-                // 先分来源再分模型
-                if !models.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(t("usage.breakdown.title"))
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                .tracking(0.8)
-                                .foregroundStyle(Theme.textMuted)
-                            Spacer()
-                            Text(t("usage.breakdown.columns"))
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                .foregroundStyle(Theme.textMuted)
-                        }
-
-                        let maxCost = max(models.first?.totals.cost ?? 1, 0.0001)
-                        ForEach(state.usage.groups(last: count)) { group in
-                            VStack(spacing: 4) {
-                                sourceHeader(group)
-                                if !collapsed.contains(group.id) {
-                                    ForEach(group.models) { row in
-                                        ModelRankRow(row: row, maxCost: maxCost, showsSource: false)
-                                            .padding(.leading, 26)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .instrumentCard(padding: 12, cornerRadius: 12)
-                }
-
-                if !projects.isEmpty { projectCard(projects) }
 
                 Button { SettingsWindow.show(.pane(.localUsage)) } label: {
                     Label(t("usage.manageLocal"), systemImage: "slider.horizontal.3")
@@ -261,6 +87,191 @@ struct UsageTabView: View {
             .padding(.vertical, 12)
         }
         .environment(\.calendar, state.calendar)
+    }
+
+    /// 所选时间的内容；速率和热力图不随它变。
+    @ViewBuilder
+    private func content(_ usage: UsageSummary, days count: Int) -> some View {
+        let days = usage.daily(last: count)
+        let totals = usage.totals(last: count)
+        let activeDays = days.filter { $0.totals.tokens > 0 }.count
+        let models = usage.models(last: count)
+        let heatmap = state.usage.weeks(calendar: state.calendar)
+        let isToday = state.usagePeriod == .recent(.today)
+        let bars = UsageBar.bars(days, calendar: state.calendar)
+
+        let projects = usage.projects(last: count)
+        if let selected = state.usageProject { filterBar(projects.first { $0.project == selected } ?? UsageProjectRow(project: selected, name: selected.path.map { ($0 as NSString).lastPathComponent }, totals: UsageTotals())) }
+
+        // 关键数字
+        HStack(spacing: 8) {
+            // 左：折算费用
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(Theme.emerald)
+                        .frame(width: 5.5, height: 5.5)
+                    Text(t("usage.estimatedValue"))
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .tracking(0.8)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+
+                RollingText(MetricFormat.cost(totals), value: totals.cost)
+                    .font(.system(size: 25, weight: .heavy, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+
+                let avg = totals.cost / Double(count)
+                HStack(spacing: 6) {
+                    RollingText(isToday ? t("usage.todayEstimate") : t("usage.dailyAverage", ["amount": MetricFormat.usd(avg)]), value: avg)
+                        .foregroundStyle(Theme.emerald)
+                    if !isToday {
+                        Text(t("usage.activeDays", ["active": activeDays, "total": count]))
+                            .foregroundStyle(Theme.textMuted)
+                    }
+                }
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+
+                Text(totals.unpricedTokens > 0
+                    ? t("usage.priceNoteUnpriced", ["tokens": MetricFormat.tokens(totals.unpricedTokens)])
+                    : t("usage.priceNote"))
+                    .font(.system(size: 9))
+                    .foregroundStyle(Theme.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .instrumentCard(accentGlow: Theme.emerald, padding: 11, cornerRadius: 12)
+
+            // 右：token 数
+            VStack(spacing: 8) {
+                MiniMetricTile(
+                    label: t("usage.totalTokens"),
+                    tokens: totals.tokens,
+                    sub: t("usage.totalTokensDetail"),
+                    accent: Theme.cyan
+                )
+                MiniMetricTile(
+                    label: t("usage.netTokens"),
+                    tokens: totals.input + totals.output,
+                    sub: t("usage.netTokensDetail"),
+                    accent: Theme.amber
+                )
+            }
+            .frame(width: 154)
+        }
+
+        // 趋势图
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                HStack(spacing: 5) {
+                    Image(systemName: count == 1 ? "cpu" : "chart.bar.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Theme.cyan)
+                    Text(state.usagePeriod.chartTitle(days: count))
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+                Spacer()
+                if let peak = bars.map(\.totals.cost).max(), peak > 0, count > 1 {
+                    RollingText(t("usage.chart.peak", ["amount": MetricFormat.usd(peak)]), value: peak)
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Theme.textMuted)
+                }
+            }
+
+            if count == 1 {
+                dayModelChart(models: models)
+            } else {
+                trendChart(bars, unit: UsageBar.unit(days: count))
+            }
+        }
+        .instrumentCard(padding: 12, cornerRadius: 12)
+
+        if let rates = state.usage.rates { UsageRateCard(rates: rates) }
+
+        // Token 构成
+        HStack(spacing: 6) {
+            MiniMetricTile(label: t("usage.input"), tokens: totals.input, sub: "", accent: Theme.cyan)
+            MiniMetricTile(label: t("usage.output"), tokens: totals.output, sub: "", accent: Theme.emerald)
+            MiniMetricTile(label: t("usage.cacheRead"), tokens: totals.cacheRead, sub: "", accent: Theme.indigo)
+            MiniMetricTile(label: t("usage.cacheWrite"), tokens: totals.cacheWrite, sub: "", accent: Theme.amber)
+        }
+        if totals.tokens > 0 { UsageEfficiency(totals: totals) }
+
+        // 一列一周的活跃热力图
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                HStack(spacing: 5) {
+                    Image(systemName: "square.grid.3x3.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Theme.emerald)
+                    Text(t("usage.heatmap.title", ["count": UsageSummary.weekCount]))
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+
+                Spacer()
+
+                if let hoveredDay {
+                    Text("\(DateText.localized(hoveredDay.date, .dateTime.month(.twoDigits).day(.twoDigits), state.calendar)) · \(MetricFormat.cost(hoveredDay.totals)) · \(MetricFormat.tokens(hoveredDay.totals.tokens))")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Theme.emerald)
+                } else {
+                    HStack(spacing: 3) {
+                        Text(t("usage.heatmap.less"))
+                        ForEach(0..<5, id: \.self) { lv in
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(heatmapCellColor(level: lv))
+                                .frame(width: 7, height: 7)
+                        }
+                        Text(t("usage.heatmap.more"))
+                    }
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Theme.textMuted)
+                }
+            }
+
+            ActivityHeatmapGrid(weeks: heatmap, hoveredDay: $hoveredDay)
+        }
+        .instrumentCard(padding: 12, cornerRadius: 12)
+
+        // 先分来源再分模型
+        if !models.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(t("usage.breakdown.title"))
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .tracking(0.8)
+                        .foregroundStyle(Theme.textMuted)
+                    Spacer()
+                    Text(t("usage.breakdown.columns"))
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Theme.textMuted)
+                }
+
+                let maxCost = max(models.first?.totals.cost ?? 1, 0.0001)
+                ForEach(usage.groups(last: count)) { group in
+                    VStack(spacing: 4) {
+                        sourceHeader(group)
+                        if !collapsed.contains(group.id) {
+                            ForEach(group.models) { row in
+                                ModelRankRow(row: row, maxCost: maxCost, showsSource: false)
+                                    .padding(.leading, 26)
+                            }
+                        }
+                    }
+                }
+            }
+            .instrumentCard(padding: 12, cornerRadius: 12)
+        }
+
+        if !projects.isEmpty { projectCard(projects) }
     }
 
     /// 先算好再问存到哪里：保存窗口一出来，弹窗就会关掉。
@@ -370,19 +381,21 @@ struct UsageTabView: View {
     }
 
     @ViewBuilder
-    private func dailyTrendChart(days: [UsageDay]) -> some View {
-        let hasAny = days.contains { $0.totals.tokens > 0 }
+    private func trendChart(_ bars: [UsageBar], unit: UsageBar.Unit) -> some View {
+        let hasAny = bars.contains { $0.totals.tokens > 0 }
         if !hasAny {
             Text(t("usage.chart.empty"))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(Theme.textMuted)
                 .frame(maxWidth: .infinity, minHeight: 96)
         } else {
-            Chart(days) { day in
+            // 横轴按第几根排，不按时间：首尾两周、两月可能不满，日子长短也不一样。
+            let width = min(22, max(2, 230 / Double(bars.count))), step = max(1, Int((Double(bars.count) / 7).rounded(.up)))
+            Chart(Array(bars.enumerated()), id: \.element.id) { index, bar in
                 BarMark(
-                    x: .value(t("usage.chart.date"), day.date, unit: .day, calendar: state.calendar),
-                    y: .value(t("usage.chart.cost"), day.totals.cost),
-                    width: state.selectedRange == .sevenDays ? .fixed(22) : .fixed(7)
+                    x: .value(t("usage.chart.date"), Double(index)),
+                    y: .value(t("usage.chart.cost"), bar.totals.cost),
+                    width: .fixed(width)
                 )
                 .foregroundStyle(
                     LinearGradient(
@@ -391,15 +404,15 @@ struct UsageTabView: View {
                         endPoint: .bottom
                     )
                 )
-                .cornerRadius(state.selectedRange == .sevenDays ? 4 : 2)
+                .cornerRadius(width > 12 ? 4 : width > 5 ? 2 : 1)
             }
+            .chartXScale(domain: -0.6...Double(bars.count) - 0.4)
             .chartXAxis {
-                // 刻度自己定，放在当天正中：自动的按系统时区的零点取，和柱子对不上。30 天每 5 天标一次，从昨天往回数，今天贴着右边会被裁掉。
-                let isWeek = state.selectedRange == .sevenDays
-                AxisMarks(values: days.reversed().enumerated().filter { isWeek || $0.offset % 5 == 1 }.map { $0.element.date.addingTimeInterval(12 * 3600) }) { value in
-                    if let date = value.as(Date.self) {
+                // 多了就隔几根标一次，从倒数第二根往回数：最后一根贴着右边，字会被裁掉。
+                AxisMarks(values: bars.indices.reversed().filter { step == 1 || (bars.count - 1 - $0) % step == 1 }.map(Double.init)) { value in
+                    if let index = value.as(Double.self) {
                         AxisValueLabel(anchor: .top, collisionResolution: .disabled) {
-                            Text(DateText.localized(date, .dateTime.month(.twoDigits).day(.twoDigits), state.calendar))
+                            Text(DateText.localized(bars[Int(index)].start, unit == .month ? .dateTime.year(.twoDigits).month(.twoDigits) : .dateTime.month(.twoDigits).day(.twoDigits), state.calendar))
                                 .font(.system(size: 9, weight: .medium, design: .monospaced))
                                 .foregroundStyle(Theme.textMuted)
                         }
@@ -420,14 +433,14 @@ struct UsageTabView: View {
                 }
             }
             .frame(height: 92)
-            .dataAnimation(value: days)
+            .dataAnimation(value: bars)
         }
     }
 
     @ViewBuilder
-    private func todayModelChart(models: [UsageModelRow]) -> some View {
+    private func dayModelChart(models: [UsageModelRow]) -> some View {
         if models.isEmpty {
-            Text(t("usage.chart.emptyToday"))
+            Text(t(state.usagePeriod == .recent(.today) ? "usage.chart.emptyToday" : "usage.chart.empty"))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(Theme.textMuted)
                 .frame(maxWidth: .infinity, minHeight: 68)
@@ -445,9 +458,18 @@ struct UsageTabView: View {
 
 struct MiniMetricTile: View {
     let label: String
-    let tokens: Int
+    let text: String
+    let value: Double
     let sub: String
     let accent: Color
+
+    init(label: String, tokens: Int, sub: String, accent: Color) {
+        self.init(label: label, text: MetricFormat.tokens(tokens), value: Double(tokens), sub: sub, accent: accent)
+    }
+
+    init(label: String, text: String, value: Double, sub: String, accent: Color) {
+        (self.label, self.text, self.value, self.sub, self.accent) = (label, text, value, sub, accent)
+    }
 
     var body: some View {
         HStack {
@@ -459,7 +481,7 @@ struct MiniMetricTile: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
                     .frame(height: 10.5) // 标签缩小时，和旁边几格仍然一样高
-                RollingText(MetricFormat.tokens(tokens), value: tokens)
+                RollingText(text, value: value)
                     .font(.system(size: 14.5, weight: .heavy, design: .monospaced))
                     .monospacedDigit()
                     .lineLimit(1)
@@ -520,6 +542,7 @@ private struct ModelRankRow: View {
         ) {
             if showsSource { ProviderLogoBadge(providerID: row.source.brandID, size: 18) }
         }
+        .hoverTip(UsageEfficiency.tip(row.totals))
     }
 }
 
