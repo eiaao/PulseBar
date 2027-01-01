@@ -10,8 +10,8 @@ static class QuotaCommand
                pulsebar quota --help
 
         Read the last exported status.json. No refresh or network access.
-        In PulseBar Settings > About & updates > Data for Scripts,
-        enable Write status.json.
+        In PulseBar Settings > Advanced,
+        enable Export status.json.
         Default: remaining quota, credits and balances by anonymous subscription.
         Agents: prefer --text to reduce token use (one English line per subscription).
         Programs: use --json for field-by-field parsing (schema v1, UTC).
@@ -23,8 +23,8 @@ static class QuotaCommand
           snapshot 5s ago  The status file was written 5 seconds ago.
           machine=local    This reading or error comes from this machine.
           machine=mac-9abb8e  It comes from the synced machine with this
-                           anonymous id, shown in Settings > Devices.
-          machine_alias=mf  The script alias given in Settings > Devices;
+                           anonymous id.
+          machine_alias=mf  The device name set in Settings > Devices;
                            other characters are quoted and escaped.
 
         Examples:
@@ -49,16 +49,15 @@ static class QuotaCommand
         credits_age is the age of local credits when age refers to synced windows.
         machine marks the machine that provided the reading or error: local for
         this machine, an anonymous id otherwise (machine=unknown in old snapshots).
-        machine_alias names that machine with the script alias from Settings > Devices,
+        machine_alias names that machine with its device name from Settings > Devices,
         if one is set. Simple names print as-is; the rest are quoted with \ and " escaped.
         credits_machine marks the machine of separately read credits, credits_machine_alias its alias.
-        Settings > Devices shows each machine's anonymous id next to its name.
         Missing amounts are not zero. Check individual items and partial reasons.
           partial=reset_credits  Reset credits unavailable, separate from reset times.
           partial=remote_amounts No usable local amount for the synced reading.
           unknown=remote_amounts No usable local amount and no quota windows.
-          partial=amount_scope   Write status.json excludes amounts. To opt in,
-                                 turn it off and back on in Settings.
+          partial=amount_scope   Export status.json excludes amounts. To opt in,
+                                 turn it off and back on in Settings > Advanced.
           partial=unspecified    No recognized reason in the snapshot.
 
         ok       current values
@@ -88,7 +87,7 @@ static class QuotaCommand
         byte[] bytes;
         try { bytes = read(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        { return (3, "Cannot read status.json. Enable Write status.json in PulseBar Settings > About & updates > Data for Scripts."); }
+        { return (3, "Cannot read status.json. Enable Export status.json in PulseBar Settings > Advanced."); }
         QuotaReport report;
         try { report = QuotaReport.Read(bytes, now, filter); }
         catch (JsonException) { return (4, "Invalid or unsupported status.json."); }

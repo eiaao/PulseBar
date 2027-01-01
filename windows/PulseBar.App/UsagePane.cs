@@ -47,7 +47,10 @@ sealed partial class SettingsWindow
         var problem = state.Problem(s);
         var control = UI.H(8, s.Custom ? More((t("usageSources.editHint"), () => UsageEditor.Open(this, state, s)),
             (t("common.remove"), () => Sheets.Confirm(this, t("usageSources.removeTitle", ("source", s.Name)), t("usageSources.removeDetail", ("path", s.Root)), t("common.remove"), () => state.RemoveUsage(s)))) : null, UI.Switch(s.Name, on, () => state.Toggle(s)));
-        var row = Source(s.BrandId, s.Name, s.Root, UI.V(1, known || problem is null ? UI.Text(string.Join(" · ", parts), 11, Theme.TextSecondary) : null, problem is null ? null : Warning(problem.Text)), control, mono: true);
+        UIElement? note = problem is not null ? Warning(problem.Text)
+            : on && status is { BadLines: > 0 } ? Wrap(UI.Text(t("usageSources.badLines", ("count", status.BadLines)), 11, Theme.TextMuted)) : null;
+        var row = Source(s.BrandId, s.Name, s.Custom ? s.Root : null, UI.V(1, known || problem is null ? UI.Text(string.Join(" · ", parts), 11, Theme.TextSecondary) : null, note), control, mono: true);
+        HoverTips.Set(row, s.Root);
         if (!on) row.Opacity = 0.65;
         return row;
     }

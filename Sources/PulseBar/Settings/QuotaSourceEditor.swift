@@ -12,6 +12,7 @@ struct QuotaSourceEditor: View {
     let existing: QuotaSource?
     /// 新来源存好以后调用。
     var onAdded: () -> Void = {}
+    var initiallyShowsAdvanced = false
     @Environment(\.dismiss) private var dismiss
 
     @State private var nickname = ""
@@ -26,6 +27,8 @@ struct QuotaSourceEditor: View {
     @State private var usageSourceIDs: Set<String> = []
     /// 用户自己勾选过关联（包括以前）：换目录不再改动它，保存的就是界面上勾的。没勾选过就不存，以后新加的用量来源也按默认关联。
     @State private var pickedUsage = false
+    @State private var showsDetails = false
+    @State private var showsAdvanced = false
     @State private var phase = Phase.editing
     @State private var verification: Task<Void, Never>?
 
@@ -54,28 +57,11 @@ struct QuotaSourceEditor: View {
                     case .localCredential(let disclosures): consentList(disclosures(root))
                     case .apiKey(let label, let placeholder, let helpURL): keyFields(label.text, placeholder, helpURL)
                     }
-                    ForEach(descriptor.options) { option in
-                        Toggle(isOn: Binding(get: { options[option.id] ?? option.defaultValue }, set: { options[option.id] = $0 })) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(option.title.text).font(.system(size: 12, weight: .medium))
-                                Text(option.detail.text).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .toggleStyle(.switch).controlSize(.small)
-                    }
-                    if !descriptor.toolCandidates.isEmpty {
-                        field(t("quotaSources.editor.cliPath")) {
-                            TextField(descriptor.toolCandidates.first ?? "", text: $toolPath).textFieldStyle(.roundedBorder)
-                            Text(t("quotaSources.editor.cliPathHint", ["paths": (descriptor.toolCandidates + ["PATH"]).joined(separator: t("common.listSeparator"))]))
-                                .font(.system(size: 10)).foregroundStyle(.secondary)
-                        }
-                    }
-                    if UsageLink.isSupported(descriptor.id) { usageLinkField }
-                    refreshIntervalField
                     field(t("quotaSources.editor.name")) {
                         TextField(descriptor.name, text: $nickname).textFieldStyle(.roundedBorder)
                         Text(t("quotaSources.editor.nameHint")).font(.system(size: 10)).foregroundStyle(.secondary)
                     }
+                    advancedSection
                 }
                 .padding(.trailing, 4)
                 .disabled(phase == .testing)
@@ -144,23 +130,41 @@ struct QuotaSourceEditor: View {
         return Set(UsageLink.resolve(store.sources.filter { $0.id != source.id } + [source], usage: usage.all())[source.id] ?? [])
     }
 
-    // MARK: 读取本机凭证：逐条说明
+    // MARK: 读取本机凭证：人话摘要 + 折叠读取明细
 
     private func consentList(_ disclosures: [AccessDisclosure]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(existing == nil ? t("quotaSources.editor.willDo") : t("quotaSources.editor.does"))
                 .font(.system(size: 12, weight: .semibold))
-            ForEach(disclosures) { d in
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: symbol(d.kind))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(color(d.kind))
-                        .frame(width: 26, height: 26)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(color(d.kind).opacity(0.15)))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(d.title.text).font(.system(size: 11.5, weight: .medium)).textSelection(.enabled)
-                        Text(d.detail.text).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(t("quotaSources.editor.consentSummary"))
+                .font(.system(size: 11.5)).foregroundStyle(.secondary).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            if !disclosures.isEmpty {
+                Button { withAnimation(.snappy(duration: 0.2)) { showsDetails.toggle() } } label: {
+                    HStack(spacing: 4) {
+                        Text(t("quotaSources.editor.readDetails")).font(.system(size: 11, weight: .medium))
+                        Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
+                            .rotationEffect(.degrees(showsDetails ? 90 : 0))
                     }
+                    .foregroundStyle(Theme.cyan)
+                }
+                .buttonStyle(.plain)
+                if showsDetails {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(disclosures) { d in
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: symbol(d.kind))
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(color(d.kind))
+                                    .frame(width: 26, height: 26)
+                                    .background(RoundedRectangle(cornerRadius: 7).fill(color(d.kind).opacity(0.15)))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(d.title.text).font(.system(size: 11.5, weight: .medium)).textSelection(.enabled)
+                                    Text(d.detail.text).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
                 }
             }
             if let consented = existing?.consentedAt {
@@ -170,8 +174,51 @@ struct QuotaSourceEditor: View {
             }
         }
         .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10).fill(Theme.ink(0.04))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.ink(0.08))))
+    }
+
+    private var advancedSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { withAnimation(.snappy(duration: 0.2)) { showsAdvanced.toggle() } } label: {
+                HStack(spacing: 5) {
+                    Text(t("quotaSources.editor.advanced")).font(.system(size: 12, weight: .medium))
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(showsAdvanced ? 90 : 0))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if showsAdvanced {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(descriptor.options) { option in
+                        Toggle(isOn: Binding(get: { options[option.id] ?? option.defaultValue }, set: { options[option.id] = $0 })) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(option.title.text).font(.system(size: 12, weight: .medium))
+                                Text(option.detail.text).font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .toggleStyle(.switch).controlSize(.small)
+                    }
+                    if !descriptor.toolCandidates.isEmpty {
+                        field(t("quotaSources.editor.cliPath")) {
+                            TextField(descriptor.toolCandidates.first ?? "", text: $toolPath).textFieldStyle(.roundedBorder)
+                            Text(t("quotaSources.editor.cliPathHint", ["paths": (descriptor.toolCandidates + ["PATH"]).joined(separator: t("common.listSeparator"))]))
+                                .font(.system(size: 10)).foregroundStyle(.secondary)
+                        }
+                    }
+                    if UsageLink.isSupported(descriptor.id) { usageLinkField }
+                    refreshIntervalField
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.ink(0.03))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.ink(0.07))))
+            }
+        }
     }
 
     private func symbol(_ kind: AccessDisclosure.Kind) -> String {
@@ -334,6 +381,7 @@ struct QuotaSourceEditor: View {
         let minutes = existing == nil ? descriptor.suggestedRefreshMinutes : existing?.refreshMinutes
         useCustomInterval = minutes != nil
         customRefreshMinutes = QuotaSource.clampMinutes(minutes ?? store.defaultRefreshMinutes)
+        if initiallyShowsAdvanced { showsAdvanced = true }
         if let existing {
             usageSourceIDs = Set(store.usageLinks(usage)[existing.id] ?? [])
             pickedUsage = existing.usageSourceIDs != nil

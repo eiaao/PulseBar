@@ -24,7 +24,12 @@ struct StatusBarItemsEditor: View {
                 .pointerStyle(.grabIdle)
                 .accessibilityLabel(t("settings.items.position", ["item": kind.title]))
                 .accessibilityAdjustableAction { move(kind, by: $0 == .increment ? -1 : 1) }
-            Text(kind.title).font(.system(size: 13)).foregroundStyle(Theme.textPrimary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(kind.title).font(.system(size: 13)).foregroundStyle(Theme.textPrimary)
+                if let detail = kind.detail {
+                    Text(detail).font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
+                }
+            }
             Spacer(minLength: 0)
             if kind == .quota, state.menuBarEligibleEntries.isEmpty {
                 Button(t("quotaSources.add"), action: addSubscription).controlSize(.small)

@@ -11,8 +11,8 @@ using static PulseBar.I18n;
 
 namespace PulseBar;
 
-/// 左侧的七页，前三页是数据，后四页是偏好。
-enum SettingsPane { Subscriptions, LocalUsage, Devices, StatusBar, Alerts, General, About }
+/// 左侧的八页，前三页是数据，后五页是偏好。
+enum SettingsPane { Subscriptions, LocalUsage, Devices, General, StatusBar, Alerts, Advanced, About }
 
 /// 别处点进配置窗口时要去哪里。
 readonly record struct SettingsTarget(SettingsPane? Pane, bool Adding = false, string? Editing = null)
@@ -49,6 +49,10 @@ sealed partial class SettingsWindow : Window
     /// 添加页的搜索内容；换页就清空。
     string query = "";
     TextBox? search;
+    /// 设备页的本机名称输入框：正在输入时不重搭页面，免得打断输入或把旧框的失焦事件当成保存。
+    TextBox? deviceNameBox;
+    /// 拖动、输入或鼠标按下期间跳过重搭，结束后再补一次。
+    bool pendingRender;
     /// 刚进添加页，等输入框出现就能直接打字。
     bool focusSearch;
 
@@ -79,13 +83,12 @@ sealed partial class SettingsWindow : Window
         UseLayoutRounding = true;
         TextOptions.SetTextHintingMode(this, TextHintingMode.Fixed);
         Icon = BitmapFrame.Create(new MemoryStream(Tray.Render(64, null, Colors.Transparent, true)));
-        void Changed() { if (!dragging) Render(); }
         void Turned() { if (preview is not null) preview.Child = Preview(); }
-        state.Changed += Changed;
+        state.Changed += RequestRender;
         state.Carousel.Turned += Turned;
         SourceInitialized += (_, _) => Render();
         // 里面的图片排版时也会冒上来同名事件，只认窗口自己的；并且等这轮排版结束再重搭，否则会崩溃。
-        DpiChanged += (_, e) => { if (e.OriginalSource == this) Dispatcher.InvokeAsync(Render); };
+        DpiChanged += (_, e) => { if (e.OriginalSource == this) Dispatcher.InvokeAsync(RequestRender); };
         PreviewKeyDown += (_, e) =>
         {
             if (recording) { Record(e); return; }
@@ -96,12 +99,13 @@ sealed partial class SettingsWindow : Window
             else Close();
         };
         Deactivated += (_, _) => StopRecording();
+        PreviewMouseLeftButtonUp += (_, _) => { if (pendingRender && !dragging && !EditingDeviceName) ScheduleRender(); };
         // 从系统设置回来时重新看一眼：登录项和通知权限都可能改过。没变就不重搭，免得打断正在按下的按钮。
         Activated += (_, _) => { if (state.Login.Refresh() | state.Alerts.UpdatePermission()) Render(); _ = state.CheckFirewall(); };
         Closed += async (_, _) =>
         {
             StopRecording();
-            state.Changed -= Changed;
+            state.Changed -= RequestRender;
             state.Carousel.Turned -= Turned;
             sheetOwner = null; // 正在验证的，结果回来也不再添加
             if (current == this) current = null;
@@ -115,7 +119,7 @@ sealed partial class SettingsWindow : Window
         if (target.Pane is not { } to) return;
         StopRecording();
         if (sheet.Visibility == Visibility.Visible) CloseSheet(); // 别处跳过来时，留着会挡住新的一页；正在验证的随之作废
-        (pane, adding, focusSearch, query, showsEmptyTools) = (to, target.Adding, target.Adding, find, false);
+        (pane, adding, focusSearch, query, showsEmptyTools, showsTroubleshoot) = (to, target.Adding, target.Adding, find, false, false);
         if (adding) installed = [.. ProviderInfo.All.Where(p => p.Key is null && p.IsInstalled)];
         scroll.ScrollToTop();
         Render();
@@ -163,36 +167,66 @@ sealed partial class SettingsWindow : Window
         return dialog.ShowDialog(this) == true ? dialog.FolderName : null;
     }
 
+    bool EditingDeviceName => deviceNameBox is { IsKeyboardFocused: true };
+
+    void RequestRender()
+    {
+        if (dragging || EditingDeviceName || Mouse.LeftButton == MouseButtonState.Pressed) { DeferRender(); return; }
+        Render();
+    }
+
+    void DeferRender()
+    {
+        pendingRender = true;
+        if (!dragging && !EditingDeviceName && Mouse.LeftButton != MouseButtonState.Pressed) ScheduleRender();
+    }
+
+    void ScheduleRender() => _ = Dispatcher.InvokeAsync(() =>
+    {
+        if (!pendingRender || dragging || EditingDeviceName || Mouse.LeftButton == MouseButtonState.Pressed) return;
+        pendingRender = false;
+        Render();
+    }, System.Windows.Threading.DispatcherPriority.Background);
+
+    bool rebuilding;
+
     void Build()
     {
-        if (new WindowInteropHelper(this).Handle is var hwnd && hwnd != IntPtr.Zero) Native.PaintCaption(hwnd, Theme.CanvasTop, Theme.TextSecondary, Theme.Dark);
-        Background = Theme.Vertical(Theme.CanvasTop, Theme.CanvasBottom);
-        Title = t("settings.windowTitle");
-        preview = null;
-        int? caret = search?.IsKeyboardFocused == true ? search.CaretIndex : null; // 刷新会重搭界面，正在输入时要接着能打字
-        search = null;
-        var view = pane switch
+        rebuilding = true;
+        pendingRender = false;
+        try
         {
-            SettingsPane.Subscriptions => adding ? AddPane() : SubscriptionsPane(), SettingsPane.LocalUsage => UsagePane(), SettingsPane.Devices => DevicesPane(),
-            SettingsPane.StatusBar => StatusBarPane(), SettingsPane.Alerts => AlertsPane(), SettingsPane.General => GeneralPane(), _ => AboutPane(),
-        };
+            if (new WindowInteropHelper(this).Handle is var hwnd && hwnd != IntPtr.Zero) Native.PaintCaption(hwnd, Theme.CanvasTop, Theme.TextSecondary, Theme.Dark);
+            Background = Theme.Vertical(Theme.CanvasTop, Theme.CanvasBottom);
+            Title = t("settings.windowTitle");
+            preview = null;
+            int? caret = search?.IsKeyboardFocused == true ? search.CaretIndex : null; // 刷新会重搭界面，正在输入时要接着能打字
+            search = null;
+            deviceNameBox = null;
+            var view = pane switch
+            {
+                SettingsPane.Subscriptions => adding ? AddPane() : SubscriptionsPane(), SettingsPane.LocalUsage => UsagePane(), SettingsPane.Devices => DevicesPane(),
+                SettingsPane.General => GeneralPane(), SettingsPane.StatusBar => StatusBarPane(), SettingsPane.Alerts => AlertsPane(), SettingsPane.Advanced => AdvancedPane(), _ => AboutPane(),
+            };
 
-        var title = UI.H(8, view.Back, UI.Text(view.Title, 19, Theme.TextPrimary, FontWeights.Bold));
-        var head = UI.V(14, UI.V(5, UI.Between(title, view.Actions ?? new Border()), view.Subtitle is { } subtitle ? Wrap(UI.Text(subtitle, 11.5, Theme.TextSecondary)) : null), view.Pinned);
-        head.Margin = new(24, 14, 24, 14);
-        if (scroll.Parent is DockPanel old) old.Children.Remove(scroll);
-        Fill(view.Groups);
-        DockPanel.SetDock(head, Dock.Top);
-        var right = new DockPanel { Children = { head, scroll } };
+            var title = UI.H(8, view.Back, UI.Text(view.Title, 19, Theme.TextPrimary, FontWeights.Bold));
+            var head = UI.V(14, UI.V(5, UI.Between(title, view.Actions ?? new Border()), view.Subtitle is { } subtitle ? Wrap(UI.Text(subtitle, 11.5, Theme.TextSecondary)) : null), view.Pinned);
+            head.Margin = new(24, 14, 24, 14);
+            if (scroll.Parent is DockPanel old) old.Children.Remove(scroll);
+            Fill(view.Groups);
+            DockPanel.SetDock(head, Dock.Top);
+            var right = new DockPanel { Children = { head, scroll } };
 
-        var sidebar = new Border { Width = 188, Padding = new(10, 14, 10, 10), Background = Theme.Well(0.22).Brush(), BorderBrush = Theme.Hairline.Brush(), BorderThickness = new(0, 0, 1, 0), Child = UI.V(16, Section("settings.section.data", SettingsPane.Subscriptions, SettingsPane.LocalUsage, SettingsPane.Devices),
-            Section("settings.section.preferences", SettingsPane.StatusBar, SettingsPane.Alerts, SettingsPane.General, SettingsPane.About)) };
-        DockPanel.SetDock(sidebar, Dock.Left);
-        page.Children.Clear();
-        page.Children.Add(new Border { BorderBrush = Theme.Hairline.Brush(), BorderThickness = new(0, 1, 0, 0), Child = new DockPanel { Children = { sidebar, right } } });
-        if (search is null) return;
-        if (caret is { } at) { search.Focus(); search.CaretIndex = at; }
-        else if (focusSearch) search.Loaded += (box, _) => { if (box != search) return; focusSearch = false; search.Focus(); };
+            var sidebar = new Border { Width = 188, Padding = new(10, 14, 10, 10), Background = Theme.Well(0.22).Brush(), BorderBrush = Theme.Hairline.Brush(), BorderThickness = new(0, 0, 1, 0), Child = UI.V(16, Section("settings.section.data", SettingsPane.Subscriptions, SettingsPane.LocalUsage, SettingsPane.Devices),
+                Section("settings.section.preferences", SettingsPane.General, SettingsPane.StatusBar, SettingsPane.Alerts, SettingsPane.Advanced, SettingsPane.About)) };
+            DockPanel.SetDock(sidebar, Dock.Left);
+            page.Children.Clear();
+            page.Children.Add(new Border { BorderBrush = Theme.Hairline.Brush(), BorderThickness = new(0, 1, 0, 0), Child = new DockPanel { Children = { sidebar, right } } });
+            if (search is null) return;
+            if (caret is { } at) { search.Focus(); search.CaretIndex = at; }
+            else if (focusSearch) search.Loaded += (box, _) => { if (box != search) return; focusSearch = false; search.Focus(); };
+        }
+        finally { rebuilding = false; }
     }
 
     void Fill(List<UIElement?> groups)
@@ -216,8 +250,8 @@ sealed partial class SettingsWindow : Window
         var on = p == pane;
         var glyph = p switch
         {
-            SettingsPane.Subscriptions => Icons.Gauge, SettingsPane.LocalUsage => Icons.Bars, SettingsPane.Devices => Icons.Devices, SettingsPane.StatusBar => Icons.Edge,
-            SettingsPane.Alerts => Icons.Bell, SettingsPane.General => Icons.Settings, _ => Icons.Info,
+            SettingsPane.Subscriptions => Icons.Gauge, SettingsPane.LocalUsage => Icons.Bars, SettingsPane.Devices => Icons.Devices, SettingsPane.General => Icons.Settings,
+            SettingsPane.StatusBar => Icons.Edge, SettingsPane.Alerts => Icons.Bell, SettingsPane.Advanced => Icons.Command, _ => Icons.Info,
         };
         var icon = UI.Icon(glyph, 13, on ? Theme.Cyan : Theme.TextSecondary);
         var problems = Problems(state, p);
@@ -234,7 +268,9 @@ sealed partial class SettingsWindow : Window
         SettingsPane.Subscriptions => state.Added.Count(e => e.State.Error is not null),
         SettingsPane.LocalUsage => state.AllUsage().Count(s => state.Problem(s) is not null),
         SettingsPane.Devices => state.Sync.Problem is null ? 0 : 1,
-        SettingsPane.About => (state.Updates.Available is null ? 0 : 1) + (state.StatusFileError is null ? 0 : 1),
+        SettingsPane.StatusBar => state.Strip.Thin || state.Strip.Shows(StripKind.Quota) ? state.Slots.All.Take(state.Slots.Pinned).Count(s => s.Problem is not null) : 0,
+        SettingsPane.Advanced => state.StatusFileError is null ? 0 : 1,
+        SettingsPane.About => state.Updates.Available is null ? 0 : 1,
         _ => 0,
     };
 

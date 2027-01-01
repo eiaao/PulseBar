@@ -3,12 +3,12 @@ import SwiftUI
 
 enum SettingsPane: String, CaseIterable, Identifiable {
     case subscriptions, localUsage, devices
-    case statusBar, alerts, general, about
+    case general, statusBar, alerts, advanced, about
 
     var id: String { rawValue }
 
     /// 左侧的两组。
-    static let data = [subscriptions, localUsage, devices], preferences = [statusBar, alerts, general, about]
+    static let data = [subscriptions, localUsage, devices], preferences = [general, statusBar, alerts, advanced, about]
 
     @MainActor var title: String { t("settings.pane.\(rawValue)") }
 
@@ -17,9 +17,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .subscriptions: return "gauge.with.dots.needle.67percent"
         case .localUsage: return "chart.bar.xaxis"
         case .devices: return "laptopcomputer.and.arrow.down"
+        case .general: return "gearshape"
         case .statusBar: return "menubar.rectangle"
         case .alerts: return "bell"
-        case .general: return "gearshape"
+        case .advanced: return "terminal"
         case .about: return "info.circle"
         }
     }
@@ -119,9 +120,10 @@ struct SettingsView: View {
                     SubscriptionsPane(store: state.quotaStore, usage: state.usageSources, names: Dictionary(uniqueKeysWithValues: state.entries.map { ($0.id, $0.name) }), editing: $router.editingQuota) { router.isAddingSubscription = true }
                 case .localUsage: UsageSourcesPane(state: state)
                 case .devices: DevicesPane(state: state)
+                case .general: GeneralPane(state: state)
                 case .statusBar: StatusBarPane(state: state) { router.open(.addSubscription) }
                 case .alerts: AlertsPane(alerts: state.alerts)
-                case .general: GeneralPane(state: state)
+                case .advanced: AdvancedPane(state: state)
                 case .about: AboutPane(state: state)
                 }
             }
@@ -194,6 +196,7 @@ extension AppState {
         case .subscriptions: quotaStore.entries.count { $0.state.error != nil }
         case .localUsage: usageSources.all().count { usageProblem($0) != nil }
         case .devices: sync.problem == nil ? 0 : 1
+        case .advanced: statusFileError == nil ? 0 : 1
         case .about: updates.available == nil ? 0 : 1
         case .statusBar: statusBarItems.contains { $0.kind == .quota && $0.isOn } ? pinnedSlots().count { $0.problem != nil } : 0
         case .alerts, .general: 0

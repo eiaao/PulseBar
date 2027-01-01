@@ -84,12 +84,80 @@ public sealed class SettingsWindowTests : ChineseTests
         Assert.True(Shows("quotaSources.page.subtitle"));
         window.Go(SettingsTarget.EditSubscription("gone")); // 别的电脑上的来源
         Assert.True(Shows("quotaSources.page.subtitle"));
-        foreach (var (pane, key) in new[] { (SettingsPane.LocalUsage, "usageSources.subtitle"), (SettingsPane.StatusBar, "settings.statusBar.subtitle"), (SettingsPane.Alerts, "settings.alerts.subtitle"), (SettingsPane.About, "settings.statusFile.title") })
+        foreach (var (pane, key) in new[] { (SettingsPane.LocalUsage, "usageSources.subtitle"), (SettingsPane.StatusBar, "settings.statusBar.subtitle"), (SettingsPane.Alerts, "settings.alerts.subtitle"), (SettingsPane.Advanced, "settings.statusFile.title"), (SettingsPane.About, "settings.about.project") })
         {
             window.Go(SettingsTarget.Of(pane));
             Assert.True(Shows(key), key);
         }
+        Assert.Contains("`machine=` (`local`, paired machine ID, or `unknown` on legacy snapshots)", SettingsWindow.AgentGuide);
+        Assert.Contains("credits_age=", SettingsWindow.AgentGuide);
+        Assert.Contains("credits_machine=", SettingsWindow.AgentGuide);
+        Assert.Contains("credits_machine_alias=", SettingsWindow.AgentGuide);
+        Assert.Contains("`partial` or `partial=<reason>`", SettingsWindow.AgentGuide);
         window.Close();
+    });
+
+    /// 正在设备名输入框打字时，后台刷新不得重建输入框或保存半截名称；页面切换后旧框延迟失焦也必须忽略。
+    [Fact] public void BackgroundRefreshDoesNotInterruptDeviceNameEditing() => OnWindowThread(async () =>
+    {
+        using var state = Open(Temp());
+        var original = state.Sync.DeviceName;
+        var window = Show(state);
+        try
+        {
+            window.Go(SettingsTarget.Of(SettingsPane.Devices));
+            window.UpdateLayout();
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            var box = Find<TextBox>(window).Single();
+            Assert.True(box.IsLoaded);
+            Keyboard.Focus(box);
+            box.Text = "Half";
+            state.Redraw();
+            window.UpdateLayout();
+            Assert.Same(box, Find<TextBox>(window).Single());
+            Assert.Equal("Half", box.Text);
+            Assert.Equal(original, state.Sync.DeviceName);
+
+            // 切走页面后，旧 TextBox 延迟触发 LostKeyboardFocus 不得覆盖设备名。
+            window.Go(SettingsTarget.Of(SettingsPane.General));
+            window.UpdateLayout();
+            box.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, box, window) { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            Assert.Equal(original, state.Sync.DeviceName);
+        }
+        finally { window.Close(); }
+    });
+
+    /// 改完设备名直接点击“开启同步”或侧边栏按钮时，失焦保存不得同步拆除当前视觉树导致首次点击失效。
+    [Fact] public void DeviceNameBlurDoesNotTearDownClickedButton() => OnWindowThread(async () =>
+    {
+        using var state = Open(Temp());
+        var window = Show(state);
+        try
+        {
+            window.Go(SettingsTarget.Of(SettingsPane.Devices));
+            window.UpdateLayout();
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            var box = Find<TextBox>(window).Single();
+            Assert.True(box.IsLoaded);
+            var start = Named(window, I18n.t("devices.start"));
+            var general = Named(window, I18n.t("settings.pane.general"));
+            Keyboard.Focus(box);
+            box.Text = "Renamed PC";
+
+            // 模拟点击其他按钮时 MouseDown 先触发失焦。
+            box.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, box, general) { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+            Assert.Equal("Renamed PC", state.Sync.DeviceName);
+            Assert.True(start.IsLoaded);
+            Assert.True(general.IsLoaded);
+
+            // 紧接着的首次 Click 立即生效。
+            Click(general);
+            window.UpdateLayout();
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            Assert.Contains(Find<TextBlock>(window), x => x.Text == I18n.t("settings.general.subtitle"));
+        }
+        finally { window.Close(); }
     });
 
     /// 几个 Codex 订阅，默认目录是临时的空目录：没有登录文件，保存后的刷新不会联网。
@@ -115,6 +183,7 @@ public sealed class SettingsWindowTests : ChineseTests
     [Fact] public void EditingShowsTheLinksInUse() => WithCodex(_ => [new() { Id = "a", Provider = "codex" }, new() { Id = "b", Provider = "codex" }], (state, window, _) =>
     {
         Edit(state, window, "a");
+        Press(window, I18n.t("quotaSources.editor.advanced"));
         Assert.Equal("✓", System.Windows.Automation.AutomationProperties.GetItemStatus(Named(window, "Codex")));
         Press(window, "OpenCode");
         Press(window, I18n.t("common.save"));
@@ -130,6 +199,7 @@ public sealed class SettingsWindowTests : ChineseTests
     ], (state, window, home) =>
     {
         Edit(state, window, "a");
+        Press(window, I18n.t("quotaSources.editor.advanced"));
         Press(window, home);
         Assert.Equal(picked ? "" : "✓", System.Windows.Automation.AutomationProperties.GetItemStatus(Named(window, "Codex")));
         Press(window, I18n.t("common.save"));
@@ -143,6 +213,7 @@ public sealed class SettingsWindowTests : ChineseTests
     [Fact] public void DefaultLinksCanBeTakenOver() => WithCodex(_ => [new() { Id = "a", Provider = "glm" }, new() { Id = "b", Provider = "glm", UsageSources = ["opencode"] }, new() { Id = "c", Provider = "glm" }], (state, window, _) =>
     {
         Edit(state, window, "c");
+        Press(window, I18n.t("quotaSources.editor.advanced"));
         Assert.False(Named(window, "OpenCode").IsEnabled);
         Assert.DoesNotContain(Find<Button>(window), b => System.Windows.Automation.AutomationProperties.GetName(b) is "Copilot CLI" or "Antigravity CLI");
         Press(window, "Codex");
@@ -220,6 +291,7 @@ public sealed class SettingsWindowTests : ChineseTests
         var window = Show(state);
         QuotaEditor.Open(window, state, ProviderInfo.All.First(p => p.Id == "qoder"), null);
         window.UpdateLayout();
+        Press(window, I18n.t("quotaSources.editor.advanced"));
         var boxes = Find<TextBox>(window).ToList();
         boxes.First(b => System.Windows.Automation.AutomationProperties.GetName(b) == I18n.t("quotaSources.editor.cliPath")).Text = tool;
         Click(Named(window, I18n.t("quotaSources.editor.allowAndAdd")));

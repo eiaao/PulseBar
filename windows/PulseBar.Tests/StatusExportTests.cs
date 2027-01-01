@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Windows.Threading;
 using static PulseBar.TestTools;
 
 namespace PulseBar;
@@ -48,8 +49,8 @@ public sealed class StatusExportTests : ChineseTests
         Assert.DoesNotContain("peer-PC", raw);
     }
 
-    /// 设置里存、存完重写快照；移除设备或退出同步时清理。退出要等历史库，在界面线程上跑。
-    [Fact] public void ScriptAliasesSaveRewriteAndCleanUpWithSync() => SettingsWindowTests.OnWindowThread(async () =>
+    /// 本机设备名称即 status.json 里的 alias，改名立即重写快照；不开同步时允许留空（省略 alias），重新开启同步时回退到非空默认名。
+    [Fact] public void AliasesFollowDeviceNameAndRewriteTheFile() => SettingsWindowTests.OnWindowThread(async () =>
     {
         var data = Temp();
         Cache(data, "codex", new(null, now));
@@ -57,25 +58,18 @@ public sealed class StatusExportTests : ChineseTests
         string Status() => File.ReadAllText(Path.Combine(data, "status.json"));
 
         // 规范化后立即写进快照。
-        state.SetMachineAlias(state.Sync.Me, "  mf\t");
-        Assert.Equal("mf", state.ScriptAlias(state.Sync.Me));
+        await state.Sync.Rename("  mf\t");
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Assert.Equal("mf", state.Sync.DeviceName);
         Assert.Contains("\"alias\": \"mf\"", Status());
-        // 全空即清除，快照里也没有了。
-        state.SetMachineAlias(state.Sync.Me, "\t ");
-        Assert.Null(state.ScriptAlias(state.Sync.Me));
+        // 不开同步时清空名称，status.json 省略 alias。
+        await state.Sync.Rename("\t ");
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Assert.Equal("", state.Sync.DeviceName);
         Assert.DoesNotContain("alias", Status());
-        // 移除配对设备时删掉它的别名，本机的保留。
-        state.SetMachineAlias("peer", "书房 \"PC\"");
-        state.SetMachineAlias(state.Sync.Me, "mf");
-        await state.RemoveDevice(new SyncDevice("peer", "PC", null, "macos", "1", null, 0, null, null));
-        Assert.Null(state.ScriptAlias("peer"));
-        Assert.Contains("\"alias\": \"mf\"", Status());
-        // 退出同步：远端别名都删掉，本机别名留着。
-        state.SetMachineAlias("peer", "书房");
+        // 离开同步不丢空名状态；若再次开启同步，空名自动回退到非空计算机名。
         await DevicesUpdated(state, state.LeaveSync);
-        Assert.Null(state.ScriptAlias("peer"));
-        Assert.Equal("mf", state.ScriptAlias(state.Sync.Me));
-        Assert.Contains("\"alias\": \"mf\"", Status());
+        Assert.Equal("", state.Sync.DeviceName);
     });
 
     /// 等设备列表的变化处理完：先通知一次，后台重新合计完用量再通知一次。不等的话用量库还开着，临时目录删不掉。
@@ -83,41 +77,64 @@ public sealed class StatusExportTests : ChineseTests
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var count = 0;
-        state.Changed += () => { if (++count == 2) done.SetResult(); };
-        await change();
-        await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        void OnChanged() { if (++count == 2) done.SetResult(); }
+        state.Changed += OnChanged;
+        try
+        {
+            await change();
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally { state.Changed -= OnChanged; }
     }
 
-    /// 设备列表变了，只留列表里的和本机的别名。
-    [Fact] public void DeviceChangesDropAliasesOfUnknownDevices() => SettingsWindowTests.OnWindowThread(async () =>
+    /// 同步设备列表尚未加载（启动读不到同步码）时改本机名，不得清空已有手动归卡；仍立即重写 status.json。
+    [Fact] public void RenamingDeviceDoesNotClearQuotaGroupsWhenSyncStartupFails() => SettingsWindowTests.OnWindowThread(async () =>
     {
         var data = Temp();
         var known = new string('b', 32);
+        var source = new QuotaSource { Id = "local-1", Provider = "deepseek" };
+        File.WriteAllText(Path.Combine(data, "settings.json"), JsonSerializer.Serialize(new
+        {
+            Quotas = new[] { source },
+            StatusFile = true,
+            StatusBalances = true,
+            Language = "zh-CN",
+            Sync = new { On = true },
+            QuotaGroups = new Dictionary<string, string> { [$"{known} src-1"] = "claude acct" },
+        }));
+        File.WriteAllText(Path.Combine(data, "quota-cache.json"), JsonSerializer.Serialize(new Dictionary<string, QuotaState>
+        {
+            [source.Id] = new() { Snapshot = new(null, now) },
+        }));
+        using var state = new AppState(data);
+        await DevicesUpdated(state, state.Sync.Resume); // 没存过同步码
+        Assert.NotNull(state.Sync.Problem);
+        Assert.False(state.Sync.HasLoadedDevices);
+
+        await state.Sync.Rename("Studio PC");
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+        Assert.Contains("\"alias\": \"Studio PC\"", File.ReadAllText(Path.Combine(data, "status.json")));
+        var saved = JsonSerializer.Deserialize<Settings>(File.ReadAllText(Path.Combine(data, "settings.json")))!;
+        Assert.Equal("claude acct", saved.QuotaGroups[$"{known} src-1"]);
+
+        // 设备列表加载完成后，即使 Puller 未创建且存在启动错误，直接调用 RemoveDevice 仍能移除设备并裁剪手动归卡。
         using (var store = new DeviceStore(Path.Combine(data, "devices.sqlite")))
         {
             var batch = new SyncBatch(store.NextPull(known));
             batch.Add(new("h", new(null, [], []), new("u", [], [], 0, false), new("h", [], [], 0, false)));
             store.Apply(batch, new(known, "Mac", "macos", "1", 0), 0, null, null, now, default);
         }
-        using var state = new AppState(data) { WritesStatusFile = true };
-        state.SetMachineAlias(state.Sync.Me, "mf");
-        state.SetMachineAlias(known, "书房");
-        state.SetMachineAlias("old-group", "旧的");
-
         await DevicesUpdated(state, () => state.Sync.Rename(known, "Mac mini"));
-        Assert.Equal(("mf", "书房", null), (state.ScriptAlias(state.Sync.Me), state.ScriptAlias(known), state.ScriptAlias("old-group")));
-    });
-
-    /// 启动时同步没打开成，设备列表还没读出来，不能当成都移除了。
-    [Fact] public void FailedResumeKeepsRemoteAliases() => SettingsWindowTests.OnWindowThread(async () =>
-    {
-        var data = Temp();
-        File.WriteAllText(Path.Combine(data, "settings.json"), """{"Sync":{"On":true}}""");
-        using var state = new AppState(data);
-        state.SetMachineAlias("peer", "书房");
-        await DevicesUpdated(state, state.Sync.Resume); // 没存过同步码
+        Assert.True(state.Sync.HasLoadedDevices);
         Assert.NotNull(state.Sync.Problem);
-        Assert.Equal("书房", state.ScriptAlias("peer"));
+        Assert.Single(state.Sync.Devices);
+        Assert.Equal("claude acct", JsonSerializer.Deserialize<Settings>(File.ReadAllText(Path.Combine(data, "settings.json")))!.QuotaGroups[$"{known} src-1"]);
+
+        await DevicesUpdated(state, () => state.RemoveDevice(state.Sync.Devices.Single()));
+        Assert.Empty(state.Sync.Devices);
+        Assert.True(state.Sync.Removed.ContainsKey(known));
+        var pruned = JsonSerializer.Deserialize<Settings>(File.ReadAllText(Path.Combine(data, "settings.json")))!;
+        Assert.Empty(pruned.QuotaGroups);
     });
 
     [Fact] public void NeverDeleteAnUnownedFile()

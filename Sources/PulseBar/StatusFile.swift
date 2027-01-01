@@ -25,7 +25,7 @@ struct StatusFile: Encodable, Equatable {
         /// 匿名标识，见 `SyncID.machine`。
         let id: String
         let local: Bool
-        /// 用户专门为脚本起的别名，没起就没有。不用设备名代替。
+        /// 设备名称规范化后的别名；为空时不写。
         var alias: String?
 
         static let maxAlias = 32

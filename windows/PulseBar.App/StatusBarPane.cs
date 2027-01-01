@@ -25,10 +25,11 @@ sealed partial class SettingsWindow
             if (s.Shows(StripKind.Quota))
             {
                 var slots = state.Slots;
+                var overflow = slots.Overflow(s.Count);
                 groups.Add(Group(t("settings.rings.group"),
                     Row(t("settings.rings.count"), t("settings.rings.countDetail"), Pick(StripSettings.Counts.Select(c => $"{c}"), Array.IndexOf(StripSettings.Counts, s.Count), 28, i => Save(() => s.Count = StripSettings.Counts[i]))),
-                    Row(t("settings.rings.rotate"), slots.Overflow(s.Count) is { } over ? t("settings.rings.rotateDetail", ("total", over.Count), ("count", over.Room)) : t("settings.rings.rotateNotNeeded", ("total", slots.All.Count())),
-                        UI.Switch(t("settings.rings.rotate"), s.Rotates, () => Save(() => s.Rotates = !s.Rotates))),
+                    overflow is not null || s.Rotates ? Row(t("settings.rings.rotate"), overflow is { } over ? t("settings.rings.rotateDetail", ("total", over.Count), ("count", over.Room)) : t("settings.rings.rotateNotNeeded", ("total", slots.All.Count())),
+                        UI.Switch(t("settings.rings.rotate"), s.Rotates, () => Save(() => s.Rotates = !s.Rotates))) : null,
                     s.Rotates ? Row(t("settings.rings.interval"), t("settings.rings.intervalDetail"), Pick(StripSettings.Intervals.Select(c => t("settings.rings.seconds", ("count", c))), Array.IndexOf(StripSettings.Intervals, s.Seconds), 50, i => Save(() => s.Seconds = StripSettings.Intervals[i]))) : null));
             }
         }
@@ -91,7 +92,8 @@ sealed partial class SettingsWindow
             var value = item.Kind == StripKind.Quota
                 ? t(state.Carousel.Rotating ? "settings.items.shownRotating" : "settings.items.shown", ("count", Math.Min(s.Count, quotas))) : Strip.Value(state.StripUsage, item.Kind);
             UIElement current = item.Kind == StripKind.Quota && quotas == 0 ? Controls.Push(t("quotaSources.add"), () => Go(SettingsTarget.AddSubscription)) : UI.Text(value, 12, Theme.TextSecondary, FontWeights.Medium);
-            var line = UI.Between(UI.H(4, grip, UI.Text(title, 13, Theme.TextPrimary)), UI.H(12, current, UI.Switch(title, item.On, () => { s.Items[index] = item with { On = !item.On }; state.SaveStrip(); })));
+            var label = Strip.Detail(item.Kind) is { } detail ? UI.V(1, UI.Text(title, 13, Theme.TextPrimary), UI.Text(detail, 11, Theme.TextSecondary)) : (UIElement)UI.Text(title, 13, Theme.TextPrimary);
+            var line = UI.Between(UI.H(4, grip, label), UI.H(12, current, UI.Switch(title, item.On, () => { s.Items[index] = item with { On = !item.On }; state.SaveStrip(); })));
             (line.Margin, line.Opacity) = (new(4, 0, 12, 0), item.On ? 1 : 0.6);
             line.ContextMenu = new() { Items = { MenuItem("settings.items.moveUp", () => Move(index, index - 1), index > 0), MenuItem("settings.items.moveDown", () => Move(index, index + 1), index < s.Items.Count - 1) } };
             rows.Add((line, grip));

@@ -112,7 +112,7 @@ public sealed class CliRegistrationTests : ChineseTests
         var window = Show(state);
         try
         {
-            window.Go(SettingsTarget.Of(SettingsPane.About));
+            window.Go(SettingsTarget.Of(SettingsPane.Advanced));
             foreach (var language in I18n.Languages)
             {
                 state.Language = language;
@@ -120,6 +120,7 @@ public sealed class CliRegistrationTests : ChineseTests
                 await Dispatcher.Yield(DispatcherPriority.ContextIdle);
                 Assert.Contains(Find<TextBlock>(window), label => label.Text == state.Command.Executable);
                 Assert.True(Named(window, I18n.t("win.cli.install")).IsEnabled);
+                Assert.True(Named(window, I18n.t("settings.agentGuide.copy")).IsEnabled);
                 if (language is "zh-CN" or "en-US") Capture(window, language + "-off");
                 Click(Named(window, I18n.t("win.cli.install")));
                 window.UpdateLayout();
@@ -152,7 +153,7 @@ public sealed class CliRegistrationTests : ChineseTests
         var window = Show(state);
         try
         {
-            window.Go(SettingsTarget.Of(SettingsPane.About));
+            window.Go(SettingsTarget.Of(SettingsPane.Advanced));
             window.UpdateLayout();
             await Dispatcher.Yield(DispatcherPriority.ContextIdle);
             Assert.Contains(Find<TextBlock>(window), label => label.Text == I18n.t("settings.statusFile.legacy"));
@@ -164,6 +165,8 @@ public sealed class CliRegistrationTests : ChineseTests
             }
             window.UpdateLayout();
             Assert.Contains(Find<TextBlock>(window), label => label.Text == I18n.t("settings.statusFile.unverified"));
+            Assert.Equal(1, SettingsWindow.Problems(state, SettingsPane.Advanced));
+            Assert.Equal(0, SettingsWindow.Problems(state, SettingsPane.About));
             Assert.Equal("unverified", File.ReadAllText(path));
             Capture(window, "zh-CN-unverified");
         }

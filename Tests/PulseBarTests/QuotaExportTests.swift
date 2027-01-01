@@ -41,7 +41,7 @@ import Testing
         #expect(!state.includesStatusBalances && !FileManager.default.fileExists(atPath: state.statusFileURL.path))
     }
 
-    @Test func aliasesAreLocalOptionalAndRewriteTheFile() throws {
+    @Test func aliasesFollowDeviceNameAndRewriteTheFile() throws {
         #expect(StatusFile.Machine.alias(" \n ") == nil)
         #expect(StatusFile.Machine.alias("  Mac\nmini\u{1B} ") == "Mac mini")
         #expect(StatusFile.Machine.alias(String(repeating: "机", count: 40)) == String(repeating: "机", count: 32))
@@ -54,15 +54,42 @@ import Testing
         try state.quotaStore.add(QuotaSource(id: UUID(), providerID: "deepseek", options: [:], addedAt: now), secret: nil, snapshot: ProviderSnapshot(fetchedAt: now))
         state.writesStatusFile = true
         func written() throws -> String { try String(contentsOf: state.statusFileURL, encoding: .utf8) }
-        #expect(try !written().contains("alias")) // 默认匿名，不拿电脑名来填
-        state.setMachineAlias(" mf ", for: state.sync.me)
-        state.setMachineAlias("gone", for: "removed")
+        state.sync.deviceName = " mf "
         #expect(try written().contains(#""alias" : "mf""#))
-        #expect(AppState.isolated(defaults).machineAliases[state.sync.me] == "mf")
-        state.sync.onChange?() // 已经不在设备列表里的，别名也不留
-        #expect(state.machineAliases == [state.sync.me: "mf"])
-        state.setMachineAlias("", for: state.sync.me)
-        #expect(try !written().contains("alias") && state.machineAliases.isEmpty)
+        state.sync.deviceName = "   "
+        #expect(try !written().contains("alias"))
+    }
+
+    @Test func renamingDeviceDoesNotClearQuotaGroupsWhenSyncStartupFails() async throws {
+        struct MissingCode: SyncCodeStorage {
+            func read() throws -> SyncCode? { nil }
+            func save(_ code: SyncCode) throws {}
+            func delete() throws {}
+        }
+        let name = "pb-rename-safe-\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let directory = FileManager.default.temporaryDirectory.appending(path: name)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        defaults.set(true, forKey: "pb.sync.enabled")
+        defaults.set(["remote-device src-1": "claude acct"], forKey: "pb.quotaGroups")
+        let store = QuotaStore(defaults: defaults, directory: directory, readSecret: { _ in fatalError("unexpected secret read") })
+        try store.add(QuotaSource(id: UUID(), providerID: "deepseek", options: [:], addedAt: now), secret: nil, snapshot: ProviderSnapshot(fetchedAt: now))
+        let usage = directory.appending(path: "usage.sqlite")
+        let sync = SyncCenter(me: "local", defaults: defaults, secrets: MissingCode(), usageURL: usage,
+                              devicesURL: directory.appending(path: "devices.sqlite"), history: store.historyStore, discovers: false)
+        let state = AppState(defaults: defaults, quotaStore: store, usageSources: UsageSourceConfig(), usageDatabaseURL: usage, sync: sync)
+        state.writesStatusFile = true
+        await sync.resume()
+        #expect(sync.problem != nil && sync.devices.isEmpty)
+
+        sync.deviceName = "Studio Mac"
+        #expect(state.quotaGroups == [SyncMember(device: "remote-device", ref: "src-1"): "claude acct"])
+        #expect(try String(contentsOf: state.statusFileURL, encoding: .utf8).contains(#""alias" : "Studio Mac""#))
+        // 设备列表加载完成后，即使存在网络/监听错误，移除的远端设备仍会正常裁剪。
+        sync.show(([], [:]), hasNews: true)
+        #expect(state.quotaGroups.isEmpty)
     }
 
     @Test func legacySnapshotSurvivesFailedFirstWriteWithWarning() throws {

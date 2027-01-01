@@ -73,10 +73,16 @@ struct GeneralPane: View {
     }
 }
 
-/// 四百多个时区按大洲分成子菜单。名称是 IANA 的，不翻译。
+/// 常用城市放前面，全部四百多个 IANA 时区收进次级菜单。
 private struct TimeZonePicker: View {
     @Bindable var state: AppState
 
+    private static let common = [
+        "Asia/Shanghai", "Asia/Tokyo", "Asia/Seoul", "Asia/Singapore",
+        "America/Los_Angeles", "America/New_York",
+        "Europe/London", "Europe/Berlin", "Europe/Paris",
+        "Australia/Sydney",
+    ]
     private static let regions = Dictionary(grouping: TimeZone.knownTimeZoneIdentifiers.filter { $0.contains("/") }) { String($0.prefix { $0 != "/" }) }
         .map { (name: $0.key, zones: $0.value.sorted()) }.sorted { $0.name < $1.name }
 
@@ -85,24 +91,48 @@ private struct TimeZonePicker: View {
             item(nil, title: system)
             item("UTC", title: "UTC")
             Divider()
-            ForEach(Self.regions, id: \.name) { region in
-                Menu(region.name) {
-                    ForEach(region.zones, id: \.self) { zone in
-                        item(zone, title: "\(zone.dropFirst(region.name.count + 1).replacing("_", with: " ")) · \(Self.offset(zone))")
+            Section(t("settings.timeZone.common")) {
+                ForEach(Self.common, id: \.self) { zone in
+                    item(zone, title: Self.commonTitle(zone))
+                }
+            }
+            Divider()
+            Menu(t("settings.timeZone.allRegions")) {
+                ForEach(Self.regions, id: \.name) { region in
+                    Menu(region.name) {
+                        ForEach(region.zones, id: \.self) { zone in
+                            item(zone, title: "\(zone.dropFirst(region.name.count + 1).replacing("_", with: " ")) · \(Self.offset(zone))")
+                        }
                     }
                 }
             }
         } label: {
-            Text(state.timeZoneID.map { $0 == "UTC" ? "UTC" : "\($0.replacing("_", with: " ")) · \(Self.offset($0))" } ?? system)
+            Text(state.timeZoneID.map(Self.selectedTitle) ?? system)
         }
         .fixedSize()
         .accessibilityLabel(t("settings.timeZone.title"))
     }
 
-    private var system: String { t("settings.timeZone.automatic", ["zone": TimeZone.current.identifier]) }
+    private var system: String { t("settings.timeZone.automatic", ["zone": Self.selectedTitle(TimeZone.current.identifier)]) }
 
     private func item(_ zone: String?, title: String) -> some View {
         Toggle(title, isOn: Binding(get: { state.timeZoneID == zone }, set: { _ in state.timeZoneID = zone }))
+    }
+
+    @MainActor
+    private static func commonTitle(_ zone: String) -> String {
+        let city = zone.split(separator: "/").last.map { String($0).replacing("_", with: " ") } ?? zone
+        if let localized = TimeZone(identifier: zone)?.localizedName(for: .shortGeneric, locale: I18n.shared.locale), !localized.isEmpty {
+            return "\(city) (\(localized)) · \(offset(zone))"
+        }
+        return "\(city) · \(offset(zone))"
+    }
+
+    @MainActor
+    private static func selectedTitle(_ zone: String) -> String {
+        if zone == "UTC" { return "UTC" }
+        if common.contains(zone) { return commonTitle(zone) }
+        return "\(zone.replacing("_", with: " ")) · \(offset(zone))"
     }
 
     /// 现在和 UTC 差多少，例如 `UTC+5:45`。

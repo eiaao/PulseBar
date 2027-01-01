@@ -107,10 +107,13 @@ struct UsageSourcesPane: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(source.name).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.textPrimary).layoutPriority(1)
-                        Text(source.displayRoot).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Theme.textMuted)
-                            .truncationMode(.middle)
+                        if !source.isBuiltIn {
+                            Text(source.displayRoot).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Theme.textMuted)
+                                .truncationMode(.middle)
+                        }
                     }
                     .lineLimit(1)
+                    .help(source.displayRoot)
                     let problem = state.usageProblem(source)
                     if state.usageStatus[source.id] != nil || problem == nil {
                         Text(statusText(source, enabled: enabled)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.textSecondary)
@@ -118,6 +121,10 @@ struct UsageSourcesPane: View {
                     if let problem {
                         Label(problem.text, systemImage: "exclamationmark.circle.fill")
                             .font(.system(size: 11)).foregroundStyle(Theme.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if enabled, let bad = state.usageStatus[source.id]?.badLines, bad > 0 {
+                        Text(t("usageSources.badLines", ["count": bad]))
+                            .font(.system(size: 11)).foregroundStyle(Theme.textMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -176,7 +183,6 @@ extension AppState {
         }
         guard let status = usageStatus[source.id] else { return nil }
         if let reason = status.lastError { return LocalizedMessage("usageSources.failures", ["count": status.failures, "reason": reason]) }
-        if status.badLines > 0 { return LocalizedMessage("usageSources.badLines", ["count": status.badLines]) }
         return nil
     }
 }

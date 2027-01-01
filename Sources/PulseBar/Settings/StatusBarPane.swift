@@ -12,16 +12,19 @@ struct StatusBarPane: View {
             StatusBarItemsEditor(state: state, addSubscription: addSubscription)
             if state.statusBarItems.contains(where: { $0.kind == .quota && $0.isOn }) {
                 StatusBarPinsEditor(state: state)
+                let slots = state.quotaSlots()
                 SettingsGroup(title: t("settings.rings.group")) {
                     SettingsRow(title: t("settings.rings.count"), detail: t("settings.rings.countDetail")) {
                         picker($state.menuBarCount, options: Array(MenuBarWindow.sizes)) { "\($0)" }
                     }
-                    SettingsRow(title: t("settings.rings.rotate"), detail: rotationDetail) {
-                        Toggle(t("settings.rings.rotate"), isOn: $state.menuBarRotates).labelsHidden().toggleStyle(.switch).controlSize(.small)
-                    }
-                    if state.menuBarRotates {
-                        SettingsRow(title: t("settings.rings.interval"), detail: t("settings.rings.intervalDetail")) {
-                            picker($state.carouselIntervalSeconds, options: [4, 6, 10, 15]) { t("settings.rings.seconds", ["count": $0]) }
+                    if slots.rotating != nil || state.menuBarRotates {
+                        SettingsRow(title: t("settings.rings.rotate"), detail: rotationDetail(slots)) {
+                            Toggle(t("settings.rings.rotate"), isOn: $state.menuBarRotates).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        }
+                        if state.menuBarRotates {
+                            SettingsRow(title: t("settings.rings.interval"), detail: t("settings.rings.intervalDetail")) {
+                                picker($state.carouselIntervalSeconds, options: [4, 6, 10, 15]) { t("settings.rings.seconds", ["count": $0]) }
+                            }
                         }
                     }
                 }
@@ -57,9 +60,8 @@ struct StatusBarPane: View {
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
     }
 
-    private var rotationDetail: String {
-        let slots = state.quotaSlots()
-        return slots.rotating.map { t("settings.rings.rotateDetail", ["total": $0.total, "count": $0.size]) }
+    private func rotationDetail(_ slots: (shown: [AppState.QuotaSlot], rotating: (total: Int, size: Int)?)) -> String {
+        slots.rotating.map { t("settings.rings.rotateDetail", ["total": $0.total, "count": $0.size]) }
             ?? t("settings.rings.rotateNotNeeded", ["total": slots.shown.count])
     }
 

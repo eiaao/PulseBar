@@ -52,8 +52,6 @@ sealed class Settings
     public bool StatusBalances { get; set; }
     public StatusIdentity? StatusOwner { get; set; }
     public bool StatusCleanupPending { get; set; }
-    /// 机器脚本别名：设备 ID → 别名，status.json 里跟在匿名机器号旁。只在本机，不同步。
-    public Dictionary<string, string> MachineAliases { get; set; } = [];
 }
 
 /// 所有状态都在界面线程上读写；扫描、请求和读历史在后台跑。
@@ -127,6 +125,7 @@ sealed class AppState : ISyncHost, IDisposable
         Carousel = new(this);
         Sync = new(SyncId.ThisDevice(), settings.Sync, new CredentialSyncCode(directory == DefaultDirectory ? "sync-code" : "sync-code-" + SyncId.Hash(directory)[..8]), UsagePath, DevicesPath, this, Version);
         Sync.Changed += () => dispatcher.InvokeAsync(() => { if (Sync.Revision != syncRevision) DevicesChanged(); Changed?.Invoke(); });
+        Sync.DeviceNameChanged += () => dispatcher.InvokeAsync(() => { UpdateStatusFile(); Changed?.Invoke(); });
         usageReader = new(UsagePath, DevicesPath);
         // 演示和测试实例不发真通知，也不碰这台电脑的登录项。
         var isReal = directory == DefaultDirectory && !demo;
@@ -234,7 +233,11 @@ sealed class AppState : ISyncHost, IDisposable
             if (WritesStatusFile)
             {
                 // 脚本按添加顺序取同一厂商的多个账号，不随卡片拖动或剩余量排序。
-                var file = StatusFile.Build(Sync.Me, Cards(Added), StripUsage, usageAt, DateTimeOffset.Now, ExportsBalances, settings.MachineAliases);
+                Dictionary<string, string> aliases = [];
+                if (MachineAlias.Normalize(Sync.DeviceName) is { } local) aliases[Sync.Me] = local;
+                foreach (var device in Sync.Devices)
+                    if (MachineAlias.Normalize(device.Title) is { } remote) aliases[device.Id] = remote;
+                var file = StatusFile.Build(Sync.Me, Cards(Added), StripUsage, usageAt, DateTimeOffset.Now, ExportsBalances, aliases);
                 settings.StatusOwner = StatusExport.Write(StatusPath, file);
             }
             else if (StatusExport.Remove(StatusPath, settings.StatusOwner))
@@ -265,41 +268,9 @@ sealed class AppState : ISyncHost, IDisposable
 
     public void RevealStatusFile() => Process.Start("explorer.exe", $"/select,\"{StatusPath}\"").Dispose();
 
-    // MARK: 机器脚本别名
+    public Task RemoveDevice(SyncDevice d) => Sync.Remove(d.Id);
 
-    /// 已设的脚本别名；没设过为空。与设备名和界面改名无关。
-    public string? ScriptAlias(string device) => settings.MachineAliases.GetValueOrDefault(device) is { Length: > 0 } a ? a : null;
-
-    /// 设置、修改或清空；存完立即重写 status.json。
-    public void SetMachineAlias(string device, string? text)
-    {
-        var alias = MachineAlias.Normalize(text);
-        if (alias is null) settings.MachineAliases.Remove(device);
-        else settings.MachineAliases[device] = alias;
-        Save();
-        UpdateStatusFile();
-        Changed?.Invoke();
-    }
-
-    /// 移除配对设备时，它的脚本别名一并删掉。
-    public async Task RemoveDevice(SyncDevice d)
-    {
-        await Sync.Remove(d.Id);
-        if (settings.MachineAliases.Remove(d.Id)) { Save(); UpdateStatusFile(); }
-    }
-
-    /// 退出同步：别的机器的脚本别名都删掉，本机的保留。
-    public async Task LeaveSync()
-    {
-        await Sync.Leave();
-        var kept = settings.MachineAliases.Where(kv => kv.Key == Sync.Me).ToDictionary();
-        if (kept.Count != settings.MachineAliases.Count)
-        {
-            settings.MachineAliases = kept;
-            Save();
-            UpdateStatusFile();
-        }
-    }
+    public Task LeaveSync() => Sync.Leave();
 
     // MARK: 设置
 
@@ -399,15 +370,16 @@ sealed class AppState : ISyncHost, IDisposable
         // 有电脑移除了：算好的数据里有它的，不能再显示。
         if (!shownDevices.IsSubsetOf(others)) { (Usage, StripUsage, UsageScope, UsageProject, UsagePeriod, PeriodUsage) = (UsageSummary.Empty, UsageSummary.Empty, UsageMerge.Scope.All, null, null, null); details.Clear(); }
         shownDevices = others;
-        // 移除的电脑、退出以后的全部手动归卡都不留。键是“厂商 账号”或“设备 来源”，后一种可能指着移除的电脑。
-        bool Known(string text) => text.Split(' ')[0] is var owner && (owner == Sync.Me || others.Contains(owner));
-        var kept = settings.QuotaGroups.Where(g => Sync.IsOn && Known(g.Key) && (Known(g.Value) || ProviderInfo.All.Any(p => p.Id == g.Value.Split(' ')[0]))).ToDictionary();
-        if (kept.Count < settings.QuotaGroups.Count) { settings.QuotaGroups = kept; Save(); }
-        // 不在列表里的电脑，脚本别名也不留。同步没打开成时列表可能还没读出来，先不清。
-        var aliases = settings.MachineAliases.Where(a => a.Key == Sync.Me || others.Contains(a.Key)).ToDictionary();
-        if (Sync.Problem is null && aliases.Count < settings.MachineAliases.Count) { settings.MachineAliases = aliases; Save(); UpdateStatusFile(); }
+        // 移除的电脑、退出以后的全部手动归卡都不留；同步设备列表尚未加载时不清理。
+        if (!Sync.IsOn || Sync.HasLoadedDevices)
+        {
+            bool Known(string text) => text.Split(' ')[0] is var owner && (owner == Sync.Me || others.Contains(owner));
+            var kept = settings.QuotaGroups.Where(g => Sync.IsOn && Known(g.Key) && (Known(g.Value) || ProviderInfo.All.Any(p => p.Id == g.Value.Split(' ')[0]))).ToDictionary();
+            if (kept.Count < settings.QuotaGroups.Count) { settings.QuotaGroups = kept; Save(); }
+        }
         // 正在看的那台被移除了，或者退出了同步。
         if (wanted.Scope.Device is { } shown && !(Sync.IsOn && shown == Sync.Me || others.Contains(shown))) wanted.Scope = UsageMerge.Scope.All;
+        UpdateStatusFile();
         _ = TotalUsage();
     }
 
@@ -1063,7 +1035,7 @@ sealed class AppState : ISyncHost, IDisposable
         if (!IsOn(s) || Demo) return null;
         if (Unreadable.TryGetValue(s.Id, out var reason)) return reason;
         if (!UsageStatus.TryGetValue(s.Id, out var status)) return null;
-        return status.LastError is { } error ? Msg.Of("usageSources.failures", ("count", status.Failures), ("reason", error)) : status.BadLines > 0 ? Msg.Of("usageSources.badLines", ("count", status.BadLines)) : null;
+        return status.LastError is { } error ? Msg.Of("usageSources.failures", ("count", status.Failures), ("reason", error)) : null;
     }
 
     // MARK: 演示数据

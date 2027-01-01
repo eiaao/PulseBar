@@ -102,6 +102,8 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
     public string Me => me;
     public bool IsOn => settings.On;
     public SyncCode? Code { get; private set; }
+    /// 已从本机同步库加载过设备列表。启动失败未加载完成时为 false。
+    public bool HasLoadedDevices { get; private set; }
     /// 监听、广播或本机的库出了问题。
     public Msg? Problem { get; private set; }
     /// 正在监听的端口，手动输入地址时要告诉另一台。
@@ -120,9 +122,13 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
     int revision;
     /// 可能在任何线程上触发。
     public event Action? Changed;
+    /// 仅本机名称变更（不触发设备列表增删与手动归卡清理）。
+    public event Action? DeviceNameChanged;
     void Updated() { Interlocked.Increment(ref revision); Changed?.Invoke(); }
 
-    public string DeviceName => string.IsNullOrEmpty(settings.Name) ? Environment.MachineName : settings.Name;
+    public string DeviceName => settings.Name ?? Environment.MachineName;
+    /// 同步广播和握手用的非空名称；单机清空名称只影响 status.json，不向对端发空名。
+    string SyncDeviceName => string.IsNullOrWhiteSpace(DeviceName) ? Environment.MachineName : DeviceName.Trim();
     /// 现在连着本机的机器。
     public List<SyncHello> Connected { get { if (session is not { } s) return []; lock (s.Served) return [.. s.Served.Values.OfType<SyncHello>().DistinctBy(h => h.Id).OrderBy(h => h.Id)]; } }
 
@@ -146,6 +152,7 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
     {
         await Stop();
         secrets.Save(code.Text);
+        if (string.IsNullOrWhiteSpace(DeviceName)) settings.Name = Environment.MachineName;
         (settings.On, settings.Leaving) = (true, false);
         host.SaveSettings();
         await Run(code);
@@ -166,15 +173,18 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
             devices.Clear();
         });
         await host.History(h => { h.SetSync(false); return true; });
-        (settings.On, settings.Leaving, Code, Problem, Devices, Removed) = (false, false, null, null, [], []);
+        (settings.On, settings.Leaving, Code, HasLoadedDevices, Problem, Devices, Removed) = (false, false, null, false, null, [], []);
         host.SaveSettings();
         Updated();
     }
 
     public async Task Rename(string name)
     {
-        settings.Name = name;
+        var trimmed = name.Trim();
+        if (trimmed.Length == 0 && IsOn) return;
+        settings.Name = trimmed;
         host.SaveSettings();
+        DeviceNameChanged?.Invoke();
         if (session is not { } s) return;
         // 端口不变，别的机器记着的地址还能用；断开它们，重新连上时就知道新名字了。
         if (s.Announcement is { } old) { s.Announcement = null; await old.Stop(); }
@@ -235,20 +245,20 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
     }
 
     Dictionary<string, string> LastAddresses() { using var devices = new DeviceStore(devicesPath); return devices.LastAddresses(); }
-    void Reload() { using var devices = new DeviceStore(devicesPath); (Devices, Removed) = (devices.Devices(), devices.Removed()); }
+    void Reload() { using var devices = new DeviceStore(devicesPath); (Devices, Removed, HasLoadedDevices) = (devices.Devices(), devices.Removed(), true); }
 
-    SyncHello Hello() => new(me, SyncLimits.Clipped(DeviceName), "windows", app, DateTimeOffset.UtcNow.Ms());
+    SyncHello Hello() => new(me, SyncLimits.Clipped(SyncDeviceName), "windows", app, DateTimeOffset.UtcNow.Ms());
 
     // MARK: 别的机器
 
     /// 停止往来并删掉它的数据。对方仍有同步码，要让它连不上就换码。
     public async Task Remove(string id)
     {
-        if (session is not { Puller: { } puller } s) return;
+        if (!HasLoadedDevices && session is null) return;
         var name = Devices.Find(d => d.Id == id)?.Title ?? Connected.Find(c => c.Id == id)?.Name ?? id;
-        puller.Remove(id);
+        session?.Puller?.Remove(id);
         await Task.Run(() => { using (var devices = new DeviceStore(devicesPath)) devices.Remove(id, name); Reload(); });
-        lock (s.Served) foreach (var (connection, hello) in s.Served) if (hello?.Id == id) connection.Dispose();
+        if (session is { } s) lock (s.Served) foreach (var (connection, hello) in s.Served) if (hello?.Id == id) connection.Dispose();
         Updated();
     }
 
@@ -292,7 +302,7 @@ public sealed class SyncCenter(string me, SyncSettings settings, ISyncCodeStorag
         if (!discovers || Port is not { } port) return;
         try
         {
-            s.Announcement = new(SyncLimits.Clipped(DeviceName), Service, (ushort)port, ("v", $"{SyncLimits.Version}"), ("id", me), ("g", s.Group.Tag));
+            s.Announcement = new(SyncLimits.Clipped(SyncDeviceName), Service, (ushort)port, ("v", $"{SyncLimits.Version}"), ("id", me), ("g", s.Group.Tag));
             await s.Announcement.Registered();
         }
         catch (System.ComponentModel.Win32Exception e) when (s == session) { Problem = Msg.Of("error.sync.network", ("reason", e.Message)); Changed?.Invoke(); }

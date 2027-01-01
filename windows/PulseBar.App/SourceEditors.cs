@@ -56,7 +56,7 @@ sealed class QuotaEditor
     readonly QuotaSource? existing;
     readonly string id;
     string? region, root;
-    bool resets, testing;
+    bool resets, testing, showsDetails, showsAdvanced;
     /// 手动勾过关联（包括以前）：换目录不再改动它，保存的就是界面上勾的。没勾过就不存，以后新加的用量来源也按默认关联。
     bool pickedLinks;
     int? minutes;
@@ -127,12 +127,8 @@ sealed class QuotaEditor
         List<UIElement?> parts = [];
         if (info.HasRoot) parts.Add(Location());
         parts.Add(info.Key is { } k ? KeyFields(k) : Consent());
-        if (info.Id == "claude")
-            parts.Add(UI.Between(UI.V(2, UI.Text(t("provider.claude.resetOption.title"), 12, Theme.TextPrimary, FontWeights.Medium), Sheets.Hint(t("provider.claude.resetOption.detail"))), UI.Switch(t("provider.claude.resetOption.title"), resets, () => Change(() => resets = !resets)), 14));
-        if (info.Tools.Length > 0) parts.Add(Sheets.Field(t("quotaSources.editor.cliPath"), Detach(tool.View), Sheets.Hint(t("quotaSources.editor.cliPathHint", ("paths", string.Join(t("common.listSeparator"), [.. info.Tools, "PATH"]))))));
-        if (UsageLink.Supported(info.Id)) parts.Add(UsageLinks());
-        parts.Add(Sheets.Field(t("settings.refresh.interval"), Controls.Minutes(minutes, m => Change(() => minutes = m), t("settings.refresh.interval"), t("quotaSources.editor.defaultInterval", ("count", state.RefreshMinutes)))));
         parts.Add(Sheets.Field(t("quotaSources.editor.name"), Detach(name.View), Sheets.Hint(t("quotaSources.editor.nameHint"))));
+        parts.Add(AdvancedSection());
 
         if (testing) foreach (var part in parts.OfType<UIElement>()) (part.IsEnabled, part.Opacity) = (false, 0.5); // 正在验证的就是这一组，等结果时不能改
 
@@ -173,19 +169,49 @@ sealed class QuotaEditor
 
     FrameworkElement Consent()
     {
-        List<UIElement?> rows = [UI.Text(t(existing is null ? "quotaSources.editor.willDo" : "quotaSources.editor.does"), 12, Theme.TextPrimary, FontWeights.SemiBold)];
-        foreach (var d in info.Disclosures(root ?? ""))
+        var disclosures = info.Disclosures(root ?? "");
+        List<UIElement?> rows =
+        [
+            UI.Text(t(existing is null ? "quotaSources.editor.willDo" : "quotaSources.editor.does"), 12, Theme.TextPrimary, FontWeights.SemiBold),
+            Sheets.Wrap(t("quotaSources.editor.consentSummary"), 11.5, Theme.TextSecondary),
+        ];
+        if (disclosures.Length > 0)
         {
-            var (glyph, color) = d.Kind switch { DisclosureKind.Key => (Icons.Key, Theme.Orange), DisclosureKind.Network => (Icons.Globe, Theme.Cyan), DisclosureKind.Command => (Icons.Command, Theme.Emerald), DisclosureKind.Database => (Icons.Database, Theme.Emerald), _ => (Icons.File, Theme.Emerald) };
-            var icon = UI.Icon(glyph, 12, color);
-            icon.HorizontalAlignment = HorizontalAlignment.Center;
-            var box = UI.Box(icon, Theme.Fade(color, 0.15), new(0), 7);
-            (box.Width, box.Height, box.VerticalAlignment, box.Margin) = (26, 26, VerticalAlignment.Top, new(0, 0, 10, 0));
-            DockPanel.SetDock(box, Dock.Left);
-            rows.Add(new DockPanel { Children = { box, UI.V(2, Sheets.Wrap(d.Title.Text, 11.5, Theme.TextPrimary, FontWeights.Medium), Sheets.Hint(d.Detail.Text)) } });
+            var toggle = UI.Button(UI.H(5, UI.Text(t("quotaSources.editor.readDetails"), 11, Theme.Cyan, FontWeights.Medium),
+                UI.Icon(showsDetails ? Icons.Down : Icons.Right, 9, Theme.Cyan)), () => Change(() => showsDetails = !showsDetails), t("quotaSources.editor.readDetails"));
+            toggle.HorizontalAlignment = HorizontalAlignment.Left;
+            rows.Add(toggle);
+            if (showsDetails)
+            {
+                foreach (var d in disclosures)
+                {
+                    var (glyph, color) = d.Kind switch { DisclosureKind.Key => (Icons.Key, Theme.Orange), DisclosureKind.Network => (Icons.Globe, Theme.Cyan), DisclosureKind.Command => (Icons.Command, Theme.Emerald), DisclosureKind.Database => (Icons.Database, Theme.Emerald), _ => (Icons.File, Theme.Emerald) };
+                    var icon = UI.Icon(glyph, 12, color);
+                    icon.HorizontalAlignment = HorizontalAlignment.Center;
+                    var box = UI.Box(icon, Theme.Fade(color, 0.15), new(0), 7);
+                    (box.Width, box.Height, box.VerticalAlignment, box.Margin) = (26, 26, VerticalAlignment.Top, new(0, 0, 10, 0));
+                    DockPanel.SetDock(box, Dock.Left);
+                    rows.Add(new DockPanel { Children = { box, UI.V(2, Sheets.Wrap(d.Title.Text, 11.5, Theme.TextPrimary, FontWeights.Medium), Sheets.Hint(d.Detail.Text)) } });
+                }
+            }
         }
         if (existing?.ConsentedAt is { } at) rows.Add(Sheets.Hint(t("quotaSources.editor.consentedAt", ("date", at.Wall().ToString("g", I18n.Culture)))));
         return UI.Box(UI.V(10, [.. rows]), Theme.Ink(0.04), new(12), 10, Theme.Ink(0.08));
+    }
+
+    FrameworkElement AdvancedSection()
+    {
+        var toggle = UI.Button(UI.H(5, UI.Text(t("quotaSources.editor.advanced"), 12, Theme.TextSecondary, FontWeights.Medium),
+            UI.Icon(showsAdvanced ? Icons.Down : Icons.Right, 9.5, Theme.TextSecondary)), () => Change(() => showsAdvanced = !showsAdvanced), t("quotaSources.editor.advanced"));
+        toggle.HorizontalAlignment = HorizontalAlignment.Left;
+        if (!showsAdvanced) return toggle;
+        List<UIElement?> items = [];
+        if (info.Id == "claude")
+            items.Add(UI.Between(UI.V(2, UI.Text(t("provider.claude.resetOption.title"), 12, Theme.TextPrimary, FontWeights.Medium), Sheets.Hint(t("provider.claude.resetOption.detail"))), UI.Switch(t("provider.claude.resetOption.title"), resets, () => Change(() => resets = !resets)), 14));
+        if (info.Tools.Length > 0) items.Add(Sheets.Field(t("quotaSources.editor.cliPath"), Detach(tool.View), Sheets.Hint(t("quotaSources.editor.cliPathHint", ("paths", string.Join(t("common.listSeparator"), [.. info.Tools, "PATH"]))))));
+        if (UsageLink.Supported(info.Id)) items.Add(UsageLinks());
+        items.Add(Sheets.Field(t("settings.refresh.interval"), Controls.Minutes(minutes, m => Change(() => minutes = m), t("settings.refresh.interval"), t("quotaSources.editor.defaultInterval", ("count", state.RefreshMinutes)))));
+        return UI.V(10, toggle, UI.Box(UI.V(14, [.. items]), Theme.Ink(0.03), new(12), 10, Theme.Ink(0.07)));
     }
 
     FrameworkElement KeyFields((Msg Label, string Placeholder, string Help) k)

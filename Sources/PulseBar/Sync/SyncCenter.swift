@@ -23,6 +23,8 @@ final class SyncCenter {
 
     private(set) var isOn: Bool
     private(set) var code: SyncCode?
+    /// 已从本机同步库加载过设备列表。启动失败未加载完成时为 false。
+    private(set) var hasLoadedDevices = false
     /// 同步过的机器，按设备 ID 排。
     private(set) var devices: [SyncDevice] = []
     private(set) var removed: [String: String] = [:]
@@ -36,14 +38,17 @@ final class SyncCenter {
         didSet {
             defaults.set(deviceName, forKey: Self.nameKey)
             // 端口不变，别的机器记着的地址还能用；断开它们，重新连上时就知道新名字了。
-            network.rename(SyncLimits.clipped(deviceName))
+            network.rename(syncDeviceName)
             for entry in served.values { entry.connection.cancel() }
+            onDeviceNameChange?()
         }
     }
 
     let me: String
     /// 收到了别的机器的新数据，或者设备列表变了。
     var onChange: (() -> Void)?
+    /// 仅本机名称变更（不触发设备列表增删与手动归卡清理）。
+    var onDeviceNameChange: (() -> Void)?
     /// 取本机要发出去的状态。
     var localState: (() -> SyncState)?
 
@@ -84,7 +89,15 @@ final class SyncCenter {
         self.history = history
         self.discovers = discovers
         isOn = defaults.bool(forKey: Self.enabledKey)
-        deviceName = defaults.string(forKey: Self.nameKey) ?? Host.current().localizedName ?? "Mac"
+        deviceName = defaults.string(forKey: Self.nameKey) ?? Self.defaultDeviceName
+    }
+
+    static var defaultDeviceName: String { Host.current().localizedName ?? "Mac" }
+
+    /// 同步广播和握手用的非空名称；单机清空名称只影响 status.json，不向对端发空名。
+    private var syncDeviceName: String {
+        let trimmed = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return SyncLimits.clipped(trimmed.isEmpty ? Self.defaultDeviceName : trimmed)
     }
 
     // MARK: - 打开、换码、退出
@@ -107,6 +120,7 @@ final class SyncCenter {
         await data?.invalidate()
         try secrets.save(code)
         isOn = true
+        if deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { deviceName = Self.defaultDeviceName }
         defaults.set(true, forKey: Self.enabledKey)
         defaults.removeObject(forKey: Self.leavingKey)
         try await run(code)
@@ -122,6 +136,7 @@ final class SyncCenter {
         isOn = false
         defaults.set(false, forKey: Self.enabledKey)
         code = nil
+        hasLoadedDevices = false
         (devices, removed, problem) = ([], [:], nil)
         onChange?()
     }
@@ -164,7 +179,7 @@ final class SyncCenter {
         network.onConnection = { [weak self] connection in self?.serve(SyncConnection(connection)) }
         network.onPeers = { [weak self] in self?.discovered($0) }
         do {
-            try network.start(me: me, name: SyncLimits.clipped(deviceName), group: group, port: UInt16(exactly: defaults.integer(forKey: Self.portKey)), discovers: discovers)
+            try network.start(me: me, name: syncDeviceName, group: group, port: UInt16(exactly: defaults.integer(forKey: Self.portKey)), discovers: discovers)
         } catch {
             problem = LocalizedMessage(error)
         }
@@ -191,6 +206,7 @@ final class SyncCenter {
 
     /// `hasNews`：只是又同步了一次、内容没变时为 false，不用重新合计用量。
     func show(_ list: (devices: [SyncDevice], removed: [String: String]), hasNews: Bool) {
+        hasLoadedDevices = true
         (devices, removed) = list
         if hasNews { onChange?() }
     }
@@ -419,7 +435,7 @@ final class SyncCenter {
     // MARK: - 回复别人的拉取
 
     private func hello() -> SyncHello {
-        SyncHello(id: me, name: SyncLimits.clipped(deviceName), os: "macos", app: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
+        SyncHello(id: me, name: syncDeviceName, os: "macos", app: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
                   now: Date().milliseconds)
     }
 

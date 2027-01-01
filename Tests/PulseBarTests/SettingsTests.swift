@@ -169,7 +169,7 @@ import Testing
         let store = QuotaStore(defaults: UserDefaults(suiteName: "pb-test-\(UUID().uuidString)")!, directory: home)
         var added = 0
         let descriptor = ProviderRegistry.provider("qoder")!.descriptor
-        let form = NSHostingView(rootView: QuotaSourceEditor(store: store, usage: UsageSourceConfig(), descriptor: descriptor, existing: nil) { added += 1 })
+        let form = NSHostingView(rootView: QuotaSourceEditor(store: store, usage: UsageSourceConfig(), descriptor: descriptor, existing: nil, onAdded: { added += 1 }, initiallyShowsAdvanced: true))
         // 直接向窗口投递按键，输入框和快捷键都能在窗口隐藏时工作。
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 640), styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false

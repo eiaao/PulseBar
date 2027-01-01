@@ -76,6 +76,7 @@ static class Strip
     };
 
     public static string Title(StripKind kind) => kind switch { StripKind.Quota => t("statusBar.quota"), StripKind.Tokens => t("statusBar.tokens"), StripKind.Tpm => "TPM", _ => "RPM" };
+    public static string? Detail(StripKind kind) => kind switch { StripKind.Tpm => t("statusBar.tpmDetail"), StripKind.Rpm => t("statusBar.rpmDetail"), _ => null };
 
     /// 还没统计出来时为“—”。
     public static string Value(UsageSummary usage, StripKind kind) => kind switch

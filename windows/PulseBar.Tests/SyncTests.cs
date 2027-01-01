@@ -645,6 +645,21 @@ public sealed class SyncCenterTests : ChineseTests
         Eq("退出后", (a.Center.IsOn, a.Center.Port, a.Settings.Port), (false, (int?)null, port.Value));
     }
 
+    [Fact] public async Task EmptyDeviceNameFallsBackWhenJoiningSync()
+    {
+        var a = new Machine("a");
+        await a.Center.Rename("   ");
+        Eq("未开同步时允许留空", a.Center.DeviceName, "");
+        var code = SyncCode.Generate();
+        await a.Center.Join(code);
+        Assert.False(string.IsNullOrWhiteSpace(a.Center.DeviceName));
+        using (var c = await Connect(a.Center.Port!.Value, code))
+            Eq("握手不发空名", (await Ask(c, Hello())).GetProperty("hello").Need("name"), a.Center.DeviceName);
+        await a.Center.Rename("   ");
+        Assert.False(string.IsNullOrWhiteSpace(a.Center.DeviceName));
+        await a.Center.Leave();
+    }
+
     static async Task Until(string what, Func<bool> done, Action? nudge = null)
     {
         for (var watch = System.Diagnostics.Stopwatch.StartNew(); !done(); await Task.Delay(50))

@@ -12,6 +12,14 @@ enum StatusBarKind: String, Codable, CaseIterable {
         case .rpm: return "RPM"
         }
     }
+
+    @MainActor var detail: String? {
+        switch self {
+        case .tpm: return t("statusBar.tpmDetail")
+        case .rpm: return t("statusBar.rpmDetail")
+        case .quota, .tokens: return nil
+        }
+    }
 }
 
 struct StatusBarItem: Codable, Equatable, Identifiable {

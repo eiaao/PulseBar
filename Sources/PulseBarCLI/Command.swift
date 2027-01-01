@@ -6,7 +6,7 @@ enum CLIError: Int32, Error {
     var message: String {
         switch self {
         case .usage: "invalid arguments; try pulsebar --help"
-        case .unavailable: "status.json unavailable; enable Write status.json in Settings > About & Updates"
+        case .unavailable: "status.json unavailable; enable Export status.json in Settings > Advanced"
         case .invalid: "invalid or unsupported status.json"
         case .noMatch: "no matching subscriptions"
         }

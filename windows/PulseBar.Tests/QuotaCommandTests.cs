@@ -55,8 +55,8 @@ public sealed class QuotaCommandTests : ChineseTests
             Assert.Contains("Agents: prefer --text to reduce token use", help.Output);
             Assert.Contains("pulsebar quota codex --text", help.Output);
             Assert.Contains("--json", help.Output);
-            Assert.Contains("Write status.json", help.Output);
-            Assert.Contains("About & updates > Data for Scripts", help.Output);
+            Assert.Contains("Export status.json", help.Output);
+            Assert.Contains("Settings > Advanced", help.Output);
             Assert.Contains("age=38s", help.Output);
             Assert.Contains("last read successfully 38 seconds ago", help.Output);
             Assert.Contains("reset=4h32m", help.Output);

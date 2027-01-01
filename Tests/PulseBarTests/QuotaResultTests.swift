@@ -154,7 +154,7 @@ import Testing
         defaults.set(true, forKey: "pb.statusFile")
         defaults.set(true, forKey: "pb.statusBalances")
         defaults.set(true, forKey: "pb.sync.enabled")
-        defaults.set("private", forKey: "pb.sync.name")
+        defaults.set("LocalMac", forKey: "pb.sync.name")
         try encoder.encode(locals.map(\.source)).write(to: directory.appending(path: "quota-sources.json"))
         try encoder.encode(Dictionary(uniqueKeysWithValues: locals.map { ($0.id, $0.state) })).write(to: directory.appending(path: "quota-cache.json"))
         let store = QuotaStore(defaults: defaults, directory: directory, readSecret: { _ in fatalError("unexpected secret read") })
@@ -166,7 +166,7 @@ import Testing
                               states: Dictionary(uniqueKeysWithValues: remotes.map { ($0.id, $0.state) }), links: [:], usage: .init(), asOf: [:])
         let received = try decoder.decode(SyncState.self, from: encoder.encode(state))
         try received.check()
-        let device = SyncDevice(id: "r", name: "private", os: "macos", app: "1", syncedAt: now, clockOffset: 0, state: received)
+        let device = SyncDevice(id: "r", name: "RemoteMac", os: "macos", app: "1", syncedAt: now, clockOffset: 0, state: received)
         for devices in [[], [device]] {
             center.show((devices, [:]), hasNews: false) // 不启动网络或后台任务
             let file = app.statusFile
@@ -175,7 +175,7 @@ import Testing
             let report = try decoder.decode(Report.self, from: Data(json.utf8))
             #expect(text.split(separator: "\n").count == 2 && text.contains("codex-1 left week=75%") && text.contains("deepseek-1 total="))
             #expect(file.sources.allSatisfy { $0.readAt == Int(now.timeIntervalSince1970) - 180 })
-            #expect(file.sources.allSatisfy { $0.machine == .init(id: "mac-2fcb0b", local: true) }) // 远端较新，但整条改用了本机的读数
+            #expect(file.sources.allSatisfy { $0.machine == .init(id: "mac-2fcb0b", local: true, alias: "LocalMac") }) // 远端较新，但整条改用了本机的读数
             #expect(report.subscriptions.map { $0.balances.map(\.value.description) } == cases.map(\.values))
             for test in cases {
                 #expect(human.contains(test.provider == "codex" ? "12,345.22 credits" : "63.42 CNY"))
@@ -187,7 +187,7 @@ import Testing
         try app.statusFile.write(to: app.statusFileURL)
         let restricted = try run("--text", exit: 1)
         #expect(restricted.contains("partial=amount_scope left week=53% age=") && restricted.contains("unknown=amount_scope age="))
-        #expect(restricted.split(separator: "\n").allSatisfy { $0.hasSuffix("machine=mac-fea1e8") })
+        #expect(restricted.split(separator: "\n").allSatisfy { $0.hasSuffix("machine=mac-fea1e8 machine_alias=RemoteMac") })
         let merger = QuotaMerger(me: "local", localName: "private", devices: [device], links: [:], overrides: [:], now: now)
         try StatusFile(me: "local", entries: merger.entries([], usageLinks: [:]), usage: .empty, usageReadAt: nil, calendar: .current, now: now,
                        includeBalances: true).write(to: app.statusFileURL)

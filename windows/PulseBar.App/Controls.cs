@@ -104,26 +104,42 @@ static class Controls
         return button;
     }
 
-    /// 统计时区：跟随系统、UTC，四百多个地点先选大洲再选。
+    static readonly string[] commonZones =
+    [
+        "Asia/Shanghai", "Asia/Tokyo", "Asia/Seoul", "Asia/Singapore",
+        "America/Los_Angeles", "America/New_York",
+        "Europe/London", "Europe/Berlin", "Europe/Paris",
+        "Australia/Sydney",
+    ];
+
+    /// 统计时区：跟随系统、UTC、常用城市优先，全部四百多个 IANA 时区收进“全部地区”。
     public static Button TimeZones(string? selected, Action<string?> select, string name)
     {
         var now = DateTimeOffset.Now;
-        string Title(string id) => id == "UTC" ? id : $"{id.Replace('_', ' ')} · {PulseBar.TimeZones.Offset(id, now)}";
-        var system = I18n.t("settings.timeZone.automatic", ("zone", PulseBar.TimeZones.System));
+        string CommonTitle(string id) => $"{id[(id.LastIndexOf('/') + 1)..].Replace('_', ' ')} · {PulseBar.TimeZones.Offset(id, now)}";
+        string Title(string id) => id == "UTC" ? id : commonZones.Contains(id) ? CommonTitle(id) : $"{id.Replace('_', ' ')} · {PulseBar.TimeZones.Offset(id, now)}";
+        var system = I18n.t("settings.timeZone.automatic", ("zone", Title(PulseBar.TimeZones.System)));
+        List<string> common = [.. commonZones.Where(id => PulseBar.TimeZones.All.Contains(id))];
         var regions = PulseBar.TimeZones.All.GroupBy(id => id.Split('/')[0]).ToList();
-        List<string> items = [system, "UTC", .. regions.Select(r => r.Key + " ›")];
-        var current = selected is null ? 0 : selected == "UTC" ? 1 : regions.FindIndex(r => r.Contains(selected)) is >= 0 and var at ? at + 2 : -1;
+        List<string> items = [system, "UTC", .. common.Select(CommonTitle), I18n.t("settings.timeZone.allRegions") + " ›"];
+        var current = selected is null ? 0 : selected == "UTC" ? 1 : common.IndexOf(selected) is >= 0 and var at ? at + 2 : items.Count - 1;
         Button button = null!;
         void Region(int index)
         {
             var region = regions[index];
             List<string> zones = [.. region];
-            Drop(button, [.. zones.Select(id => Title(id)[(region.Key.Length + 1)..])], selected is null ? -1 : zones.IndexOf(selected), i => select(zones[i]), 12);
+            Drop(button, [.. zones.Select(id => $"{id[(region.Key.Length + 1)..].Replace('_', ' ')} · {PulseBar.TimeZones.Offset(id, now)}")], selected is null ? -1 : zones.IndexOf(selected), i => select(zones[i]), 12);
+        }
+        void AllRegions()
+        {
+            var regionIndex = selected is null ? -1 : regions.FindIndex(r => r.Contains(selected));
+            Drop(button, [.. regions.Select(r => r.Key + " ›")], regionIndex, i => button.Dispatcher.InvokeAsync(() => Region(i)), 12);
         }
         button = Menu([.. items, selected is null ? system : Title(selected)], items.Count, _ => { }, name, drop: () => Drop(button, items, current, i =>
         {
             if (i < 2) select(i == 0 ? null : "UTC");
-            else button.Dispatcher.InvokeAsync(() => Region(i - 2)); // 等第一层收起再展开
+            else if (i < 2 + common.Count) select(common[i - 2]);
+            else button.Dispatcher.InvokeAsync(AllRegions); // 等第一层收起再展开
         }, 12));
         return button;
     }
