@@ -12,6 +12,9 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <ProjectReference Include="../PulseBar.Core/PulseBar.Core.csproj" />
     <ProjectReference Include="../PulseBar.App/PulseBar.App.csproj" />
+    <!-- GUI 和命令的程序集仅大小写不同，不能把两份输出拷到一起。 -->
+    <ProjectReference Include="../PulseBar.Cli/PulseBar.Cli.csproj" ReferenceOutputAssembly="false" />
+    <Compile Include="../PulseBar.Cli/Quota*.cs" Link="Cli/%(Filename)%(Extension)" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

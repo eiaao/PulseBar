@@ -234,7 +234,7 @@ sealed partial class SettingsWindow : Window
         SettingsPane.Subscriptions => state.Added.Count(e => e.State.Error is not null),
         SettingsPane.LocalUsage => state.AllUsage().Count(s => state.Problem(s) is not null),
         SettingsPane.Devices => state.Sync.Problem is null ? 0 : 1,
-        SettingsPane.About => state.Updates.Available is null ? 0 : 1,
+        SettingsPane.About => (state.Updates.Available is null ? 0 : 1) + (state.StatusFileError is null ? 0 : 1),
         _ => 0,
     };
 

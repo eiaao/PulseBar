@@ -206,11 +206,13 @@ sealed class QuotaEditor
         foreach (var u in UsageLink.Linkable(info.Id, state.AllUsage()))
         {
             // 同一系列里已经关联了它的另一个订阅。默认关联的可以改选过来，选过的要先在那边取消。
-            var owner = state.Added.FirstOrDefault(e => e.Source.Id != id && UsageLink.Family(e.Source.Provider) == UsageLink.Family(info.Id) && all.GetValueOrDefault(e.Source.Id)?.Contains(u.Id) == true)?.Source;
-            var note = owner is not null ? t("quotaSources.editor.usageTaken", ("source", owner.Title)) : !state.IsOn(u) ? t("quotaSources.editor.usageDisabled") : null;
+            var owner = state.Added.FirstOrDefault(e => e.Source.Id != id && UsageLink.Family(e.Source.Provider) == UsageLink.Family(info.Id) && all.GetValueOrDefault(e.Source.Id)?.Contains(u.Id) == true);
+            // OpenCode 分得出渠道：同一系列的两家都没选过时，可以都默认关联它。
+            if (!pickedLinks && u.Kind == LogKind.OpenCode && owner is { Source.UsageSources: null } && owner.Source.Provider != info.Id) owner = null;
+            var note = owner is not null ? t("quotaSources.editor.usageTaken", ("source", state.TitleOf(owner))) : !state.IsOn(u) ? t("quotaSources.editor.usageDisabled") : null;
             var row = Controls.Choice(UI.H(6, UI.Badge(u.BrandId, 16), UI.Text(u.Name, 11.5, Theme.TextPrimary), note is null ? null : UI.Text(note, 10, Theme.TextMuted)), links.Contains(u.Id), false,
                 () => Change(() => { pickedLinks = true; if (!links.Remove(u.Id)) links.Add(u.Id); }), u.Name);
-            if (owner?.UsageSources is not null) (row.IsEnabled, row.Opacity) = (false, 0.5);
+            if (owner?.Source.UsageSources is not null) (row.IsEnabled, row.Opacity) = (false, 0.5);
             rows.Add(row);
         }
         return Sheets.Field(t("quotaSources.editor.usage"), [.. rows, Sheets.Hint(t("quotaSources.editor.usageHint", ("provider", info.Name)))]);

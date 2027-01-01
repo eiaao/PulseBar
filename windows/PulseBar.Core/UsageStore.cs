@@ -26,6 +26,7 @@ public sealed class UsageStore : IDisposable
                 session_id TEXT NOT NULL, project TEXT, model TEXT, service_tier TEXT,
                 input INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER,
                 cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL,
+                channel TEXT, generation_ms INTEGER,
                 PRIMARY KEY (source, log_id, event_id)
             ) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS usage_events_ts ON usage_events(ts);
@@ -36,6 +37,7 @@ public sealed class UsageStore : IDisposable
                 PRIMARY KEY (source, log_id)
             ) WITHOUT ROWID;
             """);
+        db.AddColumns("usage_events", "channel TEXT", "generation_ms INTEGER");
     }
 
     public void Dispose() => db.Dispose();
@@ -44,16 +46,18 @@ public sealed class UsageStore : IDisposable
     void Execute(string sql, params object?[] args) => db.Run(sql, args);
 
     /// 同一请求在一份日志里只占一行，时间以外的各列。
-    static readonly string[] details = ["session_id", "project", "model", "service_tier", "input", "output", "reasoning", "cache_read", "cache_write_5m", "cache_write_1h"];
+    static readonly string[] details = ["session_id", "project", "model", "service_tier", "input", "output", "reasoning", "cache_read", "cache_write_5m", "cache_write_1h", "channel", "generation_ms"];
 
     /// 有哪一列不同才更新：没变的行不写，同步时就不会当成变化再发一遍。整份重读时，时间也可能更正。
     static string Upsert(bool withTime)
     {
         string[] columns = withTime ? ["ts", .. details] : details;
+        // 续读时后来的一行没写渠道、耗时，不能把已经读到的冲掉。
+        string New(string c) => !withTime && c is "channel" or "generation_ms" ? $"coalesce(excluded.{c}, usage_events.{c})" : $"excluded.{c}";
         return $"""
-            INSERT INTO usage_events VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
-            ON CONFLICT DO UPDATE SET {string.Join(", ", columns.Select(c => $"{c}=excluded.{c}"))}
-            WHERE {string.Join(" OR ", columns.Select(c => $"usage_events.{c} IS NOT excluded.{c}"))}
+            INSERT INTO usage_events VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
+            ON CONFLICT DO UPDATE SET {string.Join(", ", columns.Select(c => $"{c}={New(c)}"))}
+            WHERE {string.Join(" OR ", columns.Select(c => $"usage_events.{c} IS NOT {New(c)}"))}
             """;
     }
 
@@ -62,18 +66,18 @@ public sealed class UsageStore : IDisposable
     {
         // 同一份日志里同一请求有多行：用量以最后一行为准，时间以第一行为准。
         Dictionary<string, UsageEvent> events = [];
-        foreach (var e in result.Events) events[e.Id] = events.TryGetValue(e.Id, out var first) ? e with { Ts = first.Ts } : e;
+        foreach (var e in result.Events) events[e.Id] = events.TryGetValue(e.Id, out var first) ? e with { Ts = first.Ts, Channel = e.Channel ?? first.Channel, GenerationMs = e.GenerationMs ?? first.GenerationMs } : e;
         using var tx = db.BeginTransaction();
         if (result.ReplacesAll)
             foreach (var id in db.Rows("SELECT event_id FROM usage_events WHERE source=?1 AND log_id=?2", r => r.GetString(0), log.Source.Id, log.Id))
                 if (!events.ContainsKey(id)) Execute("DELETE FROM usage_events WHERE source=?1 AND log_id=?2 AND event_id=?3", log.Source.Id, log.Id, id);
         if (events.Count > 0)
         {
-            using var insert = Command(Upsert(result.ReplacesAll), new object?[14]);
+            using var insert = Command(Upsert(result.ReplacesAll), new object?[16]);
             foreach (var e in events.Values)
             {
                 object?[] row = [log.Source.Id, log.Id, e.Id, e.Ts, e.SessionId, e.Project, e.Model, e.ServiceTier,
-                    e.Input, e.Output, e.Reasoning, e.CacheRead, e.CacheWrite5m, e.CacheWrite1h];
+                    e.Input, e.Output, e.Reasoning, e.CacheRead, e.CacheWrite5m, e.CacheWrite1h, e.Channel, e.GenerationMs];
                 for (var i = 0; i < row.Length; i++) insert.Parameters[i].Value = row[i] ?? DBNull.Value;
                 insert.ExecuteNonQuery();
             }
@@ -118,7 +122,7 @@ public sealed class UsageStore : IDisposable
     public void ForEachEvent(long since, Action<string, UsageEvent> body, long until = long.MaxValue, bool ids = false)
     {
         using var c = Command($"""
-            SELECT source, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, {(ids ? "event_id" : "''")}
+            SELECT source, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, {(ids ? "event_id" : "''")}, channel, generation_ms
             FROM (SELECT *, row_number() OVER (
                       PARTITION BY source, event_id
                       ORDER BY input + output + cache_read + cache_write_5m + cache_write_1h DESC, log_id) AS pick
@@ -134,7 +138,7 @@ public sealed class UsageStore : IDisposable
             return names.TryGetValue(s, out var known) ? known : names[s] = s;
         }
         while (r.Read())
-            body(Shared(0)!, new(ids ? r.GetString(8) : "", r.GetInt64(1), "", null, Shared(2), null, r.GetInt64(3), r.GetInt64(4), null, r.GetInt64(5), r.GetInt64(6), r.GetInt64(7)));
+            body(Shared(0)!, new(ids ? r.GetString(8) : "", r.GetInt64(1), "", null, Shared(2), null, r.GetInt64(3), r.GetInt64(4), null, r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), Shared(9), r.Whole(10)));
     }
 
     /// 打开同步时登记变化，退出时删干净。
@@ -150,13 +154,13 @@ public sealed class UsageStore : IDisposable
             {
                 // 不写明索引时 SQLite 会选主键，12 万条的库取一页要十几秒。
                 pick ??= Command("""
-                    SELECT ts, model, input, output, cache_read, cache_write_5m, cache_write_1h FROM usage_events INDEXED BY sync_events
+                    SELECT ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, channel, generation_ms FROM usage_events INDEXED BY sync_events
                     WHERE source=?1 AND event_id=?2 ORDER BY input + output + cache_read + cache_write_5m + cache_write_1h DESC, log_id LIMIT 1
                     """, "", "");
                 (pick.Parameters[0].Value, pick.Parameters[1].Value) = (key.Source, key.Id);
                 using var r = pick.ExecuteReader();
                 if (!r.Read()) return null;
-                var row = new SyncUsageRow(SyncId.Source(me, key.Source), key.Id, r.GetInt64(0), Text(r, 1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6));
+                var row = new SyncUsageRow(SyncId.Source(me, key.Source), key.Id, r.GetInt64(0), Text(r, 1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6), Text(r, 7), r.Whole(8));
                 return row.IsValid ? row : null;
             }, key => SyncLimits.Id(key.Id) ? key with { Source = SyncId.Source(me, key.Source) } : null);
         }

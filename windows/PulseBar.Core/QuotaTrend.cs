@@ -333,7 +333,7 @@ public sealed class QuotaDetails
     public Msg? Error { get; set; }
 
     /// 每日变化里可以看的长周期窗口。GLM 的 MCP 是工具调用额度，不是模型用量。
-    /// 到期作废的点数不记历史；从别的电脑同步来的没有到期时间，靠“没有记录，也没有重置时间和周期长度”认出来。
+    /// 到期作废的点数不记历史；旧版的电脑传来的没有到期时间，靠“没有记录，也没有重置时间和周期长度”认出来。
     public List<QuotaWindow> TrendWindows(IEnumerable<QuotaWindow> windows, string provider) => [.. windows.Where(w => !w.IsShort && !(provider == "glm" && w.Id == "mcp")
         && (Windows.ContainsKey(w.Id) || w.IsRecorded && (w.ResetsAt is not null || w.DurationSeconds is not null)))];
 
@@ -362,7 +362,7 @@ public static partial class UsageLink
     static LogKind? Tool(string provider) => provider switch { "antigravity" => LogKind.Agy, "copilot" => LogKind.Copilot, _ => null };
 
     /// 算用量时属于哪个系列；同一系列的两个订阅关联同一个来源，同一批 token 会算两次。
-    /// Kimi Code 套餐和 Kimi 开放平台卖的是同一批模型，从日志分不出花的是哪个。
+    /// Kimi Code 套餐和 Kimi 开放平台卖的是同一批模型，多数日志分不出花的是哪个。
     public static string? Family(string provider) => provider switch
     {
         "claude" or "codex" or "antigravity" or "copilot" or "glm" or "kimi" or "minimax" or "deepseek" or "xai" or "mistral" or "stepfun" or "mimo" or "sakana" => provider,
@@ -381,16 +381,25 @@ public static partial class UsageLink
         : linkable.Where(u => u.Kind != LogKind.Kimi || s.Provider != "moonshot");
 
     /// 每个额度来源实际关联的用量来源。一个用量来源在同一系列里只归一个订阅：用户选过的优先，其次按添加顺序给默认值。
+    /// OpenCode 的日志写了渠道，分得出是同一系列的哪一家：都没选过时，两家都默认关联它。
     public static Dictionary<string, List<string>> Resolve(IReadOnlyList<QuotaSource> sources, IReadOnlyList<UsageSource> usage)
     {
-        HashSet<(string, string)> taken = [];
+        Dictionary<(string, string), List<QuotaSource>> owners = [];
         Dictionary<string, List<string>> result = [];
         foreach (var s in sources.OrderBy(s => s.UsageSources is null))
         {
             if (Family(s.Provider) is not { } family) continue;
             var linkable = Linkable(s.Provider, usage);
             var wanted = s.UsageSources is { } picked ? linkable.Where(u => picked.Contains(u.Id)) : Defaults(s, linkable);
-            result[s.Id] = [.. wanted.Select(u => u.Id).Where(id => taken.Add((family, id)))];
+            result[s.Id] = [.. wanted.Where(Take).Select(u => u.Id)];
+            bool Take(UsageSource u)
+            {
+                if (owners.TryAdd((family, u.Id), [s])) return true;
+                var others = owners[(family, u.Id)];
+                if (u.Kind != LogKind.OpenCode || others.Any(o => o.UsageSources is not null || o.Provider == s.Provider)) return false;
+                others.Add(s);
+                return true;
+            }
         }
         return result;
     }

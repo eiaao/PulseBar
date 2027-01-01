@@ -37,6 +37,7 @@ static class OpenCodeLogReader
     }
 
     /// 列依次是：修改时间、创建时间、会话、目录、所属项目的目录、用量。JSON 坏了的行，用量为空。
+    /// 推理文字有多长在库里算，内容不读出来。1.x 没有记生成的起止时间。
     static IEnumerable<string> Queries(SqliteConnection db)
     {
         var tables = db.Rows("SELECT name FROM sqlite_master WHERE type = 'table'", r => r.GetString(0));
@@ -44,7 +45,7 @@ static class OpenCodeLogReader
         if (tables.Contains("message"))
             yield return $"""
                 SELECT {columns}, CASE WHEN json_valid(m.data) THEN json_object(
-                    'tokens', json_extract(m.data, '$.tokens'), 'model', json_extract(m.data, '$.modelID')) END
+                    'tokens', json_extract(m.data, '$.tokens'), 'model', json_extract(m.data, '$.modelID'), 'provider', json_extract(m.data, '$.providerID')) END
                 FROM message m LEFT JOIN session s ON s.id = m.session_id
                 WHERE m.time_updated >= ?1 AND (NOT json_valid(m.data) OR json_extract(m.data, '$.role') = 'assistant')
                 """;
@@ -54,7 +55,9 @@ static class OpenCodeLogReader
         if (tables.Contains("session_v2"))
             yield return $"""
                 SELECT {columns}, CASE WHEN json_valid(m.data) THEN json_object(
-                    'tokens', json_extract(m.data, '$.tokens'), 'model', json_extract(m.data, '$.model.id')) END
+                    'tokens', json_extract(m.data, '$.tokens'), 'model', json_extract(m.data, '$.model.id'), 'provider', json_extract(m.data, '$.model.providerID'),
+                    'first', json_extract(m.data, '$.time.firstToken'), 'streamed', json_extract(m.data, '$.time.streamed'),
+                    'reasoning', (SELECT total(length(json_extract(c.value, '$.text'))) FROM json_each(m.data, '$.content') c WHERE c.type = 'object' AND json_extract(c.value, '$.type') = 'reasoning')) END
                 FROM session_message m LEFT JOIN session_v2 s ON s.id = m.session_id
                 WHERE m.time_updated >= ?1 AND m.type IN ('assistant', 'compaction') AND (NOT json_valid(m.data) OR m.type = 'compaction' OR (
                     json_extract(m.data, '$.time.completed') IS NOT NULL AND json_extract(m.data, '$.model.providerID') IS NOT 'claude-agent'))
@@ -82,7 +85,11 @@ static class OpenCodeLogReader
         long input = Count(tokens, "input"), output = Count(tokens, "output"), reasoning = Count(tokens, "reasoning"), read = Count(cache, "read"), write = Count(cache, "write");
         var included = tokens.Num("total") is { } total ? total < input + output + reasoning + read + write : ts < reasoningSplitOut;
         if (!included) output += reasoning;
-        return new(RequestId(ts, input, output, read, write), ts, session, project, doc.RootElement.Str("model"), null, input, output, reasoning, read, write, 0);
+        // 推理没有发回来、或者只发了摘要时，它在第一个输出之前就生成完了，却计在输出里，除下来会虚高。
+        var visible = reasoning <= (doc.RootElement.Num("reasoning") ?? 0);
+        var time = visible && doc.RootElement.Num("streamed") - doc.RootElement.Num("first") is { } ms ? GenerationTime.Checked(ms, output) : null;
+        return new(RequestId(ts, input, output, read, write), ts, session, project, doc.RootElement.Str("model"), null, input, output, reasoning, read, write, 0,
+            UsageChannel.Of(doc.RootElement.Str("provider")), time);
     }
 
     /// 分叉会把历史抄到新会话，消息换新编号，时间和用量不变。所以时间和用量都相同就是同一次。

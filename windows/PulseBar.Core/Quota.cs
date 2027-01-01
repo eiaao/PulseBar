@@ -4,8 +4,14 @@ namespace PulseBar;
 /// `DurationSeconds` 厂商没给就留空，不猜。
 public sealed record QuotaWindow(string Id, Msg Label, double UsedPercent, DateTimeOffset? ResetsAt, double? DurationSeconds)
 {
-    /// 不重置的额度什么时候作废；会重置的不填。
+    /// 只有 MiMo 写：false 表示厂商没给有效的总量，已用 100% 只是占位；true 是量出来的。旧缓存和旧版电脑没有这一项。
+    public bool? Measured { get; init; }
+    /// 读到的余量什么时候作废，和重置是两回事：不会补满。厂商没给就不填。
     public DateTimeOffset? ExpiresAt { get; init; }
+    /// 这个读数现在还算不算数，由 `QuotaReadings` 填；不存，也不同步。
+    [System.Text.Json.Serialization.JsonIgnore] public ReadingState Reading { get; init; }
+    /// 这个窗口自己不能当作现在余量的原因，也由 `QuotaReadings` 填。
+    [System.Text.Json.Serialization.JsonIgnore] public ReadingLimit Limit { get; init; }
     /// 只会到期、不会重置的额度没有周期，不记历史，也不画趋势和预测。
     [System.Text.Json.Serialization.JsonIgnore] public bool IsRecorded => ResetsAt is not null || ExpiresAt is null;
     [System.Text.Json.Serialization.JsonIgnore] public double Remaining => Math.Clamp(100 - UsedPercent, 0, 100);
@@ -54,6 +60,9 @@ public sealed record Balance(Msg Label, Msg Value, Msg? Detail);
 /// 按量付费账户里一笔余额的数值，用来记录每日花费。`Kind` 是 topped_up、granted 或 total。
 public sealed record BalanceAmount(string Currency, string Kind, double Value);
 
+/// 直接取自响应的可用数值。与记账用的 Amounts 不同，含积分、冻结后的可用余额及套餐到期时间。
+public sealed record QuotaBalance(string Kind, string Unit, decimal Value, DateTimeOffset? ResetsAt = null, DateTimeOffset? ExpiresAt = null);
+
 public sealed record ProviderSnapshot(string? Plan, DateTimeOffset FetchedAt)
 {
     /// 登录账号，显示在详情页；目前只有 Antigravity 给，旧缓存里没有这一项。
@@ -63,6 +72,7 @@ public sealed record ProviderSnapshot(string? Plan, DateTimeOffset FetchedAt)
     public List<Balance> Balances { get; init; } = [];
     /// 主数据成功、附加信息失败时写在这里，不让失败看起来像“没有”。
     public List<Msg> Notes { get; init; } = [];
+    public List<QuotaBalance> QuotaBalances { get; init; } = [];
     public List<BalanceAmount> Amounts { get; init; } = [];
     /// 上次向服务端查 Claude 重置卡的时间；这个查询单独限频，其余时候沿用上次的结果。
     public DateTimeOffset? ResetsFetchedAt { get; init; }
@@ -75,7 +85,6 @@ public sealed record ProviderSnapshot(string? Plan, DateTimeOffset FetchedAt)
 
     /// 这次没读到重置卡：同一账号的沿用上次成功的结果，读取时间也不变。
     public ProviderSnapshot KeepResets(ProviderSnapshot? previous) => previous is null || previous.AccountKey != AccountKey ? this : this with { Resets = previous.Resets, ResetsReadAt = previous.ResetsReadAt };
-    [System.Text.Json.Serialization.JsonIgnore] public QuotaWindow? Tightest => Windows.MinBy(w => w.Remaining);
 }
 
 /// 把窗口整理成“5h + 周”的对照。成对的池至少两个时用矩阵，正好一个时突出它，否则按原顺序列。
@@ -89,14 +98,14 @@ public sealed record QuotaLayout(List<(Msg? Name, QuotaWindow Five, QuotaWindow 
             .Select(g => (Name: g.First().Pool, Five: g.FirstOrDefault(Five), Week: g.FirstOrDefault(Week)))
             .Where(p => p.Five is not null && p.Week is not null).Select(p => (p.Name, Five: p.Five!, Week: p.Week!)).ToList();
         var primary = pairs.Count > 0 ? pairs.SelectMany(p => new[] { p.Five, p.Week }).ToList() : windows.Take(2).ToList();
-        var extras = windows.Except(primary).OrderBy(w => w.Remaining).ToList();
+        var extras = windows.Except(primary).OrderBy(QuotaReadings.Rank).ToList();
         var rings = pairs.Count == 1 ? [.. primary, .. extras.Take(1)] : TightestThree([.. primary, .. extras]);
         return new(pairs, primary, extras, rings);
     }
 
     static List<QuotaWindow> TightestThree(List<QuotaWindow> all)
     {
-        var keep = all.OrderBy(w => w.Remaining).Take(3).ToHashSet();
+        var keep = all.OrderBy(QuotaReadings.Rank).Take(3).ToHashSet();
         return all.Where(keep.Contains).ToList();
     }
 }
@@ -141,6 +150,8 @@ public sealed record QuotaEntry(QuotaSource Source, QuotaState State)
     /// 来自哪几台机器；没有打开同步时为空。
     public MergedQuota? Merged { get; init; }
     public string Id => Source.Id;
+    /// 界面上的称呼；重名时带着电脑名或编号，见 `QuotaNames`。
+    public string Title { get => field ?? Source.Title; init; }
     /// 只在别的机器上有：本机不能刷新、不能改。
     public bool IsRemote => Merged?.IsRemote == true;
     /// 按余额显示，不画环。有的厂商同一个来源可能是套餐，也可能是按量付费（MiMo）：只读到余额时按余额类。
@@ -150,14 +161,12 @@ public sealed record QuotaEntry(QuotaSource Source, QuotaState State)
     public bool IsSpending => Source.Info.IsSpending;
     /// 余额和花费：各占一行，排在有窗口的后面。
     public bool IsMoney => IsBalance || IsSpending;
-    /// 历史按哪些窗口显示：过了重置时间的窗口不再显示当前额度，但历史还在。
-    public List<QuotaWindow> HistoryWindows => [.. State.Snapshot?.Windows ?? [], .. Merged?.Expired ?? []];
-    /// 结果来自早已离线的机器时，它是什么时候读到的。
-    public DateTimeOffset? StaleAt => Merged?.IsStale == true ? State.Snapshot?.FetchedAt : null;
+    /// 不是现在的读数时，它是什么时候读到的：刷新失败、太久没更新，或者来自早已离线的机器。
+    public DateTimeOffset? StaleAt(DateTimeOffset now) => this.IsFresh(now) ? null : State.Snapshot?.FetchedAt;
 
     /// 要不要写明来自哪台电脑：几台合成的、本机没有的、结果来自离线机器的，以及和别的电脑上的卡片重名的。其余本机的卡不写。
     public bool NeedsOrigin(IEnumerable<QuotaEntry> entries) => Merged is { } merged && (merged.Devices.Count > 1 || merged.IsRemote || merged.IsStale
-        || entries.Any(e => e.Source.Title == Source.Title && e.Merged?.Devices.Select(d => d.Id).SequenceEqual(merged.Devices.Select(d => d.Id)) != true));
+        || entries.Any(e => e.Title == Title && e.Merged?.Devices.Select(d => d.Id).SequenceEqual(merged.Devices.Select(d => d.Id)) != true));
 }
 
 /// 用户添加的一个额度来源。同一家可以添加多次。

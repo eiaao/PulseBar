@@ -49,7 +49,7 @@ public sealed class UsageFleet
 /// 查询用独立的常开连接，扫描和同步时照样能读；读到一半别人改了什么都看不到（同一份快照），更正和合计总是同一版。
 public sealed class UsageReader(string usagePath, string devicesPath) : IDisposable
 {
-    public readonly record struct Span(long From, long To, Func<string?, bool> Includes);
+    public readonly record struct Span(long From, long To, Func<UsageItem, bool> Includes);
 
     /// 第一次读时才打开：演示、截图时不碰数据目录。
     SqliteConnection db = null!;
@@ -174,7 +174,7 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
     /// 范围里的来源在读的时候才筛；`filter` 选出要看的请求。CROSS JOIN 固定先读左边；两半都按请求 ID 的次序出来，合起来不用再排。
     void Copies(string filter, object?[] values, UsageFleet fleet, UsageMerge.Scope scope, Action<Copy> body)
     {
-        const string columns = "event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h";
+        const string columns = "event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, channel, generation_ms";
         string Expanded(string prefix) => string.Join(", ", columns.Split(", ").Select(c => $"{prefix}{c}"));
         var ids = "(" + string.Join(" UNION ", Overlaps.Select(table => $"SELECT event_id AS id FROM {table} {filter}")) + ")";
         var remote = rollups.Count < 2 ? "" : $"""
@@ -194,29 +194,29 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
             if (member is { } m && fleet.Sources.ContainsKey(m) && scope.Contains(m))
             {
                 var e = new UsageEvent(r.GetString(3), r.GetInt64(4), "", UsageProject.Root(Shared(2)), Shared(5), null,
-                    r.GetInt64(6), r.GetInt64(7), null, r.GetInt64(8), r.GetInt64(9), r.GetInt64(10));
-                if (new SyncUsageRow(m.Ref, e.Id, e.Ts, e.Model, e.Input, e.Output, e.CacheRead, e.CacheWrite5m, e.CacheWrite1h).IsValid)
+                    r.GetInt64(6), r.GetInt64(7), null, r.GetInt64(8), r.GetInt64(9), r.GetInt64(10), Shared(11), r.Whole(12));
+                if (SyncUsageRow.Of(m.Ref, e).IsValid)
                     body(new(m, e));
             }
         }
     }
 
     /// 同一条请求的几份里留下哪些，各算在哪个项目里。别的机器那份留下时，项目仍按本机那份写的算。
+    /// 留下的那份补上了别的几份里写着的渠道和生成耗时。
     List<(Copy Copy, UsageProject Project)> Resolved(IReadOnlyList<Copy> copies, UsageFleet fleet)
     {
-        var items = copies.Select(c => new UsageMerge.Item(c.Member, fleet.Sources[c.Member].Kind,
-            new SyncUsageRow(c.Member.Ref, c.Event.Id, c.Event.Ts, c.Event.Model, c.Event.Input, c.Event.Output, c.Event.CacheRead, c.Event.CacheWrite5m, c.Event.CacheWrite1h))).ToList();
-        var kept = UsageMerge.Deduplicated(items).Select(i => i.Member).ToHashSet();
+        var items = copies.Select(c => new UsageMerge.Item(c.Member, fleet.Sources[c.Member].Kind, SyncUsageRow.Of(c.Member.Ref, c.Event))).ToList();
+        var kept = UsageMerge.Deduplicated(items).ToDictionary(i => i.Member, i => i.Row);
         var mine = new Dictionary<string, Copy>(); // 每种工具本机的那一份
         foreach (var (copy, item) in copies.Zip(items))
             if (item.Kind is { } kind && copy.Member.Device == fleet.Me) mine.TryAdd(kind, copy);
         List<(Copy, UsageProject)> result = [];
         foreach (var (copy, item) in copies.Zip(items))
         {
-            if (!kept.Contains(copy.Member)) continue;
+            if (!kept.TryGetValue(copy.Member, out var row)) continue;
             // 自己添加的目录各算各的，不能借用别人的项目；留下的就是本机的，按它自己写的。
             var own = copy.Member.Device != fleet.Me && item.Kind is { } kind && mine.TryGetValue(kind, out var local) ? local : copy;
-            result.Add((copy, Project(own, fleet)));
+            result.Add((copy with { Event = copy.Event with { Channel = row.Channel, GenerationMs = row.GenerationMs } }, Project(own, fleet)));
         }
         return result;
     }
@@ -244,16 +244,16 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
             void Add(Copy copy, UsageProject project, bool positive)
             {
                 var totals = UsagePricing.Totals(copy.Event);
-                result.Parts.Add(new(copy.Member, copy.Event.Ts / UsageRollup.Quarter * UsageRollup.Quarter, copy.Event.Model, project, positive ? totals : totals.Negate()));
+                result.Parts.Add(new(copy.Member, copy.Event.Ts / UsageRollup.Quarter * UsageRollup.Quarter, copy.Event.Model, copy.Event.Channel, project, positive ? totals : totals.Negate()));
             }
             foreach (var copy in group)
             {
                 var own = Project(copy, fleet);
-                // 留下的那份算在哪个项目；被挤掉的没有。
-                UsageProject? now = kept.FirstOrDefault(k => k.Copy.Member == copy.Member) is { } keptCopy ? keptCopy.Project : null;
-                if (now is not null && now.Equals(own)) continue;
+                // 留下的那份补过以后的样子、算在哪个项目；被挤掉的没有。
+                var (now, project) = kept.FirstOrDefault(k => k.Copy.Member == copy.Member);
+                if (project is not null && project.Equals(own) && now == copy) continue;
                 Add(copy, own, false);
-                if (now is not null) Add(copy, now, true);
+                if (project is not null) Add(now, project, true);
             }
         }
         Copies("", [], fleet, scope, copy =>
@@ -277,7 +277,7 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
         var last = to == long.MaxValue ? long.MaxValue : (to + size - 1) / size;
         foreach (var rollup in rollups.Where(r => r.Type == UsageRollup.Kind.Local || fleet.IsSyncing))
             using (var command = Sql.Command(db, $"""
-                SELECT device, source, quarter, model, project, input, output, cache_read, cache_write, cost, unpriced FROM {rollup.Schema}.usage_quarters
+                SELECT device, source, quarter, model, project, input, output, cache_read, cache_write, cost, unpriced, channel, timed_output, generation_ms FROM {rollup.Schema}.usage_quarters
                 WHERE quarter >= ?1 AND quarter < ?2 AND syncable >= ?3
                 """, first, last, fleet.IsSyncing ? 1 : 0))
             using (var r = command.ExecuteReader())
@@ -287,8 +287,8 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
                     var quarter = r.GetInt64(2);
                     if (member is not { } m || !fleet.Sources.ContainsKey(m) || !scope.Contains(m) || split.Contains(quarter)) continue;
                     var project = rollup.Type == UsageRollup.Kind.Remote ? UsageProject.Remote : Project(r.Text(4));
-                    body(new(m, quarter * size, r.Text(3), project,
-                        new UsageTotals(r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8), r.GetDouble(9), r.GetInt64(10))));
+                    body(new(m, quarter * size, r.Text(3), r.Text(11), project,
+                        new UsageTotals(r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8), r.GetDouble(9), r.GetInt64(10), r.GetInt64(12), r.GetInt64(13))));
                 }
         foreach (var part in CorrectionFor(fleet, scope).Parts)
             if (part.Ts / size >= first && part.Ts / size < last && !split.Contains(part.Ts / size)) body(part);
@@ -296,7 +296,7 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
         {
             var (qFrom, qTo) = (Math.Max(from, quarter * size), Math.Min(to, (quarter + 1) * size));
             if (qFrom >= qTo) continue;
-            ForEachEvent(fleet, scope, qFrom, qTo, (member, e, project) => body(new(member, e.Ts, e.Model, project, UsagePricing.Totals(e))));
+            ForEachEvent(fleet, scope, qFrom, qTo, (member, e, project) => body(new(member, e.Ts, e.Model, e.Channel, project, UsagePricing.Totals(e))));
         }
     }
 
@@ -305,31 +305,31 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
     {
         List<Copy> shared = [];
         var isShared = fleet.IsSyncing ? IsOverlap : "0";
-        const string columns = "event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h";
+        const string columns = "event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, channel, generation_ms";
         void Take(SqliteDataReader r, string source, SyncMember? member, string? project)
         {
             if (member is not { } m || !fleet.Sources.ContainsKey(m) || !scope.Contains(m)) return;
             var e = new UsageEvent(r.GetString(2), r.GetInt64(3), "", UsageProject.Root(project), r.Text(4), null,
-                r.GetInt64(5), r.GetInt64(6), null, r.GetInt64(7), r.GetInt64(8), r.GetInt64(9));
-            if (fleet.IsSyncing && new SyncUsageRow(m.Ref, e.Id, e.Ts, e.Model, e.Input, e.Output, e.CacheRead, e.CacheWrite5m, e.CacheWrite1h) is { IsValid: false }) return;
+                r.GetInt64(5), r.GetInt64(6), null, r.GetInt64(7), r.GetInt64(8), r.GetInt64(9), r.Text(10), r.Whole(11));
+            if (fleet.IsSyncing && !SyncUsageRow.Of(m.Ref, e).IsValid) return;
             if (r.GetInt64(1) != 0) shared.Add(new(m, e)); else body(m, e, Project(new(m, e), fleet));
         }
         using (var command = Sql.Command(db, $"""
             SELECT source, {isShared}, {columns}, project FROM main.usage_events e INDEXED BY usage_events_ts WHERE ts >= ?1 AND ts < ?2 AND NOT {UsageRollup.IsLoser}
             """, from, to))
         using (var r = command.ExecuteReader())
-            while (r.Read()) Take(r, r.GetString(0), fleet.Locals.TryGetValue(r.GetString(0), out var local) ? local : null, r.Text(10));
+            while (r.Read()) Take(r, r.GetString(0), fleet.Locals.TryGetValue(r.GetString(0), out var local) ? local : null, r.Text(12));
         if (rollups.Count > 1 && fleet.IsSyncing)
             using (var command = Sql.Command(db, $"""
                 SELECT source, {isShared}, {columns}, device FROM devices.usage INDEXED BY usage_ts WHERE ts >= ?1 AND ts < ?2
                 """, from, to))
             using (var r = command.ExecuteReader())
-                while (r.Read()) Take(r, r.GetString(0), new SyncMember(r.GetString(10), r.GetString(0)), null);
+                while (r.Read()) Take(r, r.GetString(0), new SyncMember(r.GetString(12), r.GetString(0)), null);
         foreach (var copy in shared)
         {
             List<Copy> group = [];
             Copies("WHERE event_id = ?1", [copy.Event.Id], fleet, scope, group.Add);
-            if (Resolved(group, fleet).FirstOrDefault(k => k.Copy.Member == copy.Member) is { Project: not null } kept) body(copy.Member, copy.Event, kept.Project);
+            if (Resolved(group, fleet).FirstOrDefault(k => k.Copy.Member == copy.Member) is { Project: not null } kept) body(copy.Member, kept.Copy.Event, kept.Project);
         }
     }
 
@@ -354,23 +354,10 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
         var days = UsageSummary.Days(now, zone);
         var starts = days.Select(d => UsageSummary.StartUtc(d, zone)).ToArray();
         var rates = scannedAt is { } at ? new UsageRates(at, zone) : null;
-        Dictionary<UsageSummary.CellKey, UsageTotals> cells = [];
-        Dictionary<UsageSummary.ProjectKey, UsageTotals> projectCells = [];
+        Cells cells = new(starts, UsageSummary.ProjectDays, project);
         Reading<object?>(() =>
         {
-            ForEachPart(fleet, scope, starts[0], long.MaxValue, starts, part =>
-            {
-                // 按每天真实的零点划分，夏令时切换日的 23 或 25 小时也正确；时钟回拨等造成的“未来”记录归今天。
-                var day = UsageSummary.PartitioningIndex(starts, part.Ts) - 1;
-                if (day >= starts.Length - UsageSummary.ProjectDays)
-                {
-                    var key = new UsageSummary.ProjectKey(day, part.Project);
-                    projectCells[key] = projectCells.GetValueOrDefault(key) + part.Totals;
-                }
-                if (project is not null && !project.Equals(part.Project)) return;
-                var cell = new UsageSummary.CellKey(day, fleet.Sources[part.Member].Display, part.Model);
-                cells[cell] = cells.GetValueOrDefault(cell) + part.Totals;
-            });
+            ForEachPart(fleet, scope, starts[0], long.MaxValue, starts, part => cells.Add(part, fleet, scope));
             if (rates is not null)
             {
                 var (rateFrom, rateTo) = rates.Range;
@@ -381,13 +368,49 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
             }
             return null;
         });
-        // 重复的全扣掉以后，可能留下 0 token 的行。
-        return new(days, cells.Where(c => c.Value.Tokens != 0).ToDictionary(), projectCells.Where(c => c.Value.Tokens != 0).ToDictionary(), rates, DayContext.Of(now, zone));
+        return new(days, cells.All, cells.Projects, rates, DayContext.Of(now, zone));
     }
+
+    /// 选定的那段时间里每天的用量，分天、去重和项目筛选与 `Summary` 相同；没有速率。
+    public UsageSummary Between(UsageFleet fleet, UsageMerge.Scope scope, UsagePeriod.Range range, DateTimeOffset now, TimeZoneInfo zone, UsageProject? project = null)
+    {
+        var starts = range.Days.Select(d => UsageSummary.StartUtc(d, zone)).ToArray();
+        Cells cells = new(starts, starts.Length, project);
+        Reading<object?>(() => { ForEachPart(fleet, scope, range.Start, range.End ?? long.MaxValue, starts, part => cells.Add(part, fleet, scope)); return null; });
+        return new(range.Days, cells.All, cells.Projects, context: DayContext.Of(now, zone));
+    }
+
+    /// 按 `starts` 这些天的零点分天累加；`projectDays`：最后多少天分项目；`only`：每日和模型只算这一个项目。
+    sealed class Cells(long[] starts, int projectDays, UsageProject? only)
+    {
+        readonly Dictionary<UsageSummary.CellKey, UsageTotals> cells = [];
+        readonly Dictionary<UsageSummary.ProjectKey, UsageTotals> projects = [];
+
+        public void Add(UsagePart part, UsageFleet fleet, UsageMerge.Scope scope)
+        {
+            // 按每天真实的零点划分，夏令时切换日的 23 或 25 小时也正确；时钟回拨等造成的“未来”记录归今天。
+            var day = UsageSummary.PartitioningIndex(starts, part.Ts) - 1;
+            if (day >= starts.Length - projectDays)
+            {
+                var key = new UsageSummary.ProjectKey(day, part.Project);
+                projects[key] = projects.GetValueOrDefault(key) + part.Totals;
+            }
+            if (only is not null && !only.Equals(part.Project)) return;
+            var cell = Key(day, part, fleet, scope);
+            cells[cell] = cells.GetValueOrDefault(cell) + part.Totals;
+        }
+
+        /// 重复的全扣掉以后，可能留下 0 token 的行。
+        public Dictionary<UsageSummary.CellKey, UsageTotals> All => cells.Where(c => c.Value.Tokens != 0).ToDictionary();
+        public Dictionary<UsageSummary.ProjectKey, UsageTotals> Projects => projects.Where(c => c.Value.Tokens != 0).ToDictionary();
+    }
+
+    static UsageSummary.CellKey Key(int day, UsagePart part, UsageFleet fleet, UsageMerge.Scope scope) => new(day, fleet.Sources[part.Member].Display, part.Model, part.Channel, scope.Chosen?.Contains(part.Member) == true);
+    static UsageItem Item(UsagePart part, UsageFleet fleet, UsageMerge.Scope scope) => Key(0, part, fleet, scope).Item;
 
     /// 详情页的用量卡片。`summary` 是“每日变化”用的那一份，只有近 18 周；更早的在这里从合计里补上，“全部”才是全部。
     /// `sources` 为空时算 `summary` 里的全部来源。
-    public LinkedUsage Linked(UsageFleet fleet, UsageMerge.Scope scope, UsageSummary summary, IReadOnlySet<string>? sources, TimeZoneInfo zone, Func<string?, bool> includes)
+    public LinkedUsage Linked(UsageFleet fleet, UsageMerge.Scope scope, UsageSummary summary, IReadOnlySet<string>? sources, TimeZoneInfo zone, Func<UsageItem, UsageShare> share)
     {
         Dictionary<UsageSummary.CellKey, UsageTotals> earlier = [];
         Dictionary<long, long> tokens = [];
@@ -395,28 +418,28 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
         {
             ForEachPart(fleet, scope, 0, UsageSummary.StartUtc(summary.AllDays[0], zone), [], part =>
             {
-                if (!includes(part.Model)) return;
-                var cell = new UsageSummary.CellKey(-1, fleet.Sources[part.Member].Display, part.Model);
+                var cell = Key(-1, part, fleet, scope);
+                if (share(cell.Item) is var how && how == UsageShare.None) return;
                 earlier[cell] = earlier.GetValueOrDefault(cell) + part.Totals;
-                tokens[part.Ts] = tokens.GetValueOrDefault(part.Ts) + part.Totals.Tokens; // 几台都有的请求会先加后扣，扣完才知道这一刻钟有没有
+                if (how.Counts()) tokens[part.Ts] = tokens.GetValueOrDefault(part.Ts) + part.Totals.Tokens; // 几台都有的请求会先加后扣，扣完才知道这一刻钟有没有
             });
             return null;
         });
         long[] kept = [.. tokens.Where(p => p.Value != 0).Select(p => p.Key)];
-        return new(summary.AllDays, summary.AllCells.Where(c => sources?.Contains(c.Key.Source.Id) != false && includes(c.Key.Model)).ToDictionary(), earlier.Where(c => c.Value.Tokens != 0).ToDictionary(),
-            kept.Length == 0 ? null : TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(kept.Min()), zone).Date);
+        return new(summary.AllDays, summary.AllCells.Where(c => sources?.Contains(c.Key.Source.Id) != false), earlier.Where(c => c.Value.Tokens != 0),
+            kept.Length == 0 ? null : TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(kept.Min()), zone).Date, share);
     }
 
     /// `days` 里最后 `last` 天，每天、每台电脑、每个来源、每种模型、每个项目一行，分天和去重与 `Summary` 相同。
-    /// `days` 给界面上起项目短名用的那 30 天；`names`：设备 ID → 名字。
-    public List<UsageExportRow> Export(UsageFleet fleet, UsageMerge.Scope scope, UsageProject? project, DateTime[] days, int last, TimeZoneInfo zone, IReadOnlyDictionary<string, string> names)
+    /// `days` 给界面上起项目短名用的那 30 天，或者自选的那段时间；`end`：到哪一刻为止，为空就是到现在；`names`：设备 ID → 名字。
+    public List<UsageExportRow> Export(UsageFleet fleet, UsageMerge.Scope scope, UsageProject? project, DateTime[] days, int last, TimeZoneInfo zone, IReadOnlyDictionary<string, string> names, long? end = null)
     {
         var starts = days.Select(d => UsageSummary.StartUtc(d, zone)).ToArray();
         Dictionary<(int Day, SyncMember Member, string? Model, UsageProject Project), UsageTotals> cells = [];
         HashSet<UsageProject> projects = [];
         Reading<object?>(() =>
         {
-            ForEachPart(fleet, scope, starts[0], long.MaxValue, starts, part =>
+            ForEachPart(fleet, scope, starts[0], end ?? long.MaxValue, starts, part =>
             {
                 projects.Add(part.Project);
                 var day = UsageSummary.PartitioningIndex(starts, part.Ts) - 1;
@@ -446,7 +469,7 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
             {
                 UsageTotals? totals = null;
                 for (var i = 0; i < spans.Count; i++)
-                    if (part.Ts >= spans[i].From && part.Ts < spans[i].To && spans[i].Includes(part.Model)) result[i] += totals ??= part.Totals;
+                    if (part.Ts >= spans[i].From && part.Ts < spans[i].To && spans[i].Includes(Item(part, fleet, scope))) result[i] += totals ??= part.Totals;
             });
             return null;
         });
@@ -454,14 +477,14 @@ public sealed class UsageReader(string usagePath, string devicesPath) : IDisposa
     }
 
     /// 各台机器的 token 数，按去重后留下的那一份归属。
-    public Dictionary<string, long> Shares(UsageFleet fleet, UsageMerge.Scope scope, long since, Func<string?, bool> includes)
+    public Dictionary<string, long> Shares(UsageFleet fleet, UsageMerge.Scope scope, long since, Func<UsageItem, bool> includes)
     {
         Dictionary<string, long> result = [];
         Reading<object?>(() =>
         {
             ForEachPart(fleet, scope, since, long.MaxValue, [], part =>
             {
-                if (includes(part.Model)) result[part.Member.Device] = result.GetValueOrDefault(part.Member.Device) + part.Totals.Tokens;
+                if (includes(Item(part, fleet, scope))) result[part.Member.Device] = result.GetValueOrDefault(part.Member.Device) + part.Totals.Tokens;
             });
             return null;
         });

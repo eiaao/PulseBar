@@ -28,6 +28,10 @@ sealed class Settings
     public Appearance Appearance { get; set; } = Appearance.System;
     public PanelSize PanelSize { get; set; } = PanelSize.Normal;
     public StripSettings Strip { get; set; } = new();
+    /// 固定在信息条最前面的窗口，按固定的先后。只在本机，不同步。
+    public List<QuotaPin> StripPins { get; set; } = [];
+    /// 重名的来源给过的编号，见 `QuotaNames`。只在本机，不同步。
+    public QuotaNumbers QuotaNumbers { get; set; } = new();
     public int RefreshMinutes { get; set; } = 2;
     /// 为空表示跟随系统。
     public string? Language { get; set; }
@@ -44,6 +48,12 @@ sealed class Settings
     public UpdateSettings Updates { get; set; } = new();
     /// 每次刷新后写一份 `status.json` 给状态栏脚本读。
     public bool StatusFile { get; set; }
+    // 旧设置缺少此项，不能在升级时扩大授权。
+    public bool StatusBalances { get; set; }
+    public StatusIdentity? StatusOwner { get; set; }
+    public bool StatusCleanupPending { get; set; }
+    /// 机器脚本别名：设备 ID → 别名，status.json 里跟在匿名机器号旁。只在本机，不同步。
+    public Dictionary<string, string> MachineAliases { get; set; } = [];
 }
 
 /// 所有状态都在界面线程上读写；扫描、请求和读历史在后台跑。
@@ -89,6 +99,7 @@ sealed class AppState : ISyncHost, IDisposable
     static string Version { get; } = typeof(AppState).Assembly.GetName().Version!.ToString(3);
     /// 登录时打开、检查更新、额度提醒，在配置窗口的“通用”“关于与更新”“提醒”页里。
     public LoginItem Login { get; }
+    public CliRegistration Command { get; init; }
     public AppUpdater Updates { get; }
     public QuotaAlerts Alerts { get; }
     void SaveAndRedraw() { Save(); Changed?.Invoke(); }
@@ -119,10 +130,12 @@ sealed class AppState : ISyncHost, IDisposable
         usageReader = new(UsagePath, DevicesPath);
         // 演示和测试实例不发真通知，也不碰这台电脑的登录项。
         var isReal = directory == DefaultDirectory && !demo;
+        Command = isReal ? CliRegistration.Current() : new(AppContext.BaseDirectory, null);
         Login = new(isReal ? new RunKeyLogin(Environment.ProcessPath!) : new MemoryLogin());
         Alerts = new(settings.Alerts, isReal ? new ToastNotifier(directory) : new SilentNotifier(), () => Added, SaveAndRedraw);
         Updates = new(settings.Updates, AppVersion.Parse(Version)!, new VelopackEngine(), Save, Redraw, () => Application.Current.Shutdown()) { Demo = demo };
-        timer.Tick += (_, _) => { RefreshQuotas(false); _ = Updates.CheckIfDue(DateTimeOffset.Now); if (Age(usageTriedAt) >= TimeSpan.FromMinutes(RefreshMinutes)) _ = RefreshUsage(); if (Firewall != FirewallState.Open) _ = CheckFirewall(); };
+        if (!WritesStatusFile && settings.StatusCleanupPending) UpdateStatusFile();
+        timer.Tick += (_, _) => { RedrawReadings(); RefreshQuotas(false); _ = Updates.CheckIfDue(DateTimeOffset.Now); if (Age(usageTriedAt) >= TimeSpan.FromMinutes(RefreshMinutes)) _ = RefreshUsage(); if (Firewall != FirewallState.Open) _ = CheckFirewall(); };
     }
 
     // MARK: 存取
@@ -185,27 +198,108 @@ sealed class AppState : ISyncHost, IDisposable
     /// 上次没写成、没删掉的原因。
     public Msg? StatusFileError { get; private set; }
 
+    public bool ExportsBalances => settings.StatusFile && settings.StatusBalances;
+    bool saveStatusSettings;
+
+    void SaveStatusSettings()
+    {
+        saveStatusSettings = true;
+        Save();
+        saveStatusSettings = false;
+    }
+
     public bool WritesStatusFile
     {
         get => settings.StatusFile;
-        set { settings.StatusFile = value; Save(); UpdateStatusFile(); Changed?.Invoke(); }
+        set
+        {
+            if (value != settings.StatusFile)
+            {
+                settings.StatusFile = settings.StatusBalances = value;
+                settings.StatusCleanupPending = !value;
+                saveStatusSettings = true;
+            }
+            UpdateStatusFile();
+            Changed?.Invoke();
+        }
     }
 
-    /// 和面板上的卡片、信息条上的今日用量同一份数据。额度或用量变了就写；关着时不留文件。
-    /// 先后固定按添加顺序：脚本可能只取某家的第一个，不能随额度或拖动换成别的账号。
-    void UpdateStatusFile()
+    /// 开关先落盘，保证关掉后即使文件被占用，重启也会继续清理。普通刷新不扩大旧授权。
+    internal void UpdateStatusFile()
     {
-        if (Demo) return;
+        if (Demo || !WritesStatusFile && !settings.StatusCleanupPending && !saveStatusSettings) return;
         try
         {
-            if (WritesStatusFile) Write(StatusPath, StatusFile.Build(Sync.Me, Cards(Added), StripUsage, usageAt, DateTimeOffset.Now), StatusFile.Format);
-            else File.Delete(StatusPath);
+            if (saveStatusSettings) SaveStatusSettings();
+            if (WritesStatusFile)
+            {
+                // 脚本按添加顺序取同一厂商的多个账号，不随卡片拖动或剩余量排序。
+                var file = StatusFile.Build(Sync.Me, Cards(Added), StripUsage, usageAt, DateTimeOffset.Now, ExportsBalances, settings.MachineAliases);
+                settings.StatusOwner = StatusExport.Write(StatusPath, file);
+            }
+            else if (StatusExport.Remove(StatusPath, settings.StatusOwner))
+            {
+                settings.StatusOwner = null;
+                settings.StatusCleanupPending = false;
+            }
+            else
+            {
+                // 编辑过、已被替换或根本没有记录。保留提示，此后只看文件是否还在。
+                if (settings.StatusOwner != null)
+                {
+                    settings.StatusOwner = null;
+                    SaveStatusSettings();
+                }
+                StatusFileError = Msg.Of("settings.statusFile.unverified");
+                return;
+            }
+            SaveStatusSettings();
             StatusFileError = null;
         }
-        catch (Exception e) when (Expected(e)) { StatusFileError = Msg.From(e); }
+        catch (Exception e) when (Expected(e) || e is Win32Exception)
+        {
+            StatusFileError = WritesStatusFile ? Msg.Of("settings.statusFile.failed", ("reason", Msg.From(e))) :
+                settings.StatusOwner == null ? Msg.Of("settings.statusFile.unverified") : Msg.Of("settings.statusFile.retry", ("reason", Msg.From(e)));
+        }
     }
 
     public void RevealStatusFile() => Process.Start("explorer.exe", $"/select,\"{StatusPath}\"").Dispose();
+
+    // MARK: 机器脚本别名
+
+    /// 已设的脚本别名；没设过为空。与设备名和界面改名无关。
+    public string? ScriptAlias(string device) => settings.MachineAliases.GetValueOrDefault(device) is { Length: > 0 } a ? a : null;
+
+    /// 设置、修改或清空；存完立即重写 status.json。
+    public void SetMachineAlias(string device, string? text)
+    {
+        var alias = MachineAlias.Normalize(text);
+        if (alias is null) settings.MachineAliases.Remove(device);
+        else settings.MachineAliases[device] = alias;
+        Save();
+        UpdateStatusFile();
+        Changed?.Invoke();
+    }
+
+    /// 移除配对设备时，它的脚本别名一并删掉。
+    public async Task RemoveDevice(SyncDevice d)
+    {
+        await Sync.Remove(d.Id);
+        if (settings.MachineAliases.Remove(d.Id)) { Save(); UpdateStatusFile(); }
+    }
+
+    /// 退出同步：别的机器的脚本别名都删掉，本机的保留。
+    public async Task LeaveSync()
+    {
+        await Sync.Leave();
+        var kept = settings.MachineAliases.Where(kv => kv.Key == Sync.Me).ToDictionary();
+        if (kept.Count != settings.MachineAliases.Count)
+        {
+            settings.MachineAliases = kept;
+            Save();
+            UpdateStatusFile();
+        }
+    }
 
     // MARK: 设置
 
@@ -256,21 +350,27 @@ sealed class AppState : ISyncHost, IDisposable
     /// `Usage` 是全部电脑的还是某一台的，是哪个项目的（null 表示全部）。和 `Usage` 一起换，写着的范围和数字不会对不上。
     public UsageMerge.Scope UsageScope { get; private set; } = UsageMerge.Scope.All;
     public UsageProject? UsageProject { get; private set; }
+    /// 用量页选的本月、上月或自选日期，和它的用量；看今天、7 天、30 天时都为空。不保存，重启后回到 7 天。
+    public UsagePeriod? UsagePeriod { get; private set; }
+    public UsageSummary? PeriodUsage { get; private set; }
     /// 用户选了、还没合计好的范围。
-    (UsageMerge.Scope Scope, UsageProject? Project) wanted = (UsageMerge.Scope.All, null);
-    public bool UsagePending => wanted != (UsageScope, UsageProject);
+    (UsageMerge.Scope Scope, UsageProject? Project, UsagePeriod? Period) wanted = (UsageMerge.Scope.All, null, null);
+    public bool UsagePending => (wanted.Scope, wanted.Project) != (UsageScope, UsageProject);
+    /// 用户选的时间；和 `UsagePeriod` 不同就是还没算好。
+    public UsagePeriod? WantedPeriod => wanted.Period;
 
-    public void ShowUsage(UsageMerge.Scope scope) { if (scope != wanted.Scope) _ = Show((scope, null)); } // 另一台上多半没有这个项目
+    public void ShowUsage(UsageMerge.Scope scope) { if (scope != wanted.Scope) _ = Show((scope, null, wanted.Period)); } // 另一台上多半没有这个项目
+    public void ShowPeriod(UsagePeriod? period) { if (period != wanted.Period) _ = Show(wanted with { Period = period }); }
     /// 正在换电脑时，页面上还是上一台的项目，点了不算。
-    public void ShowProject(UsageProject? project) { if (wanted.Scope == UsageScope && !Equals(project, wanted.Project)) _ = Show((wanted.Scope, project)); }
+    public void ShowProject(UsageProject? project) { if (wanted.Scope == UsageScope && !Equals(project, wanted.Project)) _ = Show(wanted with { Project = project }); }
 
-    async Task Show((UsageMerge.Scope, UsageProject?) range)
+    async Task Show((UsageMerge.Scope, UsageProject?, UsagePeriod?) range)
     {
         wanted = range;
         var total = TotalUsage();
         // 多数时候马上就好；要等的话重画一次，让用户看到点中了。
         await Task.Delay(150);
-        if (UsagePending) Changed?.Invoke();
+        if (UsagePending || wanted.Period != UsagePeriod) Changed?.Invoke();
         await total;
     }
 
@@ -297,12 +397,15 @@ sealed class AppState : ISyncHost, IDisposable
         syncRevision = Sync.Revision;
         var others = Sync.Devices.Select(d => d.Id).ToHashSet();
         // 有电脑移除了：算好的数据里有它的，不能再显示。
-        if (!shownDevices.IsSubsetOf(others)) { (Usage, StripUsage, UsageScope, UsageProject) = (UsageSummary.Empty, UsageSummary.Empty, UsageMerge.Scope.All, null); details.Clear(); }
+        if (!shownDevices.IsSubsetOf(others)) { (Usage, StripUsage, UsageScope, UsageProject, UsagePeriod, PeriodUsage) = (UsageSummary.Empty, UsageSummary.Empty, UsageMerge.Scope.All, null, null, null); details.Clear(); }
         shownDevices = others;
         // 移除的电脑、退出以后的全部手动归卡都不留。键是“厂商 账号”或“设备 来源”，后一种可能指着移除的电脑。
         bool Known(string text) => text.Split(' ')[0] is var owner && (owner == Sync.Me || others.Contains(owner));
         var kept = settings.QuotaGroups.Where(g => Sync.IsOn && Known(g.Key) && (Known(g.Value) || ProviderInfo.All.Any(p => p.Id == g.Value.Split(' ')[0]))).ToDictionary();
         if (kept.Count < settings.QuotaGroups.Count) { settings.QuotaGroups = kept; Save(); }
+        // 不在列表里的电脑，脚本别名也不留。同步没打开成时列表可能还没读出来，先不清。
+        var aliases = settings.MachineAliases.Where(a => a.Key == Sync.Me || others.Contains(a.Key)).ToDictionary();
+        if (Sync.Problem is null && aliases.Count < settings.MachineAliases.Count) { settings.MachineAliases = aliases; Save(); UpdateStatusFile(); }
         // 正在看的那台被移除了，或者退出了同步。
         if (wanted.Scope.Device is { } shown && !(Sync.IsOn && shown == Sync.Me || others.Contains(shown))) wanted.Scope = UsageMerge.Scope.All;
         _ = TotalUsage();
@@ -329,7 +432,7 @@ sealed class AppState : ISyncHost, IDisposable
     /// 不重新扫描，只重新合计：扫描完、收到别的电脑的数据、换了范围时。
     async Task TotalUsage()
     {
-        if (Demo) { ((UsageScope, UsageProject), Usage) = (wanted, DemoData.Usage(IsSyncing, Sync.Me, wanted.Scope, wanted.Project)); Changed?.Invoke(); return; }
+        if (Demo) { (UsageScope, UsageProject, UsagePeriod) = wanted; Usage = DemoData.Usage(IsSyncing, Sync.Me, wanted.Scope, wanted.Project); PeriodUsage = wanted.Period is null ? null : DemoData.Period(Usage, wanted.Period.At(DateTimeOffset.Now, Clock.Zone)); Changed?.Invoke(); return; }
         if (totaling) { totalAgain = true; return; }
         totaling = true;
         try
@@ -337,41 +440,44 @@ sealed class AppState : ISyncHost, IDisposable
             do
             {
                 totalAgain = false;
-                var (fleet, (scope, project)) = (Fleet(), wanted);
+                var (fleet, (scope, project, period)) = (Fleet(), wanted);
                 var strip = settings.StripLocalOnly && fleet.IsSyncing ? new(Sync.Me) : UsageMerge.Scope.All;
                 var (at, stripAt, now, zone) = (ScannedAt(scope), ScannedAt(strip), DateTimeOffset.Now, Clock.Zone);
-                var (shown, total) = await Task.Run(() =>
+                var (shown, total, ranged) = await Task.Run(() =>
                 {
                     var one = usageReader.Summary(fleet, scope, at, now, zone, project);
                     var two = scope == strip && project is null ? one : usageReader.Summary(fleet, strip, stripAt, now, zone);
+                    var three = period is null ? null : usageReader.Between(fleet, scope, period.At(now, zone), now, zone, project);
                     Trim();
-                    return (one, two);
+                    return (one, two, three);
                 });
                 if (!fleet.Devices.All(d => d == Sync.Me || Sync.Devices.Any(x => x.Id == d))) continue; // 期间移除了电脑，下一遍会更新
                 StripUsage = total;
-                if (wanted == (scope, project)) (Usage, UsageScope, UsageProject) = (shown, scope, project);
+                if (wanted == (scope, project, period)) (Usage, UsageScope, UsageProject, UsagePeriod, PeriodUsage) = (shown, scope, project, period, ranged);
                 usageRevision++;
                 UpdateStatusFile();
                 Changed?.Invoke();
             } while (totalAgain);
         }
-        catch (Exception e) when (Expected(e)) { Error = Msg.Of("usage.updateFailed", ("reason", Msg.From(e))); wanted = (UsageScope, UsageProject); Changed?.Invoke(); }
+        catch (Exception e) when (Expected(e)) { Error = Msg.Of("usage.updateFailed", ("reason", Msg.From(e))); wanted = (UsageScope, UsageProject, UsagePeriod); Changed?.Invoke(); }
         finally { totaling = false; }
     }
 
-    /// 演示数据不在用量库里，导出会写成这台电脑真实的用量。
-    public bool CanExport(int count) => !Demo && Usage.Totals(count).Tokens != 0;
+    /// 演示数据不在用量库里，导出会写成这台电脑真实的用量。选的时间还没算好时也不能导出。
+    public bool CanExport(int count) => !Demo && wanted.Period == UsagePeriod && (PeriodUsage is { } ranged ? ranged.Totals(ranged.Count) : Usage.Totals(count)).Tokens != 0;
 
-    /// 用量页正在看的内容导出成 CSV：同样的时间范围（最近 `count` 天）、电脑和项目。
+    /// 用量页正在看的内容导出成 CSV：同样的时间范围（选了本月、上月或自选日期就是它，否则最近 `count` 天）、电脑和项目。
     public async Task<(string Name, byte[] Data)> UsageCsv(int count)
     {
         await TotalUsage(); // 先重新合计一遍，免得从上次刷新到现在的用量只出现在文件里、不在界面上
         var (fleet, scope, project, zone) = (Fleet(), UsageScope, UsageProject, Clock.Zone);
-        DateTime[] days = [.. Usage.Daily(UsageSummary.ProjectDays).Select(d => d.Date)];
+        var range = UsagePeriod?.At(DateTimeOffset.Now, zone);
+        var days = range?.Days ?? [.. Usage.Daily(UsageSummary.ProjectDays).Select(d => d.Date)];
+        var last = range is null ? count : days.Length;
         List<(string Id, string Name)> devices = [(Sync.Me, Sync.DeviceName), .. Sync.Devices.Select(d => (d.Id, d.Title))];
         var names = devices.ToDictionary(d => d.Id, d => devices.Count(x => x.Name == d.Name) == 1 ? d.Name : $"{d.Name} ({d.Id[..4]})");
-        var rows = await Task.Run(() => usageReader.Export(fleet, scope, project, days, count, zone, names));
-        var period = string.Join('_', new[] { days[^count], days[^1] }.Distinct().Select(UsageExport.Day));
+        var rows = await Task.Run(() => usageReader.Export(fleet, scope, project, days, last, zone, names, range?.End));
+        var period = string.Join('_', new[] { days[^last], days[^1] }.Distinct().Select(UsageExport.Day));
         return ($"PulseBar-{period}.csv", UsageExport.Csv(rows, UsageExport.Header));
     }
 
@@ -395,7 +501,7 @@ sealed class AppState : ISyncHost, IDisposable
 
     public bool IsGrouped(QuotaEntry entry) => entry.Merged?.Members.Any(m => settings.QuotaGroups.ContainsKey(Name(m))) == true;
     static string Name(SyncMember m) => $"{m.Device} {m.Ref}";
-    void GroupsChanged() { Save(); usageRevision++; Changed?.Invoke(); }
+    void GroupsChanged() { Save(); usageRevision++; UpdateStatusFile(); Changed?.Invoke(); }
 
     public async Task JoinSync(SyncCode code) { await CheckFirewall(joining: true); await Sync.Join(code); await IdentifyAccounts(); }
 
@@ -620,9 +726,19 @@ sealed class AppState : ISyncHost, IDisposable
     /// 用户没拖动过顺序时，剩余最少的在前；拖动过就按用户的。
     public List<QuotaEntry> Entries => Cards(Listed) is var cards && settings.QuotaOrder.Count == 0 ? ByRemaining(cards) : [.. cards.OrderBy(e => e.IsMoney)];
 
-    static List<QuotaEntry> ByRemaining(IEnumerable<QuotaEntry> cards) => [.. cards.OrderBy(e => e.IsMoney).ThenBy(e => e.State.Snapshot?.Tightest?.Remaining ?? 101)];
+    /// 有现在的值的在前，再是上次的、待刷新的。
+    static List<QuotaEntry> ByRemaining(IEnumerable<QuotaEntry> cards) => DateTimeOffset.Now is var now ? [.. cards.OrderBy(e => e.IsMoney).ThenBy(e => QuotaReadings.Rank(e.Tightest(now)))] : [];
 
+    /// 合并好、起好称呼的卡片。编号按添加的先后给，和 `locals` 的次序无关；第一次给出的存下来，以后不变。
     List<QuotaEntry> Cards(IEnumerable<QuotaEntry> locals)
+    {
+        var cards = Merge(locals);
+        var added = Added.Select((e, i) => (e.Id, i)).ToDictionary(x => x.Id, x => x.i);
+        if (QuotaNames.Resolve([.. cards.OrderBy(e => added.GetValueOrDefault(e.Id, int.MaxValue)).ThenBy(e => e.Id, StringComparer.Ordinal)], settings.QuotaNumbers, out var names)) Save();
+        return [.. cards.Select(e => e with { Title = names[e.Id] })];
+    }
+
+    List<QuotaEntry> Merge(IEnumerable<QuotaEntry> locals)
     {
         List<QuotaEntry> mine = [.. locals];
         if (!IsSyncing) return mine;
@@ -632,6 +748,45 @@ sealed class AppState : ISyncHost, IDisposable
 
     /// 信息条、细条和托盘图标看的卡片，始终是剩余最少的在前。所属电脑早就离线的，旧的低额度不能一直占着位置。
     public List<QuotaEntry> LiveEntries => ByRemaining(Cards(Listed).Where(e => !e.IsRemote || e.Merged!.Devices.Any(d => d.IsRecent)));
+
+    /// 订阅页的列表：每个来源一行，不合并，称呼和它所在的卡片一样。
+    public List<QuotaEntry> Subscriptions => Cards(Added) is var cards ? [.. Listed.Select(e => e with { Title = TitleOf(e, cards) })] : [];
+    public string TitleOf(QuotaEntry entry) => TitleOf(entry, Cards(Added));
+    /// 合成一张卡、用的是别处起的名字时，这里仍写它自己的。
+    static string TitleOf(QuotaEntry entry, List<QuotaEntry> cards) =>
+        cards.FirstOrDefault(c => c.Id == entry.Id || c.Merged?.Accounts.ContainsKey(entry.Id) == true) is { } card && card.Source.Title == entry.Source.Title ? card.Title : entry.Source.Title;
+
+    // MARK: 信息条的额度位
+
+    /// 信息条、细条和托盘图标放哪些窗口。固定的来源即使在早就离线的电脑上也留着位置。
+    /// 顺便跟上固定项的名字和账号：来源以后没了，还能说明是哪个。
+    public QuotaSlots Slots
+    {
+        get
+        {
+            var all = Cards(Listed);
+            List<QuotaPin> pins = [.. settings.StripPins.Select(p => p.Updated(all))];
+            if (!pins.SequenceEqual(settings.StripPins)) { settings.StripPins = pins; Save(); }
+            return new(LiveEntries, pins, DateTimeOffset.Now, all);
+        }
+    }
+
+    /// 能固定的来源：读到过额度窗口的。
+    public List<QuotaEntry> PinChoices => TrayCard.WithQuota(Cards(Listed));
+    public bool IsPinned(QuotaEntry entry, QuotaWindow window) => QuotaPin.Pinned(settings.StripPins, entry, window) is not null;
+    public void TogglePin(QuotaEntry entry, QuotaWindow window) { settings.StripPins = QuotaPin.Toggled(settings.StripPins, entry, window); SaveAndRedraw(); }
+    public void Unpin(QuotaPin pin) { settings.StripPins = [.. settings.StripPins.Where(p => p != pin)]; SaveAndRedraw(); }
+
+    string readings = "";
+    /// 到了重置时间、超过 20 分钟没更新、又过了一分钟，都没有别的事来通知，要自己重画。
+    void RedrawReadings()
+    {
+        var (now, cards) = (DateTimeOffset.Now, Cards(Added));
+        var current = QuotaReadings.Signature(cards, now) + string.Concat(cards.Select(e => e.StaleAt(now) is { } at ? UI.ShortAgo(at, now) : ""));
+        if (current == readings) return;
+        readings = current;
+        Changed?.Invoke();
+    }
 
     QuotaState State(QuotaSource s) => states.TryGetValue(s.Id, out var state) ? state : states[s.Id] = new();
 
@@ -645,6 +800,9 @@ sealed class AppState : ISyncHost, IDisposable
         await Task.WhenAll([.. settings.Quotas.Select(q => q.Id).ToList().Select(id => RefreshQuota(id, force))]);
         await Alerts.Check();
     }
+
+    /// 刷新一张卡：几个本机来源合成的，每个都刷新，不然显示的那个来源可能一直是旧的。
+    public void RefreshCard(QuotaEntry entry) { foreach (var id in entry.Merged?.Accounts.Keys.ToList() ?? [entry.Id]) _ = RefreshQuota(id, true); }
 
     /// 手动刷新可以跳过间隔，但被限流后的等待时间始终遵守。
     public async Task RefreshQuota(string id, bool force)
@@ -702,6 +860,9 @@ sealed class AppState : ISyncHost, IDisposable
     HashSet<SyncMember> LinkedUsage(QuotaEntry entry, UsageFleet fleet) =>
         [.. (entry.Merged?.Links ?? (Links().GetValueOrDefault(entry.Id) ?? []).Select(id => new SyncMember(Sync.Me, SyncId.Source(Sync.Me, id)))).Where(fleet.Sources.ContainsKey)];
 
+    /// 其中用户明确选过的，不是默认关联的。
+    static HashSet<SyncMember> ChosenUsage(QuotaEntry entry, HashSet<SyncMember> linked) => entry.Merged is { } merged ? [.. merged.Chosen.Where(linked.Contains)] : entry.Source.UsageSources is null ? [] : linked;
+
     Dictionary<string, List<string>> Links(IReadOnlyList<UsageSource> usage) => UsageLink.Resolve([.. Added.Select(e => e.Source)], usage);
     /// `editing`：按编辑窗口里还没保存的样子算。已经添加的留在原来的位置，新的排在最后。
     public Dictionary<string, List<string>> Links(QuotaSource? editing = null)
@@ -722,7 +883,7 @@ sealed class AppState : ISyncHost, IDisposable
         if (Demo) return DemoData.Details(entry);
         var fleet = Fleet();
         var linked = LinkedUsage(entry, fleet);
-        var key = $"{historyRevision}|{usageRevision}|{Clock.Today:d}|{Clock.Zone.Id}|{string.Join(',', linked.Order())}|{string.Join(',', entry.Merged?.Members ?? [])}";
+        var key = $"{historyRevision}|{usageRevision}|{Clock.Today:d}|{Clock.Zone.Id}|{string.Join(',', linked.Order())}|{string.Join(',', ChosenUsage(entry, linked).Order())}|{string.Join(',', entry.Merged?.Members ?? [])}";
         var known = details.GetValueOrDefault(id);
         if (known.Key != key)
         {
@@ -752,11 +913,14 @@ sealed class AppState : ISyncHost, IDisposable
 
     async Task LoadDetails(QuotaEntry entry, UsageFleet fleet, HashSet<SyncMember> linked, string key)
     {
-        var (source, now, windows, asOf) = (entry.Source, DateTimeOffset.Now, entry.HistoryWindows, UsageAsOf(entry, fleet, linked));
+        var (source, now, windows, asOf) = (entry.Source, DateTimeOffset.Now, entry.State.Snapshot?.Windows ?? [], UsageAsOf(entry, fleet, linked));
         var zone = Clock.Zone;
         // 有别的电脑时，要先定下这张卡的范围再去重，不能从总合计里挑；用量页正只看某一台、某个项目时，也不能用。
         var shared = fleet.HasRemote(UsageMerge.Scope.All) || UsageScope != UsageMerge.Scope.All || UsageProject is not null;
         var (usage, waiting) = (Usage, Waiting(fleet, linked));
+        var chosen = ChosenUsage(entry, linked);
+        // 直接用总合计时，里面没有记哪些来源是选过的，按界面上的来源认。
+        HashSet<string> own = shared ? [] : [.. chosen.Select(m => fleet.Sources[m].Display.Id)];
         var mine = Added.ToDictionary(e => new SyncMember(Sync.Me, SyncId.Source(Sync.Me, e.Id)), e => e.Id);
         QuotaDetails data;
         try
@@ -783,19 +947,20 @@ sealed class AppState : ISyncHost, IDisposable
                     d.Fill(h.Load(source.Id, now), now, zone, asOf);
                 }
                 if (linked.Count == 0) return d;
-                UsageMerge.Scope scope = new(Members: linked);
+                UsageMerge.Scope scope = new(Members: linked, Chosen: chosen);
+                UsageShare Share(UsageItem item, string? window) => UsageChannel.Share(item with { Chosen = item.Chosen || own.Contains(item.Source.Id) }, source.Provider, window);
                 if (shared) usage = usageReader.Summary(fleet, scope, null, now, zone);
                 if (fleet.HasRemote(scope))
                 {
-                    d.Shares = usageReader.Shares(fleet, scope, UsageSummary.StartUtc(d.Days[0], zone), m => UsageLink.Includes(m, source.Provider, null));
+                    d.Shares = usageReader.Shares(fleet, scope, UsageSummary.StartUtc(d.Days[0], zone), item => Share(item, null).Counts());
                     d.WaitingFor = waiting;
                 }
                 // 期间又换了时区或移除了电脑时，手上的汇总对不上，后面那次更新会再来一遍。
                 if (usage.Context == DayContext.Of(now, zone))
                 {
                     HashSet<string>? shown = shared ? null : [.. linked.Select(m => fleet.Sources[m].Display.Id)];
-                    d.Linked = usageReader.Linked(fleet, scope, usage, shown, zone, m => UsageLink.Includes(m, source.Provider, null));
-                    AddUsage(d, source.Provider, windows, fleet, scope, shown, usage);
+                    d.Linked = usageReader.Linked(fleet, scope, usage, shown, zone, item => Share(item, null));
+                    AddUsage(d, source.Provider, windows, fleet, scope, shown, usage, (item, window) => Share(item, window).Counts());
                 }
                 return d;
             });
@@ -807,10 +972,10 @@ sealed class AppState : ISyncHost, IDisposable
     }
 
     /// `usage` 里只看 `shown` 这几个来源；为空表示已经按范围筛过。
-    void AddUsage(QuotaDetails d, string provider, List<QuotaWindow> windows, UsageFleet fleet, UsageMerge.Scope scope, HashSet<string>? shown, UsageSummary usage)
+    void AddUsage(QuotaDetails d, string provider, List<QuotaWindow> windows, UsageFleet fleet, UsageMerge.Scope scope, HashSet<string>? shown, UsageSummary usage, Func<UsageItem, string?, bool> includes)
     {
         foreach (var id in windows.Select(w => (string?)w.Id).Append(null))
-            if (usage.Daily(shown, m => UsageLink.Includes(m, provider, id)) is { Count: > 0 } daily) d.Usage[id ?? ""] = daily;
+            if (usage.Daily(shown, item => includes(item, id)) is { Count: > 0 } daily) d.Usage[id ?? ""] = daily;
         // 还要按时间段合计的 token：“1%”，和 5 小时窗口的每一轮。
         // 第一版只有 Claude 按最近涨的点算并比较变化。
         var byPoint = provider == "claude";
@@ -818,7 +983,7 @@ sealed class AppState : ISyncHost, IDisposable
         var estimates = byPoint ? [] : d.Windows.Where(w => w.Value.Span?.Gain >= QuotaDetails.MinimumGain).Select(w => (w.Key, Span: w.Value.Span!.Value)).ToList();
         var rounds = d.Short.Where(s => d.Usage.ContainsKey(s.Window)).SelectMany(s => s.Rounds.Concat(s.Recent).DistinctBy(r => r.Id)).ToList();
         if (estimates.Count + points.Count + rounds.Count == 0) return;
-        UsageReader.Span Span(DateTimeOffset from, DateTimeOffset to, string window) => new(from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds(), m => UsageLink.Includes(m, provider, window));
+        UsageReader.Span Span(DateTimeOffset from, DateTimeOffset to, string window) => new(from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds(), item => includes(item, window));
         var totals = usageReader.Totals([.. estimates.Select(e => Span(e.Span.Start, e.Span.End, e.Key)), .. points.Select(p => Span(p.Point.Start, p.Point.End, p.Key)), .. rounds.Select(r => Span(r.Start, r.End, r.Window))], fleet, scope);
         for (var i = 0; i < estimates.Count; i++) if (totals[i].Tokens > 0) d.PerPoint[estimates[i].Key] = totals[i].DividedBy(estimates[i].Span.Gain);
         foreach (var gained in points.Select((p, i) => (p.Key, Usage: totals[estimates.Count + i].DividedBy(p.Point.SharedBy))).GroupBy(p => p.Key))

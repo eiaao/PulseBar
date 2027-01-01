@@ -58,12 +58,12 @@ abstract class Growing : Drawn
 sealed class Rings : Growing
 {
     readonly List<QuotaWindow> windows;
-    readonly string brand;
+    readonly QuotaEntry entry;
     readonly bool pace;
 
-    public Rings(List<QuotaWindow> windows, string brand, double size, bool pace, bool animate)
+    public Rings(List<QuotaWindow> windows, QuotaEntry entry, double size, bool pace, bool animate)
     {
-        (this.windows, this.brand, this.pace) = (windows, brand, pace);
+        (this.windows, this.entry, this.pace) = (windows, entry, pace);
         Width = Height = size;
         VerticalAlignment = VerticalAlignment.Center;
         if (animate) Grow(0.8);
@@ -76,13 +76,14 @@ sealed class Rings : Growing
         for (var i = 0; i < windows.Count; i++)
         {
             var w = windows[i];
-            var color = w.Status().Color();
+            var color = Theme.Fade(w.Tint(), Origin.Opacity(w, entry, DateTimeOffset.Now));
             var radius = size / 2 - i * (line + gap) - line / 2;
             dc.DrawEllipse(null, Stroke(Theme.Ink(0.07), line), center, radius, radius);
-            var sweep = Math.Max(0.004, w.Remaining / 100) * Progress;
+            if (w.Reading == ReadingState.Awaiting) continue;
+            var sweep = Math.Max(0.004, w.Fill()) * Progress;
             if (Theme.Dark) Arc(dc, center, radius, sweep, Stroke(Theme.Fade(color, 0.16), line * 1.55, round: true));
             Arc(dc, center, radius, sweep, Stroke(color, line, round: true));
-            if (!pace || w.ExpectedUsed(DateTimeOffset.Now) is not { } expected) continue;
+            if (!pace || w.Reading != ReadingState.Current || w.ExpectedUsed(DateTimeOffset.Now) is not { } expected) continue;
             var angle = (100 - expected) / 100 * 2 * Math.PI;
             var out_ = new Vector(Math.Sin(angle), -Math.Cos(angle));
             dc.DrawLine(Stroke(Theme.Ink(), 2, round: true), center + out_ * (radius - line / 2 - 1), center + out_ * (radius + line / 2 + 1));
@@ -90,11 +91,11 @@ sealed class Rings : Growing
         var inner = size - 2 * windows.Count * (line + gap);
         var badge = Math.Max(12, Math.Min(inner * 0.62, size * 0.34));
         var rect = new Rect(center.X - badge / 2, center.Y - badge / 2, badge, badge);
-        var accent = Theme.Brand(brand);
+        var accent = Theme.Brand(entry.Source.BrandId);
         dc.DrawRoundedRectangle(Theme.Fade(accent, 0.13).Brush(), Stroke(Theme.Fade(accent, 0.32), 0.75), rect, badge * 0.28, badge * 0.28);
         rect.Inflate(-badge * 0.2, -badge * 0.2);
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
-        Theme.DrawMark(dc, brand, rect);
+        Theme.DrawMark(dc, entry.Source.BrandId, rect);
     }
 }
 
@@ -117,9 +118,9 @@ sealed class RemainingBar : Growing
     protected override void OnRender(DrawingContext dc)
     {
         double w = ActualWidth, h = ActualHeight;
-        var color = window.Status().Color();
+        var color = window.Tint();
         dc.DrawRoundedRectangle(Theme.Ink(0.07).Brush(), null, new(0, 0, w, h), h / 2, h / 2);
-        var filled = window.Remaining > 0 ? Math.Max(Thin ? 4 : 5, w * window.Remaining / 100) * Progress : 0;
+        var filled = window.Fill() > 0 ? Math.Max(Thin ? 4 : 5, w * window.Fill()) * Progress : 0;
         if (Theme.Dark && filled > 0 && !Thin) dc.DrawRoundedRectangle(Theme.Fade(color, 0.16).Brush(), null, new(-1.5, -1.5, filled + 3, h + 3), h / 2 + 1.5, h / 2 + 1.5);
         dc.DrawRoundedRectangle(Theme.Gradient(Theme.Fade(color, 0.75), color, new(0, 0), new(1, 0)), null, new(0, 0, filled, h), h / 2, h / 2);
     }

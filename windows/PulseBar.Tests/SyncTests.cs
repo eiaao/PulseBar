@@ -43,6 +43,35 @@ public sealed class SyncTests : ChineseTests
         Eq("本机", SyncId.ThisDevice().Length, 32);
     }
 
+    /// 匿名机器号的两端校验向量：同一设备 ID 在 macOS 和 Windows 上算出同一个号。
+    [Fact] public void MachineIdsMatchAcrossPlatforms()
+    {
+        const string device = "6a05d08bcf5314ca0dda8650ec7e8d32";
+        Eq("Mac", SyncId.Machine("macos", device), "mac-9abb8e");
+        Eq("Windows", SyncId.Machine("windows", device), "windows-9abb8e");
+        Eq("其他系统", SyncId.Machine("linux", device), "device-9abb8e");
+        Eq("设备参与哈希", SyncId.Machine("macos", "other"), "mac-663a80");
+    }
+
+    /// 脚本别名的规范化与读取侧校验共用同一套字符规则。
+    [Fact] public void MachineAliasesAreNormalizedAndValidated()
+    {
+        Eq("空即清除", MachineAlias.Normalize(null), null);
+        Eq("空白即清除", MachineAlias.Normalize("  \r\n\t "), null);
+        Eq("不变", MachineAlias.Normalize("mf"), "mf");
+        Eq("去首尾空白", MachineAlias.Normalize("  书房  "), "书房");
+        Eq("控制字符换空格", MachineAlias.Normalize("a\tb"), "a b");
+        Eq("回车换行换空格", MachineAlias.Normalize("a\r\nb"), "a  b");
+        Eq("零宽空格换空格", MachineAlias.Normalize("a\u200Bb"), "a b");
+        Eq("段落符换空格", MachineAlias.Normalize("a\u2028b"), "a b");
+        Eq("截到 32 个标量", MachineAlias.Normalize(new string('书', 40)), new string('书', 32));
+        Eq("第 32 个标量是空格时不留尾空格", MachineAlias.Normalize(new string('a', 31) + " b"), new string('a', 31));
+        Eq("代理对按标量截", MachineAlias.Normalize(string.Concat(Enumerable.Repeat("😀", 40))), string.Concat(Enumerable.Repeat("😀", 32)));
+        Assert.True(MachineAlias.Valid("mf") && MachineAlias.Valid("书房 \"PC\"") && MachineAlias.Valid(new string('书', 32)));
+        Assert.False(MachineAlias.Valid("") || MachineAlias.Valid(new string('书', 33)) ||
+            MachineAlias.Valid("a\nb") || MachineAlias.Valid("a\u200Bb") || MachineAlias.Valid("a\u2028b"));
+    }
+
     [Fact] public void ChannelMatchesTheSamples()
     {
         var f = Fixture("channel");
@@ -243,16 +272,17 @@ public sealed class SyncTests : ChineseTests
             var (all, log) = (random.Next(3) == 0, "log" + random.Next(2));
             string? Maybe(string text) => random.Next(3) == 0 ? null : text + random.Next(2);
             var events = Enumerable.Range(0, random.Next(8)).Select(_ => new UsageEvent("e" + random.Next(6), random.Next(4), "s" + random.Next(2), Maybe("p"), Maybe("m"), Maybe("t"),
-                random.Next(2), random.Next(2), random.Next(2) == 0 ? null : random.Next(2), random.Next(2), random.Next(2), random.Next(2))).ToList();
+                random.Next(2), random.Next(2), random.Next(2) == 0 ? null : random.Next(2), random.Next(2), random.Next(2), random.Next(2), Maybe("c"), random.Next(2) == 0 ? null : random.Next(2))).ToList();
             store.Commit(new(all, events, new("/" + log, null, 0, null, null, 0, 1)), new(source, log, "/" + log, new(0, 0)));
             if (all) old.Run("DELETE FROM usage_events WHERE source='claude' AND log_id=?1", log);
             foreach (var e in events)
                 old.Run("""
-                    INSERT INTO usage_events VALUES ('claude',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                    INSERT INTO usage_events VALUES ('claude',?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
                     ON CONFLICT DO UPDATE SET session_id=excluded.session_id, project=excluded.project, model=excluded.model,
                         service_tier=excluded.service_tier, input=excluded.input, output=excluded.output, reasoning=excluded.reasoning,
-                        cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h
-                    """, log, e.Id, e.Ts, e.SessionId, e.Project, e.Model, e.ServiceTier, e.Input, e.Output, e.Reasoning, e.CacheRead, e.CacheWrite5m, e.CacheWrite1h);
+                        cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h,
+                        channel=coalesce(excluded.channel, usage_events.channel), generation_ms=coalesce(excluded.generation_ms, usage_events.generation_ms)
+                    """, log, e.Id, e.Ts, e.SessionId, e.Project, e.Model, e.ServiceTier, e.Input, e.Output, e.Reasoning, e.CacheRead, e.CacheWrite5m, e.CacheWrite1h, e.Channel, e.GenerationMs);
         }
         static List<string> Dump(SqliteConnection db) => db.Rows("SELECT * FROM usage_events ORDER BY 1, 2, 3", r => string.Join("|", Enumerable.Range(0, r.FieldCount).Select(i => r.IsDBNull(i) ? "null" : r.GetValue(i))));
         using var mine = Sql.Open(path);
@@ -265,7 +295,7 @@ public sealed class SyncTests : ChineseTests
         using var s = new Sender();
         using (var db = Sql.Open(s.Path)) db.Run("""
             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60000)
-            INSERT INTO usage_events SELECT 'claude', 'log' || (i % 300), 'msg' || i, 1700000000000 + i, 's', NULL, 'm', NULL, 1, 2, NULL, 3, 4, 5 FROM n
+            INSERT INTO usage_events SELECT 'claude', 'log' || (i % 300), 'msg' || i, 1700000000000 + i, 's', NULL, 'm', NULL, 1, 2, NULL, 3, 4, 5, NULL, NULL FROM n
             """);
         s.Usage.SetSync(true);
         var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -520,7 +550,7 @@ public sealed class SyncCenterTests : ChineseTests
     {
         var m = new Machine("a");
         using (var u = new UsageStore(m.Usage)) { }
-        using (var db = Sql.Open(m.Usage)) db.Run("INSERT INTO usage_events VALUES ('claude','l','1',1800000000000,'s',NULL,'m',NULL,1,2,NULL,3,4,5)");
+        using (var db = Sql.Open(m.Usage)) db.Run("INSERT INTO usage_events VALUES ('claude','l','1',1800000000000,'s',NULL,'m',NULL,1,2,NULL,3,4,5,NULL,NULL)");
         var code = SyncCode.Generate();
         await m.Center.Join(code);
         using var c = await Connect(m.Center.Port!.Value, code);
@@ -625,7 +655,7 @@ public sealed class SyncCenterTests : ChineseTests
     }
 
     static string Pulled(Machine m) { using var d = new DeviceStore(m.Devices); List<string> rows = []; d.ForEachUsage(0, long.MaxValue, (device, r) => rows.Add($"{device[0]}{r.Id}={r.Output}")); return string.Join(" ", rows.Order(StringComparer.Ordinal)); }
-    static void Write(Machine m, string id, long output) { using var db = Sql.Open(m.Usage); db.Run("INSERT OR REPLACE INTO usage_events VALUES ('claude','l',?1,1800000000000,'s',NULL,'m',NULL,1,?2,NULL,0,0,0)", id, output); }
+    static void Write(Machine m, string id, long output) { using var db = Sql.Open(m.Usage); db.Run("INSERT OR REPLACE INTO usage_events VALUES ('claude','l',?1,1800000000000,'s',NULL,'m',NULL,1,?2,NULL,0,0,0,NULL,NULL)", id, output); }
     static readonly string idA = new('a', 32), idB = new('b', 32);
     static bool Online(Machine m, string id) => m.Center.Links.GetValueOrDefault(id) is { State: SyncLinkState.Online };
 

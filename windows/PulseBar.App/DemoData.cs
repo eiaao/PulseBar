@@ -36,7 +36,7 @@ static class DemoData
             E("stepfun", "Token-Plus", [Bucket("addon", Msg.Of("provider.stepfun.otherBucket", ("type", "addon")), 12.5, 6), Bucket("subscription", Msg.Of("window.plan"), 61.4, 19)], balances: [Credits(Msg.Of("provider.stepfun.otherBucket", ("type", "addon")), "50M", "400M", 6), Credits(Msg.Of("window.plan"), "983M", "1,600M", 19)]),
             E("bailian", null, [W("Coding Plan-5h", "Coding Plan", 62, 2.2, 5), W("Coding Plan-weekly", "Coding Plan", 75, 90, 168), W("Token Plan-per5Hour", "Token Plan", 57, 3.1, 5), W("Token Plan-per1Week", "Token Plan", 87, 120, 168)]),
             E("grokcli", "SuperGrok", [W("credits", null, 62.5, 80, 168)], balances: [new(Msg.Of("provider.xai.prepaid"), "$12.50", null), new(Msg.Of("provider.grokcli.onDemand"), "$3.20 / $50.00", null)]),
-            E("qoder", null, [new("plan", Msg.Of("window.plan"), 25, null, null), new("organization", Msg.Of("provider.qoder.organization"), 85.7, null, null)], balances: [.. new[] { (Msg.Of("window.plan"), "500 / 2,000"), (Msg.Of("provider.qoder.organization"), "300 / 350"), (Msg.Of("provider.qoder.addOn"), "1.5 / 1,000") }.Select(b => new Balance(Msg.Of("provider.copilot.used", ("name", b.Item1)), b.Item2 + " Credits", null))]),
+            E("qoder", null, [new("plan", Msg.Of("window.plan"), 25, null, null) { ExpiresAt = now.AddDays(12) }, new("organization", Msg.Of("provider.qoder.organization"), 85.7, null, null)], balances: [.. new[] { (Msg.Of("window.plan"), "500 / 2,000"), (Msg.Of("provider.qoder.organization"), "300 / 350"), (Msg.Of("provider.qoder.addOn"), "1.5 / 1,000") }.Select(b => new Balance(Msg.Of("provider.copilot.used", ("name", b.Item1)), b.Item2 + " Credits", null))]),
             E("muse", "Muse Code Max Usage", [W("5h", null, 82.75, 2.7, 5), W("weekly", null, 41, 60, 168)]),
             E("xai", null, [], balances: [new(Msg.Of("provider.xai.prepaid"), "$38.20", Msg.Of("provider.xai.booked", ("booked", "$50.00"), ("used", "$11.80")))]),
             E("openaiapi", null, [], balances: [new(Msg.Of("provider.spending.month", ("year", now.UtcDateTime.Year), ("month", now.UtcDateTime.Month)), "$128.40", Msg.Of("provider.spending.utcMonth"))]),
@@ -107,15 +107,15 @@ static class DemoData
             var usage = Usage(false);
             // 用量页里没有这两家的模型，用 GLM 的记录换个名字。
             if (source.Provider switch { "kimi" => "k3.1-pro", "deepseek" => "deepseek-v4.1-pro", _ => null } is { } model)
-                usage = new(usage.AllDays, usage.AllCells.Where(c => c.Key.Model == "glm-5.4").ToDictionary(c => c.Key with { Model = model }, c => c.Value), []);
+                usage = new(usage.AllDays, usage.AllCells.Where(c => c.Key.Model == "glm-5.4").ToDictionary(c => c.Key with { Model = model, Channel = c.Key.Source.Kind == LogKind.OpenCode ? source.Provider : null }, c => c.Value), []);
             foreach (var id in windows.Select(w => (string?)w.Id).Append(null))
-                if (usage.Daily(links.ToHashSet(), m => UsageLink.Includes(m, source.Provider, id)) is { Count: > 0 } daily) d.Usage[id ?? ""] = daily;
-            var recent = usage.AllCells.Where(c => links.Contains(c.Key.Source.Id) && UsageLink.Includes(c.Key.Model, source.Provider, null)).ToDictionary();
+                if (usage.Daily(links.ToHashSet(), item => UsageChannel.Share(item, source.Provider, id).Counts()) is { Count: > 0 } daily) d.Usage[id ?? ""] = daily;
+            var recent = usage.AllCells.Where(c => links.Contains(c.Key.Source.Id) && UsageChannel.Share(c.Key.Item, source.Provider, null).Counts()).ToDictionary();
             // 18 周以前的：同样的来源，另加几个已经不用的老型号。
             string[] old = source.Provider == "claude" ? ["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-2", "claude-haiku-4-5"] : [];
             var earlier = recent.Where(c => c.Key.Day < 30).ToDictionary(c => c.Key with { Day = c.Key.Day - 200 }, c => c.Value);
             foreach (var (name, i) in old.Select((name, i) => (name, i))) earlier[new(-200, claude, name)] = recent.Values.First().DividedBy(0.05 * (i + 1));
-            d.Linked = new(usage.AllDays, recent, earlier, recent.Count == 0 ? null : usage.Today!.Value.AddDays(-208));
+            d.Linked = new(usage.AllDays, recent, earlier, recent.Count == 0 ? null : usage.Today!.Value.AddDays(-208), item => UsageChannel.Share(item, source.Provider, null));
             foreach (var (id, trend) in d.Windows)
                 if (trend.Span is not { Gain: > 5 }) continue;
                 // 之前每 1% 是 $5，最近是 $4.1，少了 18%。
@@ -126,6 +126,14 @@ static class DemoData
         if (entry.Merged is { Devices: { Count: > 1 } devices })
             (d.Shares, d.WaitingFor) = (devices.Select((x, i) => (x.Id, Tokens: 4_200_000_000L / (i + 1))).ToDictionary(x => x.Id, x => x.Tokens), [devices[^1].Title]);
         return details[source.Id] = d;
+    }
+
+    /// 从 18 周的演示用量里取出选的那几天；更早的没有。
+    public static UsageSummary Period(UsageSummary usage, UsagePeriod.Range range)
+    {
+        int Day(int index) => Array.IndexOf(range.Days, usage.AllDays[index]);
+        return new(range.Days, usage.AllCells.Where(c => Day(c.Key.Day) >= 0).ToDictionary(c => c.Key with { Day = Day(c.Key.Day) }, c => c.Value),
+            usage.AllProjectCells.Where(c => Day(c.Key.Day) >= 0).ToDictionary(c => c.Key with { Day = Day(c.Key.Day) }, c => c.Value));
     }
 
     /// 各项目加起来是总计，几台电脑加起来也是；`project` 为空表示全部项目。
@@ -146,12 +154,13 @@ static class DemoData
             var busy = random.NextDouble() < 0.06 ? 0 : (0.25 + 0.75 * d / days.Length) * (days[d].DayOfWeek is DayOfWeek.Sunday or DayOfWeek.Saturday ? 0.3 : 0.5 + random.NextDouble());
             foreach (var (source, model, share) in models)
             {
+                UsageSummary.CellKey key = new(d, source, model, source == opencode ? "glm" : null);
                 foreach (var (project, part) in projects)
                 {
                     var k = busy * share * part * 1e6;
                     if (k <= 0) continue;
-                    var totals = UsagePricing.Totals(new("", 0, "", null, model, null, (long)(5.2 * k), (long)(1.6 * k), null, (long)(250 * k), (long)(3.2 * k), 0));
-                    if (only is null || only.Equals(project)) cells[new(d, source, model)] = cells.GetValueOrDefault(new(d, source, model)) + totals;
+                    var totals = UsagePricing.Totals(new("", 0, "", null, model, null, (long)(5.2 * k), (long)(1.6 * k), null, (long)(250 * k), (long)(3.2 * k), 0, GenerationMs: source == opencode ? (long)(1.6 * k / 0.062) : null));
+                    if (only is null || only.Equals(project)) cells[key] = cells.GetValueOrDefault(key) + totals;
                     if (d >= days.Length - UsageSummary.ProjectDays) projectCells[new(d, project)] = projectCells.GetValueOrDefault(new(d, project)) + totals;
                 }
             }

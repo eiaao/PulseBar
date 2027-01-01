@@ -16,7 +16,8 @@ static partial class LinkedUsageCard
     {
         var accent = Theme.Brand(entry.Source.BrandId);
         var title = UI.H(6, UI.Text("Σ", 12, accent, FontWeights.Bold), UI.Text(t("popover.tab.usage"), 11.5, Theme.TextPrimary, FontWeights.Bold));
-        if (data.Linked is not { Since: { } since } linked)
+        // 只有没算进来的时，也要写明它们为什么没算。
+        if (data.Linked is not { } linked || linked.Since is null && linked.Periods[LinkedUsage.Range.All] is { Other: 0, Unknown: 0 })
         {
             // 订阅可以关联用量来源，但还没有关联。余额类的本来就不一定有本机用量，不提示。
             if (!entry.IsMoney && !entry.IsRemote && UsageLink.Supported(entry.Source.Provider) && state.LinkedUsage(entry).Count == 0)
@@ -35,9 +36,13 @@ static partial class LinkedUsageCard
             UI.V(4, UI.Columns(12, Headline(t("usage.totalTokens"), Metric.Tokens(totals.Tokens), Theme.Cyan), Headline(t("usage.estimatedValue"), Metric.Cost(totals), Theme.Emerald)),
                 Note(totals.Unpriced > 0 ? t("usage.priceNoteUnpriced", ("tokens", Metric.Tokens(totals.Unpriced))) : t("usage.priceNote"))),
             UI.Columns(6, UsageView.Tile(t("usage.input"), totals.Input), UsageView.Tile(t("usage.output"), totals.Output), UsageView.Tile(t("usage.cacheRead"), totals.CacheRead), UsageView.Tile(t("usage.cacheWrite"), totals.CacheWrite)),
+            UsageView.Efficiency(totals),
             period.Models.Count > 0 ? Models(view, period.Models, accent) : null,
             Notes(period.Sources.Count > 0 ? Note(t("usage.linked.from", ("sources", string.Join(t("common.listSeparator"), period.Sources)))) : null,
-                view.UsageRange == LinkedUsage.Range.All ? Note(t("usage.linked.since", ("date", Date(since)))) : null,
+                view.UsageRange == LinkedUsage.Range.All && linked.Since is { } since ? Note(t("usage.linked.since", ("date", Date(since)))) : null,
+                period.Assigned > 0 ? Note(t("usage.linked.assigned", ("tokens", Metric.Tokens(period.Assigned)))) : null,
+                period.Unknown > 0 ? Note(t("usage.linked.unknownChannel", ("tokens", Metric.Tokens(period.Unknown)))) : null,
+                period.Other > 0 ? Note(t("usage.linked.otherChannels", ("tokens", Metric.Tokens(period.Other)))) : null,
                 data.WaitingFor.Count > 0 ? Waiting(data) : null)));
     }
 

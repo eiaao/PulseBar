@@ -48,7 +48,7 @@ public sealed class UsageRollupTests : ChineseTests
         {
             if (fleet.Locals.TryGetValue(id, out var member) && scope.Contains(member))
             {
-                var row = new SyncUsageRow(member.Ref, e.Id, e.Ts, e.Model, e.Input, e.Output, e.CacheRead, e.CacheWrite5m, e.CacheWrite1h);
+                var row = SyncUsageRow.Of(member.Ref, e);
                 if (!fleet.IsSyncing || row.IsValid) items.Add(new(member, fleet.Sources[member].Kind, row));
             }
         }, ids: true);
@@ -61,7 +61,7 @@ public sealed class UsageRollupTests : ChineseTests
         // 没有打开同步时，本机的各个来源各算各的。
         return [.. (fleet.IsSyncing ? UsageMerge.Deduplicated(items) : items).Select(i => (i.Member, Row(i.Row)))];
 
-        static UsageEvent Row(SyncUsageRow r) => new(r.Id, r.Ts, "", null, r.Model, null, r.Input, r.Output, null, r.CacheRead, r.CacheWrite5m, r.CacheWrite1h);
+        static UsageEvent Row(SyncUsageRow r) => new(r.Id, r.Ts, "", null, r.Model, null, r.Input, r.Output, null, r.CacheRead, r.CacheWrite5m, r.CacheWrite1h, r.Channel, r.GenerationMs);
     }
 
     /// 本机每条去重后的请求写着什么项目。
@@ -89,12 +89,12 @@ public sealed class UsageRollupTests : ChineseTests
         foreach (var (member, e) in all.Where(x => x.Event.Ts >= starts[0]))
         {
             var day = Day(starts, e.Ts);
-            var key = new UsageSummary.CellKey(day, fleet.Sources[member].Display, e.Model);
+            var key = new UsageSummary.CellKey(day, fleet.Sources[member].Display, e.Model, e.Channel, scope.Chosen?.Contains(member) == true);
             expected[key] = expected.GetValueOrDefault(key) + UsagePricing.Totals(e);
             rates.Add(e, fleet.Sources[member].Display);
         }
-        Eq($"{note} 行", summary.AllCells.Keys.OrderBy(k => k.Day).ThenBy(k => k.Source.Id).ThenBy(k => k.Model ?? "").ToArray(),
-           expected.Keys.OrderBy(k => k.Day).ThenBy(k => k.Source.Id).ThenBy(k => k.Model ?? "").ToArray());
+        Eq($"{note} 行", summary.AllCells.Keys.OrderBy(k => k.Day).ThenBy(k => k.Source.Id).ThenBy(k => k.Model ?? "").ThenBy(k => k.Channel ?? "").ThenBy(k => k.Chosen).ToArray(),
+           expected.Keys.OrderBy(k => k.Day).ThenBy(k => k.Source.Id).ThenBy(k => k.Model ?? "").ThenBy(k => k.Channel ?? "").ThenBy(k => k.Chosen).ToArray());
         foreach (var (key, want) in expected) Same($"{note} 值 {key.Day} {key.Source.Id} {key.Model}", summary.AllCells.GetValueOrDefault(key), want);
         if (summary.Rates is { } got)
         {
@@ -105,7 +105,7 @@ public sealed class UsageRollupTests : ChineseTests
         }
 
         // 详情页的四个范围：几台机器上的同一请求只算一次，“全部”从最早的一条算起。
-        var linked = box.Reader.Linked(fleet, scope, summary, null, zone, m => m != "b");
+        var linked = box.Reader.Linked(fleet, scope, summary, null, zone, item => item.Model != "b" ? UsageShare.Counted : UsageShare.None);
         var mine = all.Where(x => x.Event.Model != "b" && x.Event.Tokens > 0).ToList();
         foreach (var (range, start) in new[] { (LinkedUsage.Range.Today, starts[^1]), (LinkedUsage.Range.SevenDays, starts[^7]), (LinkedUsage.Range.ThirtyDays, starts[^30]), (LinkedUsage.Range.All, 0) })
         {
@@ -137,6 +137,12 @@ public sealed class UsageRollupTests : ChineseTests
         Eq($"{note} 项目集合", shown.Select(r => r.Project.ToString()).Order().ToArray(), recent.Keys.Select(p => p.ToString()).Order().ToArray());
         foreach (var row in shown) Same($"{note} 项目 {row.Project.Path}", row.Totals, recent.GetValueOrDefault(row.Project));
 
+        // 自选的时间段：中间七天，和快捷范围里的同几天一样。
+        var (first, last) = (summary.AllDays[^10], summary.AllDays[^4]);
+        var ranged = box.Reader.Between(fleet, scope, UsagePeriod.Custom(DateOnly.FromDateTime(first), DateOnly.FromDateTime(last)).At(now, zone), now, zone);
+        Same($"{note} 自选", ranged.Totals(7), summary.Daily(10).Take(7).Aggregate(new UsageTotals(), (sum, d) => sum + d.Totals));
+        Same($"{note} 自选各项目", ranged.Projects(7).Aggregate(new UsageTotals(), (sum, r) => sum + r.Totals), ranged.Totals(7));
+
         // 导出的每一行加起来，按模型都和界面上的一样；不带路径。
         var names = fleet.Devices.Append(me).Distinct().ToDictionary(d => d, d => d);
         foreach (var (count, only) in new (int, UsageProject?)[] { (1, null), (7, null), (30, null), (30, shown.LastOrDefault()?.Project) })
@@ -154,10 +160,10 @@ public sealed class UsageRollupTests : ChineseTests
         var edges = new[] { now.Ms() - 3_000_001, now.Ms() - 900_000 * 3, now.Ms() - 1_700_000, now.Ms() - 5 };
         var spans = Enumerable.Zip(edges, edges[1..]).Select(p => (From: p.First, To: p.Second))
             .Concat([(From: edges[0], To: edges[3]), (From: 0L, To: edges[1]), (From: edges[2], To: long.MaxValue)]).ToList();
-        var totals = box.Reader.Totals([.. spans.Select(s => new UsageReader.Span(s.From, s.To, m => m != "b"))], fleet, scope);
+        var totals = box.Reader.Totals([.. spans.Select(s => new UsageReader.Span(s.From, s.To, item => item.Model != "b" && item.Channel != "other"))], fleet, scope);
         for (var i = 0; i < spans.Count; i++)
         {
-            var want = all.Where(x => x.Event.Ts >= spans[i].From && x.Event.Ts < spans[i].To && x.Event.Model != "b")
+            var want = all.Where(x => x.Event.Ts >= spans[i].From && x.Event.Ts < spans[i].To && x.Event.Model != "b" && x.Event.Channel != "other")
                 .Aggregate(new UsageTotals(), (sum, x) => sum + UsagePricing.Totals(x.Event));
             Same($"{note} 时段 {i}", totals[i], want);
         }
@@ -198,7 +204,8 @@ public sealed class UsageRollupTests : ChineseTests
             id == 0 ? new string('长', 201) : id.ToString(), // 太长的不能同步
             now.Ms() - (random.Next(2) == 0 ? random.Next(-10, 4_000_000) : random.Next(0, 2_000_000_000)),
             "s", projects[random.Next(3)], models[random.Next(4)], null,
-            new[] { 1, 200_000, 300_000 }[random.Next(3)], random.Next(3), 0, 0, 0, 0);
+            new[] { 1, 200_000, 300_000 }[random.Next(3)], random.Next(3), 0, 0, 0, 0,
+            new[] { null, "glm", "other" }[random.Next(3)], random.Next(2) == 0 ? null : random.Next(5000));
 
         using var box = new Box();
         // 多数时候接着上次的游标收，旧的行还在；偶尔对方换了库，从头发。
@@ -230,7 +237,7 @@ public sealed class UsageRollupTests : ChineseTests
                         var from = box.BuiltIn.Append(new UsageSource(custom, LogKind.Claude, "X", "zai", "", Custom: true)).Select(s => s.Id).ToArray();
                         var picked = from[random.Next(from.Length)];
                         var made = Event(random.Next(1, 20));
-                        return (ISyncRow)(random.Next(4) == 0 ? new SyncUsageKey(picked, made.Id) : new SyncUsageRow(picked, made.Id, made.Ts, made.Model, made.Input, made.Output, 0, 0, 0));
+                        return (ISyncRow)(random.Next(4) == 0 ? new SyncUsageKey(picked, made.Id) : SyncUsageRow.Of(picked, made));
                     }).ToList();
                     batch.Add(new("h",
                         new(now.Ms() - 1000, [], [.. box.BuiltIn.Select(b => new SyncState.UsagePart(b.Id, b.Kind.ToString().ToLowerInvariant(), b.Name, b.BrandId, true, true, false, 1)),
@@ -245,7 +252,7 @@ public sealed class UsageRollupTests : ChineseTests
             var fleet = box.Fleet(disabled: random.Next(2) == 0 ? null : new HashSet<string> { "codex" });
             var picked = fleet.Sources.Keys.Order().Where(_ => random.Next(2) == 0).ToHashSet();
             foreach (var scope in new[] { UsageMerge.Scope.All, new UsageMerge.Scope(me), new UsageMerge.Scope(other),
-                new UsageMerge.Scope(Members: picked) })
+                new UsageMerge.Scope(Members: picked, Chosen: picked.Where(m => m.Device == me).ToHashSet()) })
                 Check(box, fleet, scope, $"{seed}/{step} {scope.Device ?? (scope.Members is { } m ? $"{m.Count} 个来源" : "全部")}");
             if (step % 9 == 0) Check(box, box.Fleet(syncing: false), UsageMerge.Scope.All, $"{seed}/{step} 没有同步");
         }
@@ -299,7 +306,7 @@ public sealed class UsageRollupTests : ChineseTests
         box.Devices.Apply(batch, new(other, "Test", "macos", "1", 0), 0, null, null, now, default);
         long Total() { using var reader = new UsageReader(box.Database, box.DevicesPath); return reader.Summary(box.Fleet(), UsageMerge.Scope.All, now, now, TimeZoneInfo.Utc).Totals(7).Tokens; }
         Assert.Equal(10, Total());
-        using (var db = Sql.Open(box.DevicesPath)) db.Run("INSERT OR REPLACE INTO usage VALUES (?1,'claude','same',?2,'claude-opus-5-6',0,25,0,0,0)", other, now.Ms() - 1000);
+        using (var db = Sql.Open(box.DevicesPath)) db.Run("INSERT OR REPLACE INTO usage VALUES (?1,'claude','same',?2,'claude-opus-5-6',0,25,0,0,0,NULL,NULL)", other, now.Ms() - 1000);
         Assert.Equal(35, Total()); // 旧版留下的错
         foreach (var path in new[] { box.Database, box.DevicesPath })
             using (var db = Sql.Open(path)) db.Run("UPDATE usage_rollup SET version = '2 ' || substr(version, instr(version, ' ') + 1)");
@@ -318,8 +325,8 @@ public sealed class UsageRollupTests : ChineseTests
         using var second = new UsageReader(box.Database, box.DevicesPath);
         var fleet = box.Fleet();
         var ts = now.Ms() - 1000;
-        using (var db = Sql.Open(box.Database)) db.Run("INSERT INTO usage_events VALUES ('claude','a','same',?1,'s','/local','claude-opus-5-6',NULL,0,10,NULL,0,0,0)", ts);
-        using (var db = Sql.Open(box.DevicesPath)) db.Run("INSERT INTO usage VALUES (?1,'claude','same',?2,'claude-opus-5-6',0,20,0,0,0)", other, ts);
+        using (var db = Sql.Open(box.Database)) db.Run("INSERT INTO usage_events VALUES ('claude','a','same',?1,'s','/local','claude-opus-5-6',NULL,0,10,NULL,0,0,0,NULL,NULL)", ts);
+        using (var db = Sql.Open(box.DevicesPath)) db.Run("INSERT INTO usage VALUES (?1,'claude','same',?2,'claude-opus-5-6',0,20,0,0,0,NULL,NULL)", other, ts);
 
         void Check(UsageReader reader, long tokens)
         {
@@ -348,12 +355,12 @@ public sealed class UsageRollupTests : ChineseTests
         using var second = new UsageReader(box.Database, box.DevicesPath);
         var fleet = box.Fleet();
         var ts = now.Ms() - 1000;
-        using (var db = Sql.Open(box.Database)) db.Run("INSERT INTO usage_events VALUES ('claude','a','same',?1,'s','/local','claude-opus-5-6',NULL,0,10,NULL,0,0,0)", ts);
-        using (var db = Sql.Open(box.DevicesPath)) db.Run("INSERT INTO usage VALUES (?1,'claude','same',?2,'claude-opus-5-6',0,20,0,0,0)", other, ts);
+        using (var db = Sql.Open(box.Database)) db.Run("INSERT INTO usage_events VALUES ('claude','a','same',?1,'s','/local','claude-opus-5-6',NULL,0,10,NULL,0,0,0,NULL,NULL)", ts);
+        using (var db = Sql.Open(box.DevicesPath)) db.Run("INSERT INTO usage VALUES (?1,'claude','same',?2,'claude-opus-5-6',0,20,0,0,0,NULL,NULL)", other, ts);
         // 本机多一些不相干的历史，读两个库之间才有足够的间隔。
         using (var db = Sql.Open(box.Database)) db.Run("""
             WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM seq WHERE x < 20000)
-            INSERT INTO usage_events SELECT 'claude','a','extra-' || x,?1 - 864000000 - (x % 600) * 900000,'s','/demo/' || (x / 600),'claude-opus-5-6',NULL,0,1,NULL,0,0,0 FROM seq
+            INSERT INTO usage_events SELECT 'claude','a','extra-' || x,?1 - 864000000 - (x % 600) * 900000,'s','/demo/' || (x / 600),'claude-opus-5-6',NULL,0,1,NULL,0,0,0,NULL,NULL FROM seq
             """, ts);
 
         // 一边不停地改对方那份、由另一个读取器重算，一边读。
@@ -387,7 +394,7 @@ public sealed class UsageRollupTests : ChineseTests
         using var box = new Box(sync: false);
         var ts = now.Ms() - 1000;
         using (var db = Sql.Open(box.Database)) db.Run("""
-            INSERT INTO usage_events VALUES ('claude','a','1',?1,'s','','claude-opus-5-6',NULL,0,10,NULL,0,0,0),('claude','a','2',?1,'s',NULL,'claude-opus-5-6',NULL,0,20,NULL,0,0,0)
+            INSERT INTO usage_events VALUES ('claude','a','1',?1,'s','','claude-opus-5-6',NULL,0,10,NULL,0,0,0,NULL,NULL),('claude','a','2',?1,'s',NULL,'claude-opus-5-6',NULL,0,20,NULL,0,0,0,NULL,NULL)
             """, ts);
         var rows = box.Reader.Summary(box.Fleet(syncing: false), UsageMerge.Scope.All, null, now, TimeZoneInfo.Utc).Projects(1);
         Eq("未知项目", (rows.Count, rows[0].Totals.Tokens), (1, 30L));
@@ -420,7 +427,7 @@ public sealed class UsageRollupTests : ChineseTests
     {
         using var box = new Box(sync: false);
         using (var db = Sql.Open(box.Database)) db.Run("""
-            INSERT INTO usage_events VALUES ('claude','a','1',?1,'s','D:\Work\App','claude-opus-5-6',NULL,0,10,NULL,0,0,0),('claude','a','2',?1,'s','d:/work/app','claude-opus-5-6',NULL,0,20,NULL,0,0,0)
+            INSERT INTO usage_events VALUES ('claude','a','1',?1,'s','D:\Work\App','claude-opus-5-6',NULL,0,10,NULL,0,0,0,NULL,NULL),('claude','a','2',?1,'s','d:/work/app','claude-opus-5-6',NULL,0,20,NULL,0,0,0,NULL,NULL)
             """, now.Ms() - 1000);
         UsageSummary Read(UsageProject? project) => box.Reader.Summary(box.Fleet(syncing: false), UsageMerge.Scope.All, now, now, TimeZoneInfo.Utc, project);
         Eq("一行", Read(null).Projects(1).Select(r => $"{r.Title} {r.Totals.Tokens}"), new[] { Read(null).Projects(1)[0].Title + " 30" });
@@ -504,7 +511,7 @@ public sealed class UsageRollupTests : ChineseTests
         {
             using var tx = db.BeginTransaction();
             for (var at = noon.Ms() - 3 * 86_400_000; at < noon.Ms() + 2 * 86_400_000; at += 1_800_000)
-                db.Run("INSERT INTO usage_events VALUES ('claude','l',?1,?2,'s','/p','claude-opus-5-6',NULL,0,1,NULL,0,0,0)", $"t{at}", at);
+                db.Run("INSERT INTO usage_events VALUES ('claude','l',?1,?2,'s','/p','claude-opus-5-6',NULL,0,1,NULL,0,0,0,NULL,NULL)", $"t{at}", at);
             tx.Commit();
         }
         var days = box.Reader.Summary(box.Fleet(syncing: false), UsageMerge.Scope.All, null, DateTimeOffset.FromUnixTimeMilliseconds(UsageSummary.StartUtc(end, zone)).AddHours(1), zone).Daily(2);
@@ -521,15 +528,15 @@ public sealed class UsageRollupTests : ChineseTests
         (int Days, int Offset)[] moments = [(0, 0), (0, -1), (6, 0), (6, -1), (29, 0), (29, -1), (125, 0), (125, -1), (400, 0)];
         using (var db = Sql.Open(box.Database))
         {
-            void Add(string id, string model, long output, DateTimeOffset at) => db.Run("INSERT INTO usage_events VALUES ('claude','l',?1,?2,'s','/p',?3,NULL,0,?4,NULL,0,0,0)", id, at.Ms(), model, output);
+            void Add(string id, string model, long output, DateTimeOffset at) => db.Run("INSERT INTO usage_events VALUES ('claude','l',?1,?2,'s','/p',?3,NULL,0,?4,NULL,0,0,0,NULL,NULL)", id, at.Ms(), model, output);
             foreach (var (m, i) in moments.Select((m, i) => (m, i))) Add($"r{i}", "claude-opus-5-5", 1 << i, midnight.AddDays(-m.Days).AddMilliseconds(m.Offset));
             Add("glm", "glm-5.3", 1 << 20, midnight.AddDays(-500));
         }
         var (fleet, zone) = (box.Fleet(syncing: false), TimeZoneInfo.Utc);
-        static bool Mine(string? model) => UsageLink.Includes(model, "claude", null);
+        static UsageShare Mine(UsageItem item) => UsageChannel.Share(item, "claude", null);
         var summary = box.Reader.Summary(fleet, UsageMerge.Scope.All, null, midnight.AddHours(3), zone);
         var linked = box.Reader.Linked(fleet, UsageMerge.Scope.All, summary, new HashSet<string> { "claude" }, zone, Mine);
-        var daily = summary.Daily(new HashSet<string> { "claude" }, Mine);
+        var daily = summary.Daily(new HashSet<string> { "claude" }, item => Mine(item).Counts());
         foreach (var (range, days, count) in new[] { (LinkedUsage.Range.Today, 1, 1), (LinkedUsage.Range.SevenDays, 7, 3), (LinkedUsage.Range.ThirtyDays, 30, 5) })
         {
             Eq($"{range}", linked.Periods[range].Totals.Output, (1L << count) - 1);
@@ -548,7 +555,7 @@ public sealed class UsageRollupTests : ChineseTests
         using var box = new Box(sync: false);
         var midnight = DateTimeOffset.Parse("2026-12-21T18:15:00Z");
         using (var db = Sql.Open(box.Database)) db.Run("""
-            INSERT INTO usage_events VALUES ('claude','l','a',?1,'s','/p','claude-opus-5-6',NULL,0,3,NULL,0,0,0),('claude','l','b',?2,'s','/p','claude-opus-5-6',NULL,0,4,NULL,0,0,0)
+            INSERT INTO usage_events VALUES ('claude','l','a',?1,'s','/p','claude-opus-5-6',NULL,0,3,NULL,0,0,0,NULL,NULL),('claude','l','b',?2,'s','/p','claude-opus-5-6',NULL,0,4,NULL,0,0,0,NULL,NULL)
             """, midnight.AddMilliseconds(-1).Ms(), midnight.Ms());
         long[] Days(string id)
         {

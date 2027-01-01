@@ -116,7 +116,10 @@ public sealed class QuotaHistory : IDisposable
     public void Record(string source, string provider, ProviderSnapshot snapshot, DateTimeOffset at)
     {
         var now = at.Stored();
-        List<QuotaWindow> windows = [.. snapshot.Windows.Where(w => w.IsRecorded)];
+        // Qoder 给的是套餐到期日，plan 仍是持续计量的窗口。到期前接着记，不能把到期当成重置。
+        // 占位的百分比不是读数，不记。
+        List<QuotaWindow> windows = [.. snapshot.Windows.Where(w => QuotaReadings.IsMeasured(provider, w) && (w.IsRecorded ||
+            provider == "qoder" && w.Id == "plan" && w.ExpiresAt > now))];
         // 5 小时窗口变化太快，不记变化点。
         List<QuotaSample> readings = [.. windows.Where(w => !w.IsShort).Select(w => new QuotaSample(w.Id, QuotaSample.Percent, now, now, w.UsedPercent, w.ResetsAt?.Stored(), w.DurationSeconds)),
             .. snapshot.Amounts.Select(a => new QuotaSample($"balance:{a.Currency}:{a.Kind}", a.Currency, now, now, a.Value, null, null))];

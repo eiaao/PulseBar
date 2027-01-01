@@ -85,6 +85,7 @@ sealed partial class SettingsWindow
                 updates.CheckFailure is { } missed ? Warning(t("settings.update.failed", ("reason", missed.Text))) : null,
                 updates.InstallFailure is { } failure ? Warning(t("popover.updateFailed", ("reason", failure.Text))) : null,
                 Row(t("settings.update.automatic"), t("settings.update.automaticDetail"), UI.Switch(t("settings.update.automatic"), updates.IsAutomatic, () => _ = updates.SetAutomatic(!updates.IsAutomatic)))),
+            ScriptSettings(),
             Group(t("settings.about.project"),
                 AboutLinks(AboutLink(t("settings.about.website"), site, Icons.Globe),
                     AboutLink("X · @aming_ai", "https://x.com/aming_ai"),
@@ -96,11 +97,30 @@ sealed partial class SettingsWindow
                     AboutLink(t("settings.about.privacy"), site + "privacy/", Icons.Key)),
                 UI.Between(UI.V(2, Wrap(UI.Text(t("settings.about.feedback"), 13, Theme.TextPrimary)), detail),
                     UI.H(10, copy, AboutLink(t("settings.about.issues"), repository + "/issues")), 16)),
-            Group(t("settings.statusFile.group"),
-                Row(t("settings.statusFile.title"), t("settings.statusFile.detail"), UI.H(8, state.WritesStatusFile ? Controls.Push(t("settings.statusFile.reveal"), state.RevealStatusFile) : null,
-                    UI.Switch(t("settings.statusFile.title"), state.WritesStatusFile, () => state.WritesStatusFile = !state.WritesStatusFile))),
-                state.StatusFileError is { } unwritten ? Warning(t("settings.statusFile.failed", ("reason", unwritten.Text))) : null),
         ]);
+    }
+
+    StackPanel ScriptSettings()
+    {
+        var command = state.Command;
+        var registered = command.Registered;
+        var action = Controls.Push(t(registered ? "win.cli.remove" : "win.cli.install"), () =>
+        {
+            command.Set(!registered);
+            Render();
+        });
+        action.IsEnabled = command.Available;
+        var scope = state.WritesStatusFile && !state.ExportsBalances ? "settings.statusFile.legacy" : "settings.statusFile.quota";
+        return Group(t("settings.statusFile.group"),
+            UI.V(5, Row(t("settings.statusFile.title"), "",
+                UI.H(8, state.WritesStatusFile || state.StatusFileError != null ? Controls.Push(t("settings.statusFile.reveal"), state.RevealStatusFile) : null,
+                    UI.Switch(t("settings.statusFile.title"), state.WritesStatusFile, () => state.WritesStatusFile = !state.WritesStatusFile))),
+                Wrap(UI.Text(t("settings.statusFile.detail"), 11, Theme.TextSecondary)),
+                Wrap(UI.Text(t(scope), 11, state.WritesStatusFile && !state.ExportsBalances ? Theme.Amber : Theme.TextSecondary))),
+            state.StatusFileError is { } error ? Warning(error.Text) : null,
+            UI.V(5, Row("pulsebar quota", t("win.cli.detail"), action),
+                Wrap(UI.Text(command.Executable, 11, Theme.TextSecondary, font: Theme.Number))),
+            command.Problem is { } problem ? Warning(problem.Text) : null);
     }
 
     Button AboutLink(string title, string url, string? icon = null)

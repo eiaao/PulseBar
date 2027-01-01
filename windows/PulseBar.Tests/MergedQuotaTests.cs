@@ -44,13 +44,14 @@ public sealed class MergedQuotaTests : ChineseTests
         Eq("编号不变，正在看的卡不会跳", Merge(mine, [Remote("r1", "glm", null)])[^1].Id, glm.Id);
     }
 
-    /// 离线电脑的窗口已经重置过：旧的百分比不能再显示。
-    [Fact] public void WindowsPastTheirResetAreHidden()
+    /// 窗口已经重置过：旧的百分比不能再显示，窗口本身和历史还在。
+    [Fact] public void WindowsPastTheirResetAwaitARefresh()
     {
         var card = Merge([], [Remote("r1", "claude", Snap(97, now.AddDays(-1), now.AddMinutes(-1)))]).Single();
-        Eq("不显示，历史还在", (card.State.Snapshot!.Windows.Count, card.Merged!.Expired.Single().Id, card.HistoryWindows.Single().Id), (0, "weekly", "weekly"));
-        Eq("额度旧，但电脑在线", (card.Merged.Devices[0].IsRecent, card.StaleAt), (true, (DateTimeOffset?)null));
-        Eq("离线的", Merge([], [Remote("r1", "claude", Snap(30, now.AddHours(-2)))], online: false).Single().StaleAt, now.AddHours(-2));
+        Eq("待刷新", card.Readings(now).Select(w => (w.Id, w.Reading)), new[] { ("weekly", ReadingState.Awaiting) });
+        Eq("电脑在线，但一天没读到新的", (card.Merged!.Devices[0].IsRecent, card.StaleAt(now)), (true, now.AddDays(-1)));
+        Eq("刚读到的", Merge([], [Remote("r1", "claude", Snap(30, now.AddMinutes(-2)))]).Single().StaleAt(now), (DateTimeOffset?)null);
+        Eq("离线的", Merge([], [Remote("r1", "claude", Snap(30, now.AddMinutes(-2)))], online: false).Single().StaleAt(now), now.AddMinutes(-2));
     }
 
     /// 只在本机的卡不写电脑；几台合成的、只在别处的、离线的、和别的电脑上的卡重名的才写。
@@ -98,7 +99,7 @@ public sealed class MergedQuotaTests : ChineseTests
         var (usage, devices) = (Path.Combine(Temp(), "usage.sqlite"), Path.Combine(Temp(), "devices.sqlite"));
         var ts = now.AddHours(-1).ToUnixTimeMilliseconds();
         using (new UsageStore(usage)) { }
-        void Add(string source, string log, string id, long at, long output) { using var db = Sql.Open(usage); db.Run("INSERT INTO usage_events VALUES (?1,?2,?3,?4,'s',NULL,'claude-opus-5-6',NULL,0,?5,NULL,0,0,0)", source, log, id, at, output); }
+        void Add(string source, string log, string id, long at, long output) { using var db = Sql.Open(usage); db.Run("INSERT INTO usage_events VALUES (?1,?2,?3,?4,'s',NULL,'claude-opus-5-6',NULL,0,?5,NULL,0,0,0,NULL,NULL)", source, log, id, at, output); }
         Add("claude", "l", "1", ts, 10);
         Add("claude", "l", "2", ts, 20);
         const string custom = "0123456789abcdef";

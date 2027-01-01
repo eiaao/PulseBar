@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -11,6 +12,9 @@ public static class SyncId
     public static string Hash(params string[] lines) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', lines))));
     public static string Device(string hardware, string user) => Hash("pulsebar-device-v1", hardware.ToLowerInvariant(), user)[..32];
     public static string Account(string provider, string site, string account) => Hash("pulsebar-account-v1", provider, site, account);
+    /// 匿名机器号：导出和命令行只认这个，不泄露设备 ID 和设备名。前缀按系统：mac、windows，其余一律 device。
+    public static string Machine(string os, string device) => (os switch { "macos" => "mac", "windows" => "windows", _ => "device" })
+        + "-" + Hash("pulsebar-machine-v1", device)[..6];
     /// 内置来源用固定的名字，其余哈希：本机的来源 ID 不外传，WSL 的里面有用户名。
     public static string Source(string device, string local) => local is "claude" or "codex" or "agy" or "copilot" or "kimi" or "opencode" ? local : Hash("pulsebar-source-v1", device, local)[..16];
 

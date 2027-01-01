@@ -65,6 +65,7 @@ static class Program
         var login = new RunKeyLogin(Environment.ProcessPath!);
         if (login.Status != LoginStatus.Off) login.Unregister();
         ToastNotifier.Unregister();
+        CliRegistration.Current().Set(false);
     }
 
     static void WriteScan(string path, AppState state, Stopwatch watch)
@@ -137,10 +138,11 @@ static class Program
             using var file = File.Create(Path.Combine(output, name + ".png"));
             new PngBitmapEncoder { Frames = { BitmapFrame.Create(bitmap) } }.Save(file);
         }
-        void Save(string name, PopoverView.Page page, string? detail, bool full, LinkedUsage.Range range = LinkedUsage.Range.SevenDays)
+        void Save(string name, PopoverView.Page page, string? detail, bool full, LinkedUsage.Range range = LinkedUsage.Range.SevenDays, bool picking = false)
         {
             var view = new PopoverView(state) { FullHeight = full, UsageRange = range };
             view.SetZoom(DockLayout.Zoom(size), dpi);
+            view.Usage.Picker.Open = picking;
             view.Show(page, detail);
             if (!full) view.Height = DockLayout.PanelHeight;
             view.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
@@ -174,6 +176,13 @@ static class Program
         Save("quota-detail-balance", PopoverView.Page.Quotas, "deepseek", true);
         foreach (var id in new[] { "ollama", "copilot", "factory", "stepfun", "moonshot", "bailian", "grokcli", "qoder", "muse", "xai", "openaiapi" }) Save("quota-detail-" + id, PopoverView.Page.Quotas, id, true);
         Save("usage", PopoverView.Page.Usage, null, true);
+        // 本月、按周画的自选日期（日历展开着）。
+        state.ShowPeriod(UsagePeriod.ThisMonth);
+        Save("usage-month", PopoverView.Page.Usage, null, true);
+        var until = DateOnly.FromDateTime(Clock.Today);
+        state.ShowPeriod(UsagePeriod.Custom(until.AddDays(-100), until.AddDays(-3)));
+        Save("usage-custom", PopoverView.Page.Usage, null, true, picking: true);
+        state.ShowPeriod(null);
         if (shared) foreach (var (e, i) in state.Entries.Where(e => e.Merged!.Devices.Any(d => !d.IsLocal)).Select((e, i) => (e, i))) Save($"quota-detail-shared-{i}", PopoverView.Page.Quotas, e.Id, true);
         // 窗口放在屏幕外面，不抢焦点。
         var window = new SettingsWindow(state) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
@@ -204,6 +213,18 @@ static class Program
         if (shared) foreach (var firewall in new[] { FirewallState.NoRule, FirewallState.Managed }) { state.Firewall = firewall; Shot("settings-devices-" + firewall.ToString().ToLowerInvariant(), () => window.Go(SettingsTarget.Of(SettingsPane.Devices))); }
         foreach (var id in new[] { "claude", "glm", "antigravity", "grokbot", "openrouter", "mimo", "ark", "moonshot", "factory", "stepfun", "copilot", "mistral", "xai", "sakana", "commandcode", "bailian", "qwencloud", "grokcli", "qoder", "muse", "openaiapi", "claudeapi" }) Shot("add-" + id, () => QuotaEditor.Open(window, state, ProviderInfo.All.First(p => p.Id == id), null));
         Shot("add-usage", () => UsageEditor.Open(window, state, null));
+        // 固定几个窗口：信息条横排、竖排，和设置页里的列表。
+        foreach (var (id, index) in new[] { ("codex", 1), ("claude", 0) }) { var entry = state.PinChoices.First(e => e.Source.Provider == id); state.TogglePin(entry, entry.State.Snapshot!.Windows[index]); }
+        state.Strip.Count = 5;
+        foreach (var wide in new[] { true, false })
+        {
+            var strip = UI.Box(Strip.Build(state, wide), Color.FromRgb(0x0E, 0x10, 0x15), new(9), 8);
+            strip.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+            strip.Arrange(new(strip.DesiredSize));
+            strip.UpdateLayout();
+            Store(strip, strip.DesiredSize, wide ? "strip-wide" : "strip-tall");
+        }
+        Shot("settings-statusbar-pins", () => window.Go(SettingsTarget.Of(SettingsPane.StatusBar)));
         window.Close();
         File.WriteAllBytes(Path.Combine(output, "tray.png"), Tray.Render(64, "12", Theme.Orange, true));
     }

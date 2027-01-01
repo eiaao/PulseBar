@@ -32,6 +32,7 @@ public sealed class DeviceStore : IDisposable
             CREATE TABLE IF NOT EXISTS usage (
                 device TEXT NOT NULL, source TEXT NOT NULL, event_id TEXT NOT NULL, ts INTEGER NOT NULL, model TEXT,
                 input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write_5m INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL,
+                channel TEXT, generation_ms INTEGER,
                 PRIMARY KEY (device, source, event_id)
             ) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
@@ -46,6 +47,19 @@ public sealed class DeviceStore : IDisposable
                 PRIMARY KEY (device, source, id)
             ) WITHOUT ROWID;
             """);
+        Upgrade();
+    }
+
+    /// 旧库没有渠道和耗时。对方不会重发没变的行，所以忘掉用量收到哪里了，下次从头拉；收完以前照常用已有的，收完再一起换掉。
+    void Upgrade()
+    {
+        if (db.Rows("SELECT 1 FROM pragma_table_info('usage') WHERE name='generation_ms'", _ => 0).Count > 0) return;
+        using var tx = db.BeginTransaction();
+        if (db.Rows("SELECT 1 FROM pragma_table_info('usage') WHERE name='generation_ms'", _ => 0).Count > 0) return; // 别的连接刚补上
+        db.Run("ALTER TABLE usage ADD COLUMN channel TEXT");
+        db.Run("ALTER TABLE usage ADD COLUMN generation_ms INTEGER");
+        db.Run("UPDATE devices SET usage_store=NULL, usage_next=0");
+        tx.Commit();
     }
 
     public void Dispose() => db.Dispose();
@@ -127,9 +141,9 @@ public sealed class DeviceStore : IDisposable
                 {
                     // 不用 REPLACE：它悄悄删掉旧行，触发器看不到旧的时间，旧刻钟的合计就不会重算。
                     case SyncUsageRow r: Run("""
-                        INSERT INTO usage VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT DO UPDATE SET ts=excluded.ts, model=excluded.model, input=excluded.input, output=excluded.output,
-                            cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h
-                        """, from.Id, r.Source, r.Id, r.Ts, r.Model, r.Input, r.Output, r.CacheRead, r.CacheWrite5m, r.CacheWrite1h); break;
+                        INSERT INTO usage VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT DO UPDATE SET ts=excluded.ts, model=excluded.model, input=excluded.input, output=excluded.output,
+                            cache_read=excluded.cache_read, cache_write_5m=excluded.cache_write_5m, cache_write_1h=excluded.cache_write_1h, channel=excluded.channel, generation_ms=excluded.generation_ms
+                        """, from.Id, r.Source, r.Id, r.Ts, r.Model, r.Input, r.Output, r.CacheRead, r.CacheWrite5m, r.CacheWrite1h, r.Channel, r.GenerationMs); break;
                     case SyncUsageKey k: Run("DELETE FROM usage WHERE device=?1 AND source=?2 AND event_id=?3", from.Id, k.Source, k.Id); break;
                     case SyncSample s: Run("INSERT OR REPLACE INTO samples VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)", from.Id, s.Source, s.Series, s.First, s.Last, s.Unit, s.Value, s.ResetsAt, s.Duration); break;
                     case SyncSampleKey k: Run("DELETE FROM samples WHERE device=?1 AND source=?2 AND series=?3 AND first_at=?4", from.Id, k.Source, k.Series, k.First); break;
@@ -145,9 +159,9 @@ public sealed class DeviceStore : IDisposable
 
     public void ForEachUsage(long since, long until, Action<string, SyncUsageRow> body)
     {
-        using var c = Sql.Command(db, "SELECT device, source, event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h FROM usage WHERE ts >= ?1 AND ts < ?2", since, until);
+        using var c = Sql.Command(db, "SELECT device, source, event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, channel, generation_ms FROM usage WHERE ts >= ?1 AND ts < ?2", since, until);
         using var r = c.ExecuteReader();
-        while (r.Read()) body(r.GetString(0), new(r.GetString(1), r.GetString(2), r.GetInt64(3), r.Text(4), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8), r.GetInt64(9)));
+        while (r.Read()) body(r.GetString(0), new(r.GetString(1), r.GetString(2), r.GetInt64(3), r.Text(4), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8), r.GetInt64(9), r.Text(10), r.Whole(11)));
     }
 
     /// 一个额度来源的历史，用来和别的机器合并。

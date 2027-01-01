@@ -15,8 +15,8 @@ public readonly record struct DayContext(DateTime Today, string Zone)
     public static DayContext Of(DateTimeOffset now, TimeZoneInfo zone) => new(TimeZoneInfo.ConvertTime(now, zone).Date, zone.Id);
 }
 
-/// 一段用量：一条请求，或者一刻钟里同一来源、模型、项目的合计。
-public sealed record UsagePart(SyncMember Member, long Ts, string? Model, UsageProject Project, UsageTotals Totals);
+/// 一段用量：一条请求，或者一刻钟里同一来源、模型、渠道、项目的合计。
+public sealed record UsagePart(SyncMember Member, long Ts, string? Model, string? Channel, UsageProject Project, UsageTotals Totals);
 
 public record struct RateTotals(int Requests, long Tokens, long Fresh)
 {
@@ -90,13 +90,17 @@ public sealed class UsageRates
     }
 }
 
-/// 最近 18 周的用量，最后一天是今天。按统计时区分天，费用从合计里来，不再逐条现算。
+/// 最近 18 周的用量，最后一天是今天；或者用户自选的那段时间。按统计时区分天，费用从合计里来，不再逐条现算。
 public sealed class UsageSummary
 {
     public const int WeekCount = 18, DayCount = WeekCount * 7, ProjectDays = 30;
     public static readonly UsageSummary Empty = new([], [], []);
 
-    public sealed record CellKey(int Day, UsageSource Source, string? Model);
+    /// `Channel`、`Chosen` 只用来判断算进哪个订阅，用量页的合计不看。
+    public sealed record CellKey(int Day, UsageSource Source, string? Model, string? Channel = null, bool Chosen = false)
+    {
+        public UsageItem Item => new(Source, Channel, Model, Chosen);
+    }
     public sealed record ProjectKey(int Day, UsageProject Project);
 
     readonly DateTime[] days;
@@ -145,15 +149,16 @@ public sealed class UsageSummary
         return days.Zip(totals, (d, v) => new UsageDay(d, v)).TakeLast(last).ToArray();
     }
 
-    /// 指定来源里符合条件的模型，每天合计多少；没有用量的日子不在里面。`sources` 为空时算全部来源。
-    public Dictionary<DateTime, UsageTotals> Daily(IReadOnlySet<string>? sources, Func<string?, bool> includes)
+    /// 指定来源里符合条件的用量，每天合计多少；没有用量的日子不在里面。`sources` 为空时算全部来源。
+    public Dictionary<DateTime, UsageTotals> Daily(IReadOnlySet<string>? sources, Func<UsageItem, bool> includes)
     {
         Dictionary<DateTime, UsageTotals> result = [];
         foreach (var (key, value) in cells)
-            if (sources?.Contains(key.Source.Id) != false && includes(key.Model)) result[days[key.Day]] = result.GetValueOrDefault(days[key.Day]) + value;
+            if (sources?.Contains(key.Source.Id) != false && includes(key.Item)) result[days[key.Day]] = result.GetValueOrDefault(days[key.Day]) + value;
         return result;
     }
 
+    public int Count => days.Length;
     public DateTime? Today => days.Length == 0 ? null : days[^1];
 
     public UsageTotals Totals(int last) => Daily(last).Aggregate(new UsageTotals(), (sum, d) => sum + d.Totals);
@@ -169,7 +174,7 @@ public sealed class UsageSummary
     {
         Dictionary<UsageProject, UsageTotals> totals = [];
         foreach (var (key, value) in projectCells.Where(c => c.Key.Day >= days.Length - last)) totals[key.Project] = totals.GetValueOrDefault(key.Project) + value;
-        // 名字按 30 天里的全部项目定，换时间范围时不会变。
+        // 名字按 30 天里的全部项目定，换快捷范围时不会变；自选的时间按那段时间里的。
         var names = UsageProject.Names(projectCells.Keys.Select(k => k.Project));
         return [.. totals.Select(pair => new UsageProjectRow(pair.Key, names.GetValueOrDefault(pair.Key), pair.Value))
             .OrderByDescending(r => r.Totals.Tokens).ThenByDescending(r => r.Totals.Cost).ThenBy(r => r.Title)];
@@ -204,5 +209,9 @@ public static class Metric
     public static string AxisTokens(double v) => v >= 1e9 ? F("0.##", v / 1e9) + "B" : v >= 1e6 ? F("0.##", v / 1e6) + "M" : v >= 1e3 ? F("0.##", v / 1e3) + "K" : F("0.##", v);
     public static string Rpm(double v) => F("0.0", v);
     public static string Money(double v, string currency) => Parse.Money((decimal)v, currency);
+    /// 占比写一位小数，不进位：没有全部命中不写 100%。按整数算，免得浮点误差少写 0.1。
+    public static string Share(long part, long whole) { var tenths = (long)((Int128)part * 1000 / whole); return $"{tenths / 10}.{tenths % 10}%"; }
+    public static string HitRate(UsageTotals t) => t.CacheHitRate is null ? "—" : Share(t.CacheRead, t.Input + t.CacheRead + t.CacheWrite);
+    public static string Speed(UsageTotals t) => t.OutputSpeed is { } v ? F(v < 100 ? "0.0" : "0", v) + " tok/s" : "—";
     public static string Percent(double v) => F("0", Math.Round(v, MidpointRounding.AwayFromZero)) + "%";
 }

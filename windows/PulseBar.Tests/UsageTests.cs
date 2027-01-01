@@ -358,7 +358,9 @@ public sealed class UsageTests : ChineseTests
     [Fact] public void KeysFollowTheirModelsIntoEveryTool()
     {
         const string shared = "claude+codex+kimi+opencode";
-        Eq("默认", Links(Of("glm"), Of("deepseek"), Of("copilot"), Of("antigravity"), Of("kimi"), Of("moonshot")), $"antigravity=agy copilot=copilot deepseek={shared} glm={shared} kimi={shared} moonshot=");
+        Eq("默认", Links(Of("glm"), Of("deepseek"), Of("copilot"), Of("antigravity"), Of("kimi"), Of("moonshot")), $"antigravity=agy copilot=copilot deepseek={shared} glm={shared} kimi={shared} moonshot=opencode");
+        Eq("OpenCode 分得出渠道，但选过的优先", Links(Of("kimi"), Of("moonshot", "opencode")), "kimi=claude+codex+kimi moonshot=opencode");
+        Eq("同一家的两个仍只归一个", Links(Of("kimi"), Of("kimi") with { Id = "work" }), $"kimi={shared} work=");
         Eq("Kimi Code 登录的是套餐", Links(Of("moonshot")), "moonshot=claude+codex+opencode");
         Eq("手选的优先", Links(Of("glm"), Of("glm", "opencode") with { Id = "work" }), "glm=claude+codex+kimi work=opencode");
     }
@@ -386,9 +388,10 @@ public sealed class UsageTests : ChineseTests
             var links = UsageLink.Resolve(sources, builtIn);
             foreach (var usage in all)
                 foreach (var model in models)
+                foreach (var channel in usage == "opencode" ? new[] { null, "other", "kimi", "moonshot" } : [null])
                 {
-                    string[] owners = [.. sources.Where(s => links[s.Id].Contains(usage) && UsageLink.Includes(model, s.Provider, null)).Select(s => s.Provider)];
-                    Assert.True(owners.Length <= 1, $"{usage} {model} {string.Join(",", owners)}");
+                    string[] owners = [.. sources.Where(s => links[s.Id].Contains(usage) && UsageChannel.Share(new(builtIn.Single(u => u.Id == usage), channel, model, s.UsageSources is not null), s.Provider, null).Counts()).Select(s => s.Provider)];
+                    Assert.True(owners.Length <= 1, $"{usage} {model} {channel} {string.Join(",", owners)}");
                 }
         }
     }

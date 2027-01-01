@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace PulseBar;
 
-/// 用量的中间合计：每个来源、每一刻钟、每种模型、每个项目存一行合计，和明细放在同一个库里。
+/// 用量的中间合计：每个来源、每一刻钟、每种模型、每个项目、每个渠道存一行合计，和明细放在同一个库里。
 /// 设计见 docs/local-usage.md 第十一节。
 ///
 /// - 粒度取 UTC 的一刻钟：现行时区和夏令时的偏移都是 15 分钟的整数倍，任何时区的零点都落在刻钟边上，换时区不用重算。
@@ -24,7 +24,8 @@ public sealed class UsageRollup
     /// 4：DeepSeek 高峰翻倍，模型名不分大小写。
     /// 5：认得 Copilot 写的 Claude 型号，Kimi Code 的型号 ID 有了价格。
     /// 7：查价格时去掉转发工具加的前缀和末尾的渠道名。
-    public const int Version = 7;
+    /// 8：合计分渠道，另记有生成耗时的输出和耗时。
+    public const int Version = 8;
 
     /// `local`：`usage.sqlite`，同一请求可能在几份日志里，只算 token 最多的一份。`remote`：`devices.sqlite`，发送方已经去过重。
     public enum Kind { Local, Remote }
@@ -88,6 +89,7 @@ public sealed class UsageRollup
                 quarter INTEGER NOT NULL, device TEXT NOT NULL, source TEXT NOT NULL, n INTEGER NOT NULL,
                 model TEXT, project TEXT, syncable INTEGER NOT NULL, requests INTEGER NOT NULL,
                 input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cost REAL NOT NULL, unpriced INTEGER NOT NULL,
+                channel TEXT, timed_output INTEGER NOT NULL, generation_ms INTEGER NOT NULL,
                 PRIMARY KEY (quarter, device, source, n)
             ) WITHOUT ROWID;
             CREATE TABLE {schema}.usage_dirty (device TEXT NOT NULL, source TEXT NOT NULL, quarter INTEGER NOT NULL, PRIMARY KEY (device, source, quarter)) WITHOUT ROWID;
@@ -118,11 +120,11 @@ public sealed class UsageRollup
     /// 从明细重算这一刻钟。在写事务里调用。
     public void Recompute(Item item)
     {
-        Dictionary<(string? Model, string? Project, bool Syncable), (int Requests, UsageTotals Totals)> cells = [];
+        Dictionary<(string? Model, string? Project, string? Channel, bool Syncable), (int Requests, UsageTotals Totals)> cells = [];
         ReadEvents(item, e =>
         {
             var totals = UsagePricing.Totals(e);
-            var key = (e.Model, e.Project, kind == Kind.Remote || new SyncUsageRow("", e.Id, e.Ts, e.Model, e.Input, e.Output, e.CacheRead, e.CacheWrite5m, e.CacheWrite1h).IsValid);
+            var key = (e.Model, e.Project, e.Channel, kind == Kind.Remote || SyncUsageRow.Of("", e).IsValid);
             var cell = cells.GetValueOrDefault(key);
             cells[key] = (cell.Requests + 1, cell.Totals + totals);
         });
@@ -133,9 +135,9 @@ public sealed class UsageRollup
         {
             var t = cell.Totals;
             db.Run($"""
-                INSERT INTO {schema}.usage_quarters VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
+                INSERT INTO {schema}.usage_quarters VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
                 """,
-                [.. place, n++, key.Model, key.Project, key.Syncable ? 1 : 0, cell.Requests, t.Input, t.Output, t.CacheRead, t.CacheWrite, t.Cost, t.Unpriced]);
+                [.. place, n++, key.Model, key.Project, key.Syncable ? 1 : 0, cell.Requests, t.Input, t.Output, t.CacheRead, t.CacheWrite, t.Cost, t.Unpriced, key.Channel, t.TimedOutput, t.GenerationMs]);
         }
         db.Run($"DELETE FROM {schema}.usage_dirty WHERE device=?1 AND source=?2 AND quarter=?3", item.Device, item.Source, item.Quarter);
     }
@@ -146,17 +148,17 @@ public sealed class UsageRollup
         var range = new object?[] { item.Quarter * Quarter, (item.Quarter + 1) * Quarter, item.Source };
         if (kind == Kind.Local)
             foreach (var e in db.Rows($"""
-                SELECT event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, project
+                SELECT event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, project, channel, generation_ms
                 FROM {schema}.usage_events e INDEXED BY usage_events_ts WHERE ts >= ?1 AND ts < ?2 AND source = ?3 AND NOT {IsLoser}
                 """, r => new UsageEvent(r.GetString(0), r.GetInt64(1), "", UsageProject.Root(r.Text(8)), r.Text(2), null,
-                    r.GetInt64(3), r.GetInt64(4), null, r.GetInt64(5), r.GetInt64(6), r.GetInt64(7)), range))
+                    r.GetInt64(3), r.GetInt64(4), null, r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.Text(9), r.Whole(10)), range))
                 body(e);
         else
             foreach (var e in db.Rows($"""
-                SELECT event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h
+                SELECT event_id, ts, model, input, output, cache_read, cache_write_5m, cache_write_1h, channel, generation_ms
                 FROM {schema}.usage INDEXED BY usage_ts WHERE ts >= ?1 AND ts < ?2 AND source = ?3 AND device = ?4
                 """, r => new UsageEvent(r.GetString(0), r.GetInt64(1), "", null, r.Text(2), null,
-                    r.GetInt64(3), r.GetInt64(4), null, r.GetInt64(5), r.GetInt64(6), r.GetInt64(7)), [.. range, item.Device]))
+                    r.GetInt64(3), r.GetInt64(4), null, r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.Text(8), r.Whole(9)), [.. range, item.Device]))
                 body(e);
     }
 }

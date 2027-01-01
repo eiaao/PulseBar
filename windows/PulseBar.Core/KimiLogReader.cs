@@ -13,7 +13,7 @@ static class KimiLogReader
     {
         /// 用量记录写的是用户配置里的名字（别名）。这里是认出来的型号；别名改指别的型号后，只影响以后的用量。
         public Dictionary<string, string> Models { get; set; } = [];
-        /// 最近一次对话请求。它的型号写在后面的 `step.end` 里，可能要到下一轮才读到。
+        /// 最近一次对话请求。它的型号和生成耗时写在后面的 `step.end` 里，可能要到下一轮才读到。
         public Request? Waiting { get; set; }
     }
 
@@ -21,10 +21,10 @@ static class KimiLogReader
     {
         var session = Path.GetFullPath(Path.Combine(log.Path, "..", "..", ".."));
         var project = Project(Path.Combine(session, "state.json"));
-        UsageEvent Event(Request r, State state) => new(RequestId(r.Time, r.Usage), r.Time, Path.GetFileName(session), project,
+        UsageEvent Event(Request r, State state, double? ms = null) => new(RequestId(r.Time, r.Usage), r.Time, Path.GetFileName(session), project,
             // 登录后自带的型号都以 kimi-code/ 开头。
             state.Models.GetValueOrDefault(r.Model) ?? (r.Model.StartsWith("kimi-code/") ? r.Model[10..] : r.Model), null,
-            r.Usage.Input, r.Usage.Output, null, r.Usage.CacheRead, r.Usage.CacheWrite, 0);
+            r.Usage.Input, r.Usage.Output, null, r.Usage.CacheRead, r.Usage.CacheWrite, 0, GenerationMs: GenerationTime.Checked(ms, r.Usage.Output));
         return JsonlReader.Read<State>(log, previous, line => line.IndexOf("\"usage.record\""u8) >= 0 || line.IndexOf("\"step.end\""u8) >= 0 || line.IndexOf("\"llm.request\""u8) >= 0, (row, state) =>
         {
             switch (row.Need("type"))
@@ -39,11 +39,12 @@ static class KimiLogReader
                     return Event(request, state);
                 case "context.append_loop_event":
                     // 对话里的一步结束。2.10 起带型号；用量和这次请求的 `usage.record` 完全相同。
+                    // 耗时取收到第一个 token 到收完的，不用 `llmServerDecodeMs`：它扣掉了本机处理的时间，会偏快。
                     var step = row.Get("event") ?? throw new FormatException("event");
-                    if (step.Need("type") != "step.end" || step.Str("model") is not { } actual || step.Get("usage") is not { } used || state.Waiting is not { } last || Tokens(used) != last.Usage) break;
-                    state.Models[last.Model] = actual;
+                    if (step.Need("type") != "step.end" || step.Get("usage") is not { } used || state.Waiting is not { } last || Tokens(used) != last.Usage) break;
+                    if (step.Str("model") is { } actual) state.Models[last.Model] = actual;
                     state.Waiting = null;
-                    return Event(last, state); // 同一个请求 ID，换掉刚才那条的型号
+                    return Event(last, state, step.Num("llmStreamDurationMs")); // 同一个请求 ID，换掉刚才那条
             }
             return null;
         });

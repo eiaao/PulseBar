@@ -191,7 +191,7 @@ public sealed record ProviderInfo(string Id, string Name, string Brand, Provider
     {
         var name = context.Source.Info.Name;
         try { return await context.Source.Info.Fetch(context); }
-        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException)
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or OverflowException)
         { throw Changed(Msg.Of("error.payload", ("what", Msg.Of("provider.payload.usage", ("provider", name))), ("problem", Problem(e)))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new ProviderException(Msg.From(e)); }
     }
@@ -397,10 +397,10 @@ static partial class ClaudeProvider
         List<Msg> notes = [];
         var readAt = previous?.ResetsReadAt;
         if (rejected) notes.Add(Msg.Of("provider.claude.resetsRejected"));
-        else if (usage.Get("cedar_ember") is { } cedar)
+        else if (usage.Get("cedar_ember") is { } cedar && cedar.Bool("eligible") is { } eligible)
         {
             (resets, readAt) = (Resets(cedar, now), now);
-            if (cedar.Bool("eligible") != true) notes.Add(Msg.Of("provider.claude.resetsIneligible", ("reason", cedar.Str("ineligible_reason") is { } r ? (Msg)r : Msg.Of("error.noReason"))));
+            if (!eligible) notes.Add(Msg.Of("provider.claude.resetsIneligible", ("reason", cedar.Str("ineligible_reason") is { } r ? (Msg)r : Msg.Of("error.noReason"))));
         }
         else notes.Add(Msg.Of("provider.claude.resetsMissing"));
         return snapshot with { Resets = resets, Notes = notes, ResetsFetchedAt = now, ResetsReadAt = readAt };
@@ -487,10 +487,10 @@ static class CodexProvider
     public static DateTimeOffset? Expiry(JsonElement list) => list.Items("credits").Where(x => x.Str("status") is null or "available")
         .Select(x => Parse.Epoch(x.Num("expires_at")) ?? (x.Get("expires_at") is { ValueKind: JsonValueKind.String } s ? Parse.Iso(s.GetString()) : null)).Min();
 
-    public static ProviderSnapshot Usage(JsonElement usage)
+    public static ProviderSnapshot Usage(JsonElement usage, DateTimeOffset? readAt = null)
     {
         var plan = usage.Str("plan_type");
-        var now = DateTimeOffset.Now;
+        var now = readAt ?? DateTimeOffset.Now;
         var snapshot = new ProviderSnapshot(plan?.ToUpperInvariant(), now);
         void Add(JsonElement? window, string id, Msg? pool, double fallback)
         {
@@ -516,8 +516,11 @@ static class CodexProvider
         if (usage.Get("credits") is { } credits)
         {
             if (credits.Bool("unlimited") == true) snapshot.Balances.Add(new("Credits", Msg.Of("provider.codex.creditsUnlimited"), null));
-            else if (credits.Bool("has_credits") == true && credits.Num("balance") is { } balance)
+            else if (credits.Bool("has_credits") == true && credits.DecimalValue("balance") is { } balance)
+            {
+                snapshot.QuotaBalances.Add(new("total", "credits", balance));
                 snapshot.Balances.Add(new("Credits", Math.Floor(balance).ToString("N0", CultureInfo.InvariantCulture), Msg.Of("provider.codex.creditsDetail")));
+            }
         }
         return snapshot;
     }
@@ -902,9 +905,18 @@ static partial class KeyProviders
             (null, { } g) => Msg.Of("provider.deepseek.granted", ("amount", Amount(g))),
             _ => null,
         };
+        // 脚本可分别查询每个币种的总额和已知分项。缺项不倒算，也不把总额再记一遍花费。
+        List<QuotaBalance> balances = [];
+        foreach (var info in infos)
+        {
+            balances.Add(new("total", info.Currency, info.Total));
+            if (info.Paid is { } paid) balances.Add(new("topped_up", info.Currency, paid));
+            if (info.Granted is { } granted) balances.Add(new("granted", info.Currency, granted));
+        }
         return new(null, now)
         {
             Balances = [new(Msg.Of("provider.deepseek.balance"), Amount(pick.Total), detail)],
+            QuotaBalances = balances,
             // 充值和赠送分开记；接口没拆开时只记总额。
             Amounts = [.. infos.SelectMany(i => i is { Paid: { } p, Granted: { } g } ? new BalanceAmount[] { new(i.Currency, "topped_up", (double)p), new(i.Currency, "granted", (double)g) } : [new(i.Currency, "total", (double)i.Total)])],
             Notes = root.Bool("is_available") == false ? [Msg.Of("provider.deepseek.unavailable")] : [],

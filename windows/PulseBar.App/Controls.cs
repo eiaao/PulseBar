@@ -128,15 +128,17 @@ static class Controls
         return button;
     }
 
-    /// 在按钮下面列出各项，`atPointer` 时在鼠标的位置（右键菜单）；`selected` 小于 0 时不留打勾的位置。
-    public static void Drop(FrameworkElement button, IReadOnlyList<string> items, int selected, Action<int> select, double size, bool atPointer = false)
+    /// 在按钮下面列出各项，`atPointer` 时在鼠标的位置（右键菜单）；`selected` 小于 0 时不留打勾的位置；可以选好几项的用 `on` 说明哪些已选。
+    public static void Drop(FrameworkElement button, IReadOnlyList<string> items, int selected, Action<int> select, double size, bool atPointer = false, Func<int, bool>? on = null)
     {
         var popup = new Popup { PlacementTarget = button, Placement = atPointer ? PlacementMode.MousePoint : PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true, VerticalOffset = atPointer ? 0 : 3 };
         var rows = items.Select((item, i) =>
         {
-            var row = UI.Button(UI.Box(UI.H(7, selected < 0 ? null : new Border { Width = 10, Child = i == selected ? UI.Text("✓", size, Theme.Cyan, FontWeights.Bold) : null }, UI.Text(item, size, Theme.TextPrimary, i == selected ? FontWeights.SemiBold : null)),
-                i == selected ? Theme.Ink(0.06) : Colors.Transparent, new(7, 3.5, 12, 4.5), 5), () => { popup.IsOpen = false; select(i); });
+            var ticked = on?.Invoke(i) ?? i == selected;
+            var row = UI.Button(UI.Box(UI.H(7, selected < 0 && on is null ? null : new Border { Width = 10, Child = ticked ? UI.Text("✓", size, Theme.Cyan, FontWeights.Bold) : null }, UI.Text(item, size, Theme.TextPrimary, ticked ? FontWeights.SemiBold : null)),
+                ticked ? Theme.Ink(0.06) : Colors.Transparent, new(7, 3.5, 12, 4.5), 5), () => { popup.IsOpen = false; select(i); });
             AutomationProperties.SetName(row, item);
+            if (on is not null) AutomationProperties.SetItemStatus(row, ticked ? "✓" : "");
             return (UIElement)row;
         }).ToArray();
         var list = UI.Scroll(UI.V(1, rows));
