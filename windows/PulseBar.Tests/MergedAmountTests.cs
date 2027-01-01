@@ -66,7 +66,7 @@ public sealed class MergedAmountTests : ChineseTests
         var peer = local with { FetchedAt = now.AddSeconds(-30) };
         var card = Merge("deepseek", local, peer);
         Assert.Contains("total=3.45 USD", Query(Export(card), "--text").Output);
-        Assert.Equal((1, "deepseek-1 unknown=amount_scope age=30s"), Query(Export(card, false), "--text"));
+        Assert.Equal((1, "deepseek-1 unknown=amount_scope age=30s machine=mac-531bf1"), Query(Export(card, false), "--text"));
         foreach (var blocked in new[] {
             Merge("deepseek", local with { AccountKey = "other" }, peer),
             Merge("deepseek", local with { AccountKey = null }, peer with { AccountKey = null }),
@@ -76,11 +76,11 @@ public sealed class MergedAmountTests : ChineseTests
         {
             var raw = Export(blocked);
             Assert.DoesNotContain("3.45", raw);
-            Assert.Equal((1, "deepseek-1 unknown=remote_amounts age=30s"), Query(raw, "--text"));
+            Assert.Equal((1, "deepseek-1 unknown=remote_amounts age=30s machine=mac-531bf1"), Query(raw, "--text"));
             Assert.Contains("\"unknownReason\":\"remote_amounts\"", Query(raw, "--json").Output);
         }
         var failed = Merge("deepseek", local, peer, remoteError: SyncFailure.Network);
-        Assert.Equal((1, "deepseek-1 error=network age=30s"), Query(Export(failed), "--text"));
+        Assert.Equal((1, "deepseek-1 error=network age=30s machine=mac-531bf1"), Query(Export(failed), "--text"));
     }
 
     [Fact] public void KeepSeparateClocksWhenOnlyThePeerHasTheWeeklyWindow()
@@ -94,18 +94,63 @@ public sealed class MergedAmountTests : ChineseTests
         string Split(ProviderSnapshot mine, ProviderSnapshot remote) => Export(Merge("codex", mine, remote), lag: 10);
         var raw = Split(local, peer);
         Assert.DoesNotContain("\"balances\"", raw);
-        Assert.Equal((0, "codex-1 left week=28% credits=<0.01 credits_age=3m40s age=45s"), Query(raw, "--text"));
+        Assert.Equal((0, "codex-1 left week=28% credits=<0.01 credits_age=3m40s credits_machine=local age=45s machine=mac-531bf1"), Query(raw, "--text"));
         var sub = J(Query(raw, "--json").Output).Items("subscriptions").Single();
         var credit = sub.Items("balances").Single();
         Assert.Equal(0.003m, credit.GetProperty("value").GetDecimal());
         Assert.Equal(local.FetchedAt.UtcDateTime, credit.GetProperty("readAt").GetDateTime());
         Assert.Equal(peer.FetchedAt.UtcDateTime, sub.GetProperty("readAt").GetDateTime());
         var old = Split(local with { FetchedAt = now.AddSeconds(-1201) }, peer);
-        Assert.Equal((1, "codex-1 partial left week=28% credits=stale credits_age=20m1s age=45s"), Query(old, "--text"));
+        Assert.Equal((1, "codex-1 partial left week=28% credits=stale credits_age=20m1s credits_machine=local age=45s machine=mac-531bf1"), Query(old, "--text"));
         Assert.Contains("\"value\":null", Query(old, "--json").Output);
         var reset = Split(local, peer with { Windows = [peer.Windows[0] with { ResetsAt = now }] });
-        Assert.Equal((1, "codex-1 partial week=stale reset=passed credits=<0.01 credits_age=3m40s age=45s"), Query(reset, "--text"));
+        Assert.Equal((1, "codex-1 partial week=stale reset=passed credits=<0.01 credits_age=3m40s credits_machine=local age=45s machine=mac-531bf1"), Query(reset, "--text"));
         Assert.Contains("\"remainingPercent\":null", Query(reset, "--json").Output);
         Assert.DoesNotContain("localCredits", Export(Merge("codex", local, peer), false));
+    }
+
+    [Fact] public void MachineIdentityFollowsTheSelectedReading()
+    {
+        var (mine, mac) = (SyncId.Machine("windows", "me"), SyncId.Machine("macos", "peer"));
+        JsonElement Source(string raw) => J(raw).Items("sources").Single();
+
+        // 远端胜出：窗口来自远端，标那台；设备号和设备名都不进快照。
+        var weekly = new ProviderSnapshot(null, now.AddSeconds(-220)) { AccountKey = "same",
+            Windows = [new("weekly", Msg.Of("window.weekly"), 55, null, 604800)] };
+        var remote = Export(Merge("claude", weekly, weekly with { FetchedAt = now.AddSeconds(-30) }));
+        Assert.Equal(mac, Source(remote).GetProperty("machine").GetProperty("id").GetString());
+        Assert.False(Source(remote).GetProperty("machine").GetProperty("local").GetBoolean());
+        Assert.DoesNotContain("peer", remote);
+        Assert.Equal((0, $"claude-1 left week=45% age=30s machine={mac}"), Query(remote, "--text"));
+        Assert.Contains($"read 30s ago  on {mac}", Query(remote).Output);
+
+        // 远端较新但整条改用本机金额：标本机。
+        var amounts = new ProviderSnapshot(null, now.AddSeconds(-220)) { AccountKey = "same", QuotaBalances = [new("total", "USD", 3.45m)] };
+        var local = Export(Merge("deepseek", amounts, amounts with { FetchedAt = now.AddSeconds(-30) }));
+        Assert.Equal((mine, true), (Source(local).GetProperty("machine").GetProperty("id").GetString(),
+            Source(local).GetProperty("machine").GetProperty("local").GetBoolean()));
+        Assert.Equal((0, "deepseek-1 total=3.45 USD age=3m40s machine=local"), Query(local, "--text"));
+
+        // 窗口用远端、积分用本机：订阅标远端，积分标本机。
+        var fiveHours = new ProviderSnapshot(null, now.AddSeconds(-220)) { AccountKey = "same",
+            Windows = [new("primary", Msg.Of("window.fiveHour"), 9, null, 18000)], QuotaBalances = [new("total", "credits", 0.003m)] };
+        var split = Export(Merge("codex", fiveHours,
+            fiveHours with { FetchedAt = now.AddSeconds(-45), Windows = [new("primary", Msg.Of("window.weekly"), 72, null, 604800)] }));
+        Assert.Equal(mac, Source(split).GetProperty("machine").GetProperty("id").GetString());
+        var credits = Source(split).GetProperty("localCredits").GetProperty("machine");
+        Assert.Equal((mine, true), (credits.GetProperty("id").GetString(), credits.GetProperty("local").GetBoolean()));
+        Assert.Equal((0, $"codex-1 left week=28% credits=<0.01 credits_age=3m40s credits_machine=local age=45s machine={mac}"),
+            Query(split, "--text"));
+        Assert.Contains("(3m40s ago on this machine)", Query(split).Output);
+
+        // 都没有读数、只有远端报错：标远端。
+        SyncState remoteState = new(null, [new("b", "codex", "", "same", null, [], SyncFailure.Auth, null)], []);
+        var error = new QuotaMerger("me", "PC",
+            [new("peer", "private", null, "macos", "1", null, 0, null, SyncJson.State(JsonSerializer.Serialize(remoteState, SyncJson.Options)))],
+            new Dictionary<string, SyncLink> { ["peer"] = new(SyncLinkState.Online) }, new Dictionary<SyncMember, string>(), now)
+            .Entries([], new Dictionary<string, List<string>>()).Single();
+        var failing = Export(error);
+        Assert.Equal(mac, Source(failing).GetProperty("machine").GetProperty("id").GetString());
+        Assert.Equal((1, $"codex-1 error=auth age=unknown machine={mac}"), Query(failing, "--text"));
     }
 }

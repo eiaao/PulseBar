@@ -17,6 +17,15 @@ public sealed class StatusExportTests : ChineseTests
         Assert.Equal(3, exported.Windows.Single().Remaining);
         Assert.Equal(now.ToUnixTimeSeconds(), exported.ReadAt);
         Assert.Equal(SyncFailure.Network, exported.Error);
+        // 远端胜出、错误也来自远端：读数和错误都标那台。
+        Assert.False(exported.Machine!.Local);
+    }
+
+    [Fact] public void LocalSourcesCarryTheLocalMachine()
+    {
+        var machine = J(Export("codex", new(null, now))).Items("sources").Single().GetProperty("machine");
+        Assert.Equal("windows-d1bc04", machine.GetProperty("id").GetString());
+        Assert.True(machine.GetProperty("local").GetBoolean());
     }
 
     [Fact] public void NeverDeleteAnUnownedFile()
@@ -275,13 +284,13 @@ public sealed class StatusExportTests : ChineseTests
               {"currency":"CNY","total_balance":"0","topped_up_balance":"0","granted_balance":"0"}]}
             """), now);
         var text = QuotaCommandTests.Query(Export("deepseek", snapshot), "--text");
-        Assert.Equal((0, "deepseek-1 total=0 CNY topped_up=0 CNY granted=0 CNY total=12.5 USD topped_up=10 USD age=0s"), text);
+        Assert.Equal((0, "deepseek-1 total=0 CNY topped_up=0 CNY granted=0 CNY total=12.5 USD topped_up=10 USD age=0s machine=local"), text);
         Assert.Equal(["CNY:topped_up", "CNY:granted", "USD:total"], snapshot.Amounts.Select(a => $"{a.Currency}:{a.Kind}"));
         Assert.DoesNotContain("balances", Export("deepseek", snapshot, false));
 
         // 旧缓存里记账用的分项和显示文字都不能用来补导出字段。
         var old = snapshot with { QuotaBalances = [new("total", "USD", 12.50m)] };
-        Assert.Equal("deepseek-1 total=12.5 USD age=0s", QuotaCommandTests.Query(Export("deepseek", old), "--text").Output);
+        Assert.Equal("deepseek-1 total=12.5 USD age=0s machine=local", QuotaCommandTests.Query(Export("deepseek", old), "--text").Output);
     }
 
     [Theory]
@@ -359,8 +368,8 @@ public sealed class StatusExportTests : ChineseTests
         var restricted = Export("codex", s, false);
         Assert.DoesNotContain("753.82", restricted);
         Assert.DoesNotContain("balances", restricted);
-        Assert.Equal((1, "codex-1 partial=amount_scope left 5h=77% age=0s"), QuotaCommandTests.Query(restricted, "--text"));
-        Assert.Equal((0, "codex-1 left 5h=77% credits=753.82 age=0s"), QuotaCommandTests.Query(Export("codex", s), "--text"));
+        Assert.Equal((1, "codex-1 partial=amount_scope left 5h=77% age=0s machine=local"), QuotaCommandTests.Query(restricted, "--text"));
+        Assert.Equal((0, "codex-1 left 5h=77% credits=753.82 age=0s machine=local"), QuotaCommandTests.Query(Export("codex", s), "--text"));
         string? Reason(ProviderSnapshot snapshot, bool allow = true) =>
             J(Export("codex", snapshot, allow)).Items("sources").Single().Str("partialReason");
         var withNote = s with { Notes = [Msg.Of("provider.credit.expiryUnreadable", ("reason", "private"))] };

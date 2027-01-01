@@ -9,8 +9,11 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
 {
     public bool ResultScoped => true;
     public sealed record Source(string Id, string Provider, string Name, long? ReadAt, SyncFailure? Error, List<Window> Windows,
-        bool Partial, bool? LastKnown, List<Amount>? Balances, string? PartialReason = null, LocalCredits? LocalCredits = null);
-    public sealed record LocalCredits(long ReadAt, decimal Value);
+        bool Partial, bool? LastKnown, List<Amount>? Balances, string? PartialReason = null, LocalCredits? LocalCredits = null,
+        Machine? Machine = null);
+    public sealed record LocalCredits(long ReadAt, decimal Value, Machine? Machine = null);
+    /// 匿名机器号：`Id` 按系统前缀加设备 ID 的哈希得出，`Local` 是否为写出这份快照的本机。
+    public sealed record Machine(string Id, bool Local);
     public sealed record Window(string Id, string Name, int Remaining, long? ResetsAt, string? Period, long? ExpiresAt, bool? Measured);
     public sealed record Amount(string Kind, string Unit, decimal Value, long? ResetsAt, long? ExpiresAt);
     public sealed record TodayUsage(string Date, long Tokens, long ReadAt);
@@ -34,15 +37,17 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
         bool unlimited = provider.Id == "codex" && s?.Balances is [{ Value.Key: "provider.codex.creditsUnlimited" }];
         var local = remote && !unlimited && e.State.Error == null ? LocalAmounts(e, now) : null;
         LocalCredits? credits = null;
+        bool localReading = false;
         if (includeBalances && local != null && s != null)
         {
             // 尽量整条取本机结果。缺有效窗口时只另记积分，旧版命令不会误用远端时间。
             if (provider.Id == "codex" && !CoversWindows(local, s.Windows, now))
-                credits = new(local.FetchedAt.ToUnixTimeSeconds(), local.QuotaBalances[0].Value);
+                credits = new(local.FetchedAt.ToUnixTimeSeconds(), local.QuotaBalances[0].Value, new(SyncId.Machine("windows", me), true));
             else
             {
                 s = local;
                 remote = false;
+                localReading = true;
             }
         }
         List<QuotaBalance> known = local?.QuotaBalances ?? (remote ? null : s?.QuotaBalances) ?? [];
@@ -55,11 +60,16 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
         // 保留原始顺序与期限，让离线命令在查询时重新判断时效。
         var windows = s?.Windows ?? [];
         var reason = Omission();
+        // 来源机器：读数或所示错误来自哪台。本机读数是本机，远端的结果或错误用那台，都没有时纯远端卡用第一台成员。
+        var origin = e.Merged is { } merged && !localReading
+            ? merged.ResultDevice ?? merged.ErrorDevice ?? (s == null && merged.Devices.All(d => !d.IsLocal) ? merged.Devices[0] : null)
+            : null;
 
         return new(SyncId.Source(me, e.Id), provider.Id, provider.Name, s?.FetchedAt.ToUnixTimeSeconds(),
             e.State.Error is null ? null : e.State.Failure ?? SyncFailure.Other, [.. windows.Select(w => ExportWindow(provider.Id, w))],
             reason != null, remote && e.Merged?.IsStale == true ? true : null, credits == null && amounts.Count > 0 ? amounts : null,
-            e.State.Error == null ? reason : null, credits);
+            e.State.Error == null ? reason : null, credits,
+            origin is { } of ? new(SyncId.Machine(of.Os, of.Id), false) : new(SyncId.Machine("windows", me), true));
 
         string? Omission()
         {

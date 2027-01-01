@@ -66,7 +66,8 @@ sealed partial class SettingsWindow
         var state = link switch { null => t("devices.offline"), { State: SyncLinkState.Online } => t("devices.online"), { Problem: { } problem } => problem.Text, _ => t("devices.connecting") };
         var clock = Math.Abs(d.ClockOffset) > 300 ? Warning(t("devices.clock", ("count", Math.Round(Math.Abs(d.ClockOffset) / 60)))) : null;
         return UI.Between(Titled(Origin.Icon(d.Os), link?.State == SyncLinkState.Online ? Theme.Emerald : Theme.TextMuted, UI.Text(d.Title, 13, Theme.TextPrimary, FontWeights.Medium),
-                Wrap(UI.Text($"{state} · {UI.Ago(d.SyncedAt, DateTimeOffset.Now)}", 11, Theme.TextSecondary)), clock),
+                // 匿名机器号跟着设备名走，命令行里认机器不用设备名。
+                Wrap(UI.Text($"{state} · {SyncId.Machine(d.Os, d.Id)} · {UI.Ago(d.SyncedAt, DateTimeOffset.Now)}", 11, Theme.TextSecondary)), clock),
             More((t("devices.rename"), () => EnterAlias(d)),
                 (t("common.remove"), () => Sheets.Confirm(this, t("devices.removeTitle", ("device", d.Title)), t("devices.removeDetail"), t("common.remove"), () => Attempt(() => this.state.Sync.Remove(d.Id))))), 12);
     }

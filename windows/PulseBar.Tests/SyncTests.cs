@@ -43,6 +43,16 @@ public sealed class SyncTests : ChineseTests
         Eq("本机", SyncId.ThisDevice().Length, 32);
     }
 
+    /// 匿名机器号的两端校验向量：同一设备 ID 在 macOS 和 Windows 上算出同一个号。
+    [Fact] public void MachineIdsMatchAcrossPlatforms()
+    {
+        const string device = "6a05d08bcf5314ca0dda8650ec7e8d32";
+        Eq("Mac", SyncId.Machine("macos", device), "mac-9abb8e");
+        Eq("Windows", SyncId.Machine("windows", device), "windows-9abb8e");
+        Eq("其他系统", SyncId.Machine("linux", device), "device-9abb8e");
+        Eq("设备参与哈希", SyncId.Machine("macos", "other"), "mac-663a80");
+    }
+
     [Fact] public void ChannelMatchesTheSamples()
     {
         var f = Fixture("channel");

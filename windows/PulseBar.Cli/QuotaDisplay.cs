@@ -19,6 +19,11 @@ sealed partial record Subscription
 
     static string CreditAge(DateTime readAt, DateTime now) => Duration(readAt <= now ? (long)(now - readAt).TotalSeconds : null);
 
+    /// 本机写 local，其余用匿名机器号；旧快照没有它。
+    internal static string Where(Machine? machine) => machine is { } m ? m.Local ? "local" : m.Id : "unknown";
+    /// 报告里的写法：本机写 this machine，其余用匿名机器号；旧快照没有它。
+    internal static string Place(Machine? machine) => machine == null ? "unknown machine" : machine.Local ? "this machine" : machine.Id;
+
     public string Text(DateTime now)
     {
         List<string> words = [Id];
@@ -35,9 +40,11 @@ sealed partial record Subscription
             var key = Service.AmountKey(b);
             words.Add($"{key}={Value(b, compact: true)}" + (key == "credits" ? "" : " " + b.Unit));
             if (b.ReadAt is { } at) words.Add("credits_age=" + CreditAge(at, now));
+            if (b.Machine is { } m) words.Add("credits_machine=" + Where(m));
             words.AddRange(Timing(now, b.ResetsAt, b.ExpiresAt, compact: true));
         }
         words.Add("age=" + Duration(AgeSeconds));
+        words.Add("machine=" + Where(Machine));
         return string.Join(' ', words);
     }
 
@@ -58,7 +65,7 @@ sealed partial record Subscription
                 else
                 {
                     header.Add($"{Value(b, compact: false)} credits");
-                    if (b.ReadAt is { } at) header.Add($"({CreditAge(at, display.Now)} ago)");
+                    if (b.ReadAt is { } at) header.Add($"({CreditAge(at, display.Now)} ago on {Place(b.Machine)})");
                 }
             }
             else
@@ -70,6 +77,8 @@ sealed partial record Subscription
         }
         var subject = Balances.FirstOrDefault()?.ReadAt == null ? "" : "windows ";
         header.Add(subject + (AgeSeconds is null ? "read time unknown" : $"read {Duration(AgeSeconds)} ago"));
+        // 单独成段，窄终端按它自己的宽度折行。
+        header.Add("on " + Place(Machine));
         yield return display.Group(header, Status);
         if (creditStatus != null) yield return display.Row("Credits", "Credits".Length, creditStatus, null, null, gap: 2);
 

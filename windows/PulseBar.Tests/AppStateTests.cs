@@ -68,7 +68,7 @@ public sealed class AppStateTests : ChineseTests
         foreach (var secret in new[] { "someone", "example.com", "secret-key", "MAX" }) Assert.DoesNotContain(secret, text);
         Assert.True(JsonElement.DeepEquals(J($$"""
             {"version":1,"resultScoped":true,"writtenAt":1797830000,"today":{"date":"2026-12-21","tokens":12,"readAt":1797829990},
-             "sources":[{"id":"{{SyncId.Source("me", source.Id)}}","provider":"claude","name":"Claude","readAt":1797000000,"error":"setup","partial":true,"windows":[{"id":"5h","period":"5h","name":"5h","remaining":63,"resetsAt":1797007200}]}]}
+             "sources":[{"id":"{{SyncId.Source("me", source.Id)}}","provider":"claude","name":"Claude","readAt":1797000000,"error":"setup","partial":true,"machine":{"id":"windows-d1bc04","local":true},"windows":[{"id":"5h","period":"5h","name":"5h","remaining":63,"resetsAt":1797007200}]}]}
             """), J(text)), text);
         // 这次启动还没统计完，不能把不完整的数当成今日用量。
         Assert.DoesNotContain("today", Text(null));

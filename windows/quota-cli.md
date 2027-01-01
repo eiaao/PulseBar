@@ -36,13 +36,15 @@ The default view groups readings by anonymous subscription. Codex credits appear
 **Agents: prefer --text to reduce token use.** Each anonymous subscription gets one English line. Multiple accounts keep export order. The IDs are meaningful within one snapshot only. The provider filter accepts lowercase ASCII letters and digits. Unrecognized services appear as `other`. For programmatic use choose `--json`, with fixed English keys, UTC timestamps and explicit nulls. The two flags are mutually exclusive.
 
 ```text
-codex-1 left 5h=86% reset=4h32m credits=12345.22 age=38s
-codex-2 partial=amount_scope left 5h=77% age=42s
-minimax-1 left pool1-5h=83% pool2-day=61% pool2-week=19% pool1-week=37% age=38s
-deepseek-1 total=12.5 USD topped_up=10 USD granted=2.5 USD age=38s
+codex-1 left 5h=86% reset=4h32m credits=12345.22 age=38s machine=local
+codex-2 partial=amount_scope left 5h=77% age=42s machine=mac-9abb8e
+minimax-1 left pool1-5h=83% pool2-day=61% pool2-week=19% pool1-week=37% age=38s machine=local
+deepseek-1 total=12.5 USD topped_up=10 USD granted=2.5 USD age=38s machine=windows-7c2e1f
 ```
 
 `left` means remaining quota. The first subscription was last read successfully 38 seconds ago. Its five-hour window resets in 4 hours 32 minutes. `expires` gives the time until expiry. The default view shows when PulseBar wrote the snapshot separately. Missing amounts are omitted. An explicit zero remains visible.
+
+`machine` marks the machine that provided the reading or error: `local` for this machine, an anonymous id otherwise, and `machine=unknown` in snapshots written before the field existed. The default view writes `on this machine` or `on <id>` on the title line. Settings → Devices shows each machine's anonymous id next to its name for comparison. In JSON v1, `subscriptions[].machine` is `{"id": "...", "local": true|false}` or `null` in old snapshots. A malformed id fails validation with exit 4.
 
 | Exit | Meaning | Stream |
 | --- | --- | --- |
@@ -59,7 +61,7 @@ Both text views round valid Codex credit totals to at most two decimal places. T
 
 When a synced card selects another computer, PulseBar can still export a complete local Codex or DeepSeek reading. Both reads must have succeeded, the account must match, and the local amounts must be authorized and at most 20 minutes old. The local windows, amounts and read time travel together. The panel keeps its original selection.
 
-If the local Codex reading lacks an active window with the same ID and period, `age` describes the synced windows and `credits_age` describes the local credits. The CLI checks each reading separately. In JSON v1, only those credits have their own `readAt`. Older commands still read the windows.
+If the local Codex reading lacks an active window with the same ID and period, `age` describes the synced windows and `credits_age` describes the local credits. In that case `credits_machine` marks the machine of the credits, `machine` stays on the synced one, and the default view writes for example `(3m0s ago on this machine)`. The CLI checks each reading separately. In JSON v1, only those credits have their own `readAt` and `machine`. Older commands still read the windows.
 
 With `amount_scope`, turn **Write status.json** off and back on only if you want to include amounts. With `remote_amounts`, sync omits numeric amounts and no suitable local reading is available. Codex with valid windows shows `partial=remote_amounts`. DeepSeek without usable items shows `unknown=remote_amounts`. Both exit 1. For empty Codex and DeepSeek results, JSON v1 includes `unknownReason` when the snapshot gives a recognized reason.
 

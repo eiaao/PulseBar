@@ -21,6 +21,9 @@ static class QuotaCommand
           reset=4h32m      This quota window resets in 4 hours 32 minutes.
           expires=2d0h     This plan or balance expires in 2 days.
           snapshot 5s ago  The status file was written 5 seconds ago.
+          machine=local    This reading or error comes from this machine.
+          machine=mac-9abb8e  It comes from the synced machine with this
+                           anonymous id, shown in Settings > Devices.
 
         Examples:
           pulsebar quota
@@ -35,13 +38,17 @@ static class QuotaCommand
     const string Details = """
 
         Example with --text:
-          codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s
-          deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY age=38s
+          codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s machine=local
+          deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY age=38s machine=mac-9abb8e
 
         left means remaining quota. Missing times are unknown. No status means ok.
         DeepSeek totals already include the listed parts of the same currency.
         Codex credits use up to two decimals. Use --json for the exact amount.
         credits_age is the age of local credits when age refers to synced windows.
+        machine marks the machine that provided the reading or error: local for
+        this machine, an anonymous id otherwise (machine=unknown in old snapshots).
+        credits_machine marks the machine of separately read credits.
+        Settings > Devices shows each machine's anonymous id next to its name.
         Missing amounts are not zero. Check individual items and partial reasons.
           partial=reset_credits  Reset credits unavailable, separate from reset times.
           partial=remote_amounts No usable local amount for the synced reading.

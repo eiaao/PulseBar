@@ -108,7 +108,7 @@ public sealed class QuotaCommandTests : ChineseTests
             ("\"partial\":true,\"partialReason\":\"remote_amounts\",", "remote_amounts"),
         })
         {
-            Assert.Equal((1, $"codex-1 partial={expected} left week=0% age=20m0s"), Query(With(flag), "--text"));
+            Assert.Equal((1, $"codex-1 partial={expected} left week=0% age=20m0s machine=unknown"), Query(With(flag), "--text"));
             Assert.DoesNotContain("private", Query(With(flag)).Output);
             Assert.DoesNotContain("partialReason", Query(With(flag), "--json").Output);
         }
@@ -160,7 +160,7 @@ public sealed class QuotaCommandTests : ChineseTests
         var file = FileText.Replace("\"windows\":", """
             "localCredits":{"readAt":1799999980,"value":0},"windows":
             """);
-        Assert.Equal((0, "codex-1 left week=0% credits=0 credits_age=20s age=20m0s"), Query(file, "--text"));
+        Assert.Equal((0, "codex-1 left week=0% credits=0 credits_age=20s age=20m0s machine=unknown"), Query(file, "--text"));
         foreach (var bad in new[] { file.Replace("codex", "deepseek"), file.Replace("\"readAt\":1799999980,", ""),
             file.Replace("\"windows\":", """
                 "balances":[{"kind":"total","unit":"credits","value":1}],"windows":
@@ -170,9 +170,53 @@ public sealed class QuotaCommandTests : ChineseTests
         Assert.Contains("week=unknown credits=unknown", Query(file.Replace("\"resultScoped\":true,", ""), "--text").Output);
     }
 
+    [Fact] public void MachineIdentityMarksTheOriginInEveryView()
+    {
+        string On(string machine) => FileText.Replace("\"partial\":false,", $"\"machine\":{machine},\"partial\":false,");
+        var remote = On("""{"id":"mac-9abb8e","local":false}""");
+        Assert.Equal((0, "codex-1 left week=0% age=20m0s machine=mac-9abb8e"), Query(remote, "--text"));
+        Assert.Equal("""{"id":"mac-9abb8e","local":false}""",
+            J(Query(remote, "--json").Output).Items("subscriptions").Single().GetProperty("machine").GetRawText());
+        Assert.Contains("read 20m0s ago  on mac-9abb8e", Query(remote).Output);
+        Assert.Contains("machine=local", Query(On("""{"id":"windows-d1bc04","local":true}"""), "--text").Output);
+        Assert.Contains("read 20m0s ago  on this machine", Query(On("""{"id":"windows-d1bc04","local":true}""")).Output);
+        // 旧快照没有 machine：三种视图都写明来源未知。
+        Assert.Contains("machine=unknown", Query(FileText, "--text").Output);
+        Assert.Equal("null", J(Query(FileText, "--json").Output).Items("subscriptions").Single().GetProperty("machine").GetRawText());
+        Assert.Contains("on unknown machine", Query(FileText).Output);
+        // 机器号格式不对按损坏快照处理。
+        foreach (var bad in new[] { """{"id":"mac-9abb8e8","local":false}""", """{"id":"Mac-9abb8e","local":false}""",
+            """{"id":"mac-9ABBEF","local":false}""", """{"id":"mac_9abb8e","local":false}""", """{"id":"-9abb8e","local":false}""",
+            """{"id":"mac-9abb8e-extra","local":false}""", """{"id":"mac-9abb8g","local":false}""" })
+            Assert.Equal(4, Query(On(bad)).Code);
+    }
+
+    [Fact] public void SeparateCreditsCarryTheirOwnMachine()
+    {
+        var split = FileText
+            .Replace("\"partial\":false,", "\"machine\":{\"id\":\"mac-9abb8e\",\"local\":false},\"partial\":false,")
+            .Replace("\"windows\":", """
+                "localCredits":{"readAt":1799999980,"value":0,"machine":{"id":"windows-d1bc04","local":true}},"windows":
+                """);
+        Assert.Equal((0, "codex-1 left week=0% credits=0 credits_age=20s credits_machine=local age=20m0s machine=mac-9abb8e"),
+            Query(split, "--text"));
+        Assert.Contains("(20s ago on this machine)", Query(split).Output);
+        var subscription = J(Query(split, "--json").Output).Items("subscriptions").Single();
+        Assert.Equal("mac-9abb8e", subscription.GetProperty("machine").GetProperty("id").GetString());
+        var credit = subscription.Items("balances").Single();
+        Assert.Equal("windows-d1bc04", credit.GetProperty("machine").GetProperty("id").GetString());
+        Assert.True(credit.GetProperty("machine").GetProperty("local").GetBoolean());
+        // 与订阅同一台机器时不标，和 readAt 的单独出现规则对齐。
+        var same = split.Replace("\"id\":\"mac-9abb8e\",\"local\":false", "\"id\":\"windows-d1bc04\",\"local\":true");
+        Assert.DoesNotContain("credits_machine", Query(same, "--text").Output);
+        Assert.False(J(Query(same, "--json").Output).Items("subscriptions").Single().Items("balances").Single().TryGetProperty("machine", out _));
+        // 积分的机器号也校验。
+        Assert.Equal(4, Query(split.Replace("windows-d1bc04", "Windows-d1bc04")).Code);
+    }
+
     [Fact] public void UnknownAndStaleAreDistinct()
     {
-        Assert.Equal((0, "codex-1 left week=0% age=20m0s"), Query(FileText, "--text", "codex"));
+        Assert.Equal((0, "codex-1 left week=0% age=20m0s machine=unknown"), Query(FileText, "--text", "codex"));
         Assert.Contains("week=stale", Query(FileText.Replace("1799998800", "1799998799"), "--text").Output);
         foreach (var file in new[] { FileText.Replace("true", "false"), FileText.Replace("1799998800", "1800000001"),
             FileText.Replace("1800000000", "1800000001"), FileText.Replace("codex", "mimo"), FileText.Replace("codex", "stepfun"),

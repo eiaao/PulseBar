@@ -130,7 +130,7 @@ deepseek-1 total=12.5 USD topped_up=10 USD granted=2.5 USD age=38s
 ### Windows 接入和自测
 
 - `Scripts/build_windows.ps1` 在 GUI 目录下单独发布 `cli/pulsebar.exe`。只把 `cli` 加入 PATH，Windows 不区分 `PulseBar.exe` 与 `pulsebar.exe` 的大小写。`--demo` 和 `--data` 实例不写真实的用户 PATH。
-- `StatusFile.Build` 按添加顺序导出，保留 v1 `today` 和原始百分比。新字段含根 `resultScoped`、来源 `partial`、`partialReason`、`lastKnown`、`balances` 和 `localCredits`、窗口 `period`、`expiresAt` 和 `measured`。可选的 `partialReason` 只在快照中提供原因码，不加入 CLI JSON v1。设置的 `StatusBalances` 单独控制余额授权。余额用原始十进制数，历史趋势数据和界面文字不用于推算可用数值。旧 Ollama 缓存只保留已知另购金额，漏月套餐时降级。
+- `StatusFile.Build` 按添加顺序导出，保留 v1 `today` 和原始百分比。新字段含根 `resultScoped`、来源 `partial`、`partialReason`、`lastKnown`、`balances` 和 `localCredits`、来源与 `localCredits` 的 `machine`、窗口 `period`、`expiresAt` 和 `measured`。`machine` 用 `SyncId.Machine` 的匿名机器号（系统前缀 + 设备 ID 哈希前 6 位），标记实际采用读数或所示错误的来源，`local` 指写出快照的本机；设置 → 设备列表在每台设备旁显示同一编号。CLI 校验 `^[a-z]+-[0-9a-f]{6}$`，不合格式退出 4。可选的 `partialReason` 只在快照中提供原因码，不加入 CLI JSON v1。设置的 `StatusBalances` 单独控制余额授权。余额用原始十进制数，历史趋势数据和界面文字不用于推算可用数值。旧 Ollama 缓存只保留已知另购金额，漏月套餐时降级。
 - `QuotaMerger.Entry` 按 `AccountMerge.Card.Result` 取同一成员的快照、读取时间和错误。卡片编号和排序保持不变。本机“去处理”打开 `MergedQuota.ErrorSource` 指向的来源，远端错误只提示 `ErrorDevice` 对应的设备。总览按本机可处理的来源计数。
 - 常驻和详情使用 `QuotaEntry.Readings(now)`。导出时只从合卡中核对过的 `MergedQuota.LocalReading` 补充金额，单独计时的积分只写入 `localCredits`，不写入 `balances`。已经重置的窗口在界面显示为待刷新，到期的写“已到期”，MiMo 的占位百分比写“不可用”，快照保留原始顺序和时间，CLI 查询时再判断时效。远端读数由 `MergedQuota.ResultDevice` 标识，不从远端展示文字推算余额。
 - 以下测试使用临时目录、替身 PATH 和合成响应。默认读取 `Tests/Fixtures/quota-cli` 中的双端样本。独立验收 Windows 补丁时，设置 `PB_QUOTA_FIXTURES` 指向同一份样本目录（含 `amounts.json` 和 `merged-amounts.json`）。缺少样本目录时，依赖这些文件的测试会跳过。可用 `PB_CLI_SCREENSHOTS` 指定离屏 WPF 截图输出目录。
