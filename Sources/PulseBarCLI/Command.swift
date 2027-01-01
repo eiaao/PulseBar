@@ -31,6 +31,12 @@ enum Command {
       expires=2d0h     This plan or balance expires in 2 days.
       snapshot 5s ago  The status file was written 5 seconds ago.
 
+    Machine fields
+      machine=local           This reading came from the machine that wrote the file.
+      machine=windows-7c2e1f  It came from that paired machine. IDs are anonymous
+                              and stable. Match them to names in Settings > Devices.
+      machine_alias=mac-mini  Optional alias set there. Quoted if it has spaces.
+
     Examples:
       pulsebar quota
       pulsebar quota codex
@@ -44,13 +50,20 @@ enum Command {
     static let details = """
 
     Example with --text:
-      codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s
-      deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY age=38s
+      codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s machine=local
+      deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY age=38s machine=local
+      claude-1 left 5h=91% reset=2h10m age=38s machine=windows-7c2e1f
 
     left means remaining quota. Missing times are unknown. No status means ok.
     DeepSeek totals already include the listed parts of the same currency.
     Codex credits use up to two decimals. Use --json for the exact amount.
-    credits_age is shown when local credits and synced windows were read separately.
+    machine covers every value on the line, including errors, except credits with
+    their own credits_age and credits_machine (read separately from the windows).
+    The default view says "on this machine" or "on windows-7c2e1f", and with an
+    alias "on mf (this machine)" or "on mac-mini (mac-9abb8e)".
+    machine_alias and credits_machine_alias appear only for machines with an alias.
+    Quoted aliases escape \" and \\. Aliases can change, so match on the ID.
+    machine=unknown means the snapshot predates machine IDs.
     Missing amounts are not zero. Check individual items and partial reasons.
       partial=reset_credits  Reset credits unavailable, separate from reset times.
       partial=remote_amounts No usable local amount for the synced reading.

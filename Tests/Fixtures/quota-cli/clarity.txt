@@ -1,8 +1,8 @@
-minimax-1 left pool1-5h=81% pool2-day=66% pool2-week=45% reset=2h0m pool1-week=29% reset=2h0m age=38s
-antigravity-1 left claude-pool-5h=72% gemini-week=63% gemini-5h=91% claude-pool-week=44% argon-week=14% age=38s
-claude-1 partial=reset_credits left 5h=72% week=43% age=38s
-claude-2 partial=unspecified left 5h=86% week=49% age=38s
-minimax-2 left m3-week=55% general-day=19% general-week=23% age=38s
-antigravity-2 partial=unspecified left w1-week=41% w2-week=76% age=38s
-codex-1 partial=remote_amounts left 5h=12% age=38s
-codex-2 partial=amount_scope left week=18% age=38s
+minimax-1 left pool1-5h=81% pool2-day=66% pool2-week=45% reset=2h0m pool1-week=29% reset=2h0m age=38s machine=unknown
+antigravity-1 left claude-pool-5h=72% gemini-week=63% gemini-5h=91% claude-pool-week=44% argon-week=14% age=38s machine=unknown
+claude-1 partial=reset_credits left 5h=72% week=43% age=38s machine=unknown
+claude-2 partial=unspecified left 5h=86% week=49% age=38s machine=unknown
+minimax-2 left m3-week=55% general-day=19% general-week=23% age=38s machine=unknown
+antigravity-2 partial=unspecified left w1-week=41% w2-week=76% age=38s machine=unknown
+codex-1 partial=remote_amounts left 5h=12% age=38s machine=unknown
+codex-2 partial=amount_scope left week=18% age=38s machine=unknown

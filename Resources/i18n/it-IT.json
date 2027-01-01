@@ -885,6 +885,8 @@
   "devices.this": "Questo computer",
   "devices.name": "Nome",
   "devices.nameDetail": "Visibile sugli altri computer. Premi Invio per salvare.",
+  "devices.alias": "Alias per gli script",
+  "devices.aliasDetail": "Scritto in status.json e mostrato da pulsebar quota accanto all’ID anonimo. Resta su questo computer e non viene sincronizzato. Premi Invio per salvare; lascia vuoto per cancellare.",
   "devices.code": "Codice di sincronizzazione",
   "devices.codeDetail": "Inseriscilo sugli altri computer. Chi ha il codice può vedere i dati sincronizzati.",
   "devices.copy": "Copia codice",

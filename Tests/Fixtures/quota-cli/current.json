@@ -10,6 +10,7 @@
       "provider": "codex",
       "status": "ok",
       "error": null,
+      "machine": null,
       "readAt": "2027-01-15T07:59:22Z",
       "ageSeconds": 38,
       "windows": [
@@ -35,6 +36,7 @@
       "provider": "claude",
       "status": "ok",
       "error": null,
+      "machine": null,
       "readAt": "2027-01-15T07:59:22Z",
       "ageSeconds": 38,
       "windows": [
@@ -60,6 +62,7 @@
       "provider": "codex",
       "status": "ok",
       "error": null,
+      "machine": null,
       "readAt": "2027-01-15T07:59:22Z",
       "ageSeconds": 38,
       "windows": [
@@ -87,6 +90,7 @@
       "provider": "deepseek",
       "status": "ok",
       "error": null,
+      "machine": null,
       "readAt": "2027-01-15T07:59:22Z",
       "ageSeconds": 38,
       "windows": [],

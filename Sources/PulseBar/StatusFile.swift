@@ -7,6 +7,8 @@ struct StatusFile: Encodable, Equatable {
         let id: UUID
         let provider: String
         let name: String
+        /// 本项的读数和错误来自哪台电脑。`localCredits` 另写自己的。
+        let machine: Machine
         /// 这些额度是什么时候读到的；从没读到过时没有。
         let readAt: Int?
         let error: SyncState.Failure?
@@ -19,7 +21,25 @@ struct StatusFile: Encodable, Equatable {
         let localCredits: LocalCredits?
     }
 
+    struct Machine: Encodable, Equatable {
+        /// 匿名标识，见 `SyncID.machine`。
+        let id: String
+        let local: Bool
+        /// 用户专门为脚本起的别名，没起就没有。不用设备名代替。
+        var alias: String?
+
+        static let maxAlias = 32
+
+        /// 一行以内、最多 32 个 Unicode 标量。控制和格式字符、换行换成空格。什么都不剩时为 nil。
+        static func alias(_ input: String) -> String? {
+            let line = input.components(separatedBy: .controlCharacters.union(.newlines)).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            let alias = String(String.UnicodeScalarView(line.unicodeScalars.prefix(maxAlias))).trimmingCharacters(in: .whitespaces)
+            return alias.isEmpty ? nil : alias
+        }
+    }
+
     struct LocalCredits: Encodable, Equatable {
+        let machine: Machine
         let readAt: Int
         let value: Decimal
     }
@@ -54,8 +74,10 @@ struct StatusFile: Encodable, Equatable {
     let today: Today?
 
     /// `usageReadAt`：用量统计到什么时候；这次启动还没读完一轮时为 nil，不写今日用量。
-    @MainActor init(entries: [QuotaStore.Entry], usage: UsageSummary, usageReadAt: Date?, calendar: Calendar, now: Date, includeBalances: Bool) {
+    /// `me`：本机的设备 ID。`aliases`：设备 ID → 别名。
+    @MainActor init(me: String, aliases: [String: String] = [:], entries: [QuotaStore.Entry], usage: UsageSummary, usageReadAt: Date?, calendar: Calendar, now: Date, includeBalances: Bool) {
         writtenAt = now.seconds
+        let localMachine = Machine(id: SyncID.machine(device: me, os: "macos"), local: true, alias: aliases[me])
         sources = entries.map { entry in
             let provider = entry.descriptor.id
             let local = Self.localAmounts(for: entry, at: now)
@@ -69,18 +91,20 @@ struct StatusFile: Encodable, Equatable {
                     local.snapshot.windows.contains { $0.id == window.id && Self.period($0) == Self.period(window) && !$0.isOver(at: now) }
                 }
                 if provider == "codex", !covered {
-                    localCredits = LocalCredits(readAt: local.snapshot.fetchedAt.seconds, value: local.amounts[0].value)
+                    localCredits = LocalCredits(machine: localMachine, readAt: local.snapshot.fetchedAt.seconds, value: local.amounts[0].value)
                 } else {
                     localSnapshot = local.snapshot
                 }
             }
             let snapshot = localSnapshot ?? entry.state.snapshot
+            let remote = localSnapshot == nil ? entry.merged.map(\.readingDevice).flatMap { $0.isLocal ? nil : $0 } : nil
             let reason = Self.partialReason(snapshot, provider: provider, remote: entry.merged?.resultDevice != nil && local == nil,
                                             amounts: amounts, balances: balances, includeBalances: includeBalances)
             // Qoder 的到期日是套餐的有效期，不作为周期重置或改变历史记录。
             let planEnd = entry.descriptor.id == "qoder" ? amounts.first { $0.kind == .included }?.expiresAt : nil
             return Source(
-                id: entry.id, provider: entry.descriptor.id, name: entry.descriptor.name, readAt: snapshot?.fetchedAt.seconds,
+                id: entry.id, provider: entry.descriptor.id, name: entry.descriptor.name,
+                machine: remote.map { Machine(id: SyncID.machine(device: $0.id, os: $0.os), local: false, alias: aliases[$0.id]) } ?? localMachine, readAt: snapshot?.fetchedAt.seconds,
                 error: entry.readingFailure,
                 windows: (localSnapshot?.windows ?? entry.historyWindows).map {
                     Window(id: $0.id, name: $0.label.short.text, remaining: Int($0.remainingPercent.rounded()),

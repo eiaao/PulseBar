@@ -32,6 +32,8 @@ struct MergedQuota: Equatable {
     let devices: [Device]
     /// 额度用的是哪台的结果；用本机的或还没有结果时为 nil。
     let resultDevice: Device?
+    /// 读数和它的错误来自哪台，含本机；谁都没读到时是卡上那个错误的来源。
+    let readingDevice: Device
     /// 本机读取失败，显示的是别的机器的结果。
     let localProblem: LocalizedMessage?
     /// 结果来自别的机器，而它自己最近一次也没读到。
@@ -138,7 +140,8 @@ struct QuotaMerger {
         // 已经在上面写了的不再写一遍。
         let mentioned = card.result == nil ? failed.first : localProblem == nil ? nil : card.members[0]
 
-        var origin = MergedQuota(members: card.members, result: card.result, resultFailure: card.result.flatMap(failure), problemSource: blamed.flatMap { locals[$0]?.id }, accounts: accounts.filter { card.members.contains($0.key) }, devices: devices, resultDevice: resultDevice, localProblem: localProblem,
+        var origin = MergedQuota(members: card.members, result: card.result, resultFailure: card.result.flatMap(failure), problemSource: blamed.flatMap { locals[$0]?.id }, accounts: accounts.filter { card.members.contains($0.key) }, devices: devices, resultDevice: resultDevice,
+                                 readingDevice: device((card.result ?? failed.first ?? card.members[0]).device), localProblem: localProblem,
                                  resultProblem: resultDevice == nil ? nil : resultProblem,
                                  otherProblems: failed.filter { $0 != mentioned }.map { .init(device: device($0.device).title, reason: problem($0)!) }, expired: expired, links: card.links,
                                  chosenLinks: card.links.intersection(card.members.flatMap { chosen[$0] ?? [] }), key: key)

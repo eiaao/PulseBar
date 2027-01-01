@@ -15,9 +15,11 @@ Mac 版和 Windows 版都按本文实现。`Tests/Fixtures/sync/` 里的样本�
 | 设备 ID | `pulsebar-device-v1`、硬件标识、系统用户标识 | 前 32 个字符 |
 | 账号标识 | `pulsebar-account-v1`、厂商、站点、账号 | 全部 64 个 |
 | 来源编号 | `pulsebar-source-v1`、设备 ID、本机的来源 ID | 前 16 个字符 |
+| 机器标识 | `pulsebar-machine-v1`、设备 ID | 前 6 个字符，前面加 `mac-`、`windows-`，其他系统加 `device-` |
 | 组标签 | `pulsebar-group-v1`、组密钥的十六进制 | 前 16 个字符 |
 
 - **硬件标识**：Mac 用 `IOPlatformUUID`，Windows 用注册表的 `MachineGuid`，都转小写。**系统用户标识**：Mac 用 uid，Windows 用 SID。迁移助理或重装系统后设备 ID 会变，等于一台新机器。
+- **机器标识**：只写进 status.json，不在同步中传输。例如设备 ID `6a05d08bcf5314ca0dda8650ec7e8d32`、系统 `macos` 得到 `mac-9abb8e`。
 - **站点**：有站点选项的厂商用站点 ID（`china`、`international`；`mimo` 是 `china`、`singapore`、`europe`，按量付费的 key 不分站点），没有的用空字符串。
 - **来源编号**：内置用量来源直接用 `claude`、`codex`、`agy`、`copilot`、`kimi`、`opencode`，不哈希。其余都哈希，因为 Windows 的 WSL 来源 ID 里有用户名。
 

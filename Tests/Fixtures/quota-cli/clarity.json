@@ -1,14 +1,14 @@
 {
   "version":1, "asOf":"2027-01-15T08:00:00Z", "writtenAt":"2027-01-15T07:59:55Z", "ageSeconds":5, "status":"partial",
   "subscriptions": [
-    {"id":"minimax-1", "provider":"minimax", "status":"ok", "error":null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
+    {"id":"minimax-1", "provider":"minimax", "status":"ok", "error":null, "machine": null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
      "windows": [
        {"name":"5h", "status":"ok", "remainingPercent":81, "resetsAt":null, "expiresAt":null},
        {"name":"day", "status":"ok", "remainingPercent":66, "resetsAt":null, "expiresAt":null},
        {"name":"week", "status":"ok", "remainingPercent":45, "resetsAt":"2027-01-15T10:00:00Z", "expiresAt":null},
        {"name":"week-2", "status":"ok", "remainingPercent":29, "resetsAt":"2027-01-15T10:00:00Z", "expiresAt":null}
      ]},
-    {"id":"antigravity-1", "provider":"antigravity", "status":"ok", "error":null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
+    {"id":"antigravity-1", "provider":"antigravity", "status":"ok", "error":null, "machine": null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
      "windows": [
        {"name":"5h", "status":"ok", "remainingPercent":72, "resetsAt":null, "expiresAt":null},
        {"name":"week", "status":"ok", "remainingPercent":63, "resetsAt":null, "expiresAt":null},
@@ -16,32 +16,32 @@
        {"name":"week-2", "status":"ok", "remainingPercent":44, "resetsAt":null, "expiresAt":null},
        {"name":"week-3", "status":"ok", "remainingPercent":14, "resetsAt":null, "expiresAt":null}
      ]},
-    {"id":"claude-1", "provider":"claude", "status":"partial", "error":null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
+    {"id":"claude-1", "provider":"claude", "status":"partial", "error":null, "machine": null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
      "windows": [
        {"name":"5h", "status":"ok", "remainingPercent":72, "resetsAt":null, "expiresAt":null},
        {"name":"week", "status":"ok", "remainingPercent":43, "resetsAt":null, "expiresAt":null}
      ]},
-    {"id":"claude-2", "provider":"claude", "status":"partial", "error":null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
+    {"id":"claude-2", "provider":"claude", "status":"partial", "error":null, "machine": null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
      "windows": [
        {"name":"5h", "status":"ok", "remainingPercent":86, "resetsAt":null, "expiresAt":null},
        {"name":"week", "status":"ok", "remainingPercent":49, "resetsAt":null, "expiresAt":null}
      ]},
-    {"id":"minimax-2", "provider":"minimax", "status":"ok", "error":null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
+    {"id":"minimax-2", "provider":"minimax", "status":"ok", "error":null, "machine": null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
      "windows": [
        {"name":"week", "status":"ok", "remainingPercent":55, "resetsAt":null, "expiresAt":null},
        {"name":"day", "status":"ok", "remainingPercent":19, "resetsAt":null, "expiresAt":null},
        {"name":"week-2", "status":"ok", "remainingPercent":23, "resetsAt":null, "expiresAt":null}
      ]},
-    {"id":"antigravity-2", "provider":"antigravity", "status":"partial", "error":null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
+    {"id":"antigravity-2", "provider":"antigravity", "status":"partial", "error":null, "machine": null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
      "windows": [
        {"name":"week", "status":"ok", "remainingPercent":41, "resetsAt":null, "expiresAt":null},
        {"name":"week-2", "status":"ok", "remainingPercent":76, "resetsAt":null, "expiresAt":null}
      ]},
-    {"id":"codex-1", "provider":"codex", "status":"partial", "error":null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
+    {"id":"codex-1", "provider":"codex", "status":"partial", "error":null, "machine": null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
      "windows": [
        {"name":"5h", "status":"ok", "remainingPercent":12, "resetsAt":null, "expiresAt":null}
      ]},
-    {"id":"codex-2", "provider":"codex", "status":"partial", "error":null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
+    {"id":"codex-2", "provider":"codex", "status":"partial", "error":null, "machine": null, "readAt":"2027-01-15T07:59:22Z", "ageSeconds":38, "balances":[],
      "windows": [
        {"name":"week", "status":"ok", "remainingPercent":18, "resetsAt":null, "expiresAt":null}
      ]}

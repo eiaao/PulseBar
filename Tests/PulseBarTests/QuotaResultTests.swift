@@ -38,8 +38,8 @@ import Testing
                                 effectiveRefreshMinutes: 2)
     }
 
-    private func export(_ entries: [QuotaStore.Entry]) throws -> StatusFile.Source {
-        let file = StatusFile(entries: entries, usage: .empty, usageReadAt: nil, calendar: .current, now: now, includeBalances: true)
+    private func export(_ entries: [QuotaStore.Entry], aliases: [String: String] = [:]) throws -> StatusFile.Source {
+        let file = StatusFile(me: "local", aliases: aliases, entries: entries, usage: .empty, usageReadAt: nil, calendar: .current, now: now, includeBalances: true)
         try file.write(to: directory.appending(path: "status.json"))
         #expect(file.sources.count == 1)
         return try #require(file.sources.first)
@@ -91,6 +91,7 @@ import Testing
             #expect(source.readAt == Int(now.timeIntervalSince1970) - 75)
             #expect(source.windows.first?.remaining == 3)
             #expect(source.error == test.errorB, "\(test)")
+            #expect(source.machine == .init(id: SyncID.machine(device: test.b, os: test.b == "local" ? "macos" : "windows"), local: test.b == "local"))
             let result = try run("--json", exit: test.exit)
             let report = try #require(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
             let row = try #require((report["subscriptions"] as? [[String: Any]])?.first)
@@ -102,6 +103,23 @@ import Testing
             if test.errorB == nil { #expect(window["remainingPercent"] as? Int == 3) }
             else { #expect(window["remainingPercent"] is NSNull) }
         }
+    }
+
+    /// 一次都没读到时没有获选读数，机器跟着卡上写的那个错误走，不能默认算本机的。
+    @Test func errorWithoutAReadingNamesItsMachine() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let local = try entry(UUID(), "codex", ProviderSnapshot(fetchedAt: now))
+        let silent = QuotaStore.Entry(source: local.source, provider: local.provider, state: .init(), effectiveRefreshMinutes: 2)
+        let failed = SyncState.Source(ref: "r", provider: "codex", site: "", account: nil, title: nil, links: [], error: .auth, snapshot: nil)
+        let device = SyncDevice(id: "r", name: "private", os: "windows", app: "1", syncedAt: now, clockOffset: 0,
+                                state: SyncState(scannedAt: nil, sources: [failed], usage: []))
+        let members = [SyncMember(device: "local", ref: SyncID.source(device: "local", local: local.id.uuidString)), SyncMember(device: "r", ref: "r")]
+        let merger = QuotaMerger(me: "local", localName: "private", devices: [device], links: [:],
+                                 overrides: Dictionary(uniqueKeysWithValues: members.map { ($0, "card") }), now: now)
+        let source = try export(merger.entries([silent], usageLinks: [:]))
+        #expect(source.error == .auth && source.machine == .init(id: "windows-fea1e8", local: false))
+        #expect(try run("--text", exit: 1).hasSuffix("error=auth age=unknown machine=windows-fea1e8\n"))
     }
 
     @Test func newerRemoteWithoutAmounts() throws {
@@ -157,6 +175,7 @@ import Testing
             let report = try decoder.decode(Report.self, from: Data(json.utf8))
             #expect(text.split(separator: "\n").count == 2 && text.contains("codex-1 left week=75%") && text.contains("deepseek-1 total="))
             #expect(file.sources.allSatisfy { $0.readAt == Int(now.timeIntervalSince1970) - 180 })
+            #expect(file.sources.allSatisfy { $0.machine == .init(id: "mac-2fcb0b", local: true) }) // 远端较新，但整条改用了本机的读数
             #expect(report.subscriptions.map { $0.balances.map(\.value.description) } == cases.map(\.values))
             for test in cases {
                 #expect(human.contains(test.provider == "codex" ? "12,345.22 credits" : "63.42 CNY"))
@@ -168,8 +187,9 @@ import Testing
         try app.statusFile.write(to: app.statusFileURL)
         let restricted = try run("--text", exit: 1)
         #expect(restricted.contains("partial=amount_scope left week=53% age=") && restricted.contains("unknown=amount_scope age="))
+        #expect(restricted.split(separator: "\n").allSatisfy { $0.hasSuffix("machine=mac-fea1e8") })
         let merger = QuotaMerger(me: "local", localName: "private", devices: [device], links: [:], overrides: [:], now: now)
-        try StatusFile(entries: merger.entries([], usageLinks: [:]), usage: .empty, usageReadAt: nil, calendar: .current, now: now,
+        try StatusFile(me: "local", entries: merger.entries([], usageLinks: [:]), usage: .empty, usageReadAt: nil, calendar: .current, now: now,
                        includeBalances: true).write(to: app.statusFileURL)
         let line = try run("--text", exit: 1)
         #expect(line.contains("partial=remote_amounts left week=53% age=") && line.contains("unknown=remote_amounts age="))
@@ -183,7 +203,7 @@ import Testing
         var local = ProviderSnapshot(fetchedAt: now - 180, accountKey: "A", quotaBalances: [.init(kind: .total, unit: "credits", value: 0)])
         let window = QuotaWindow(id: "secondary", label: .init("window.weekly"), usedPercent: 47, resetsAt: nil, duration: 604800)
         let remote = ProviderSnapshot(windows: [window], fetchedAt: now - 30)
-        func send(_ localFailure: SyncState.Failure? = nil, remoteFailure: SyncState.Failure? = nil) throws -> StatusFile.Source {
+        func send(_ localFailure: SyncState.Failure? = nil, remoteFailure: SyncState.Failure? = nil, aliases: [String: String] = [:]) throws -> StatusFile.Source {
             let source = SyncState.Source(ref: "r", provider: "codex", site: "", account: "A", title: nil, links: [],
                                           error: remoteFailure, snapshot: .init(remote))
             let device = SyncDevice(id: "r", name: "private", os: "macos", app: "1", syncedAt: now, clockOffset: 0,
@@ -191,16 +211,22 @@ import Testing
             let member = SyncMember(device: "local", ref: SyncID.source(device: "local", local: localID.uuidString))
             let merger = QuotaMerger(me: "local", localName: "private", devices: [device], links: [:],
                                      overrides: [member: "codex A"], now: now)
-            return try export(merger.entries([entry(localID, "codex", local, localFailure)], usageLinks: [:]))
+            return try export(merger.entries([entry(localID, "codex", local, localFailure)], usageLinks: [:]), aliases: aliases)
         }
         let source = try send()
         #expect(source.balances == nil && source.localCredits?.readAt == Int(now.timeIntervalSince1970) - 180)
         #expect(source.readAt == Int(now.timeIntervalSince1970) - 30)
+        #expect(source.machine == .init(id: "mac-fea1e8", local: false) && source.localCredits?.machine == .init(id: "mac-2fcb0b", local: true))
         let line = try run("--text", exit: 0)
-        #expect(line.contains("week=53% credits=0 credits_age="))
+        #expect(line.contains("week=53% credits=0 credits_age=") && line.contains("credits_machine=local age="))
+        #expect(line.hasSuffix("machine=mac-fea1e8\n"))
         let json = try run("--json", exit: 0)
         #expect(json.contains(#""readAt":"\#((now - 180).ISO8601Format())""#) && json.contains(#""readAt":"\#((now - 30).ISO8601Format())""#))
         #expect(try run(nil, exit: 0).contains("0 credits"))
+        _ = try send(aliases: ["local": "mf", "r": "Mac mini"]) // 各带各的别名
+        let named = try run("--text", exit: 0)
+        #expect(named.contains("credits_machine=local credits_machine_alias=mf age=") && named.hasSuffix("machine=mac-fea1e8 machine_alias=\"Mac mini\"\n"))
+        #expect(try run(nil, exit: 0).contains("on Mac mini (mac-fea1e8)"))
         #expect(try send(remoteFailure: .auth).error == .auth)
         #expect(try run("--text", exit: 1).contains("error=auth"))
         _ = try send(.network)
@@ -269,7 +295,7 @@ import Testing
         let codex = try CodexProvider().reading(from: usage, now: now)
         let remote = try check("codex", codex, remote: true, partial: "remote_amounts")
         #expect(!remote.contains("42.12"))
-        let restricted = StatusFile(entries: [try entry(UUID(), "codex", codex)], usage: .empty, usageReadAt: nil,
+        let restricted = StatusFile(me: "local", entries: [try entry(UUID(), "codex", codex)], usage: .empty, usageReadAt: nil,
                                     calendar: .current, now: now, includeBalances: false)
         try restricted.write(to: directory.appending(path: "status.json"))
         let line = try run("--text", exit: 1)
@@ -372,7 +398,7 @@ import Testing
             let member = try entry(UUID(), provider, cached)
             let merger = QuotaMerger(me: "local", localName: "private", devices: [], links: [:], overrides: [:], now: now)
             let cards = merger.entries([member], usageLinks: [:])
-            let restricted = StatusFile(entries: cards, usage: .empty, usageReadAt: nil, calendar: .current, now: now, includeBalances: false)
+            let restricted = StatusFile(me: "local", entries: cards, usage: .empty, usageReadAt: nil, calendar: .current, now: now, includeBalances: false)
             #expect(restricted.sources.first?.balances == nil && restricted.sources.first?.partial == true)
             _ = try export(cards)
             let json = try run("--json", exit: row.exit)

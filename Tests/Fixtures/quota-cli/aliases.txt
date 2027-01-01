@@ -1,0 +1,4 @@
+codex-1 left 5h=86% reset=4h32m credits=10.25 age=38s machine=local machine_alias=mf
+claude-1 left 5h=91% reset=2h10m week=62% reset=4d2h age=1m35s machine=windows-fea1e8 machine_alias="书房 \"PC\""
+codex-2 left week=53% reset=3d4h credits=45.75 credits_age=3m0s credits_machine=local credits_machine_alias=mf age=30s machine=windows-fea1e8 machine_alias="书房 \"PC\""
+claude-2 error=auth 5h=error reset=2h10m age=38s machine=mac-7c2e1f

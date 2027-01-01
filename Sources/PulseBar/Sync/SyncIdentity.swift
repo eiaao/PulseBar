@@ -21,6 +21,16 @@ enum SyncID {
         UsageSource.Kind(rawValue: local) != nil ? local : String(hash("pulsebar-source-v1", device, local).prefix(16))
     }
 
+    /// 写进 status.json 的匿名机器标识。设备名里常有真名，设备 ID 用于同步，都不外传。每台电脑算出来都一样。
+    static func machine(device: String, os: String) -> String {
+        let kind = switch os {
+        case "macos": "mac"
+        case "windows": "windows"
+        default: "device"
+        }
+        return "\(kind)-\(hash("pulsebar-machine-v1", device).prefix(6))"
+    }
+
     /// 这台 Mac 上当前用户的设备 ID。
     static let thisDevice: String = {
         let entry = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))

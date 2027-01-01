@@ -118,6 +118,8 @@ final class AppState {
     var includesStatusBalances: Bool { writesStatusFile && defaults.bool(forKey: "pb.statusBalances") }
     /// 用户手动合并或拆开的卡片，只存在本机：来源 → 归卡用的键。
     private(set) var quotaGroups: [SyncMember: String]
+    /// 写进 status.json 的别名，只存在本机，不同步：设备 ID → 别名。
+    private(set) var machineAliases: [String: String]
     /// 菜单栏同时显示几个来源（1–5）。
     var menuBarCount: Int {
         didSet {
@@ -165,6 +167,7 @@ final class AppState {
     }
     private static let usageAsOfKey = "pb.usageAsOf"
     private static let quotaGroupsKey = "pb.quotaGroups"
+    private static let machineAliasesKey = "pb.machineAliases"
     private static let timeZoneKey = "pb.timeZone"
     /// 已移除、统计还没删的来源。和扫描排队，免得正在跑的一轮又写回来。
     private var usageDeletions: [String] = []
@@ -198,6 +201,7 @@ final class AppState {
             let parts = item.key.split(separator: " ").map(String.init)
             groups[SyncMember(device: parts[0], ref: parts[1])] = item.value
         }
+        machineAliases = defaults.dictionary(forKey: Self.machineAliasesKey) as? [String: String] ?? [:]
         // 这台系统不认识的时区按跟随系统处理。
         timeZoneID = defaults.string(forKey: Self.timeZoneKey).flatMap { TimeZone(identifier: $0) == nil ? nil : $0 }
         statusBarItems = StatusBarItem.load(from: defaults)
@@ -431,6 +435,8 @@ final class AppState {
             quotaGroups = kept
             saveGroups()
         }
+        let aliases = machineAliases.filter { known.contains($0.key) }
+        if aliases.count < machineAliases.count { saveAliases(aliases) }
         // 正在看的那台被移除了，或者退出了同步。
         if case let .device(id) = usageScope, id != sync.me || !sync.isOn, !sync.devices.contains(where: { $0.id == id }) { usageScope = .all }
         rememberNames()
@@ -494,6 +500,19 @@ final class AppState {
     func resetGroup(_ entry: QuotaStore.Entry) {
         for member in entry.merged?.members ?? [] { quotaGroups[member] = nil }
         saveGroups()
+    }
+
+    /// 留空就是清除。
+    func setMachineAlias(_ input: String, for device: String) {
+        var aliases = machineAliases
+        aliases[device] = StatusFile.Machine.alias(input)
+        saveAliases(aliases)
+        updateStatusFile()
+    }
+
+    private func saveAliases(_ aliases: [String: String]) {
+        machineAliases = aliases
+        defaults.set(aliases, forKey: Self.machineAliasesKey)
     }
 
     private func saveGroups() {
@@ -840,7 +859,7 @@ final class AppState {
 
     /// 和面板上的卡片、状态栏上的今日用量同一份数据。先后固定按添加顺序：脚本可能只取某家的第一个，不能随额度或拖动换成别的账号。
     var statusFile: StatusFile {
-        StatusFile(entries: merged(quotaStore.entries), usage: statusUsage, usageReadAt: usageUpdatedAt, calendar: calendar, now: Date(), includeBalances: includesStatusBalances)
+        StatusFile(me: sync.me, aliases: machineAliases, entries: merged(quotaStore.entries), usage: statusUsage, usageReadAt: usageUpdatedAt, calendar: calendar, now: Date(), includeBalances: includesStatusBalances)
     }
 
     /// 升级时可能有旧版导出却没有身份记录。只在用户明确关闭后检查，默认关闭时不碰文件。

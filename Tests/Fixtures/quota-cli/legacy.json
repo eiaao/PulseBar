@@ -10,6 +10,7 @@
       "provider": "codex",
       "status": "unknown",
       "error": null,
+      "machine": null,
       "readAt": "2027-01-15T07:59:22Z",
       "ageSeconds": 38,
       "windows": [
@@ -35,6 +36,7 @@
       "provider": "stepfun",
       "status": "unknown",
       "error": null,
+      "machine": null,
       "readAt": "2027-01-15T07:59:22Z",
       "ageSeconds": 38,
       "windows": [
@@ -53,6 +55,7 @@
       "provider": "deepseek",
       "status": "unknown",
       "error": null,
+      "machine": null,
       "readAt": "2027-01-15T07:59:22Z",
       "ageSeconds": 38,
       "windows": [],
@@ -63,6 +66,7 @@
       "provider": "claude",
       "status": "unknown",
       "error": null,
+      "machine": null,
       "readAt": null,
       "ageSeconds": null,
       "windows": [

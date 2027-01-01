@@ -26,15 +26,15 @@ pulsebar quota codex --json
 ```text
 PulseBar quota  ok  snapshot 5s ago
 
-Codex #1  10.25 credits  read 38s ago
+Codex #1  10.25 credits  read 38s ago  on this machine
   5h    86% left  reset in 4h32m
   week  55% left  reset in 5d12h
 
-Claude #1  read 38s ago
+Claude #1  read 38s ago  on windows-7c2e1f
   5h    91% left  reset in 2h10m
   week  62% left  reset in 4d2h
 
-DeepSeek #1  read 38s ago
+DeepSeek #1  read 38s ago  on this machine
   Total      63.42 CNY
   Topped Up  60 CNY
   Granted    3.42 CNY
@@ -45,12 +45,32 @@ DeepSeek #1  read 38s ago
 The same readings with `--text` take one English line per subscription.
 
 ```text
-codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s
-claude-1 left 5h=91% reset=2h10m week=62% reset=4d2h age=38s
-deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY total=0.125 USD granted=0.07 USD age=38s
+codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s machine=local
+claude-1 left 5h=91% reset=2h10m week=62% reset=4d2h age=38s machine=windows-7c2e1f
+deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY total=0.125 USD granted=0.07 USD age=38s machine=local
 ```
 
-`left` covers all remaining percentages on the line. `reset` and `expires` are countdowns for the preceding item. `reset=passed` and `expired` distinguish the two boundaries. `age` measures time since the reading. Only non-ok statuses appear. For example, `codex-1 error=network 5h=error reset=2m0s credits=error age=38s` hides both values.
+`left` covers all remaining percentages on the line. `reset` and `expires` are countdowns for the preceding item. `reset=passed` and `expired` distinguish the two boundaries. `age` measures time since the reading. Only non-ok statuses appear. For example, `codex-1 error=network 5h=error reset=2m0s credits=error age=38s machine=local` hides both values.
+
+**Which machine?** `machine` names the source of every value and error on the line, regardless of numbering or card order. `local` is the machine that wrote the snapshot. An ID such as `windows-7c2e1f` is a paired machine. Match it to a name in **Settings → Devices**. Credits read elsewhere carry their own source.
+
+```text
+Codex #1  45.75 credits  (3m0s ago on this machine)  windows read 30s ago
+  on windows-7c2e1f
+  week  53% left  reset in 3d4h
+
+codex-1 left week=53% reset=3d4h credits=45.75 credits_age=3m0s credits_machine=local age=30s machine=windows-7c2e1f
+```
+
+**Aliases** are optional. Set one for this computer and each paired device in **Settings → Devices**. They stay on this computer, are never synced and are never filled in from the computer name. The default view then says `on mf (this machine)` or `on mac-mini (mac-9abb8e)`. `--text` keeps `machine=` and `credits_machine=` and adds `machine_alias=` and `credits_machine_alias=`. Aliases of only letters, digits and `-_.` are bare. Others are double-quoted with `"` and `\` escaped by `\`. Aliases can change, so programs should match on `id`.
+
+```text
+Codex #1  45.75 credits  (3m0s ago on mf)  windows read 30s ago
+  on Mac mini (mac-9abb8e)
+  week  53% left  reset in 3d4h
+
+codex-1 left week=53% reset=3d4h credits=45.75 credits_age=3m0s credits_machine=local credits_machine_alias=mf age=30s machine=mac-9abb8e machine_alias="Mac mini"
+```
 
 **Missing credits or balances?** The `amount_scope` reason means **Write status.json** excludes amounts. Turn it off and back on only if you want to share them. With `remote_amounts`, the remote snapshot lacks numeric amounts and no suitable local reading can supply them. Display strings and history cannot supply a balance. Codex with usable windows shows `partial=remote_amounts`. DeepSeek with no usable items shows `unknown=remote_amounts`. Both exit 1. A missing number is different from `credits=0`.
 
@@ -78,12 +98,14 @@ All stdout is UTF-8 with a trailing newline. [Example JSON](../Tests/Fixtures/qu
 | Scope | Fields |
 | --- | --- |
 | Root | `version` (1), `asOf` (one evaluation clock), `writtenAt`, `ageSeconds` (file), `status`, `subscriptions` |
-| Subscription | `id`, `provider`, `readAt`, `ageSeconds` (reading), `status`, `error`, `windows`, `balances`, optional `unknownReason` for empty results |
+| Subscription | `id`, `provider`, `machine` (source of the reading), `readAt`, `ageSeconds` (reading), `status`, `error`, `windows`, `balances`, optional `unknownReason` for empty results |
 | Window | `name`, `remainingPercent` (integer 0–100), `status`, `resetsAt`, `expiresAt` |
-| Balance | `kind` (`total`, `included`, `topped_up`, `granted`), `value` (number), `unit` (`USD`, `CNY`, `EUR`, `credits`), `status`, `resetsAt`, `expiresAt` |
+| Balance | `kind` (`total`, `included`, `topped_up`, `granted`), `value` (number), `unit` (`USD`, `CNY`, `EUR`, `credits`), `status`, `resetsAt`, `expiresAt`. Also `readAt` if read separately from the subscription, and `machine` if read on a different machine |
+| `machine` | `id` (anonymous), `local` (true for the machine that wrote the snapshot), and `alias` only if one is set. Older snapshots give a `null` subscription `machine`, shown as `machine=unknown` |
 
 ### Evaluation order
 
+- `machine` follows the reading actually used, not the card's owner. A winning remote reading names the remote machine. Replacing the whole reading with a local one names the local machine, even if the remote was newer. Remote windows with local credits name the remote on the subscription and the local machine on the credit item. With no reading at all, it names the source of the displayed error. Sync carries no numeric amounts, so local windows with remote amounts cannot occur. The CLI never guesses a missing source. A snapshot `id` not matching `[a-z]+-[0-9a-f]{6}` gives 4, so a device name cannot pass for an ID. An `alias` must have 1–32 Unicode scalars and no control or format characters (Cc, Cf) or line breaks (including U+2028 and U+2029), or the result is also 4.
 - Each reading keeps its own success time and failure status. Set root `resultScoped: true` only when this holds. Keep raw percentages and reset times. The panel and sync protocol are unchanged.
 - When the selected remote Codex or DeepSeek reading has no numeric amounts, use a complete local reading for the export if amounts are authorized and the remote result has no error or explicit unlimited flag. Use the latest successful local reading on the card with the same provider and matching nonempty account hash, age 0–1200 seconds and exportable amounts. Manual grouping alone is insufficient. Take all currencies, windows, notes and read time together.
 - If a usable remote Codex window has no usable local counterpart with the same ID and period, keep the remote windows and time. Only in this case, the local file replaces `balances` with `localCredits` containing a numeric `value` and its own required `readAt` in Unix seconds. Evaluate its age separately. The JSON v1 credit item then carries `readAt` and `--text` shows `credits_age` alongside the windows' `age`. The sending Mac does not need an update. A remote snapshot alone supplies no usable numeric amount.
@@ -127,11 +149,17 @@ Time fields
   reset=4h32m      This quota window resets in 4 hours 32 minutes.
   expires=2d0h     This plan or balance expires in 2 days.
   snapshot 5s ago  The status file was written 5 seconds ago.
+
+Machine fields
+  machine=local           This reading came from the machine that wrote the file.
+  machine=windows-7c2e1f  It came from that paired machine. IDs are anonymous
+                          and stable. Match them to names in Settings > Devices.
+  machine_alias=mac-mini  Optional alias set there. Quoted if it has spaces.
 ```
 
 The input remains v1, with Unix seconds and absent optional fields. [Input extensions](status-file.md) are additive. On Windows use a separate console binary in a dedicated directory to avoid the case-insensitive GUI name `PulseBar.exe`. Keep the same command, per-user registration, snapshot semantics and output. Use the Windows app's status directory. Do not put the GUI directory on PATH.
 
-Evaluate each `*.status.json` at **1800000000** Unix seconds. Compare parsed JSON to `*.json` and exact agent lines to `*.txt`. Expect exit 0 for `current`, 1 for `mixed`, `legacy`, `edges` and [clarity](../Tests/Fixtures/quota-cli/clarity.status.json). Check the interleaved pools and per-subscription reasons against [clarity.txt](../Tests/Fixtures/quota-cli/clarity.txt) and the default view at 32 columns. The production CLI has no clock override.
+Evaluate each `*.status.json` at **1800000000** Unix seconds. Compare parsed JSON to `*.json` and exact agent lines to `*.txt`. [machines](../Tests/Fixtures/quota-cli/machines.status.json) covers local, remote, cross-machine and failed remote readings. [aliases](../Tests/Fixtures/quota-cli/aliases.status.json) adds aliases to the same readings. The others omit `machine` and check older snapshots. Expect exit 0 for `current`, 1 for `machines`, `aliases`, `mixed`, `legacy`, `edges` and [clarity](../Tests/Fixtures/quota-cli/clarity.status.json). Check the interleaved pools and per-subscription reasons against [clarity.txt](../Tests/Fixtures/quota-cli/clarity.txt) and the default view at 32 columns. The production CLI has no clock override.
 
 [merge.json](../Tests/Fixtures/quota-cli/merge.json) tests the producer before serialization. Use two Codex members of one account with sync enabled. A comes first among local peers, has 30% left and was read 150 seconds ago. B has 3% left and was read 75 seconds ago. Both reset in 6,000 seconds. `a` and `b` specify devices, `errorA/B` specify subsequent failures. Always select B. A failed B masks the percentage and emits its error. A healthy B retains 3%, with partial status if remote. Check `status` and `exit` for each case.
 
@@ -142,4 +170,4 @@ swift test --filter 'QuotaCLITests|QuotaExportTests|QuotaResultTests|CLIRegistra
 python3 Scripts/test_quota_cli.py "$(swift build --show-bin-path)/PulseBarCLI"
 ```
 
-Optional `--tokens` on the Python script uses local tiktoken. With tiktoken 0.14.0 and `o200k_base`, the first subscription of `current` used 32 tokens in text and 174 in compact sorted JSON (81.6% fewer). All four used 105 and 493 (78.7% fewer). Both include the final newline and JSON includes the report envelope. These are sample counts for this tokenizer.
+Optional `--tokens` on the Python script uses local tiktoken. With tiktoken 0.14.0 and `o200k_base`, the first subscription of `current` used 35 tokens in text and 178 in compact sorted JSON (80.3% fewer). All four used 117 and 509 (77.0% fewer). Both include the final newline and JSON includes the report envelope. These are sample counts for this tokenizer.

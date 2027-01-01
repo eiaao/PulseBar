@@ -885,6 +885,8 @@
   "devices.this": "Cet ordinateur",
   "devices.name": "Nom",
   "devices.nameDetail": "Affiché sur vos autres ordinateurs. Appuyez sur Entrée pour enregistrer.",
+  "devices.alias": "Alias pour les scripts",
+  "devices.aliasDetail": "Écrit dans status.json et affiché par pulsebar quota à côté de l’identifiant anonyme. Reste sur cet ordinateur, sans synchronisation. Appuyez sur Entrée pour enregistrer ; laissez vide pour effacer.",
   "devices.code": "Code de synchronisation",
   "devices.codeDetail": "À saisir sur vos autres ordinateurs. Toute personne ayant ce code peut voir les données synchronisées.",
   "devices.copy": "Copier le code",

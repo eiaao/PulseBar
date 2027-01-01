@@ -519,7 +519,7 @@ import Testing
         let provider = try #require(ProviderRegistry.provider("claude")), now = Date()
         let source = QuotaSource(id: UUID(), providerID: "claude", options: [:], addedAt: now)
         let devices = ["Mac", "PC"].map { MergedQuota.Device(id: $0, title: $0, os: "macos", isLocal: $0 == "Mac", isRecent: true) }
-        let shared = MergedQuota(members: [], devices: devices, resultDevice: nil, localProblem: nil, expired: [], links: [], key: "")
+        let shared = MergedQuota(members: [], devices: devices, resultDevice: nil, readingDevice: devices[0], localProblem: nil, expired: [], links: [], key: "")
         func render(_ amount: String, _ merged: MergedQuota?) throws -> CGImage {
             var snapshot = ProviderSnapshot(plan: "MAX", fetchedAt: now)
             snapshot.windows = [QuotaWindow(id: "weekly", label: LocalizedMessage("window.weekly"), usedPercent: 61, resetsAt: nil, duration: 7 * 86400)]

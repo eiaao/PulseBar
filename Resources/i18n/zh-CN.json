@@ -885,6 +885,8 @@
   "devices.this": "这台电脑",
   "devices.name": "名称",
   "devices.nameDetail": "显示在其他电脑上，按回车保存",
+  "devices.alias": "脚本里的别名",
+  "devices.aliasDetail": "写进 status.json，pulsebar quota 显示在匿名标识旁。只存在这台电脑，不同步。按回车保存，留空则清除。",
   "devices.code": "同步码",
   "devices.codeDetail": "在其他电脑上输入它。知道这个码的人能看到同步的内容。",
   "devices.copy": "复制同步码",

@@ -1,5 +1,5 @@
-codex-1 left 2h=9% window=8% window-2=7% age=38s
-other-1 stale day=stale age=20m1s
-ollama-1 partial=unspecified left month=50% topped_up=3.25 USD age=38s
-deepseek-1 total=86.21 CNY total=0.125 USD age=38s
-codex-2 stale 5h=stale age=38s
+codex-1 left 2h=9% window=8% window-2=7% age=38s machine=unknown
+other-1 stale day=stale age=20m1s machine=unknown
+ollama-1 partial=unspecified left month=50% topped_up=3.25 USD age=38s machine=unknown
+deepseek-1 total=86.21 CNY total=0.125 USD age=38s machine=unknown
+codex-2 stale 5h=stale age=38s machine=unknown

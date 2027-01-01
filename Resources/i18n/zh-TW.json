@@ -885,6 +885,8 @@
   "devices.this": "這台電腦",
   "devices.name": "名稱",
   "devices.nameDetail": "顯示在其他電腦上，按 Return 儲存",
+  "devices.alias": "指令碼中的別名",
+  "devices.aliasDetail": "寫入 status.json，pulsebar quota 會顯示在匿名識別碼旁。只存在這台電腦，不會同步。按 Return 儲存，留空則清除。",
   "devices.code": "同步碼",
   "devices.codeDetail": "在其他電腦上輸入它。知道這個碼的人能看到同步的內容。",
   "devices.copy": "複製同步碼",

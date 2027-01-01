@@ -885,6 +885,8 @@
   "devices.this": "이 컴퓨터",
   "devices.name": "이름",
   "devices.nameDetail": "다른 컴퓨터에 표시됩니다. Return 키로 저장하세요.",
+  "devices.alias": "스크립트용 별칭",
+  "devices.aliasDetail": "status.json에 기록되고 pulsebar quota에서 익명 ID 옆에 표시됩니다. 이 컴퓨터에만 저장되며 동기화되지 않습니다. Return 키로 저장하고, 비워 두면 지워집니다.",
   "devices.code": "동기화 코드",
   "devices.codeDetail": "다른 컴퓨터에 입력하세요. 이 코드를 아는 사람은 동기화 내용을 볼 수 있습니다.",
   "devices.copy": "동기화 코드 복사",

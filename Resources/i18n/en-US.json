@@ -885,6 +885,8 @@
   "devices.this": "This computer",
   "devices.name": "Name",
   "devices.nameDetail": "Shown on your other computers. Press Return to save.",
+  "devices.alias": "Alias for scripts",
+  "devices.aliasDetail": "Written to status.json and shown by pulsebar quota next to the anonymous ID. Stays on this computer and is never synced. Press Return to save; leave it empty to clear.",
   "devices.code": "Sync code",
   "devices.codeDetail": "Enter it on your other computers. Anyone with this code can see what is synced.",
   "devices.copy": "Copy sync code",

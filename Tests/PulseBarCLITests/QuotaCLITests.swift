@@ -19,7 +19,7 @@ struct QuotaCLITests {
         }
         let boundary = try read(#""provider":"claude","readAt":1799998800,"windows":[{"id":"5h","name":"private","remaining":0,"resetsAt":1800000001},{"id":"5h","name":"private","remaining":100}]"#)
         #expect(boundary.status == .ok)
-        #expect(try boundary.render(.text, interactive: true) == "claude-1 left 5h=0% reset=1s 5h-2=100% age=20m0s")
+        #expect(try boundary.render(.text, interactive: true) == "claude-1 left 5h=0% reset=1s 5h-2=100% age=20m0s machine=unknown")
         let future = try read(#""provider":"codex","readAt":1800000001,"windows":[{"id":"primary","name":"private","remaining":100}]"#)
         #expect(future.status == .unknown && future.subscriptions.first?.windows.first?.remainingPercent == nil)
         let stale = try read(#""provider":"codex","readAt":1799998799,"windows":[{"id":"primary","name":"private","remaining":100}]"#)
@@ -34,7 +34,35 @@ struct QuotaCLITests {
         #expect(qoder.status == .unknown && qoder.subscriptions.first?.balances.first?.value == nil)
     }
 
-    @Test(arguments: ["current", "mixed", "legacy", "edges", "clarity"])
+    @Test func defaultViewNamesTheMachineOfEachReading() throws {
+        let data = try Data(contentsOf: fixtures.appending(path: "machines.status.json"))
+        let human = try QuotaReport(data: data, provider: nil, now: now).render(.human, interactive: false)
+        #expect(human.contains("Codex #1  10.25 credits  read 38s ago  on this machine"))
+        #expect(human.contains("Claude #1  read 1m35s ago  on windows-fea1e8"))
+        #expect(human.contains("Codex #2  45.75 credits  (3m0s ago on this machine)  windows read 30s ago\n  on windows-fea1e8"))
+        #expect(human.contains("Claude #2  ERROR auth  read 38s ago  on mac-7c2e1f"))
+        // A device name or other free text must not pass for an ID.
+        let named = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "windows-fea1e8", with: "private-laptop")
+        #expect(throws: CLIError.invalid) { try QuotaReport(data: Data(named.utf8), provider: nil, now: now) }
+    }
+
+    @Test func defaultViewShowsAliases() throws {
+        let data = try Data(contentsOf: fixtures.appending(path: "aliases.status.json"))
+        let human = try QuotaReport(data: data, provider: nil, now: now).render(.human, interactive: false)
+        #expect(human.contains("read 38s ago  on mf (this machine)"))
+        #expect(human.contains("read 1m35s ago  on 书房 \"PC\" (windows-fea1e8)"))
+        #expect(human.contains("45.75 credits  (3m0s ago on mf)  windows read 30s ago\n  on 书房 \"PC\" (windows-fea1e8)"))
+        #expect(human.contains("read 38s ago  on mac-7c2e1f\n")) // No alias, same as before.
+    }
+
+    @Test(arguments: [#"a\nb"#, #"\u001b[31m"#, #"a\u2028b"#, #"\u202eab"#, "", String(repeating: "a", count: 33)])
+    func rejectsUnsafeAlias(_ alias: String) throws {
+        let fixture = try String(contentsOf: fixtures.appending(path: "aliases.status.json"), encoding: .utf8)
+        let data = Data(fixture.replacingOccurrences(of: #""alias": "mf""#, with: #""alias": "\#(alias)""#).utf8)
+        #expect(throws: CLIError.invalid) { try QuotaReport(data: data, provider: nil, now: now) }
+    }
+
+    @Test(arguments: ["current", "mixed", "legacy", "edges", "clarity", "machines", "aliases"])
     func shared(_ name: String) throws {
         func load(_ suffix: String) throws -> Data { try Data(contentsOf: fixtures.appending(path: "\(name).\(suffix)")) }
         let report = try QuotaReport(data: load("status.json"), provider: nil, now: now)

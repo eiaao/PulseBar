@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import pty
 import re
+import shlex
 import struct
 import subprocess
 import sys
@@ -64,6 +65,7 @@ def exercise(home):
         help_text = run(args)
         assert "Agents: prefer --text to reduce token" in help_text and "--json for field" in help_text
         assert "pulsebar quota claude --text" in help_text
+        assert "machine=local" in help_text and "machine=windows-" in help_text
         assert "age=38s" in help_text and "reset=4h32m" in help_text
     assert all(term in help_text for term in ("codex-1", "partial", "stale", "unknown", "error"))
     assert run("--version").startswith("pulsebar ")
@@ -147,6 +149,14 @@ def exercise(home):
                                               "Remote snapshot omits amounts", "Amounts outside export scope"))
     lines = run("quota --text", 1, terminal=True, width=32).splitlines()
     assert len(lines) == len(data["sources"]) and "credits=12345.22 " in lines[-1]
+    snapshot.write_text(json.dumps(sample("machines")))
+    for args in ("quota", "quota --text"):
+        narrow = run(args, 1, terminal=True, width=32)
+        assert "windows-fea1e8" in narrow and "mac-7c2e1f" in narrow
+    snapshot.write_text(json.dumps(sample("aliases")))
+    assert "on mf (this machine)" in run("quota", 1)
+    fields = shlex.split(run("quota claude --text", 1).splitlines()[0])
+    assert 'machine_alias=书房 "PC"' in fields and "machine=windows-fea1e8" in fields
     snapshot.write_text(json.dumps(sample("legacy")))
     assert "primary=unknown" in run("quota --text", 1)
     assert "unknown" in run("quota stepfun --text", 1)

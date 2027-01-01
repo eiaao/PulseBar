@@ -885,6 +885,8 @@
   "devices.this": "このパソコン",
   "devices.name": "名前",
   "devices.nameDetail": "ほかのパソコンに表示されます。Returnキーで保存します。",
+  "devices.alias": "スクリプト用の別名",
+  "devices.aliasDetail": "status.json に書き出され、pulsebar quota で匿名 ID と並べて表示されます。このパソコンにだけ保存され、同期されません。Returnキーで保存、空にすると消去します。",
   "devices.code": "同期コード",
   "devices.codeDetail": "ほかのパソコンで入力します。このコードを知っている人は同期内容を見られます。",
   "devices.copy": "同期コードをコピー",

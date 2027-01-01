@@ -41,9 +41,11 @@ extension QuotaReport.Subscription {
             let field = provider.fields(for: amount)
             fields.append("\(field.label)=\(field.value)")
             if let date = amount.readAt { fields.append("credits_age=" + creditAge(date, now)) }
+            if let machine = amount.machine { fields += machine.fields("credits_machine") }
             fields += timing(amount.resetsAt, amount.expiresAt, now, compact: true)
         }
         fields.append("age=" + (ageSeconds.map(span) ?? "unknown"))
+        fields += machine?.fields("machine") ?? ["machine=unknown"]
         return fields.joined(separator: " ")
     }
 
@@ -60,16 +62,18 @@ extension QuotaReport.Subscription {
             let times = timing(amount.resetsAt, amount.expiresAt, now, compact: false)
             if balances.count == 1, amount.kind == .total, amount.unit == .credits, amount.value != nil, times.isEmpty {
                 heading.append((provider == .codex ? "\(field.value) credits" : field.value, .bold))
-                if let date = amount.readAt { heading.append(("(\(creditAge(date, now)) ago)", .dim)) }
+                if let date = amount.readAt { heading.append(("(\(creditAge(date, now)) ago\(amount.machine.map { " on \($0.alias ?? $0.phrase)" } ?? ""))", .dim)) }
                 continue
             }
             let label = field.label.replacingOccurrences(of: "_", with: " ").capitalized
             let name = label.padding(toLength: longest, withPad: " ", startingAt: 0)
             lines.append(terminal.line([(name, .plain), (field.value, amount.status == .ok ? .bold : amount.status.style)]
-                                       + times.map { ($0, .dim) }, indent: 2))
+                                       + (times + (amount.machine.map { ["on \($0.alias ?? $0.phrase)"] } ?? [])).map { ($0, .dim) }, indent: 2))
         }
         let subject = balances.first?.readAt == nil ? "" : "windows "
         heading.append((subject + (ageSeconds.map { "read \(span($0)) ago" } ?? "age unknown"), .dim))
+        let origin = machine.map { machine in machine.alias.map { "\($0) (\(machine.phrase))" } ?? machine.phrase }
+        heading.append(("on " + (origin ?? "unknown machine"), .dim))
         let column = windows.map { $0.title.count }.max() ?? 0
         for window in windows {
             let name = window.title.padding(toLength: column, withPad: " ", startingAt: 0)
@@ -87,6 +91,19 @@ extension QuotaReport.Subscription {
         }
         return ([terminal.line(heading)] + lines).joined(separator: "\n")
     }
+}
+
+private extension Machine {
+    /// An alias of only letters, digits, "-", "_" and "." is written bare. Anything else is
+    /// double-quoted, with \" and \\ escaped, so a space or "=" cannot start another field.
+    func fields(_ key: String) -> [String] {
+        let source = "\(key)=\(local ? "local" : id)"
+        guard let alias else { return [source] }
+        let bare = alias.allSatisfy { $0.isLetter || $0.isNumber || "-_.".contains($0) }
+        let escaped = alias.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        return [source, "\(key)_alias=" + (bare ? alias : "\"\(escaped)\"")]
+    }
+    var phrase: String { local ? "this machine" : id }
 }
 
 private func creditAge(_ date: Date, _ now: Date) -> String {
@@ -126,15 +143,16 @@ private struct Terminal {
     let color: Bool
     let width: Int
 
-    // All fields are ASCII. Measure before styling, and wrap whole values with their units.
+    // Only aliases can be non-ASCII. Count those characters as two columns. Measure before styling, and wrap whole values with their units.
     func line(_ fields: [Field], indent: Int = 0, firstGap: Int = 2) -> String {
         var result = String(repeating: " ", count: indent)
         var used = indent
         for (index, field) in fields.enumerated() {
             let (text, style) = field
+            let columns = text.reduce(0) { $0 + ($1.isASCII ? 1 : 2) }
             if index > 0 {
                 let gap = index == 1 ? firstGap : 2
-                if used + gap + text.count > width {
+                if used + gap + columns > width {
                     used = indent + 2
                     result += "\n" + String(repeating: " ", count: used)
                 } else {
@@ -143,7 +161,7 @@ private struct Terminal {
                 }
             }
             result += color && style != .plain ? "\u{1B}[\(style.rawValue)m\(text)\u{1B}[0m" : text
-            used += text.count
+            used += columns
         }
         return result
     }

@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "asOf": "2027-01-15T08:00:00Z",
+  "writtenAt": "2027-01-15T07:59:55Z",
+  "ageSeconds": 5,
+  "status": "partial",
+  "subscriptions": [
+    {
+      "id": "codex-1",
+      "provider": "codex",
+      "status": "ok",
+      "error": null,
+      "machine": {
+        "id": "mac-2fcb0b",
+        "local": true,
+        "alias": "mf"
+      },
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [
+        {
+          "name": "5h",
+          "status": "ok",
+          "remainingPercent": 86,
+          "resetsAt": "2027-01-15T12:32:00Z",
+          "expiresAt": null
+        }
+      ],
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "credits",
+          "value": 10.25,
+          "status": "ok",
+          "resetsAt": null,
+          "expiresAt": null
+        }
+      ]
+    },
+    {
+      "id": "claude-1",
+      "provider": "claude",
+      "status": "ok",
+      "error": null,
+      "machine": {
+        "id": "windows-fea1e8",
+        "local": false,
+        "alias": "书房 \"PC\""
+      },
+      "readAt": "2027-01-15T07:58:25Z",
+      "ageSeconds": 95,
+      "windows": [
+        {
+          "name": "5h",
+          "status": "ok",
+          "remainingPercent": 91,
+          "resetsAt": "2027-01-15T10:10:00Z",
+          "expiresAt": null
+        },
+        {
+          "name": "week",
+          "status": "ok",
+          "remainingPercent": 62,
+          "resetsAt": "2027-01-19T10:30:00Z",
+          "expiresAt": null
+        }
+      ],
+      "balances": []
+    },
+    {
+      "id": "codex-2",
+      "provider": "codex",
+      "status": "ok",
+      "error": null,
+      "machine": {
+        "id": "windows-fea1e8",
+        "local": false,
+        "alias": "书房 \"PC\""
+      },
+      "readAt": "2027-01-15T07:59:30Z",
+      "ageSeconds": 30,
+      "windows": [
+        {
+          "name": "week",
+          "status": "ok",
+          "remainingPercent": 53,
+          "resetsAt": "2027-01-18T12:00:00Z",
+          "expiresAt": null
+        }
+      ],
+      "balances": [
+        {
+          "kind": "total",
+          "unit": "credits",
+          "value": 45.75,
+          "status": "ok",
+          "resetsAt": null,
+          "expiresAt": null,
+          "machine": {
+            "id": "mac-2fcb0b",
+            "local": true,
+            "alias": "mf"
+          },
+          "readAt": "2027-01-15T07:57:00Z"
+        }
+      ]
+    },
+    {
+      "id": "claude-2",
+      "provider": "claude",
+      "status": "error",
+      "error": "auth",
+      "machine": {
+        "id": "mac-7c2e1f",
+        "local": false
+      },
+      "readAt": "2027-01-15T07:59:22Z",
+      "ageSeconds": 38,
+      "windows": [
+        {
+          "name": "5h",
+          "status": "error",
+          "remainingPercent": null,
+          "resetsAt": "2027-01-15T10:10:00Z",
+          "expiresAt": null
+        }
+      ],
+      "balances": []
+    }
+  ]
+}

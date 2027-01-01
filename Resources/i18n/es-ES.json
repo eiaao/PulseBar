@@ -885,6 +885,8 @@
   "devices.this": "Este ordenador",
   "devices.name": "Nombre",
   "devices.nameDetail": "Se muestra en tus otros ordenadores. Pulsa Intro para guardar.",
+  "devices.alias": "Alias para scripts",
+  "devices.aliasDetail": "Se escribe en status.json y pulsebar quota lo muestra junto al ID anónimo. Se guarda solo en este ordenador y no se sincroniza. Pulsa Intro para guardar; déjalo vacío para borrarlo.",
   "devices.code": "Código de sincronización",
   "devices.codeDetail": "Introdúcelo en tus otros ordenadores. Quien tenga el código puede ver lo sincronizado.",
   "devices.copy": "Copiar código",

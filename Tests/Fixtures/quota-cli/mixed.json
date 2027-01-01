@@ -10,6 +10,7 @@
       "provider": "claude",
       "status": "partial",
       "error": null,
+      "machine": null,
       "readAt": "2027-01-15T07:59:22Z",
       "ageSeconds": 38,
       "windows": [
@@ -35,6 +36,7 @@
       "provider": "codex",
       "status": "error",
       "error": "network",
+      "machine": null,
       "readAt": "2027-01-15T07:59:22Z",
       "ageSeconds": 38,
       "windows": [
@@ -62,6 +64,7 @@
       "provider": "stepfun",
       "status": "stale",
       "error": null,
+      "machine": null,
       "readAt": "2027-01-15T07:59:22Z",
       "ageSeconds": 38,
       "windows": [
@@ -89,6 +92,7 @@
       "provider": "deepseek",
       "status": "stale",
       "error": null,
+      "machine": null,
       "readAt": "2027-01-15T07:39:59Z",
       "ageSeconds": 1201,
       "windows": [],
@@ -108,6 +112,7 @@
       "provider": "kimi",
       "status": "unknown",
       "error": null,
+      "machine": null,
       "readAt": null,
       "ageSeconds": null,
       "windows": [],
@@ -118,6 +123,7 @@
       "provider": "codex",
       "status": "partial",
       "error": null,
+      "machine": null,
       "readAt": "2027-01-15T07:59:22Z",
       "ageSeconds": 38,
       "windows": [
@@ -136,6 +142,7 @@
       "provider": "other",
       "status": "error",
       "error": "other",
+      "machine": null,
       "readAt": null,
       "ageSeconds": null,
       "windows": [],

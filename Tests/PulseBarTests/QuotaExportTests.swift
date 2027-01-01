@@ -9,7 +9,7 @@ import Testing
         let source = QuotaSource(id: UUID(), providerID: provider, nickname: "private", regionID: nil, options: [:], addedAt: now)
         let entry = QuotaStore.Entry(source: source, provider: try #require(ProviderRegistry.provider(provider)),
                                      state: .init(snapshot: snapshot), effectiveRefreshMinutes: 2)
-        return StatusFile(entries: [entry], usage: UsageSummary(days: [], cells: [:]), usageReadAt: nil, calendar: .current, now: now, includeBalances: true)
+        return StatusFile(me: "local", entries: [entry], usage: UsageSummary(days: [], cells: [:]), usageReadAt: nil, calendar: .current, now: now, includeBalances: true)
     }
 
     @Test func providerContract() throws {
@@ -39,6 +39,30 @@ import Testing
         #expect(try String(contentsOf: state.statusFileURL, encoding: .utf8).contains("4.75"))
         state.writesStatusFile = false
         #expect(!state.includesStatusBalances && !FileManager.default.fileExists(atPath: state.statusFileURL.path))
+    }
+
+    @Test func aliasesAreLocalOptionalAndRewriteTheFile() throws {
+        #expect(StatusFile.Machine.alias(" \n ") == nil)
+        #expect(StatusFile.Machine.alias("  Mac\nmini\u{1B} ") == "Mac mini")
+        #expect(StatusFile.Machine.alias(String(repeating: "机", count: 40)) == String(repeating: "机", count: 32))
+
+        let name = "pb-alias-\(UUID().uuidString)", defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let state = AppState.isolated(defaults), directory = state.statusFileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try state.quotaStore.add(QuotaSource(id: UUID(), providerID: "deepseek", options: [:], addedAt: now), secret: nil, snapshot: ProviderSnapshot(fetchedAt: now))
+        state.writesStatusFile = true
+        func written() throws -> String { try String(contentsOf: state.statusFileURL, encoding: .utf8) }
+        #expect(try !written().contains("alias")) // 默认匿名，不拿电脑名来填
+        state.setMachineAlias(" mf ", for: state.sync.me)
+        state.setMachineAlias("gone", for: "removed")
+        #expect(try written().contains(#""alias" : "mf""#))
+        #expect(AppState.isolated(defaults).machineAliases[state.sync.me] == "mf")
+        state.sync.onChange?() // 已经不在设备列表里的，别名也不留
+        #expect(state.machineAliases == [state.sync.me: "mf"])
+        state.setMachineAlias("", for: state.sync.me)
+        #expect(try !written().contains("alias") && state.machineAliases.isEmpty)
     }
 
     @Test func legacySnapshotSurvivesFailedFirstWriteWithWarning() throws {

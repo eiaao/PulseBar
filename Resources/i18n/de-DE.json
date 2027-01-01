@@ -885,6 +885,8 @@
   "devices.this": "Dieser Computer",
   "devices.name": "Name",
   "devices.nameDetail": "Wird auf den anderen Computern angezeigt. Mit der Eingabetaste sichern.",
+  "devices.alias": "Alias für Skripte",
+  "devices.aliasDetail": "Steht in status.json und erscheint bei pulsebar quota neben der anonymen ID. Bleibt auf diesem Computer und wird nicht synchronisiert. Mit der Eingabetaste sichern, leer lassen zum Löschen.",
   "devices.code": "Sync-Code",
   "devices.codeDetail": "Auf den anderen Computern eingeben. Wer den Code kennt, kann die synchronisierten Daten sehen.",
   "devices.copy": "Sync-Code kopieren",

@@ -26,15 +26,15 @@ pulsebar quota codex --json
 ```text
 PulseBar quota  ok  snapshot 5s ago
 
-Codex #1  10.25 credits  read 38s ago
+Codex #1  10.25 credits  read 38s ago  on this machine
   5h    86% left  reset in 4h32m
   week  55% left  reset in 5d12h
 
-Claude #1  read 38s ago
+Claude #1  read 38s ago  on windows-7c2e1f
   5h    91% left  reset in 2h10m
   week  62% left  reset in 4d2h
 
-DeepSeek #1  read 38s ago
+DeepSeek #1  read 38s ago  on this machine
   Total      63.42 CNY
   Topped Up  60 CNY
   Granted    3.42 CNY
@@ -45,12 +45,32 @@ DeepSeek #1  read 38s ago
 同一份读数加上 `--text` 后，每条订阅占一行短英文。
 
 ```text
-codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s
-claude-1 left 5h=91% reset=2h10m week=62% reset=4d2h age=38s
-deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY total=0.125 USD granted=0.07 USD age=38s
+codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s machine=local
+claude-1 left 5h=91% reset=2h10m week=62% reset=4d2h age=38s machine=windows-7c2e1f
+deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY total=0.125 USD granted=0.07 USD age=38s machine=local
 ```
 
-`left` 统一指这一行各窗口的剩余百分比。`reset` 和 `expires` 分别是前一项的重置和到期倒计时，已过时间分别写为 `reset=passed` 和 `expired`。`age` 是距上次读到数据的时长。只有非 ok 状态才标注，例如 `codex-1 error=network 5h=error reset=2m0s credits=error age=38s` 隐藏了两个失效数值。
+`left` 统一指这一行各窗口的剩余百分比。`reset` 和 `expires` 分别是前一项的重置和到期倒计时，已过时间分别写为 `reset=passed` 和 `expired`。`age` 是距上次读到数据的时长。只有非 ok 状态才标注，例如 `codex-1 error=network 5h=error reset=2m0s credits=error age=38s machine=local` 隐藏了两个失效数值。
+
+**读数来自哪台电脑**写在 `machine`。`local` 是写出快照的这台，`windows-7c2e1f` 这样的是配对的另一台，在“配置 → 设备”的列表里能对上名字。它管这一行的全部数值和错误，与订阅编号、卡片顺序无关。只有积分另读自别处时，积分后面单独写来源。
+
+```text
+Codex #1  45.75 credits  (3m0s ago on this machine)  windows read 30s ago
+  on windows-7c2e1f
+  week  53% left  reset in 3d4h
+
+codex-1 left week=53% reset=3d4h credits=45.75 credits_age=3m0s credits_machine=local age=30s machine=windows-7c2e1f
+```
+
+**别名**可选，在“配置 → 设备”里给本机和每台配对设备分别设置。只存在这台电脑，不同步，也不会用电脑名代填。有别名时默认视图写 `on mf (this machine)`、`on mac-mini (mac-9abb8e)`，`--text` 在 `machine=` 和 `credits_machine=` 后另加 `machine_alias=` 和 `credits_machine_alias=`，原字段不变。只含文字、数字和 `-_.` 的别名直接写，其余放进双引号，其中的 `"` 和 `\` 前加 `\`。别名随时可改，程序请按 `id` 匹配。
+
+```text
+Codex #1  45.75 credits  (3m0s ago on mf)  windows read 30s ago
+  on Mac mini (mac-9abb8e)
+  week  53% left  reset in 3d4h
+
+codex-1 left week=53% reset=3d4h credits=45.75 credits_age=3m0s credits_machine=local credits_machine_alias=mf age=30s machine=mac-9abb8e machine_alias="Mac mini"
+```
 
 **没看到积分或余额时**，`amount_scope` 表示当前导出范围排除了金额。确实想加入金额时，在设置里关闭再开启“写出 status.json”。`remote_amounts` 表示远端快照没有可导出的数值，本机也没有能采用的同账号金额。仅有展示文字或历史不能还原余额。Codex 还有窗口时显示 `partial=remote_amounts`，DeepSeek 没有其他数值时显示 `unknown=remote_amounts`，均退出 1。没有数值与 `credits=0` 含义不同。
 
@@ -78,12 +98,14 @@ stdout 使用 UTF-8，末尾换行。[JSON 样例](../Tests/Fixtures/quota-cli/c
 | 层级 | 字段 |
 | --- | --- |
 | 根对象 | `version` 固定 1，`asOf` 统一判定时钟，`writtenAt` 文件写入时间，`ageSeconds` 文件年龄，`status`、`subscriptions` |
-| 订阅 | `id`、`provider`、`readAt`、`ageSeconds` 读取年龄、`status`、`error`、`windows`、`balances`，空项有明确原因时另有 `unknownReason` |
+| 订阅 | `id`、`provider`、`machine` 读数来源、`readAt`、`ageSeconds` 读取年龄、`status`、`error`、`windows`、`balances`，空项有明确原因时另有 `unknownReason` |
 | 窗口 | `name`、`remainingPercent` 剩余整数百分比 0–100、`status`、`resetsAt`、`expiresAt` |
-| 余额 | `kind` 为 `total`、`included`、`topped_up` 或 `granted`，`value` 为数值，`unit` 为 `USD`、`CNY`、`EUR` 或 `credits`，另有 `status`、`resetsAt`、`expiresAt` |
+| 余额 | `kind` 为 `total`、`included`、`topped_up` 或 `granted`，`value` 为数值，`unit` 为 `USD`、`CNY`、`EUR` 或 `credits`，另有 `status`、`resetsAt`、`expiresAt`。与订阅不是同一次读数时另有 `readAt`，不是同一台电脑时另有 `machine` |
+| `machine` | `id` 匿名标识，`local` 是否为写出快照的这台，设了别名时另有 `alias`，没设就省略。旧快照没有记录时订阅的 `machine` 为 `null`，文本写 `machine=unknown` |
 
 ### 判定顺序
 
+- `machine` 跟着实际采用的读数走，不跟卡片归属走。远端胜出写远端。整条改用本机读数时写本机，哪怕远端更新。窗口用远端、积分用本机时，订阅写远端，积分项另写本机。谁都没读到时写所示错误的来源。同步协议不传数值金额，所以不会有“窗口用本机、金额用远端”。CLI 不猜缺失的来源。快照里的 `id` 不符合 `[a-z]+-[0-9a-f]{6}` 时返回 4，以免把设备名当标识输出。`alias` 须为 1–32 个 Unicode 标量，不含控制或格式字符（Cc、Cf）和换行（含 U+2028、U+2029），否则同样返回 4。
 - 每份读数只使用自己来源的时间和失败状态。仅当满足此条件时才写根字段 `resultScoped: true`。保留原始百分比和重置时间。面板选卡和同步协议不变。
 - Codex 和 DeepSeek 的获选远端快照不含结构化金额。仅当它未报错且并非明确不限额、导出已授权时，可用同卡同厂商、非空账号摘要相同的本机成功读数。选最近的成功读数，要求年龄在 0–1200 秒且有可导出金额，所有币种取自同一份快照。手动合卡不能替代账号匹配。默认整条采用本机的窗口、时间和备注。
 - 若本机缺少远端仍有效的 Codex 窗口（按 ID 和周期核对），保留远端窗口及时间，积分单独使用 `localCredits.readAt` 判断时效。此时 JSON v1 的积分项另有 `readAt`，`--text` 用 `credits_age` 表示积分年龄，`age` 只指窗口。旧 Mac 无需升级。纯远端没有结构化金额可导出。
@@ -127,11 +149,17 @@ Time fields
   reset=4h32m      This quota window resets in 4 hours 32 minutes.
   expires=2d0h     This plan or balance expires in 2 days.
   snapshot 5s ago  The status file was written 5 seconds ago.
+
+Machine fields
+  machine=local           This reading came from the machine that wrote the file.
+  machine=windows-7c2e1f  It came from that paired machine. IDs are anonymous
+                          and stable. Match them to names in Settings > Devices.
+  machine_alias=mac-mini  Optional alias set there. Quoted if it has spaces.
 ```
 
 输入沿用 v1，时间为 Unix 秒，无值省略。[快照扩展字段](status-file.md)均可选。Windows 后续使用独立目录内的控制台程序，避免与不区分大小写的 GUI `PulseBar.exe` 冲突。保留同一命令、用户级注册方式、快照语义和输出，读取 Windows 应用的状态目录，避免把 GUI 目录加入 PATH。
 
-每个 `*.status.json` 统一在 Unix 秒 **1800000000** 时判定。JSON 解析后与同名 `*.json` 比较，Agent 文本与 `*.txt` 逐行比较。`current` 应返回 0，`mixed`、`legacy`、`edges` 和 [clarity](../Tests/Fixtures/quota-cli/clarity.status.json) 应返回 1。核对 [clarity.txt](../Tests/Fixtures/quota-cli/clarity.txt) 的交错池顺序、单行原因和 32 列默认视图。[金额样例](../Tests/Fixtures/quota-cli/amounts.json) 中的 `humanCredits` 指默认积分显示，`expected` 仍比 JSON 原值。生产命令没有修改时钟的参数。
+每个 `*.status.json` 统一在 Unix 秒 **1800000000** 时判定。JSON 解析后与同名 `*.json` 比较，Agent 文本与 `*.txt` 逐行比较。[machines](../Tests/Fixtures/quota-cli/machines.status.json) 覆盖本机、远端、合卡跨机和远端失败，[aliases](../Tests/Fixtures/quota-cli/aliases.status.json) 是同一份读数加上别名，其余样例没有 `machine`，用来验证旧快照。`current` 应返回 0，`machines`、`aliases`、`mixed`、`legacy`、`edges` 和 [clarity](../Tests/Fixtures/quota-cli/clarity.status.json) 应返回 1。核对 [clarity.txt](../Tests/Fixtures/quota-cli/clarity.txt) 的交错池顺序、单行原因和 32 列默认视图。[金额样例](../Tests/Fixtures/quota-cli/amounts.json) 中的 `humanCredits` 指默认积分显示，`expected` 仍比 JSON 原值。生产命令没有修改时钟的参数。
 
 [merge.json](../Tests/Fixtures/quota-cli/merge.json) 用于导出前的合卡验收。打开同步，同一 Codex 账号的 A 在 150 秒前读到剩余 30%，B 在 75 秒前读到剩余 3%，均在 6000 秒后重置。同机时 A 的成员编号排第一。`a`、`b` 指定设备，`errorA/B` 指定之后的失败。每组都应选中 B。若 B 失败则屏蔽百分比并给出其错误，若 B 正常则保留 3%，来自远端时标为 partial。逐行核对 `status` 和 `exit`。
 
@@ -142,4 +170,4 @@ swift test --filter 'QuotaCLITests|QuotaExportTests|QuotaResultTests|CLIRegistra
 python3 Scripts/test_quota_cli.py "$(swift build --show-bin-path)/PulseBarCLI"
 ```
 
-给 Python 脚本追加 `--tokens` 可用本地 tiktoken 比较。tiktoken 0.14.0、`o200k_base` 实测，取 `current` 第一条订阅时文本 32、紧凑 JSON 174 tokens，减少 81.6%。取全部四条时分别为 105 和 493，减少 78.7%。两边都计末尾换行，JSON 键排序且保留外层对象。数字仅代表该样例与分词器。
+给 Python 脚本追加 `--tokens` 可用本地 tiktoken 比较。tiktoken 0.14.0、`o200k_base` 实测，取 `current` 第一条订阅时文本 35、紧凑 JSON 178 tokens，减少 80.3%。取全部四条时分别为 117 和 509，减少 77.0%。两边都计末尾换行，JSON 键排序且保留外层对象。数字仅代表该样例与分词器。
