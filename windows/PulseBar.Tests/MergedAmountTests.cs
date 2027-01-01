@@ -153,4 +153,30 @@ public sealed class MergedAmountTests : ChineseTests
         Assert.Equal(mac, Source(failing).GetProperty("machine").GetProperty("id").GetString());
         Assert.Equal((1, $"codex-1 error=auth age=unknown machine={mac}"), Query(failing, "--text"));
     }
+
+    /// 窗口用远端、积分用本机时，两台的别名各归各的机器号；三种视图都显示。
+    [Fact] public void AliasesFollowBothMachinesInSplitReadings()
+    {
+        var fiveHours = new ProviderSnapshot(null, now.AddSeconds(-220)) { AccountKey = "same",
+            Windows = [new("primary", Msg.Of("window.fiveHour"), 9, null, 18000)], QuotaBalances = [new("total", "credits", 0.003m)] };
+        var card = Merge("codex", fiveHours,
+            fiveHours with { FetchedAt = now.AddSeconds(-45), Windows = [new("primary", Msg.Of("window.weekly"), 72, null, 604800)] });
+        var raw = JsonSerializer.Serialize(StatusFile.Build("me", [card], UsageSummary.Empty, null, now.AddSeconds(-10), true,
+            new Dictionary<string, string> { ["me"] = "mf", ["peer"] = "\u4e66\u623f \"PC\"" }), StatusFile.Format);
+        var source = J(raw).Items("sources").Single();
+        var machine = source.GetProperty("machine");
+        Assert.Equal(("mac-531bf1", "\u4e66\u623f \"PC\""), (machine.GetProperty("id").GetString(), machine.GetProperty("alias").GetString()));
+        var credits = source.GetProperty("localCredits").GetProperty("machine");
+        Assert.Equal(("windows-d1bc04", "mf"), (credits.GetProperty("id").GetString(), credits.GetProperty("alias").GetString()));
+
+        // --text 里安全的别名直接写，其余加引号并转义。
+        Assert.Equal((0, "codex-1 left week=28% credits=<0.01 credits_age=3m40s credits_machine=local credits_machine_alias=mf age=45s machine=mac-531bf1 machine_alias=\"\u4e66\u623f \\\"PC\\\"\""),
+            Query(raw, "--text"));
+        var human = Query(raw).Output;
+        Assert.Contains("(3m40s ago on mf)", human);
+        Assert.Contains("on \u4e66\u623f \"PC\" (mac-531bf1)", human);
+        var subscription = J(Query(raw, "--json").Output).Items("subscriptions").Single();
+        Assert.Equal("\u4e66\u623f \"PC\"", subscription.GetProperty("machine").GetProperty("alias").GetString());
+        Assert.Equal("mf", subscription.Items("balances").Single().GetProperty("machine").GetProperty("alias").GetString());
+    }
 }

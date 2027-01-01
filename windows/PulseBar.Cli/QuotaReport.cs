@@ -10,8 +10,8 @@ sealed record Source(string Id, string Provider, string Name, Window[] Windows, 
     bool? LastKnown = null, bool? Partial = null, Balance[]? Balances = null, string? PartialReason = null, LocalCredits? LocalCredits = null,
     Machine? Machine = null);
 sealed record LocalCredits(long ReadAt, decimal Value, Machine? Machine = null);
-/// 匿名机器号：写出这份快照的本机标 `Local`，其余按系统前缀加设备 ID 的哈希。旧快照没有它。
-sealed record Machine(string Id, bool Local);
+/// 匿名机器号：写出这份快照的本机标 `Local`，其余按系统前缀加设备 ID 的哈希。旧快照没有它。`Alias` 是用户设的脚本别名。
+sealed record Machine(string Id, bool Local, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Alias = null);
 sealed record Window(string Id, string Name, int Remaining, long? ResetsAt = null, long? ExpiresAt = null, string? Period = null, bool? Measured = null);
 sealed record Balance(string Kind, string Unit, decimal Value, long? ResetsAt = null, long? ExpiresAt = null);
 
@@ -54,12 +54,13 @@ sealed record QuotaReport(int Version, DateTime AsOf, DateTime WrittenAt, long? 
         return states.Contains("error") ? "error" : states.Contains("stale") ? "stale" : "unknown";
     }
 
-    /// 机器号是小写前缀加六个十六进制位。不合法按损坏快照处理。
+    /// 机器号是小写前缀加六个十六进制位；别名是 1–32 个标量、不含控制和换行。不合法按损坏快照处理。
     static void Check(Machine? machine)
     {
-        if (machine is null || machine.Id.Split('-') is [var prefix, var suffix] && prefix.Length > 0 &&
-            prefix.All(c => c is >= 'a' and <= 'z') && suffix.Length == 6 && suffix.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')) return;
-        throw new JsonException();
+        if (machine is null) return;
+        if (machine.Id.Split('-') is not [var prefix, var suffix] || prefix.Length == 0 ||
+            !prefix.All(c => c is >= 'a' and <= 'z') || suffix.Length != 6 || !suffix.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') ||
+            machine.Alias is { } alias && !MachineAlias.Valid(alias)) throw new JsonException();
     }
 
     static string WindowName(Window w) => (w.Period ?? w.Id) switch

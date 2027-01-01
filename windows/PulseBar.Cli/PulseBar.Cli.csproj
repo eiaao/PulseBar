@@ -10,5 +10,6 @@
   <ItemGroup>
     <AssemblyMetadata Include="AppName" Value="$(AppName)" />
     <Compile Include="../PulseBar.Core/QuotaPools.cs" Link="QuotaPools.cs" />
+    <Compile Include="../PulseBar.Core/MachineAlias.cs" Link="MachineAlias.cs" />
   </ItemGroup>
 </Project>

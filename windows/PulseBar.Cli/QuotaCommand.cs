@@ -24,6 +24,8 @@ static class QuotaCommand
           machine=local    This reading or error comes from this machine.
           machine=mac-9abb8e  It comes from the synced machine with this
                            anonymous id, shown in Settings > Devices.
+          machine_alias=mf  The script alias given in Settings > Devices;
+                           other characters are quoted and escaped.
 
         Examples:
           pulsebar quota
@@ -39,7 +41,7 @@ static class QuotaCommand
 
         Example with --text:
           codex-1 left 5h=86% reset=4h32m week=55% reset=5d12h credits=10.25 age=38s machine=local
-          deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY age=38s machine=mac-9abb8e
+          deepseek-1 total=63.42 CNY topped_up=60 CNY granted=3.42 CNY age=38s machine=mac-9abb8e machine_alias="书房 \"PC\""
 
         left means remaining quota. Missing times are unknown. No status means ok.
         DeepSeek totals already include the listed parts of the same currency.
@@ -47,7 +49,9 @@ static class QuotaCommand
         credits_age is the age of local credits when age refers to synced windows.
         machine marks the machine that provided the reading or error: local for
         this machine, an anonymous id otherwise (machine=unknown in old snapshots).
-        credits_machine marks the machine of separately read credits.
+        machine_alias names that machine with the script alias from Settings > Devices,
+        if one is set. Simple names print as-is; the rest are quoted with \ and " escaped.
+        credits_machine marks the machine of separately read credits, credits_machine_alias its alias.
         Settings > Devices shows each machine's anonymous id next to its name.
         Missing amounts are not zero. Check individual items and partial reasons.
           partial=reset_credits  Reset credits unavailable, separate from reset times.

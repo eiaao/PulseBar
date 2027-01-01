@@ -12,8 +12,8 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
         bool Partial, bool? LastKnown, List<Amount>? Balances, string? PartialReason = null, LocalCredits? LocalCredits = null,
         Machine? Machine = null);
     public sealed record LocalCredits(long ReadAt, decimal Value, Machine? Machine = null);
-    /// 匿名机器号：`Id` 按系统前缀加设备 ID 的哈希得出，`Local` 是否为写出这份快照的本机。
-    public sealed record Machine(string Id, bool Local);
+    /// 匿名机器号：`Id` 按系统前缀加设备 ID 的哈希得出，`Local` 是否为写出这份快照的本机；`Alias` 是用户给起的脚本别名。
+    public sealed record Machine(string Id, bool Local, string? Alias = null);
     public sealed record Window(string Id, string Name, int Remaining, long? ResetsAt, string? Period, long? ExpiresAt, bool? Measured);
     public sealed record Amount(string Kind, string Unit, decimal Value, long? ResetsAt, long? ExpiresAt);
     public sealed record TodayUsage(string Date, long Tokens, long ReadAt);
@@ -25,11 +25,12 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
-    public static StatusFile Build(string me, IEnumerable<QuotaEntry> entries, UsageSummary usage, DateTimeOffset? usageReadAt, DateTimeOffset now, bool includeBalances = false) =>
-        new(1, now.ToUnixTimeSeconds(), [.. entries.Select(e => Export(me, e, now, includeBalances))],
+    public static StatusFile Build(string me, IEnumerable<QuotaEntry> entries, UsageSummary usage, DateTimeOffset? usageReadAt, DateTimeOffset now, bool includeBalances = false,
+        IReadOnlyDictionary<string, string>? machineAliases = null) =>
+        new(1, now.ToUnixTimeSeconds(), [.. entries.Select(e => Export(me, e, now, includeBalances, machineAliases))],
             usageReadAt is { } at && usage.Today is { } today ? new(today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), usage.Totals(1).Tokens, at.ToUnixTimeSeconds()) : null);
 
-    static Source Export(string me, QuotaEntry e, DateTimeOffset now, bool includeBalances)
+    static Source Export(string me, QuotaEntry e, DateTimeOffset now, bool includeBalances, IReadOnlyDictionary<string, string>? aliases)
     {
         var s = e.State.Snapshot;
         var provider = e.Source.Info;
@@ -42,7 +43,7 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
         {
             // 尽量整条取本机结果。缺有效窗口时只另记积分，旧版命令不会误用远端时间。
             if (provider.Id == "codex" && !CoversWindows(local, s.Windows, now))
-                credits = new(local.FetchedAt.ToUnixTimeSeconds(), local.QuotaBalances[0].Value, new(SyncId.Machine("windows", me), true));
+                credits = new(local.FetchedAt.ToUnixTimeSeconds(), local.QuotaBalances[0].Value, new(SyncId.Machine("windows", me), true, Alias(aliases, me)));
             else
             {
                 s = local;
@@ -69,7 +70,7 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
             e.State.Error is null ? null : e.State.Failure ?? SyncFailure.Other, [.. windows.Select(w => ExportWindow(provider.Id, w))],
             reason != null, remote && e.Merged?.IsStale == true ? true : null, credits == null && amounts.Count > 0 ? amounts : null,
             e.State.Error == null ? reason : null, credits,
-            origin is { } of ? new(SyncId.Machine(of.Os, of.Id), false) : new(SyncId.Machine("windows", me), true));
+            origin is { } of ? new(SyncId.Machine(of.Os, of.Id), false, Alias(aliases, of.Id)) : new(SyncId.Machine("windows", me), true, Alias(aliases, me)));
 
         string? Omission()
         {
@@ -93,6 +94,10 @@ public sealed record StatusFile(int Version, long WrittenAt, List<StatusFile.Sou
 
     static bool Exportable(QuotaBalance a) => a.Unit is "USD" or "CNY" or "EUR" or "credits" &&
         a.Kind is "total" or "included" or "topped_up" or "granted";
+
+    /// 已规范化的脚本别名；没设过是 null。
+    static string? Alias(IReadOnlyDictionary<string, string>? aliases, string device) =>
+        aliases?.GetValueOrDefault(device) is { Length: > 0 } a ? a : null;
 
     static ProviderSnapshot? LocalAmounts(QuotaEntry entry, DateTimeOffset now)
     {

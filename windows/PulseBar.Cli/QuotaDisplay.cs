@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using static PulseBar.QuotaCli.QuotaDisplay;
 
 namespace PulseBar.QuotaCli;
@@ -21,8 +22,26 @@ sealed partial record Subscription
 
     /// 本机写 local，其余用匿名机器号；旧快照没有它。
     internal static string Where(Machine? machine) => machine is { } m ? m.Local ? "local" : m.Id : "unknown";
-    /// 报告里的写法：本机写 this machine，其余用匿名机器号；旧快照没有它。
-    internal static string Place(Machine? machine) => machine == null ? "unknown machine" : machine.Local ? "this machine" : machine.Id;
+    /// 报告里的写法：有别名先写别名，再括注是本机还是机器号；旧快照没有它。
+    internal static string Place(Machine? machine) => machine switch
+    {
+        null => "unknown machine",
+        { Local: true, Alias: { } a } => $"{a} (this machine)",
+        { Alias: { } a } => $"{a} ({machine.Id})",
+        { Local: true } => "this machine",
+        _ => machine.Id,
+    };
+    /// 一行文字里写的别名：只含文字、数字、-、_、. 时原样；其余加引号并转义 \ 和 "。
+    static string Script(string alias)
+    {
+        foreach (var r in alias.EnumerateRunes())
+            if (!Safe(r)) return "\"" + alias.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        return alias;
+        static bool Safe(Rune r) => Rune.IsLetter(r) || Rune.IsNumber(r) || r.Value is '-' or '_' or '.';
+    }
+
+    /// 积分括注里的机器：有别名只写别名，本机在这行里已经说明。
+    static string Credit(Machine? machine) => machine?.Alias is { } alias ? alias : Place(machine);
 
     public string Text(DateTime now)
     {
@@ -40,11 +59,16 @@ sealed partial record Subscription
             var key = Service.AmountKey(b);
             words.Add($"{key}={Value(b, compact: true)}" + (key == "credits" ? "" : " " + b.Unit));
             if (b.ReadAt is { } at) words.Add("credits_age=" + CreditAge(at, now));
-            if (b.Machine is { } m) words.Add("credits_machine=" + Where(m));
+            if (b.Machine is { } m)
+            {
+                words.Add("credits_machine=" + Where(m));
+                if (m.Alias is { } a) words.Add("credits_machine_alias=" + Script(a));
+            }
             words.AddRange(Timing(now, b.ResetsAt, b.ExpiresAt, compact: true));
         }
         words.Add("age=" + Duration(AgeSeconds));
         words.Add("machine=" + Where(Machine));
+        if (Machine?.Alias is { } alias) words.Add("machine_alias=" + Script(alias));
         return string.Join(' ', words);
     }
 
@@ -65,7 +89,8 @@ sealed partial record Subscription
                 else
                 {
                     header.Add($"{Value(b, compact: false)} credits");
-                    if (b.ReadAt is { } at) header.Add($"({CreditAge(at, display.Now)} ago on {Place(b.Machine)})");
+                    // 括注里本机积分只写别名，本身就在这行说明了来源。
+                    if (b.ReadAt is { } at) header.Add($"({CreditAge(at, display.Now)} ago on {Credit(b.Machine)})");
                 }
             }
             else

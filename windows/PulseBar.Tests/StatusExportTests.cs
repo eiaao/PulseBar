@@ -26,7 +26,57 @@ public sealed class StatusExportTests : ChineseTests
         var machine = J(Export("codex", new(null, now))).Items("sources").Single().GetProperty("machine");
         Assert.Equal("windows-d1bc04", machine.GetProperty("id").GetString());
         Assert.True(machine.GetProperty("local").GetBoolean());
+        // 没设别名的机器没有这个键。
+        Assert.DoesNotContain("alias", machine.GetRawText());
     }
+
+    [Fact] public void AliasesTravelBesideMachineIds()
+    {
+        // 远端胜出的卡：别名跟着机器号，设备名不进快照。
+        var local = new QuotaEntry(new() { Id = "a", Provider = "codex" },
+            new() { Snapshot = new(null, now.AddMinutes(-2)) { AccountKey = "same" } });
+        SyncState.QuotaPart remote = new("b", "codex", "", "same", null, [], null,
+            SyncState.Snapshot.From(new(null, now) { Windows = [new("5h", Msg.Of("window.fiveHour"), 97, null, 18000)] }));
+        var entries = new QuotaMerger("me", "PC", [new("peer", "peer-PC", null, "macos", "1", null, 0, null, new(null, [remote], []))],
+            new Dictionary<string, SyncLink>(), new Dictionary<SyncMember, string>(), now)
+            .Entries([local], new Dictionary<string, List<string>>());
+        var raw = JsonSerializer.Serialize(StatusFile.Build("me", entries, UsageSummary.Empty, null, now,
+            machineAliases: new Dictionary<string, string> { ["me"] = "mf", ["peer"] = "书房 \"PC\"" }), StatusFile.Format);
+        var machine = J(raw).Items("sources").Single().GetProperty("machine");
+        Assert.Equal(("mac-531bf1", "书房 \"PC\""), (machine.GetProperty("id").GetString(), machine.GetProperty("alias").GetString()));
+        Assert.False(machine.GetProperty("local").GetBoolean());
+        Assert.DoesNotContain("peer-PC", raw);
+    }
+
+    /// 设置里存、存完重写快照；移除设备或退出同步时清理。退出要等历史库，在界面线程上跑。
+    [Fact] public void ScriptAliasesSaveRewriteAndCleanUpWithSync() => SettingsWindowTests.OnWindowThread(async () =>
+    {
+        var data = Temp();
+        Cache(data, "codex", new(null, now));
+        using var state = new AppState(data) { WritesStatusFile = true };
+        string Status() => File.ReadAllText(Path.Combine(data, "status.json"));
+
+        // 规范化后立即写进快照。
+        state.SetMachineAlias(state.Sync.Me, "  mf\t");
+        Assert.Equal("mf", state.ScriptAlias(state.Sync.Me));
+        Assert.Contains("\"alias\": \"mf\"", Status());
+        // 全空即清除，快照里也没有了。
+        state.SetMachineAlias(state.Sync.Me, "\t ");
+        Assert.Null(state.ScriptAlias(state.Sync.Me));
+        Assert.DoesNotContain("alias", Status());
+        // 移除配对设备时删掉它的别名，本机的保留。
+        state.SetMachineAlias("peer", "书房 \"PC\"");
+        state.SetMachineAlias(state.Sync.Me, "mf");
+        await state.RemoveDevice(new SyncDevice("peer", "PC", null, "macos", "1", null, 0, null, null));
+        Assert.Null(state.ScriptAlias("peer"));
+        Assert.Contains("\"alias\": \"mf\"", Status());
+        // 退出同步：远端别名都删掉，本机别名留着。
+        state.SetMachineAlias("peer", "书房");
+        await state.LeaveSync();
+        Assert.Null(state.ScriptAlias("peer"));
+        Assert.Equal("mf", state.ScriptAlias(state.Sync.Me));
+        Assert.Contains("\"alias\": \"mf\"", Status());
+    });
 
     [Fact] public void NeverDeleteAnUnownedFile()
     {

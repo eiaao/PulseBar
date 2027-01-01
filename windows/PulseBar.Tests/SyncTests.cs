@@ -53,6 +53,24 @@ public sealed class SyncTests : ChineseTests
         Eq("设备参与哈希", SyncId.Machine("macos", "other"), "mac-663a80");
     }
 
+    /// 脚本别名的规范化与读取侧校验共用同一套字符规则。
+    [Fact] public void MachineAliasesAreNormalizedAndValidated()
+    {
+        Eq("空即清除", MachineAlias.Normalize(null), null);
+        Eq("空白即清除", MachineAlias.Normalize("  \r\n\t "), null);
+        Eq("不变", MachineAlias.Normalize("mf"), "mf");
+        Eq("去首尾空白", MachineAlias.Normalize("  书房  "), "书房");
+        Eq("控制字符换空格", MachineAlias.Normalize("a\tb"), "a b");
+        Eq("回车换行换空格", MachineAlias.Normalize("a\r\nb"), "a  b");
+        Eq("零宽空格换空格", MachineAlias.Normalize("a\u200Bb"), "a b");
+        Eq("段落符换空格", MachineAlias.Normalize("a\u2028b"), "a b");
+        Eq("截到 32 个标量", MachineAlias.Normalize(new string('书', 40)), new string('书', 32));
+        Eq("代理对按标量截", MachineAlias.Normalize(string.Concat(Enumerable.Repeat("😀", 40))), string.Concat(Enumerable.Repeat("😀", 32)));
+        Assert.True(MachineAlias.Valid("mf") && MachineAlias.Valid("书房 \"PC\"") && MachineAlias.Valid(new string('书', 32)));
+        Assert.False(MachineAlias.Valid("") || MachineAlias.Valid(new string('书', 33)) ||
+            MachineAlias.Valid("a\nb") || MachineAlias.Valid("a\u200Bb") || MachineAlias.Valid("a\u2028b"));
+    }
+
     [Fact] public void ChannelMatchesTheSamples()
     {
         var f = Fixture("channel");

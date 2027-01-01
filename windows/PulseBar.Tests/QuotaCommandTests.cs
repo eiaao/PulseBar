@@ -214,6 +214,31 @@ public sealed class QuotaCommandTests : ChineseTests
         Assert.Equal(4, Query(split.Replace("windows-d1bc04", "Windows-d1bc04")).Code);
     }
 
+    [Fact] public void AliasesNameMachinesInEveryView()
+    {
+        string On(string machine) => FileText.Replace("\"partial\":false,", $"\"machine\":{machine},\"partial\":false,");
+        // --text 里安全字符直接写，其余加引号并转义 \ 和 "。
+        Assert.Equal((0, "codex-1 left week=0% age=20m0s machine=mac-9abb8e machine_alias=mf"),
+            Query(On("""{"id":"mac-9abb8e","local":false,"alias":"mf"}"""), "--text"));
+        Assert.Equal((0, "codex-1 left week=0% age=20m0s machine=local machine_alias=mf"),
+            Query(On("""{"id":"windows-d1bc04","local":true,"alias":"mf"}"""), "--text"));
+        Assert.Contains("machine_alias=书房", Query(On("""{"id":"mac-9abb8e","local":false,"alias":"书房"}"""), "--text").Output); // 汉字是文字，直接写
+        Assert.Contains("machine=mac-9abb8e machine_alias=\"书房 \\\"PC\\\"\"",
+            Query(On("""{"id":"mac-9abb8e","local":false,"alias":"书房 \"PC\""}"""), "--text").Output);
+        Assert.Contains("machine_alias=\"book-2.a b\"", Query(On("""{"id":"mac-9abb8e","local":false,"alias":"book-2.a b"}"""), "--text").Output);
+        // 默认视图：本机、远端和旧快照的写法。
+        Assert.Contains("read 20m0s ago  on mf (this machine)", Query(On("""{"id":"windows-d1bc04","local":true,"alias":"mf"}""")).Output);
+        Assert.Contains("read 20m0s ago  on 书房 \"PC\" (mac-9abb8e)", Query(On("""{"id":"mac-9abb8e","local":false,"alias":"书房 \"PC\""}""")).Output);
+        Assert.Contains("read 20m0s ago  on unknown machine", Query(FileText).Output);
+        // --json 原样带上；旧快照的 machine 不变。
+        var machine = J(Query(On("""{"id":"mac-9abb8e","local":false,"alias":"书房 \"PC\""}"""), "--json").Output).Items("subscriptions").Single().GetProperty("machine");
+        Assert.Equal("书房 \"PC\"", machine.GetProperty("alias").GetString());
+        Assert.DoesNotContain("alias", J(Query(FileText, "--json").Output).Items("subscriptions").Single().GetProperty("machine").GetRawText());
+        // 非法别名按损坏快照处理：空、超 32 标量、换行、零宽、段落符、数字类型。
+        foreach (var bad in new[] { "\"\"", "\"" + new string('书', 33) + "\"", "\"a\\nb\"", "\"a\\u2028b\"", "\"a\\u200Bb\"", "42" })
+            Assert.Equal(4, Query(On($"{{\"id\":\"mac-9abb8e\",\"local\":false,\"alias\":{bad}}}")).Code);
+    }
+
     [Fact] public void UnknownAndStaleAreDistinct()
     {
         Assert.Equal((0, "codex-1 left week=0% age=20m0s machine=unknown"), Query(FileText, "--text", "codex"));
