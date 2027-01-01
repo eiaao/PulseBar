@@ -129,7 +129,6 @@
   "quota.ago.hours": "{hours} 小时前",
   "quota.ago.days": "{days} 天前",
   "quota.reset.unknown": "重置时间未知",
-  "quota.reset.soon": "即将重置",
   "quota.reset.due": "已到重置时间，待刷新",
   "quota.reset.in": "{duration}后重置",
   "quota.pace.over": "超速 +{points} 个百分点",

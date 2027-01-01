@@ -129,7 +129,6 @@
   "quota.ago.hours": "há {hours}h",
   "quota.ago.days": "há {days}d",
   "quota.reset.unknown": "Redefinição desconhecida",
-  "quota.reset.soon": "Redefine em breve",
   "quota.reset.due": "Renovação já passou",
   "quota.reset.in": "Redefine em {duration}",
   "quota.pace.over": "+{points} p.p. acima do ritmo",

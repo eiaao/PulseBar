@@ -129,7 +129,6 @@
   "quota.ago.hours": "{hours}h ago",
   "quota.ago.days": "{days}d ago",
   "quota.reset.unknown": "Reset time unknown",
-  "quota.reset.soon": "Resets soon",
   "quota.reset.due": "Reset time passed",
   "quota.reset.in": "Resets in {duration}",
   "quota.pace.over": "+{points} pp over pace",

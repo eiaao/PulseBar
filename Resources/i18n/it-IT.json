@@ -129,7 +129,6 @@
   "quota.ago.hours": "{hours} h fa",
   "quota.ago.days": "{days} g fa",
   "quota.reset.unknown": "Ripristino sconosciuto",
-  "quota.reset.soon": "Ripristino a breve",
   "quota.reset.due": "Reset già passato",
   "quota.reset.in": "Ripristino tra {duration}",
   "quota.pace.over": "+{points} p.p. oltre il ritmo",

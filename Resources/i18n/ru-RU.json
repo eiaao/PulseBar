@@ -129,7 +129,6 @@
   "quota.ago.hours": "{hours} ч назад",
   "quota.ago.days": "{days} д назад",
   "quota.reset.unknown": "Время сброса неизвестно",
-  "quota.reset.soon": "Скоро сброс",
   "quota.reset.due": "Время сброса прошло",
   "quota.reset.in": "Сброс через {duration}",
   "quota.pace.over": "+{points} п. п. к темпу",
